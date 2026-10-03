@@ -4,11 +4,13 @@ These assert the *rule*, not a restated model list. A test that pinned the
 current slugs would pass whether or not `agy models` had ever actually been
 queried -- exactly the failure a frozen list produced: it went stale the day
 the account picked up Gemini 3.8 and dropped 3.5. The live parse itself is
-covered in ``test_model_catalogs.py`` (``AgyCliCatalog``), against the real
-recorded fixture.
+covered in ``test_cli_listing.py`` (``parse_tab_separated``), against the
+real body recorded on the main VM.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 
@@ -97,3 +99,71 @@ def test_the_provider_row_is_wired_to_the_measured_rule_not_a_list() -> None:
     assert row.effort_for_slug is agy_model_efforts
     assert row.effort_required is True
     assert row.effort_values == _EFFORT_VOCABULARY
+
+
+# --- Base model plus --effort (principal 2026-10-02, stack layer 7) ----------
+
+_FIXTURE = Path(__file__).parent / "fixtures" / "agy-models-2026-09-22.tsv"
+
+
+def test_a_base_takes_one_of_the_measured_tiers() -> None:
+    """Probe 2026-10-02 (agy 1.2.14): `--model gemini-3.8-flash --effort high` runs,
+    so a tiered family's base takes a tier; a Claude slug still takes none."""
+    assert agy_model_efforts("gemini-3.8-flash") == _EFFORT_VOCABULARY
+    assert agy_model_efforts("gpt-oss-120b") == _EFFORT_VOCABULARY
+    assert agy_model_efforts("claude-sonnet-4-6") == frozenset()
+    assert agy_model_efforts("gemini-3.8-flash-low") == {"low"}
+
+
+def test_the_listing_folds_each_tiered_slug_into_one_base() -> None:
+    """The recorded `agy models` output, as the card shows it: one model per base."""
+    from ge_core.cli_listing import parse_tab_separated
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    models = parse_tab_separated(_FIXTURE.read_bytes(), MODEL_PROVIDERS["agy"])
+
+    assert [(m.provider_model_id, m.display_name, m.efforts) for m in models] == [
+        ("gemini-3.8-flash", "Gemini 3.8 Flash", ("high", "medium", "low")),
+        ("gemini-3.7-flash", "Gemini 3.7 Flash", ("high", "medium", "low")),
+        ("gemini-3.6-flash", "Gemini 3.6 Flash", ("high", "medium", "low")),
+        ("gemini-3.1-pro", "Gemini 3.1 Pro", ("high", "low")),
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", ()),
+        ("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)", ()),
+        ("gpt-oss-120b", "GPT-OSS 120B", ("medium",)),
+    ]
+    assert models[0].harbor_model_name == "antigravity/gemini-3.8-flash"
+    assert all(m.default_effort is None for m in models)  # agy has no default tier
+
+
+def test_the_agy_row_binds_reasoning_effort_to_the_catalog() -> None:
+    """The codex shape: Harbor's `reasoning_effort` becomes `--effort`, its choices
+    the picked model's listed tiers."""
+    from ge_core.harbor.launch_options import user_facing_launch_options
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    row = MODEL_PROVIDERS["agy"]
+    options = {o.name: o for o in user_facing_launch_options("antigravity-cli")}
+
+    assert row.effort_agent_kwarg == "reasoning_effort"
+    assert options["reasoning_effort"].catalog_field == "efforts"
+    assert set(options["reasoning_effort"].choices) == _EFFORT_VOCABULARY
+
+
+def test_an_earlier_runs_suffixed_slug_is_named_by_its_base() -> None:
+    """Retries and replays of runs launched before the fold still admit."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogModel
+
+    row = MODEL_PROVIDERS["agy"]
+    base = CatalogModel(
+        provider_model_id="gemini-3.1-pro",
+        harbor_model_name="antigravity/gemini-3.1-pro",
+        display_name="Gemini 3.1 Pro",
+        efforts=("high", "low"),
+    )
+
+    assert row.legacy_model_names(base) == (
+        "antigravity/gemini-3.1-pro-high",
+        "antigravity/gemini-3.1-pro-low",
+    )
+    assert MODEL_PROVIDERS["codex"].legacy_model_names(base) == ()

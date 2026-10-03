@@ -283,6 +283,8 @@ const catalogReasonWireSchema = z.enum([
   "platform_key_missing",
   "listing_unsupported",
   "platform_key_unusable",
+  "listing",
+  "listing_timed_out",
 ]);
 const nullableDecimal = z.string().nullable();
 const agentModelPriceWireSchema = z.object({
@@ -336,6 +338,8 @@ const agentModelCatalogWireSchema = z.object({
   stale_until: z.string().datetime({ offset: true }).nullable().optional(),
   provider_total: z.number().int().nonnegative().optional(),
   truncated: z.boolean().optional(),
+  user_listed: z.boolean().optional(),
+  listed_release: z.string().min(1).nullable().optional(),
 });
 const harnessRoutingWireSchema = z.object({
   classification: z.enum([
@@ -389,6 +393,7 @@ const launchOptionWireSchema = z.object({
   default: z.union([z.string(), z.number(), z.boolean()]).nullable().optional(),
   source: z.enum(["cli_flag", "env_var"]),
   catalog_field: z.string().nullable().optional(),
+  required: z.boolean().optional(),
 });
 // The list read's row. Not strict, so the placeholder model keys a deferred
 // read still sends are dropped and no catalog rule can run on a verdict.
@@ -1003,6 +1008,8 @@ function modelCatalogFromWire(
       ? { providerTotal: wire.provider_total }
       : {}),
     ...(wire.truncated !== undefined ? { truncated: wire.truncated } : {}),
+    ...(wire.user_listed ? { userListed: true } : {}),
+    ...(wire.listed_release ? { listedRelease: wire.listed_release } : {}),
   };
 }
 
@@ -1087,12 +1094,15 @@ export async function fetchAgentVerdicts(signal?: AbortSignal): Promise<AgentVer
   return { verdicts, unreadable };
 }
 
-/** One picked agent's full row: its model catalogs, credential choices and routes. */
+/** One picked agent's full row: its model catalogs, credential choices and routes,
+ *  with stored CLI lists read at `version` (default the newest release). */
 export async function fetchAgentModels(
   name: string,
   signal?: AbortSignal,
+  version?: string,
 ): Promise<AgentRosterEntry> {
   const query = new URLSearchParams({ compact_models: "true", agent: name });
+  if (version) query.set("version", version);
   const { rows, sharedModels } = await fetchAgentRosterRows(query, signal);
   const [row] = rows;
   if (rows.length !== 1 || rosterRowName(row) !== name) {
@@ -1102,7 +1112,8 @@ export async function fetchAgentModels(
   if (!parsed.success) {
     throw new Error(`${name}'s roster row is unreadable (${firstIssue(parsed.error)}).`);
   }
-  return agentRosterEntryFromWire(parsed.data, sharedModels);
+  const entry = agentRosterEntryFromWire(parsed.data, sharedModels);
+  return version ? { ...entry, listedVersion: version } : entry;
 }
 
 type AgentVerdictWire = z.infer<typeof agentVerdictWireSchema>;
@@ -1160,6 +1171,7 @@ function agentVerdictFieldsFromWire(
             ...(option.default != null ? { default: option.default } : {}),
             source: option.source,
             ...(option.catalog_field ? { catalogField: option.catalog_field } : {}),
+            ...(option.required ? { required: true } : {}),
           })),
         }
       : {}),
@@ -1693,6 +1705,29 @@ export async function setDefaultCredential(
       { method: "PUT" },
     ),
   );
+}
+
+const credentialModelsRefreshWireSchema = z.object({
+  requested: z.array(z.object({ harness: z.string(), version: z.string() })),
+});
+
+/** Asks the main VM to list this sign-in again at every release it has a list
+ *  for; resolves with the `harness`/`version` pairs it queued. */
+export async function refreshCredentialModels(
+  credentialId: string,
+): Promise<readonly { harness: string; version: string }[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/models/refresh`,
+    { method: "POST" },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return credentialModelsRefreshWireSchema.parse(payload).requested;
 }
 
 /* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */

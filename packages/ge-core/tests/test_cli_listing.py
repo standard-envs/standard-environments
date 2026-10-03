@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
     LISTING_ROWS,
@@ -108,16 +109,17 @@ def test_the_recorded_codex_account_listing_parses_to_its_listed_models() -> Non
 
 
 def test_the_recorded_agy_listing_parses_in_cli_order() -> None:
-    """The recorded agy listing parses in cli order."""
+    """The recorded agy listing parses in CLI order, one base per tiered model."""
     body = (FIXTURES / "agy-1.2.14-models.tsv").read_bytes()
     models = parse_tab_separated(body, MODEL_PROVIDERS["agy"])
 
     assert [m.provider_model_id for m in models][:3] == [
-        "gemini-3.8-flash-high",
-        "gemini-3.8-flash-medium",
-        "gemini-3.8-flash-low",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
     ]
-    assert models[0].display_name == "Gemini 3.8 Flash (High)"
+    assert models[0].display_name == "Gemini 3.8 Flash"
+    assert models[0].efforts == ("high", "medium", "low")
 
 
 def test_a_repeated_agy_slug_is_refused() -> None:
@@ -156,7 +158,7 @@ async def test_agy_lists_with_the_sign_in_seeded_at_its_path(tmp_path) -> None:
 
     assert result.reason is None
     assert result.reported_version == "1.2.14"
-    assert result.models[0].provider_model_id == "gemini-3.8-flash-high"
+    assert result.models[0].provider_model_id == "gemini-3.8-flash"
     assert not list((tmp_path / "homes").iterdir()), "the home is removed"
 
 
@@ -596,3 +598,97 @@ def test_a_codex_slug_that_is_not_a_string_is_skipped() -> None:
     models = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
 
     assert [m.provider_model_id for m in models] == ["gpt-5.4-mini"]
+
+
+def test_a_malformed_agy_line_is_refused() -> None:
+    """A line without agy's tab separator is refused, never half-parsed."""
+    with pytest.raises(ValueError, match="unparseable"):
+        parse_tab_separated(
+            b"gemini-3.8-flash-high no tab here\n", MODEL_PROVIDERS["agy"]
+        )
+
+
+def test_an_agy_listing_past_the_catalog_ceiling_is_refused(monkeypatch) -> None:
+    """A relayed catalog no account has; ported from the retired agy catalog."""
+    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
+    body = b"".join(f"gemini-3.{n}-flash-high\tG{n}\n".encode() for n in range(3))
+
+    with pytest.raises(OverflowError):
+        parse_tab_separated(body, MODEL_PROVIDERS["agy"])
+
+
+async def test_a_listing_past_the_ceiling_reads_response_too_large(
+    tmp_path, monkeypatch
+) -> None:
+    """A CLI that prints past the ceiling reads `response_too_large`."""
+    monkeypatch.setattr(cli_listing, "_SAFETY_CEILING", 2)
+    lines = "\\n".join(f"gemini-3.{n}-flash-high\\tG{n}" for n in range(3))
+    binary = _fake_cli(tmp_path, "agy", f"printf '{lines}\\n'", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
+async def test_a_missing_binary_reads_provider_unavailable(tmp_path) -> None:
+    """No CLI on the host reads `provider_unavailable` and leaves no home."""
+    result = await _list(AGY, tmp_path / "no-such-agy", tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert not list((tmp_path / "homes").iterdir())
+
+
+async def test_a_failure_without_the_refusal_reads_invalid_response(tmp_path) -> None:
+    """A crash is not the sign-in's fault, so it is not `credential_unusable`."""
+    binary = _fake_cli(tmp_path, "agy", "echo boom >&2; exit 3", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok")
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_the_home_is_removed_after_a_timeout(tmp_path) -> None:
+    """Ported from the retired in-process catalog: a sign-in never outlives its run."""
+    binary = _fake_cli(tmp_path, "agy", "sleep 30", "1.2.14")
+
+    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=0.5)
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+    assert not list((tmp_path / "homes").iterdir())
+
+
+async def test_a_cancelled_listing_kills_its_group_and_removes_its_home(
+    tmp_path,
+) -> None:
+    """A worker shutdown mid-listing leaves no CLI running and no sign-in on disk."""
+    import asyncio
+
+    pidfile = tmp_path / "child.pid"
+    binary = _fake_cli(
+        tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
+    )
+
+    task = asyncio.create_task(_list(AGY, binary, tmp_path, secret="tok"))
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+    assert not list((tmp_path / "homes").iterdir())
+
+
+def test_codex_lists_with_the_sign_in_its_pinned_row_states() -> None:
+    """PR 625 review: codex's binary name and sign-in path were stated twice; the
+    listing row now reads them from `pinned_clis.toml`, as agy's does."""
+    pinned = pinned_cli("codex")
+    assert pinned is not None
+    assert (CODEX.name, CODEX.signin_file, dict(CODEX.env)) == (
+        pinned.name,
+        pinned.signin_file,
+        dict(pinned.env),
+    )

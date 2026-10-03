@@ -353,6 +353,17 @@
               }
             ]
           },
+          "listed_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed Release"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentCatalogModelRead"
@@ -8634,6 +8645,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
           },
           "source": {
             "enum": [

@@ -358,6 +358,32 @@ def test_a_platform_gateway_judge_needs_a_provider_route_judge() -> None:
         _row(judge_via_platform_gateway=True)
 
 
+@pytest.mark.parametrize(
+    ("model", "effort", "refused"),
+    [
+        ("gemini-3.8-flash", "high", False),
+        ("gemini-3.8-flash", None, True),
+        ("gemini-3.8-flash", "max", True),
+        ("gpt-oss-120b", "medium", False),
+        ("gemini-3.8-flash-low", "low", False),
+        ("gemini-3.8-flash-low", "high", True),
+        ("claude-sonnet-4-6", None, False),
+        ("claude-sonnet-4-6", "high", True),
+    ],
+)
+def test_an_agy_judge_takes_a_base_with_a_tier_or_an_old_slug_with_its_own(
+    model: str, effort: str | None, refused: bool
+) -> None:
+    """Probe 2026-10-02: a base needs `--effort`; an earlier suffixed slug keeps its."""
+    env = {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": model}
+    if effort is not None:
+        env["AGY_MODEL_EFFORT"] = effort
+
+    names = job_env.refused_job_env_selector_names(env)
+
+    assert ("AGY_MODEL_EFFORT" in names) is refused, names
+
+
 def test_a_tier_suffixed_codex_slug_owes_no_agy_effort() -> None:
     # Codex, PR 470: the agy suffix rule must not reach another judge's model.
     env = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.2-high"}

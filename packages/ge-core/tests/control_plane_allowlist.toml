@@ -217,7 +217,7 @@ reason = "callers are the orchestrator's dataset publish and the corpus ingest C
 
 [[allow]]
 module = "services/api/src/ge_api/cli.py"
-names = ["bundle_root", "cli_home_root", "tempfile"]
+names = ["bundle_root", "tempfile"]
 host = "DT"
 reason = "the ge-api operator CLI, run from a checkout"
 
@@ -290,20 +290,6 @@ module = "packages/ge-core/src/ge_core/pinned_clis.py"
 names = ["tempfile"]
 host = "OPEN"
 reason = "vendor CLI homes for model catalogs; Q-SN3 left them to the model-listing lane"
-
-[[allow]]
-module = "services/api/src/ge_api/deps.py"
-function = "get_model_catalogs"
-names = ["cli_home_root"]
-host = "OPEN"
-reason = "vendor CLI homes for model catalogs (Q-SN3)"
-
-[[allow]]
-module = "services/api/src/ge_api/main.py"
-function = "lifespan"
-names = ["cli_home_root"]
-host = "OPEN"
-reason = "vendor CLI homes for model catalogs (Q-SN3)"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"

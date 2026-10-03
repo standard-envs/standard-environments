@@ -2522,6 +2522,8 @@ class AgentModelCatalogRead(BaseModel):
     truncated: bool = False
     #: A sign-in's list the main VM stored; Settings' refresh re-lists it.
     user_listed: bool = False
+    #: The CLI release that stored list was taken at, which may predate the pick.
+    listed_release: str | None = None
 
 
 class OpenRouterModelSearchRead(BaseModel):
@@ -2616,6 +2618,8 @@ class LaunchOptionRead(BaseModel):
     source: Literal["cli_flag", "env_var"]
     #: Set when the choices come from the picked catalog model (`efforts`).
     catalog_field: str | None = None
+    #: A tiered model runs only with a value; the catalog names no default for it.
+    required: bool = False
 
 
 class HarnessVersionsRead(BaseModel):

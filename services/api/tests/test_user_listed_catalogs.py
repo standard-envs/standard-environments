@@ -497,9 +497,68 @@ async def test_a_stored_list_is_marked_user_listed_on_the_roster(
 
     assert read.status_code == 200, read.text
     assert read.json()["items"][0]["model_catalog"]["user_listed"] is True
+    assert read.json()["items"][0]["model_catalog"]["listed_release"] == "0.159.3"
     assert goose.status_code == 200, goose.text
     # The roster omits unset fields, so absent is false.
     assert "user_listed" not in goose.json()["items"][0]["model_catalog"]
+    assert "listed_release" not in goose.json()["items"][0]["model_catalog"]
+
+
+async def test_a_past_pick_names_the_release_its_list_came_from(
+    client, session, users
+) -> None:
+    """The card says which release it shows when the pick has no list of its own."""
+    await _release(session, "codex", "0.157.1", age=9)
+    key = await _codex_key_via_api(client, users)
+    await seed_cli_listing(
+        session, key, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+
+    read = await client.get(
+        "/agents",
+        params={"agent": "codex", "version": "0.157.1"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert read.status_code == 200, read.text
+    catalog = read.json()["items"][0]["model_catalog"]
+    assert catalog["freshness"] == "fresh"
+    assert catalog["listed_release"] == "0.159.3"
+
+
+async def test_claudes_unversioned_list_names_no_release(
+    client, session, users
+) -> None:
+    """Claude's one list is not per release, so the card names none."""
+    response = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "label": "claude key",
+            "secret": "sk-ant-api03-" + "Q4mZ7pL" * 12,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 201, response.text
+    await seed_cli_listing(
+        session,
+        response.json()["credential_id"],
+        harness="claude-code",
+        version="*",
+        slugs=["claude-sonnet-5-5"],
+    )
+
+    read = await client.get(
+        "/agents",
+        params={"agent": "claude-code"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert read.status_code == 200, read.text
+    catalog = read.json()["items"][0]["model_catalog"]
+    assert catalog["freshness"] == "fresh"
+    assert "listed_release" not in catalog
 
 
 @pytest.mark.parametrize("version", ["9.9.9", "../x"])

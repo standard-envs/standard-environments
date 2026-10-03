@@ -428,6 +428,10 @@ export interface AgentModelCatalog {
   readonly staleUntil?: string;
   readonly providerTotal?: number;
   readonly truncated?: boolean;
+  /** A sign-in's list the main VM stored; Settings' refresh re-lists it. */
+  readonly userListed?: boolean;
+  /** The CLI release that stored list was taken at, which may predate the pick. */
+  readonly listedRelease?: string;
 }
 
 /** A launch option value as Harbor's flag kinds take it (str, int, bool, enum). */
@@ -444,6 +448,8 @@ export interface LaunchOption {
   readonly source: "cli_flag" | "env_var";
   /** Set when the choices come from the picked catalog model (`efforts`). */
   readonly catalogField?: string;
+  /** A tiered model runs only with a value (agy's base takes `--effort`). */
+  readonly required?: boolean;
 }
 
 /** One ordered browser intent. Credential fields are metadata identity only. */
@@ -570,6 +576,16 @@ export interface AgentRosterEntry extends AgentVerdict {
   readonly selfHostedModels?: AgentModelCatalog;
   /** Additive funding routes; equal canonical models remain separate picks. */
   readonly modelRoutes?: readonly AgentModelRoute[];
+  /** The release this row was read at; absent for the default (newest) read. */
+  readonly listedVersion?: string;
+  /** Set while a stored list is still being listed (`withListingWait`). */
+  readonly listingWait?: ListingWait;
+}
+
+/** When a card began waiting on the main VM, and whether it gave up polling. */
+export interface ListingWait {
+  readonly since: number;
+  readonly stalled: boolean;
 }
 
 export interface AgentModelRoute {

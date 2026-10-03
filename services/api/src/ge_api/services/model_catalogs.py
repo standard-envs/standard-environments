@@ -215,6 +215,7 @@ async def user_listed_catalog(
         fresh_until=None,
         stale_until=None,
         provider_total=len(models),
+        listed_release=None if listed_version == UNVERSIONED else listed_version,
     )
 
 
