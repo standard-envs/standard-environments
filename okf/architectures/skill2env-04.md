@@ -16,6 +16,7 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/test_gcp_batch_runner.py"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "images/batch-runner/Dockerfile"
   - "infra/gcpbatch/skill2env-runtime.md"
