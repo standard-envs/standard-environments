@@ -6631,6 +6631,47 @@ async def test_newest_started_probe_owns_readiness_cache(
     assert resolver._head.await_count == calls
 
 
+async def test_adoption_invalidates_inflight_readiness_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-adoption refusal cannot cache over a verified replacement."""
+    h, resolver, _, statuses, repository, old, new, _ = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    h.runner.publication_verifier = None
+    statuses[new] = 200
+    resolver.labels_for = AsyncMock(
+        side_effect=lambda digest: image_labels(
+            WORKER_PIN if digest == repository + "@" + old else SAME_PIN
+        )
+    )
+    arrived = asyncio.Event()
+    release = asyncio.Event()
+    check = h.runner._check_source_commit
+
+    async def delayed_check(reference, digest, *, refresh=False):
+        """Hold the old metadata verdict until external adoption completes."""
+        result = await check(reference, digest, refresh=refresh)
+        if digest == repository + "@" + old:
+            arrived.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(h.runner, "_check_source_commit", delayed_check)
+    first = asyncio.create_task(h.runner.contract_reason(refresh=True))
+    try:
+        await asyncio.wait_for(arrived.wait(), timeout=5)
+        h.runner.adopt_runner_image(repository + "@" + new)
+    finally:
+        release.set()
+    old_reason = await first
+    assert old_reason is not None and "runner_image_behind_contract" in old_reason
+    assert await h.runner.contract_reason() is None
+    assert resolver.labels_for.await_args.args == (repository + "@" + new,)
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["digest"] == repository + "@" + new
+
+
 @pytest.mark.parametrize("adopted", [False, True])
 @pytest.mark.parametrize("published", [False, True])
 @pytest.mark.parametrize("trusted", [False, True])

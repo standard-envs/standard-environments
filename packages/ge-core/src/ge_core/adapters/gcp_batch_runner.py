@@ -391,6 +391,7 @@ class GcpBatchRunner:
         """Select a verified publication for this worker without editing settings."""
         self._prepared_runner_image = reference
         self.runner_image_info = None
+        self._contract_reason_generation += 1
         self._contract_reason_cache = None
 
     # -- plumbing --------------------------------------------------------
