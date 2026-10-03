@@ -1,4 +1,4 @@
-"""`ge_core.pinned_clis`: the one row list the image, beast and dev install from."""
+"""`ge_core.pinned_clis`: the linux rows beast installs, and the home helpers."""
 
 from __future__ import annotations
 
@@ -71,27 +71,15 @@ def _fetcher(archives: dict[str, bytes], calls: list[str]):
     return fetch
 
 
-def test_every_row_pins_linux_amd64_and_the_dev_laptop_by_https_and_digest() -> None:
-    """The prod VM is x86_64; every row pins it, plus the laptop's darwin-arm64."""
+def test_every_row_pins_linux_amd64_only_by_https_and_digest() -> None:
+    """Beast's classifier (linux x86_64) is the one host these rows run on; no
+    laptop runs a vendor CLI, so no darwin build is pinned (plan U9)."""
     assert PINNED_CLIS
     for row in PINNED_CLIS:
-        assert {"linux-x86_64", "darwin-arm64"} <= set(row.artifacts), row.name
+        assert set(row.artifacts) == {"linux-x86_64"}, row.name
         for artifact in row.artifacts.values():
             assert artifact.url.startswith("https://")
             assert artifact.digest.split(":")[0] in {"sha256", "sha512"}
-
-
-def test_pinned_cli_rows_and_cli_catalog_adapters_name_the_same_clis() -> None:
-    """Lane D's capability report derives CLI names from the adapters; a catalog
-    CLI without a pinned row, or a row with no catalog, is refused by name."""
-    from ge_core.adapters.model_catalogs import CLI_CATALOG_ADAPTERS
-
-    adapters = set(CLI_CATALOG_ADAPTERS)
-    rows = {row.name for row in PINNED_CLIS}
-    assert adapters == rows, (
-        f"adapters without a pinned row: {sorted(adapters - rows)}; "
-        f"pinned rows without an adapter: {sorted(rows - adapters)}"
-    )
 
 
 def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
@@ -146,6 +134,43 @@ def test_install_puts_the_named_member_on_dest_as_an_executable(tmp_path: Path) 
     assert binary.read_bytes() == payload
     assert stat.S_IMODE(binary.stat().st_mode) == 0o755
     assert len(calls) == 1
+
+
+def test_a_nested_member_installs_as_the_rows_name(tmp_path: Path) -> None:
+    """npm's linux tarball nests the binary (`package/vendor/.../bin/codex`, the
+    harness release row's member); it still lands as `dest/<name>`."""
+    member = "package/vendor/x86_64-unknown-linux-musl/bin/codex"
+    blob = _tarball(member, b"#!/bin/sh\necho codex-cli 1.0.0\n")
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        f'[[cli]]\nname = "codex"\nversion = "1.0.0"\n[cli.artifacts.{TARGET}]\n'
+        'url = "https://example.invalid/codex.tar.gz"\n'
+        f'digest = "sha256:{hashlib.sha256(blob).hexdigest()}"\nmember = "{member}"\n'
+    )
+
+    install(
+        load_rows(path),
+        tmp_path / "bin",
+        cache=tmp_path / "cache",
+        target=TARGET,
+        fetch=_fetcher({"codex": blob}, []),
+    )
+
+    assert (tmp_path / "bin" / "codex").read_bytes().startswith(b"#!/bin/sh")
+
+
+@pytest.mark.parametrize("member", ["", "/usr/bin/codex", "../codex", "a/../../codex"])
+def test_a_member_outside_the_archive_is_refused(tmp_path: Path, member: str) -> None:
+    """An empty, absolute or `..` member never loads as a row."""
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        f'[[cli]]\nname = "x"\nversion = "1"\n[cli.artifacts.{TARGET}]\n'
+        f'url = "https://example.invalid/x"\ndigest = "sha256:{"0" * 64}"\n'
+        f'member = "{member}"\n'
+    )
+
+    with pytest.raises(ValueError, match="member"):
+        load_rows(path)
 
 
 def test_a_tampered_cached_archive_is_fetched_again(tmp_path: Path) -> None:
@@ -232,7 +257,7 @@ def test_check_refuses_a_binary_that_reports_another_version(
     )
 
 
-def test_check_accepts_relative_paths_as_release_sh_and_mise_pass_them(
+def test_check_accepts_relative_paths_as_release_sh_passes_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review finding: `--bindir .ge-data/...` must not resolve against the home."""
@@ -289,13 +314,11 @@ def test_the_sweep_removes_only_stale_cli_homes(tmp_path: Path) -> None:
     assert live.exists() and other.exists()
 
 
-def test_mise_dev_installs_the_pinned_clis_and_puts_them_first_on_path() -> None:
-    """Dev runs the same pinned binaries: `mise run dev` installs them first."""
+def test_mise_dev_installs_no_vendor_cli() -> None:
+    """Plan U9: a laptop never runs a vendor CLI; its lists are the main VM's
+    rows in Cloud SQL, so dev installs nothing and puts nothing on PATH."""
     tasks = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]
 
-    clis = tasks["clis"]["run"]
-    assert "ge_core.pinned_clis" in clis and "install" in clis and "check" in clis
-    assert "--dest .ge-data/tools/clis/bin" in clis
-    assert "--home-base .ge-data/secrets/cli-homes" in clis
-    assert tasks["dev"]["depends"] == ["clis"]
-    assert 'PATH="$PWD/.ge-data/tools/clis/bin:$PATH"' in tasks["dev"]["run"]
+    assert "clis" not in tasks
+    assert "clis" not in tasks["dev"].get("depends", [])
+    assert "tools/clis" not in tasks["dev"]["run"]

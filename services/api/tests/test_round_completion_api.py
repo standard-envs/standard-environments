@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
     _children,
+    _listed_codex,
     _oauth_credential,
     _versioned_codex_launch,
 )
@@ -138,8 +139,9 @@ async def _task_digest(session, task_id: UUID) -> str:
     return task.digest
 
 
-async def _own_api_key(client, user: str) -> str:
-    """A second contributor's own OpenAI API key, the round's credential route."""
+async def _own_api_key(client, session, user: str) -> str:
+    """A second contributor's own OpenAI API key, the round's credential route,
+    with the codex models the main VM listed for it at each cataloged release."""
     created = await client.post(
         "/settings/credentials",
         json={
@@ -151,6 +153,16 @@ async def _own_api_key(client, user: str) -> str:
         headers=as_user(user),
     )
     assert created.status_code == 201, created.text
+    for version in ("0.156.1", "0.155.0", "0.154.0"):
+        await _listed_codex(
+            session,
+            created.json()["credential_id"],
+            version=version,
+            slugs=[
+                ("gpt-5.4-mini", ["low", "medium", "high", "xhigh"]),
+                ("gpt-5.5", ["low", "medium", "high", "xhigh"]),
+            ],
+        )
     return created.json()["credential_id"]
 
 
@@ -165,7 +177,7 @@ async def test_completion_replays_the_round_launch_on_the_callers_own_credential
     """Another contributor's completion runs the missing task with the source
     launch's exact snapshot, the round's version pinned, on their own key."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
-    own_key = await _own_api_key(client, OTHER)
+    own_key = await _own_api_key(client, session, OTHER)
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
@@ -199,11 +211,17 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
-    fake_catalogs(
-        codex=[
+    launcher = await session.scalar(
+        sa.select(UserCredential.credential_id).where(UserCredential.user_id == USER)
+    )
+    await _listed_codex(
+        session,
+        str(launcher),
+        version="0.155.0",
+        slugs=[
             ("gpt-5.4-mini", ["low", "medium", "high", "xhigh"]),
             ("gpt-5.5", ["low", "medium", "high", "xhigh"]),
-        ]
+        ],
     )
     created = await client.post(
         "/run-groups",
@@ -220,7 +238,7 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
     children = await _children(session, created)
     assert len(children[0].harbor_job_config["agents"]) == 2
     await _score(session, children[0], harness_version="0.155.0")
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
 
     preview = await client.get(
         _completion_url(UUID(request("unused")["dataset_id"])), headers=as_user(OTHER)
@@ -237,7 +255,7 @@ async def test_completion_is_idempotent_for_one_round_and_task_set(
 ) -> None:
     """Two clicks on one round post the same request, which replays one group."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     first = (
         await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     ).json()
@@ -274,7 +292,7 @@ async def test_completion_refuses_a_version_that_can_no_longer_launch(
 ) -> None:
     """A round on a release the catalog no longer offers is refused with why."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     await session.execute(
         sa.delete(HarnessReleaseRow).where(
             HarnessReleaseRow.harness == "codex", HarnessReleaseRow.version == "0.155.0"
@@ -293,7 +311,7 @@ async def test_completion_refuses_when_the_round_moved(
 ) -> None:
     """A stale digest from an old page is refused instead of launching a neighbour."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
 
     refused = await client.get(
         _completion_url(dataset_id, "sha256:" + "6" * 64), headers=as_user(OTHER)
@@ -308,7 +326,7 @@ async def test_completion_refuses_when_versions_cannot_be_pinned(
 ) -> None:
     """Without the version picker a launch cannot match the round's CLI version."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     app = client._transport.app  # type: ignore[attr-defined]
     from dataclasses import replace
 
@@ -330,7 +348,7 @@ async def test_completion_refuses_a_round_no_platform_run_produced(
 ) -> None:
     """A round whose source job cannot be replayed has no launch to copy."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     children[0].harbor_job_config = {**children[0].harbor_job_config, "agents": []}
     await session.commit()
 
@@ -356,7 +374,7 @@ async def test_completion_refuses_while_a_previous_completion_still_runs(
 ) -> None:
     """A second completion while the first is in flight names it, launching nothing."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     first = (
         await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     ).json()
@@ -376,7 +394,7 @@ async def test_completion_after_a_failed_completion_launches_a_fresh_group(
 ) -> None:
     """A finished completion that left the task missing never replays as a launch."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     first = (
         await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     ).json()
@@ -462,7 +480,7 @@ async def test_completion_never_replans_a_task_an_earlier_completion_still_runs(
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     plan = (
         await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     ).json()
@@ -484,7 +502,7 @@ async def test_completion_counts_a_running_retry_as_in_flight(
 ) -> None:
     """A failed first attempt whose retry still runs is in flight, not finished."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
     plan = (
         await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
     ).json()
@@ -525,6 +543,13 @@ async def test_completion_caps_a_subscription_round_at_the_launcher_default(
     subscription = _oauth_credential(label="codex subscription", default=True)
     session.add(subscription)
     await session.commit()
+    await _listed_codex(
+        session,
+        str(subscription.credential_id),
+        # As the main VM lists: its baked CLI's version, read for the 0.155.0 pick.
+        version="0.159.3",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
     dataset_id, _, _ = await _round_source(
         client, session, fake_catalogs, credential_id=str(subscription.credential_id)
     )
@@ -545,7 +570,7 @@ async def test_completion_leaves_an_api_key_round_uncapped(
 ) -> None:
     """An API-key round keeps no default cap; the caller may still set one."""
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-    await _own_api_key(client, OTHER)
+    await _own_api_key(client, session, OTHER)
 
     plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 

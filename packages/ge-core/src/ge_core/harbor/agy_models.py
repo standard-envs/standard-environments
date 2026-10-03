@@ -3,8 +3,8 @@
 The catalog itself is no longer frozen here (ticket 462: a hand-typed list
 went stale the day the account picked up Gemini 3.8 and dropped 3.5). What
 stays is the rule the first list's probe established, because it is what
-``AgyCliCatalog`` (``ge_core.adapters.model_catalogs``) still assumes about
-every slug `agy models` returns.
+the listing parser (``parse_tab_separated`` in ``ge_core.cli_listing``) still
+assumes about every slug `agy models` returns.
 
 **Effort is a property of the slug, not a separate axis.** `agy` bakes the
 reasoning tier into the model id (`gemini-3.1-pro-high`), and `--effort` is
@@ -40,6 +40,14 @@ adapter already encodes independently in ``_FLASH_ONLY_REASONING_EFFORTS``
 agreeing rather than one being copied. ``AGY_EFFORT_SUFFIX_PATTERN``
 (``ge_core.models.model_shapes``) is that rule, applied to whatever slug the
 CLI returns rather than to a list typed here.
+
+**Since 2026-10-02 a base takes the tier through `--effort`.** The measurement above
+only probed suffixed slugs. A probe on agy 1.2.14 ran `--model gemini-3.8-flash
+--effort high` successfully (plans/probes/2026-10-01-cli-model-lists), the shape
+Harbor's adapter passes, so the listing folds each `<base>-<tier>` into one base
+whose efforts are the tiers listed. LiteLLM prices the base name and not the
+suffixed slug, which is how agy runs lost their cost after the suffixed slugs
+shipped. An earlier run's suffixed slug still admits through its base.
 
 **Non-Gemini models are offered on the account owner's explicit decision**
 (principal, 2026-08-26: "for antigravity we also have capability to use these

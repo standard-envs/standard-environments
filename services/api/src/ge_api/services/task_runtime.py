@@ -93,29 +93,12 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
     return references
 
 
-def harbor_built_images(root: TaskPath) -> list[str]:
-    """What Harbor itself would build for this task: each role's Dockerfile with no
-    `docker_image` set, and each compose service with a `build` key."""
+def compose_built_services(root: TaskPath) -> list[str]:
+    """Compose services Harbor would build from a `build:` context, whose base images
+    no digest freeze covers (`image_references` reads only `image:` values)."""
     import yaml
 
-    try:
-        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        raw = {}
-    verifier = raw.get("verifier")
-    sections = {
-        "environment": raw.get("environment"),
-        "tests": verifier.get("environment") if isinstance(verifier, dict) else None,
-    }
-    built = [
-        f"{role}/Dockerfile"
-        for role in _dockerfile_texts(root)
-        if not (
-            isinstance(section := sections.get(role), dict)
-            and isinstance(section.get("docker_image"), str)
-            and section["docker_image"]
-        )
-    ]
+    built = []
     for text in _compose_texts(root):
         try:
             document = yaml.safe_load(text)

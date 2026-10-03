@@ -151,6 +151,13 @@ class _CachedHttpCatalog:
         del catalog
         return True
 
+    async def list_with_secret(
+        self, secret: str, kind: CredentialKind, *, credential_id: UUID
+    ) -> ModelCatalog:
+        """One sign-in's listing with its `secret`, never read from or written to
+        the cache: the caller stores the result where every process reads it."""
+        return await self._enumerate(secret, credential_id, kind)
+
     async def list_models(
         self,
         credential: ModelCredentialRef | None,

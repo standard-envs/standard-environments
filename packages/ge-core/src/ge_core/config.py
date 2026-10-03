@@ -816,7 +816,10 @@ class Settings(BaseSettings):
     #: Hidden until switched on: the harness version picker and launch-time freeze.
     harness_versions_enabled: bool = False
     #: How many of a harness's newest live releases the picker lists.
-    harness_version_window: int = Field(default=20, ge=1, le=100)
+    harness_version_window: int = Field(default=10, ge=1, le=100)
+    #: Hidden until switched on: the worker's listing sweep runs vendor CLIs for
+    #: users' model lists. On the main VM only; laptops read the same rows.
+    cli_model_listing_enabled: bool = False
     #: Ticket 424 follow-up: caps unrevoked credentials per user at
     #: registration (0 refuses every registration; negative is a config error).
     max_credentials_per_user: int = Field(

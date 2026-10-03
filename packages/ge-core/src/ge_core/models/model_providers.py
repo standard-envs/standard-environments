@@ -13,10 +13,12 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from ge_core.harbor.agy_models import ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
+    AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,
     agy_model_efforts,
     is_agy_model_id,
@@ -31,6 +33,9 @@ from ge_core.models.model_shapes import (
     is_self_hosted_judge_route,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+
+if TYPE_CHECKING:
+    from ge_core.ports.model_gateway import CatalogModel
 
 __all__ = [
     "MODEL_PROVIDERS",
@@ -77,6 +82,9 @@ class CatalogSource(StrEnum):
     LIVE_ENUMERATED = "live_enumerated"
     FROZEN_PROBED = "frozen_probed"
     SHAPE_ADMITTED = "shape_admitted"
+    #: Each user's own list per sign-in and version, read from `user_cli_models`;
+    #: the main VM's worker writes it from the real CLI (plan KTD10).
+    USER_LISTED = "user_listed"
 
 
 class ModelSurface(StrEnum):
@@ -163,6 +171,9 @@ class ModelProvider:
     effort_agent_kwarg: str | None = None
     #: Launch options whose choices come from a catalog field, as (option, field).
     catalog_option_bindings: tuple[tuple[str, str], ...] = ()
+    #: A CLI that lists one slug per tier (`<base>-<tier>`): the listing folds them
+    #: into one base whose efforts are the tiers listed (agy, 2026-10-02).
+    effort_suffix_pattern: str | None = None
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
     #: Outer litellm-native provider this row's judge route wraps, when its
@@ -221,6 +232,8 @@ class ModelProvider:
             bindings.get(self.effort_agent_kwarg) != "efforts"
         ):
             raise ValueError("the effort kwarg must be the option bound to efforts")
+        if self.effort_suffix_pattern is not None and not self.effort_values:
+            raise ValueError("a tier-suffixed listing needs the effort vocabulary")
         if not set(self.catalog_credential_kinds) <= set(self.credential_kinds):
             raise ValueError("a catalog credential kind must also be a launch kind")
         if (
@@ -280,7 +293,18 @@ class ModelProvider:
         return self.efforts_by_slug.get(slug, frozenset())
 
     def harbor_model_name(self, slug: str) -> str:
+        """The `provider/model` name Harbor takes for `slug`."""
         return f"{self.harbor_model_prefix}/{slug}"
+
+    def legacy_model_names(self, model: CatalogModel) -> tuple[str, ...]:
+        """Harbor names of the tier-suffixed slugs a folded base replaced, as earlier
+        runs stored them; empty for a row whose listing names no tier in its slugs."""
+        if self.effort_suffix_pattern is None:
+            return ()
+        return tuple(
+            self.harbor_model_name(f"{model.provider_model_id}-{tier}")
+            for tier in model.efforts
+        )
 
     @property
     def judge_route_prefix(self) -> str:
@@ -331,7 +355,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
@@ -341,9 +365,11 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
-                #: An API key lists `/v1/models`; a subscription lists what its
-                #: CLI serves (`codex debug models`), never the key's (2026-09-30).
-                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                #: Both sign-ins list through the CLI at the picked version.
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
             ),
             ModelProvider(
                 id="claude-code",
@@ -354,7 +380,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
@@ -374,7 +400,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: `agy models` runs signed in as the caller's own vault token, never
                 #: a login the host happens to hold (2026-09-30).
                 catalog_credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=ANTIGRAVITY_ROUTE_PREFIX,
@@ -386,6 +412,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_values=AGY_EFFORT_VALUES,
                 effort_required=True,
                 effort_for_slug=agy_model_efforts,
+                #: `--model <base> --effort <tier>`, priced by base name (2026-10-02).
+                effort_agent_kwarg="reasoning_effort",
+                catalog_option_bindings=(("reasoning_effort", "efforts"),),
+                effort_suffix_pattern=AGY_EFFORT_SUFFIX_PATTERN,
             ),
             ModelProvider(
                 id="self-hosted",

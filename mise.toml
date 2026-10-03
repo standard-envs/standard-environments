@@ -16,18 +16,8 @@ temporal = "1.31.2"
 terraform = "1.16.4"
 "aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"
 
-[tasks.clis]
-description = "Install the pinned codex and agy the API's model lists run (ge_core/pinned_clis.toml)"
-shell = "bash -c"
-run = """
-set -euo pipefail
-uv run python -m ge_core.pinned_clis install --dest .ge-data/tools/clis/bin --cache "${HOME}/.cache/ge/clis"
-uv run python -m ge_core.pinned_clis check --bindir .ge-data/tools/clis/bin --home-base .ge-data/secrets/cli-homes
-"""
-
 [tasks.dev]
 description = "API on :8001 (uvicorn --reload, logs/api-<date>.log)"
-depends = ["clis"]
 shell = "bash -c"
 run = """
 set -o pipefail
@@ -35,8 +25,6 @@ mkdir -p logs
 # Polling, not FSEvents: the event watcher went deaf twice on 2026-09-13 and
 # served two-day-old code after fast-forwards; watchfiles documents this knob.
 export WATCHFILES_FORCE_POLLING=true
-# The pinned CLIs, not the laptop's self-updating ~/.local/bin ones.
-export PATH="$PWD/.ge-data/tools/clis/bin:$PATH"
 uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload \
   --reload-dir services --reload-dir packages --reload-dir cli 2>&1 | tee -a "logs/api-$(date +%F).log"
 """

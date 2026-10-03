@@ -17,6 +17,7 @@ from run_groups_api_support import (
     _comparison,
     _group_count,
     _lanes,
+    _listed_codex,
     _oauth_credential,
     _ready_local_docker,  # noqa: F401 - autouse
     _request,
@@ -123,7 +124,7 @@ def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> Non
 async def test_group_freezes_resolved_credential_target_and_sandbox(
     client, session, users, monkeypatch, fake_catalogs
 ) -> None:
-    fake_catalogs(codex=["gpt-5.4-mini"])
+    del fake_catalogs
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",
@@ -136,6 +137,9 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
         headers=as_user(USER),
     )
     assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session, credential.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
 
     async def resolved_sandboxes(_selection, *, tasks, **_kwargs):
         return [
