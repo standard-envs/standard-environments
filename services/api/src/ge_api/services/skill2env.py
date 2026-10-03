@@ -330,7 +330,14 @@ async def _complete_generation(
     revalidation = job.harbor_job_config.get("skill2env_revalidate")
     if bool(revalidation) != bool(request.revalidate_task_id) or (
         revalidation is not None
-        and (len(result.candidates) != 1 or result.candidates[0].status != "retained")
+        and (
+            len(result.candidates) != 1
+            or result.candidates[0].variant != revalidation.get("variant")
+            or str(request.revalidate_task_id) != revalidation.get("task_id")
+            or request.revalidate_task_digest != revalidation.get("digest")
+            or request.revalidate_archive_digest != revalidation.get("archive_digest")
+            or revalidation.get("owner_id") != result.owner_id
+        )
     ):
         raise Skill2EnvRefused("revalidation differs from its frozen exact version")
     for candidate in result.candidates:
@@ -370,12 +377,6 @@ async def _complete_generation(
         if revalidation is not None:
             if (
                 request.revalidate_task_id is None
-                or str(request.revalidate_task_id) != revalidation.get("task_id")
-                or request.revalidate_task_digest != revalidation.get("digest")
-                or request.revalidate_archive_digest
-                != revalidation.get("archive_digest")
-                or revalidation.get("owner_id") != result.owner_id
-                or candidate.variant != revalidation.get("variant")
                 or candidate.task_digest != request.revalidate_task_digest
                 or candidate.archive_digest != request.revalidate_archive_digest
             ):
