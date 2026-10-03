@@ -160,3 +160,50 @@ async def test_build_failure_has_a_finite_retry_budget(
                     task_queue=queue,
                 )
         assert builds.calls == attempts
+
+
+async def test_mismatched_receipt_signal_preserves_queries_and_later_updates():
+    """An unrelated receipt leaves queries and later valid updates functional."""
+    from dataclasses import replace
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(key.public_key()),
+    )
+    original = sign_publication(
+        request, request.repository + "@sha256:" + "e" * 64, key
+    )
+    foreign = sign_publication(
+        replace(request, contract="f" * 16),
+        request.repository + "@sha256:" + "f" * 64,
+        key,
+    )
+    updated = sign_publication(request, request.repository + "@sha256:" + "d" * 64, key)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"receipt-signal-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[RunnerPublicationWorkflow]
+        ):
+            handle = await env.client.start_workflow(
+                RunnerPublicationWorkflow.run,
+                original,
+                id=request.publication_workflow_id,
+                task_queue=queue,
+            )
+            assert publication_from(await handle.query("publication")) == original
+            await handle.signal("record", foreign)
+            assert (
+                publication_from(await asyncio.wait_for(handle.query("publication"), 5))
+                == original
+            )
+            await handle.signal("record", updated)
+            assert (
+                publication_from(await asyncio.wait_for(handle.query("publication"), 5))
+                == updated
+            )

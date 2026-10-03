@@ -143,7 +143,10 @@ the admission ledger under source/intent lifecycle deletion, or erase it to bypa
 the rolling allowance. Ordinary source objects can keep their separate lifecycle.
 
 Managed uv creates its environment outside selected source, at the path bound
-into the shared recipe contract. Tracked `.venv` directories and symlinks refuse
+into the shared recipe contract. Both managed uv commands select the trusted
+toolchain’s `/usr/local/bin/python3` and disable interpreter downloads; the
+recipe binds those arguments, so tracked `.python-version` cannot select another
+interpreter. Tracked `.venv` directories and symlinks refuse
 before source upload; the controller’s untracked development environment remains
 usable.
 

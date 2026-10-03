@@ -568,7 +568,8 @@ assert pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.environ['TMPDIR'])
                 + sys.executable
                 + (
                     "\nimport os,pathlib,subprocess,sys,tempfile\n"
-                    'assert sys.argv[1:6] == ["run","--frozen",'
+                    'assert sys.argv[1:9] == ["run","--python",'
+                    '"/usr/local/bin/python3","--no-python-downloads","--frozen",'
                     '"--package","ge-core","--no-dev"]\nassert not path'
                     'lib.Path(os.environ["HOME"],".local/bin/uv").exists()\nasse'
                     "rt pathlib.Path(tempfile.mkdtemp()).is_relative_to(os.envi"
@@ -1252,3 +1253,53 @@ async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     else:
         assert service.intent.data["phase"] == "submitting"
         assert service.ledger.data["active"] is not None
+
+
+@pytest.mark.parametrize("step_id", ["probe-contract", "build-runner"])
+def test_managed_uv_ignores_source_python_version(
+    tmp_path, config, image_request, step_id
+):
+    """Both managed uv commands ignore the selected source interpreter request."""
+    import shlex
+    import shutil
+    import sys
+
+    build = module.build_config(
+        image_request,
+        config,
+        HarborPin("git", None, "https://trusted.invalid/fork", "c" * 40),
+        1700,
+    )
+    step = next(step for step in build["steps"] if step["id"] == step_id)
+    words = shlex.split(step["args"][1])
+    start = words.index("/usr/local/bin/uv")
+    arguments = words[start + 2 : words.index("python", start)]
+    assert arguments[arguments.index("--python") + 1] == "/usr/local/bin/python3"
+    assert "--no-python-downloads" in arguments
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "interpreter-proof"\nversion = "0.1"\n'
+        'requires-python = ">=3.12"\n'
+    )
+    (tmp_path / ".python-version").write_text("pypy@3.99\n")
+    trusted = str(Path(sys.executable).resolve())
+    policy = arguments[
+        arguments.index("--python") : arguments.index("--no-python-downloads") + 1
+    ]
+    policy[policy.index("--python") + 1] = trusted
+    result = subprocess.run(
+        [
+            shutil.which("uv"),
+            "run",
+            "--no-sync",
+            *policy,
+            "python",
+            "-c",
+            "import sys; print(sys.executable)",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(tmp_path / "external-env")},
+    )
+    assert Path(result.stdout.strip()).resolve() == Path(trusted)

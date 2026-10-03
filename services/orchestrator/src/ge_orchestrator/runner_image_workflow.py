@@ -53,7 +53,7 @@ class RunnerPublicationWorkflow:
     def record(self, publication: RunnerImagePublication) -> None:
         """Bind every update to this exact provider, repository and contract."""
         if publication.request.publication_workflow_id != workflow.info().workflow_id:
-            raise ValueError("runner receipt belongs to another publication workflow")
+            return
         self._publication = publication
 
     @workflow.query

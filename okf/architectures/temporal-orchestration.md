@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "claude/temporal-tailscale-dns"
-  at: "2026-10-03T10:10:33Z"
-  details: "Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
-  method: "Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "codex/runner-preparation"
+  at: "2026-10-03T20:21:38Z"
+  details: "Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
+  method: "Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -206,6 +206,6 @@ and the [worker runbook](../runbooks/worker-loop.md).
 
 ## Runner publication workflows (2026-10-02)
 
-The catalog worker serves `RunnerPublicationWorkflow` on the dataset queue and refuses private signing configuration. Retained signed receipts stay queryable beyond completed build-history expiry. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate runner-image queue, with bounded build retries and a 45-minute workflow deadline.
+The catalog worker serves `RunnerPublicationWorkflow` on the dataset queue and refuses private signing configuration. Retained signed receipts stay queryable beyond completed build-history expiry. A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate runner-image queue, with bounded build retries and a 45-minute workflow deadline.
 
 `TemporalDatasetWorkflowClient` can start or join builds, read their exact signed result and query authenticated retained publications. Runtime trust comes from a public PEM outside Temporal. Automatic evaluation-worker holds and readiness activation land in later stack layers. See [runner builder setup](../../infra/beast/runner-publications.md).
