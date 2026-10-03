@@ -308,16 +308,11 @@ async def sweep_content_store(
 async def configured_content_stores(
     settings: Settings, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
-    """Every store a run's tree can land in: the CAS bucket, and the gcpbatch bucket
-    until its pre-U9 trees are copied to the CAS (`legacy_trees_migrated`)."""
+    """Every store a run's tree can land in: the CAS bucket and the gcpbatch bucket,
+    which keeps its pre-U9 originals even after the copy (`cp -n` deletes none)."""
     yield "default", default_storage
     estate = settings.gcpbatch
-    if (
-        "gcpbatch" in REMOTE_PHASE_LANES
-        and estate.bucket
-        and estate.project
-        and not estate.legacy_trees_migrated
-    ):
+    if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
         from google.cloud import storage as gcs
 
         from ge_core.adapters.factory import gcp_worker_credentials

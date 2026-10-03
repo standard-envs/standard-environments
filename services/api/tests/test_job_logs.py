@@ -1472,3 +1472,55 @@ async def test_a_regrades_legacy_source_tree_opens_in_the_batch_bucket(
     client.close.assert_not_called()
     await storage.close()
     client.bucket.assert_called_with("project-batch")
+
+
+async def test_a_failed_batch_probe_closes_the_client_it_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 620: when the batch-bucket probe raises, no store is returned, so
+    phase_storage closes the client itself instead of leaking its session."""
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    async def unreachable(self, digest: str) -> bool:
+        """The batch bucket probe fails, as during an IAM rollout."""
+        raise OSError("bucket unreachable")
+
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", unreachable)
+    job = _u9_job("project-cas")
+    reference = json.loads(job.external_ref)
+    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
+    job.external_ref = json.dumps(reference)
+
+    with pytest.raises(OSError, match="unreachable"):
+        await phase_storage(_u9_settings(), job, "agent")
+
+    client.close.assert_called_once()
+
+
+async def test_trees_outside_this_estate_close_the_client_they_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex PR 620: the estate refusal returns no store, so it closes the client."""
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    with pytest.raises(ValueError, match="estate"):
+        await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
+
+    client.close.assert_called_once()

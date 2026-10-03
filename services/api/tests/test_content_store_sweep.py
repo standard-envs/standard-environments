@@ -547,12 +547,12 @@ async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
     assert purged.digest in report.deleted
 
 
-@pytest.mark.parametrize(("migrated", "stores"), [(False, 2), (True, 1)])
-async def test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated(
+@pytest.mark.parametrize(("migrated", "stores"), [(False, 2), (True, 2)])
+async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
     monkeypatch: pytest.MonkeyPatch, migrated: bool, stores: int
 ) -> None:
-    """U9: new trees land in the shared CAS; the batch bucket is visited only while
-    pre-U9 trees still live there."""
+    """Codex PR 620: the migration copies pre-U9 trees without deleting them, so a
+    purged legacy run still has its batch-bucket copy, and the sweep keeps visiting."""
     from unittest.mock import Mock
 
     from ge_api.services.content_store_sweep import configured_content_stores

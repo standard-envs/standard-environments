@@ -300,42 +300,47 @@ async def phase_storage(
     """Where a GCP Batch job's phase trees are (U9: the shared CAS once its handle
     records it, else its batch bucket), checked against this estate."""
     located = await _phase_bucket(settings, job, phase)
-    reference = json.loads(job.external_ref or "{}")
-    store = settings.storage
-    cas = (
-        CasLocation(bucket=store.bucket, project=store.project)
-        if store.backend is StorageBackend.GCS and store.bucket and store.project
-        else None
-    )
-    recorded = reference.get("trees")
-    location = tree_location(
-        located.bucket,
-        located.project,
-        CasLocation.model_validate(recorded) if recorded else None,
-        cas=cas,
-        migrated=settings.gcpbatch.legacy_trees_migrated,
-    )
-    if location.bucket != located.bucket and location != cas:
-        raise ValueError("phase trees do not match configured estate")
-    trees = GcsStorage(
-        location.bucket,
-        project=location.project,
-        client=located.client,
-        credentials=located.credentials,
-    )
-    digest = (reference.get(phase) or {}).get("output_digest")
-    if location == cas and digest:
-        # A pre-U9 source tree is whole in the batch bucket, while a mid-copy CAS may
-        # hold only its root, so that bucket is read first; both share one client.
-        batch = GcsStorage(
+    try:
+        reference = json.loads(job.external_ref or "{}")
+        store = settings.storage
+        cas = (
+            CasLocation(bucket=store.bucket, project=store.project)
+            if store.backend is StorageBackend.GCS and store.bucket and store.project
+            else None
+        )
+        recorded = reference.get("trees")
+        location = tree_location(
             located.bucket,
-            project=located.project,
+            located.project,
+            CasLocation.model_validate(recorded) if recorded else None,
+            cas=cas,
+            migrated=settings.gcpbatch.legacy_trees_migrated,
+        )
+        if location.bucket != located.bucket and location != cas:
+            raise ValueError("phase trees do not match configured estate")
+        trees = GcsStorage(
+            location.bucket,
+            project=location.project,
             client=located.client,
             credentials=located.credentials,
         )
-        if await batch.exists(digest):
-            return batch
-    return trees
+        digest = (reference.get(phase) or {}).get("output_digest")
+        if location == cas and digest:
+            # A pre-U9 source tree is whole in the batch bucket, while a mid-copy CAS
+            # may hold only its root, so that bucket is read first; one shared client.
+            batch = GcsStorage(
+                located.bucket,
+                project=located.project,
+                client=located.client,
+                credentials=located.credentials,
+            )
+            if await batch.exists(digest):
+                return batch
+        return trees
+    except BaseException:
+        # No store is returned, so nothing else will close this client (Codex PR 620).
+        await asyncio.to_thread(located.client.close)
+        raise
 
 
 async def phase_named_store(
