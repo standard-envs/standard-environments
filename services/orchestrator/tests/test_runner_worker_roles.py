@@ -99,11 +99,20 @@ def signing_settings(tmp_path, monkeypatch):
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
         )
     )
+    admission_public = tmp_path / "admission-public.pem"
+    admission_public.write_bytes(
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
     settings = SimpleNamespace(
         temporal=TemporalSettings(),
         runner_publication=RunnerPublicationSettings(
             public_key_file=public,
             signing_key_file=private,
+            admission_public_key_file=admission_public,
             cloud_build=RunnerCloudBuildSettings(
                 project="runner-project",
                 location="us-east1",
@@ -114,6 +123,7 @@ def signing_settings(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr("ge_core.runner_publications.get_settings", lambda: settings)
+    monkeypatch.setattr("ge_core.runner_build_admission.get_settings", lambda: settings)
     return settings
 
 
@@ -147,6 +157,8 @@ async def test_runner_worker_registers_only_trusted_build_execution(
         "bad_private",
         "wrong_key",
         "mode",
+        "missing_admission_public",
+        "bad_admission_public",
     ],
 )
 async def test_runner_worker_preflights_real_signing_configuration(
@@ -177,8 +189,12 @@ async def test_runner_worker_preflights_real_signing_configuration(
                 serialization.NoEncryption(),
             )
         )
-    else:
+    elif failure == "mode":
         config.signing_key_file.chmod(0o644)
+    elif failure == "missing_admission_public":
+        config.admission_public_key_file = None
+    else:
+        config.admission_public_key_file.write_text("not a PEM")
     connection, worker = install_worker(monkeypatch, runner_main, settings)
     activities = MagicMock(
         side_effect=AssertionError("activities constructed before preflight")
