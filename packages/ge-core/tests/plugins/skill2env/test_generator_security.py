@@ -72,18 +72,23 @@ def test_generator_commands_cannot_read_native_auth(tmp_path, monkeypatch):
             "throw error;}}"
             f"fs.writeFileSync({json.dumps(str(output))}, 'AUTH_DENIED');"
         )
-        arguments.extend(["--", "node", "-e", probe])
+        import shlex
+
+        arguments.extend(["--", "/bin/bash", "-lc", "node -e " + shlex.quote(probe)])
         return real_popen(arguments, **kwargs)
 
     monkeypatch.setattr(generator.subprocess, "Popen", sandbox_process)
-    runner._execute_codex(
-        workspace=workspace,
-        prompt="Probe with fake auth; do not invoke a model.",
-        transcript_path=workspace / "transcript.jsonl",
-        output_path=output,
-        timeout=30,
-        state_dir=tmp_path,
-        variant_index=0,
-    )
+    try:
+        runner._execute_codex(
+            workspace=workspace,
+            prompt="Probe with fake auth; do not invoke a model.",
+            transcript_path=workspace / "transcript.jsonl",
+            output_path=output,
+            timeout=30,
+            state_dir=tmp_path,
+            variant_index=0,
+        )
+    finally:
+        runner.close()
     assert output.read_text() == "AUTH_DENIED"
     assert (workspace / "workspace-write-check").read_text() == "ok"
