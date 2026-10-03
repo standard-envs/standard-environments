@@ -37,6 +37,7 @@ from ge_core.plugins.skill2env._upstream.validation import (
 )
 from ge_core.plugins.skill2env.contracts import (
     MAX_VARIANTS,
+    PASSING_VALIDATION_SUMMARY,
     CandidateResult,
     GenerationInput,
     GenerationResult,
@@ -362,12 +363,7 @@ async def validate_candidates(
                 "variant": variant,
                 "task_digest": digest,
                 "archive_digest": stored.digest,
-                "oracle_reward": 1,
-                "nop_reward": 0,
-                "oracle_exceptions": 0,
-                "nop_exceptions": 0,
-                "schema_valid": True,
-                "quality_check_passed": True,
+                **PASSING_VALIDATION_SUMMARY,
                 "harbor": report.to_dict(),
             }
             try:
