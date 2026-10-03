@@ -512,22 +512,25 @@ async def test_an_ec2_task_built_from_source_is_refused(
         )
 
 
-async def test_an_ec2_task_whose_dockerfile_harbor_builds_is_refused(
+async def test_an_ec2_task_whose_dockerfile_harbor_builds_from_a_recorded_base_runs(
     session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Codex PR 618: an ordinary `environment/Dockerfile` with no `docker_image` is
-    built by Harbor on the VM, whose group allows all egress, so it is refused."""
+    """A task Dockerfile is `FROM` a shared image plus `COPY` and `chmod`; its base is
+    frozen to the registry digest, so EC2 admits it like the Docker lane does."""
     task = await _bundle(session, monkeypatch, tmp_path, "")
     root = tmp_path / "bundle"
     toml = (root / "task.toml").read_text().replace('docker_image = "x-env:1"\n', "")
     (root / "task.toml").write_text(toml)
-    (root / "environment" / "Dockerfile").write_text("FROM ubuntu:24.04\nRUN true\n")
-    # A recorded base, so only the build itself is left to decide.
+    # The shape every apex task ships (tests/Dockerfile of ffdb0051 in prod).
+    (root / "environment" / "Dockerfile").write_text(
+        "FROM apex-agents-v1.1-grader:0.1.0\nCOPY . /tests/\n"
+        "RUN chmod +x /tests/test.sh /tests/grade.py\n"
+    )
     session.add(
         EnvironmentImage(
-            reference="ubuntu:24.04",
+            reference="apex-agents-v1.1-grader:0.1.0",
             repository=REPOSITORY,
-            tag="24.04",
+            tag="0.1.0",
             registry_host="us-east1-docker.pkg.dev",
             resolved_digest=DIGEST,
             digest_source=ImageDigestSource.REGISTRY_DIGEST,
@@ -536,11 +539,15 @@ async def test_an_ec2_task_whose_dockerfile_harbor_builds_is_refused(
     )
     await session.flush()
 
-    with pytest.raises(JobSubmissionRefused, match="builds on the VM"):
-        await resolve_sandbox(
-            SandboxSelection(provider="ec2"),
-            settings=_settings(),
-            storage=object(),
-            task=task,
-            session=session,
-        )
+    environment, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="ec2"),
+        settings=_settings(),
+        storage=object(),
+        task=task,
+        session=session,
+    )
+
+    assert environment == "ec2"
+    assert kwargs["images"] == {
+        "apex-agents-v1.1-grader:0.1.0": f"{REPOSITORY}@{DIGEST}"
+    }

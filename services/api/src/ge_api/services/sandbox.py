@@ -28,7 +28,6 @@ from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import (
     COMPOSE_FILES,
-    harbor_built_images,
     inspect_image_references,
     inspect_task_runtime,
 )
@@ -315,12 +314,9 @@ async def _ec2_sandbox(
                 f"{EC2} refused at submit: a source-built task image needs its build "
                 "network enforced, which this lane cannot do; run it on gcpbatch"
             )
-        if built := harbor_built_images(root):
-            # Its RUN steps would execute on the VM, whose group allows all egress.
-            raise JobSubmissionRefused(
-                f"{EC2} refused at submit: Harbor builds on the VM, with open egress, "
-                f"{', '.join(built)}; publish a prebuilt docker_image for it"
-            )
+        # A task Dockerfile Harbor builds here is not refused: its base is frozen to a
+        # registry digest below, and its RUN steps reach no network the task's own
+        # test.sh lacks in that container (Codex PR 618 finding, reverted 2026-10-02).
         async with catalog or contextlib.nullcontext():
             kwargs = await _docker_images_from(root, task, session, lane=EC2)
             # Frozen digests size by identity, so a task with no id yet is sized too.
