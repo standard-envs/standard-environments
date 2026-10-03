@@ -486,3 +486,55 @@ async def test_deeply_nested_json_is_an_invalid_response(tmp_path) -> None:
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+async def test_a_deeply_nested_sign_in_still_returns_a_failed_result(tmp_path) -> None:
+    """The rotation check reads a sign-in nested past the parser's recursion limit as
+    unparseable, so the listing still returns its failure reason."""
+    nested = "[" * 20_000 + "]" * 20_000
+    binary = _fake_cli(tmp_path, "codex", "echo not-json", "codex-cli 0.159.3")
+
+    result = await _list(CODEX, binary, tmp_path, secret=nested)
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+
+
+def test_a_codex_effort_that_is_not_a_string_is_skipped() -> None:
+    """A reasoning level whose `effort` is an array is schema drift, not a tier."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-5.4-mini",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [
+                        {"effort": ["high"]},
+                        {"effort": "low"},
+                    ],
+                }
+            ]
+        }
+    ).encode()
+
+    (model,) = parse_codex_models_json(body, MODEL_PROVIDERS["codex"])
+
+    assert model.efforts == ("low",)
+
+
+async def test_an_empty_anthropic_listing_is_an_invalid_response(tmp_path) -> None:
+    """A 200 with no models is not a list: it reads `invalid_response`, so the
+    sign-in's last good Claude list is kept."""
+    empty = httpx.Response(200, json={"data": [], "has_more": False})
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: empty)
+    ) as http:
+        result = await list_anthropic_models(
+            MODEL_PROVIDERS[CLAUDE.provider_id],
+            secret="sk-ant-oat01-test",
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            credential_id=uuid4(),
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=http,
+        )
+
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE

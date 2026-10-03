@@ -93,6 +93,8 @@ class ListingRow:
     signin_refusal: str | None = None
     #: A subscription run that leaves no such file under HOME listed the bundled
     #: catalog because the sign-in is dead (U1, codex 0.159.3: exit 0, no cache).
+    #: Reviewed (PR 625): the image bakes each CLI's newest release at build
+    #: (`baked_clis.py`, layer 6), so the toml's 0.159.2 pin never runs in production.
     account_marker: str | None = None
     #: The JSON path, inside the sign-in file, whose change means the CLI rotated
     #: the sign-in and the vault copy must be replaced.
@@ -228,7 +230,8 @@ def parse_codex_models_json(
         efforts = tuple(
             str(level["effort"])
             for level in levels
-            if level.get("effort") in provider.effort_values
+            if isinstance(level.get("effort"), str)
+            and level["effort"] in provider.effort_values
         )
         default = item.get("default_reasoning_level")
         models.append(
@@ -403,7 +406,7 @@ def _field(text: str, path: Sequence[str]) -> object:
     """The value at `path` in JSON `text`, or None when absent or unparseable."""
     try:
         value: object = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     for key in path:
         if not isinstance(value, dict):
@@ -529,4 +532,7 @@ async def list_anthropic_models(
     catalog = await AnthropicModelsCatalog(
         provider, secret_store, transport=http
     ).list_with_secret(secret, kind, credential_id=credential_id)
+    if not catalog.models and catalog.reason is None:
+        # An empty 200 would otherwise overwrite the sign-in's last good list
+        return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)
     return ListingResult(models=catalog.models, reason=catalog.reason)
