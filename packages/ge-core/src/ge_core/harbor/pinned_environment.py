@@ -38,15 +38,22 @@ def pin_overlay(
     contexts = {
         alias: f"docker-image://{ref}" for alias, ref in sorted(aliases.items())
     }
+    declared = [service for service in services.values() if isinstance(service, dict)]
+    # With `build`, `image` is the tag Compose writes: a digest is refused there,
+    # and a service that only names that tag is running this job's own build.
+    built = {
+        service["image"]
+        for service in declared
+        if service.get("build") is not None and isinstance(service.get("image"), str)
+    }
     pinned: dict[str, dict[str, Any]] = {}
     for name, service in services.items():
         if not isinstance(service, dict) or not aliases:
             continue
         image = service.get("image")
         if service.get("build") is not None:
-            # With `build`, `image` is the tag Compose writes; a digest is refused.
             pinned[name] = {"build": {"additional_contexts": contexts}}
-        elif isinstance(image, str) and image in aliases:
+        elif isinstance(image, str) and image in aliases and image not in built:
             pinned[name] = {"image": aliases[image]}
     return {"services": pinned} if pinned else {}
 

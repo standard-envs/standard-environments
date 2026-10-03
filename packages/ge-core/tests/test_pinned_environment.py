@@ -63,6 +63,22 @@ def test_a_building_service_keeps_its_output_tag() -> None:
     }
 
 
+def test_a_consumer_of_a_built_tag_runs_the_build_output() -> None:
+    """Review (Codex, PR 666): one service builds and tags `x-env:1`, another runs
+    that tag; the consumer keeps the fresh build, as it did before pinning."""
+    services = {
+        "builder": {"image": "x-env:1", "build": BUILD},
+        "consumer": {"image": "x-env:1"},
+        "other": {"image": "oven/bun:1.2.15-debian"},
+    }
+    assert pin_overlay(PINS, services) == {
+        "services": {
+            "builder": {"build": {"additional_contexts": CONTEXTS}},
+            "other": {"image": BUN},
+        }
+    }
+
+
 def test_a_malformed_service_image_is_left_for_compose_to_report() -> None:
     """Review (Sonnet): a list-valued `image` is unhashable; it pins nothing here."""
     services = {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}
