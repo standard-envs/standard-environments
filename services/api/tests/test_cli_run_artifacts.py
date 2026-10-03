@@ -673,6 +673,55 @@ def test_a_later_unusable_write_replaces_an_earlier_proven_report(
     assert issue.code == "analysis_invalid"
 
 
+def test_a_later_unseen_rewrite_of_the_analysis_file_drops_the_proof(
+    tmp_path: Path,
+) -> None:
+    """A successful printf over the file leaves no proof it still holds the report."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    steps = [
+        _legacy_analysis_write(kept)["steps"][0],
+        _legacy_heredoc_analysis_write(
+            "printf '%s' '{{}}' > /app/analysis.json # {body}", kept
+        )["steps"][0],
+    ]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
+def test_view_file_readback_with_a_lone_surrogate_is_quarantined(
+    tmp_path: Path,
+) -> None:
+    """A read-back that cannot be encoded to bytes is quarantined, never raised."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    trajectory = _legacy_view_file_read(kept)
+    result = trajectory["steps"][0]["observation"]["results"][0]
+    result["content"] = result["content"].replace("1: {", "1: {\ud800", 1)
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(trajectory, ensure_ascii=True)
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
 def test_inventory_links_claude_legacy_write_to_exact_analyzer_trajectory(
     tmp_path: Path,
 ) -> None:

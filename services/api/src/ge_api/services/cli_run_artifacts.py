@@ -527,8 +527,12 @@ def _viewed_analysis_content(
         if any(re.match(r"\d+: ", extra) for extra in lines[total:]):
             return None  # numbered output past line N: not the file it claims to be
         content = "\n".join(body)
-        # The reported size must match: a long line cut short is not the whole file.
-        return content if len(content.encode()) == int(header["size"]) else None
+        try:
+            # A line cut short is not the whole file, so the size must match.
+            whole = len(content.encode()) == int(header["size"])
+        except (UnicodeEncodeError, ValueError):
+            return None
+        return content if whole else None
     return None
 
 
@@ -545,6 +549,25 @@ def _call_exited_zero(call: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
         and isinstance(result.get("content"), str)
         and "The command exited with code 0." in result["content"]
         for result in results
+    )
+
+
+_UNSEEN_WRITE = re.compile(
+    r"(?:\d?>>?|\btee\b[^\n|;&]*|\bsed\s+-\S*i\b[^\n]*|\b(?:mv|cp)\b[^\n]*|\bof=)"
+    r"\s*[\"']?(?:/app/)?analysis\.json"
+    r"|open\(\s*[\"'][^\"']*analysis\.json[\"']\s*,\s*[\"'][wax]"
+    r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes)"
+)
+
+
+def _may_rewrite_analysis(
+    command: object, call: Mapping[str, Any], step: Mapping[str, Any]
+) -> bool:
+    """Whether a command that ran may have changed the file without showing how."""
+    return (
+        isinstance(command, str)
+        and _UNSEEN_WRITE.search(command) is not None
+        and _call_exited_zero(call, step)
     )
 
 
@@ -570,6 +593,10 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
             arguments = call.get("arguments")
             if not isinstance(arguments, Mapping):
                 continue
+            if call.get("function_name") == "run_command" and _may_rewrite_analysis(
+                arguments.get("CommandLine"), call, step
+            ):
+                cores = set()
             if call.get("function_name") == "write_to_file":
                 target = arguments.get("TargetFile")
                 content = arguments.get("CodeContent")
@@ -593,8 +620,8 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
                 continue
             if not isinstance(content, str):
                 continue
-            # A later proven write or read-back replaces the file; an untracked printf or
-            # sed -i cannot leave the final file matching the earlier core.
+            # Each proven write or read-back replaces the file; so does a command that
+            # may write it unseen, which keeps no earlier proof.
             cores = set()
             try:
                 decoded = json.loads(content)
