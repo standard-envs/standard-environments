@@ -246,6 +246,25 @@ retry without weakening authorization. After provisioning and restart, future
 merged toolchain changes build automatically without updating the builder's
 release checkout for every image contract change.
 
+Generate the independent admission pair on the evaluator host with the same
+helper, using a separate directory and explicit purpose:
+
+```sh
+sudo install -d -o root -g root -m 0700 /etc/ge/runner-admission
+sudo /srv/ge-main/.venv/bin/python /srv/ge-main/infra/beast/runner_publication_keys.py --directory /etc/ge/runner-admission --purpose admission
+```
+
+Keep `runner-admission-private.pem` mode 0600 on the evaluator host. Only the
+`worker` Compose service mounts it read-only with host-path creation disabled;
+set `GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE` to its container path.
+Copy only `runner-admission-public.pem` to the signer and set
+`GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE` there. API and catalog roles
+receive neither admission key. The signer receives no evaluator private key,
+and the evaluator receives no publication signing private key. Configure limits
+with `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_BUILDS_PER_DAY=3` and
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_RESERVED_RUNTIME_SECONDS_PER_DAY=4500`.
+Provision these files and restart the roles together before enabling preparation.
+
 ## Rotate trust
 
 Generate a new pair in another stable directory. Distribute its public file,

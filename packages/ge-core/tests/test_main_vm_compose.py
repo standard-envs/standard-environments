@@ -160,4 +160,37 @@ def test_publication_trust_mount_is_public_only_and_read_only() -> None:
             "bind": {"create_host_path": False},
         } in service["volumes"]
         assert "GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE" not in service["environment"]
-        assert all("private.pem" not in str(volume) for volume in service["volumes"])
+        assert all(
+            "runner-publication-private.pem" not in str(volume)
+            for volume in service["volumes"]
+        )
+
+
+def test_build_admission_private_key_is_worker_only_and_read_only() -> None:
+    """API receives no build authority; evaluator key never replaces receipt trust."""
+    services = _services()
+    private = "/etc/ge/runner-admission/runner-admission-private.pem"
+    assert (
+        services["worker"]["environment"][
+            "GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE"
+        ]
+        == private
+    )
+    assert {
+        "type": "bind",
+        "source": private,
+        "target": private,
+        "read_only": True,
+        "bind": {"create_host_path": False},
+    } in services["worker"]["volumes"]
+    assert (
+        "GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE"
+        not in services["api"]["environment"]
+    )
+    assert all(
+        "runner-admission" not in str(volume) for volume in services["api"]["volumes"]
+    )
+    for service in services.values():
+        assert "GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE" not in service.get(
+            "environment", {}
+        )

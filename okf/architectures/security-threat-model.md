@@ -623,3 +623,17 @@ The trusted controller stages exact authorized GE and Harbor Git bundles without
 The managed build service account has short-lived credentials scoped to staged source, required image reads, runner output writes and logs. These tokens can be exfiltrated until expiry; they are not single-use. No signer key or controller Git/cloud credential is transferred. IAM denial, build-service-account registry auth, toolchain image publication and cloud runtime readiness require separate deployment verification; offline fixtures prove the generated boundary and retry protocol only.
 
 Runner image dependency installation preserves the selected lockfile's artifact hashes and requires matching SHA256 bytes and binary wheels before installation. The contract binds each logical requirement and marker to its permitted hashes; substituting a same-version wheel, omitting its hash or falling back to an sdist fails before the trusted build can publish an image. The runtime export excludes the separately staged Harbor and RewardKit VCS packages. Workspace source wheels retain their separate source and wheel-manifest checks. This protects new builds; it does not attest dependency bytes in an older image retroactively.
+
+### Runner build admission and runtime allowance
+
+The evaluator worker signs the exact expected runner contract, committed source,
+provider, repository and publication authority with a separate admission key. The
+signer verifies that one-hour permission before registry/cloud operations. API
+and catalog receive neither admission key; receipt trust and singleton workflow
+identities remain unchanged. A generation-fenced GCS ledger permits one active
+managed build globally and defaults to three attempts / 4,500 reserved runtime
+seconds per repository in a rolling 24-hour window. Failures count, exact intent
+rejoins do not, and only exact provider terminal proof frees an abandoned slot.
+Unknown acceptance remains charged. The limits bound submitted runtime resources,
+not exact billing. Offline signature, generation-race and terminal-recovery tests
+cover these boundaries; cloud provisioning and deployment remain unvalidated.

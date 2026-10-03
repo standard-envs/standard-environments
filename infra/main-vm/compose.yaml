@@ -48,13 +48,21 @@ services:
 
   worker:
     <<: *control-plane
-    environment: *temporal
+    environment:
+      <<: *temporal
+      GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
     volumes:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
         source: /etc/ge/runner-publications/runner-publication-public.pem
         target: /etc/ge/runner-publications/runner-publication-public.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/ge/runner-admission/runner-admission-private.pem
+        target: /etc/ge/runner-admission/runner-admission-private.pem
         read_only: true
         bind:
           create_host_path: false
