@@ -18,8 +18,8 @@ from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
 
 #: What this code writes and the newest it reads (KTD13); newer is refused.
-#: 3 (U9): `trees` names where a job's phase trees are; a v2 worker must refuse it.
-HANDLE_SCHEMA_VERSION = 3
+#: 4: runner preparation holds suspend placement; schema 3 workers must refuse them.
+HANDLE_SCHEMA_VERSION = 4
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -53,7 +53,8 @@ class TerminalFailure(BaseModel):
 
 
 class PhaseRecord(BaseModel):
-    # Same forward tolerance as the handle: older workers ignore newer fields.
+    """Persisted phase execution and placement state within the handle schema."""
+
     model_config = ConfigDict(extra="ignore")
 
     #: None while the phase is Deciding: a handle exists before a Batch job does.
@@ -94,7 +95,8 @@ class PhaseRecord(BaseModel):
 
 
 class GcpBatchHandle(BaseModel):
-    # Newer workers add fields; an older worker must degrade, not refuse the job.
+    """Persisted job state interpreted only after its schema version is accepted."""
+
     model_config = ConfigDict(extra="ignore")
 
     schema_version: int = HANDLE_SCHEMA_VERSION
@@ -141,8 +143,7 @@ class GcpBatchHandle(BaseModel):
 
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:
-        """A v1 handle placed every phase in the estate region and carried its
-        attempt count only in the Batch job name; a v2 one only lacks `trees`."""
+        """Upgrade v1 phase placement and attempts; preserve v2 and v3 records."""
         if self.schema_version >= HANDLE_SCHEMA_VERSION:
             return self
         if self.schema_version >= 2:
