@@ -1,0 +1,178 @@
+---
+type: architecture
+title: "Source-Build Networking"
+description: "The build-time network policy a source task declares in task.toml, and the proxy and packet rules that hold BuildKit to it."
+resource: "packages/ge-core/src/ge_core/harbor/source_network.py"
+tags:
+  - architecture
+  - source-builds
+  - egress
+  - buildkit
+timestamp: "2026-10-03T18:32:42Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "packages/ge-core/src/ge_core/retry_policy.py"
+  - "scripts/build_egress_sidecar_image.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
+  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/architectures/source-image-approval.md"
+  - "okf/runbooks/dataset-image-readiness.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+depends_on: []
+covers:
+  # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
+  - "docs/source-build-network.md"
+implements: []
+supersedes: []
+---
+
+# Source-Build Networking
+
+Source builds need an explicit build policy, separate from Harbor's runtime
+network policy. Package downloads may be permitted during a build while the
+finished task has no runtime network access.
+
+```toml
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = [
+  "registry-1.docker.io",
+  "auth.docker.io",
+  "production.cloudfront.docker.com",
+  "dl-cdn.alpinelinux.org",
+]
+```
+
+This example is not a universal registry allowlist. Include each approved base
+registry, its authentication/CDN redirects, and the package hosts the recipe
+actually needs. Entries are exact lowercase DNS names: no wildcards, IP literals,
+URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
+Private and special IP destinations remain forbidden even for an approved name.
+An approved package host is trusted to serve content; this is not TLS interception
+or a guarantee that a third-party package server itself has immutable content.
+
+Use `mode = "none"` with omitted or empty `allowed_hosts` for builds that need no
+network at all, including their base/frontend fetches. Missing and unsupported
+policies fail admission and builder startup. Image approval remains independently
+required; see [source image approval](source-image-approval.md).
+
+## Enforcement boundary
+
+Each builder owns an internal Docker network and two containers made from the
+pre-staged trusted Harbor egress image. They begin with `--network none`. Packet
+rules are installed before network attachment; the allowlisted proxy is ready
+before BuildKit starts. The BuildKit daemon shares the restricted network
+namespace. Both its OUTPUT and its nested workers' FORWARD paths permit only the
+owned proxy socket. Proxy variables make supported downloads work; removing or
+replacing those variables does not grant a direct route.
+
+GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
+reject private/special IPv4 ranges and non-public/transition IPv6 destinations at
+the actual socket destination, so changing a hostname's DNS answer cannot bypass
+the IP restriction. Every HTTP redirect is another checked destination. Proxy
+input is limited to the owned client and response traffic. Unsupported raw
+protocols, host-network/insecure build entitlements, and task-supplied Docker
+sockets are not granted. Leading Dockerfile syntax frontends require their own
+exact immutable `metadata.ge.source_images` approval; the builder selects that
+digest without changing the recipe. Task-supplied frontend overrides and remote
+HTTP/Git `ADD` sources remain unsupported. GE-265B constrains BuildKit to approved
+immutable image identities.
+
+The proxy alone can query Docker's embedded resolver at `127.0.0.11` over UDP53.
+The corresponding loopback INPUT exception accounts for Docker's DNS DNAT; it
+cannot be reached directly from a build. TCP DNS fallback is blocked, so an answer
+that requires it fails closed. IPv6 private-address denial is enforced; public
+IPv6-only download availability is not an acceptance claim.
+
+Only trusted platform bootstrap images are staged with the host Docker daemon.
+Source dependency and image-only service imports run through isolated BuildKit
+and produce disposable local tags. Both agent and grader need the trusted helper,
+regardless of runtime network settings; each phase builds independently on its VM.
+No task image is pushed, shared between VMs, or exported to a cloud cache.
+
+A phase manifest must contain either source tasks or shared-image tasks. Mixed
+manifests fail before staging so shared-task aliases cannot accidentally reintroduce
+unrestricted source pulls. API run groups retain their separate per-task manifests.
+GCP admission requires a configured helper. The runner checks that source manifests
+include it.
+
+Registry authentication follows the same boundary. The private buildx client
+configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms are
+fetched by the isolated daemon. It retains credentials only for approved dependency
+hosts that also match the trusted provider registry origin: the configured GCP
+registry host, or the bootstrap registry for local builds. A public GCP
+bootstrap may therefore live outside the private dependency registry. Global
+credential stores become host-specific helpers; unrelated credentials and proxy
+settings are excluded. Before every recipe or image-only import, GCP source builds
+refresh the VM access token for the exact registry already authorized by the runner
+when that host is also an approved platform dependency. Refresh uses the fixed
+metadata endpoint without environment proxies or redirects; cleanup needs no token.
+A phase outside GCP (only the retired AWS Batch lane, until 2026-10-02) keeps its
+cloud identity in the trusted phase process. When an approved dependency uses the
+bootstrap registry origin, that process maintains an owner-private expiring
+pull-token file outside uploaded artifacts. Each recipe or
+image-only import reads a fresh, exact-host token into its private Docker config.
+Renewal failure retires the file and cancels Harbor with a failed phase receipt;
+submit failure, cancellation, and normal completion remove the channel. Refresh
+requests have a ten-second transport timeout and a sixty-second mint deadline.
+Shared, scratch, and public-only source phases do not create a token channel.
+Local builds retain their existing scoped authentication behavior.
+Authenticated third-party registries outside that platform
+origin have no source-build credential grant. The trusted Docker endpoint and TLS
+transport are preserved, and client credentials are never mounted into the proxy,
+network owner, or task build context.
+
+Cleanup removes the builder before its network resources. The private build
+journal records network ownership before allocation so cancellation and partial
+startup can be recovered using the same exact resource names. Failed cleanup
+remains visible and retryable; no global Docker prune is used.
+Completed builder, network, and image cleanup steps are journaled before advancing.
+An uncertain inventory retains pending ownership for a later recovery attempt.
+
+Network initialization, builder bootstrap, and scoped client/token setup failures
+produce retryable `task_image_build_setup_failed` outcomes, including setup before
+a later recipe. Contributor policy rejection and Dockerfile failures retain
+non-retryable task attribution. Cancellation preserves the original phase state.
+
+The source-review integration passed 541 focused source, runner, token, and API
+tests plus two group-retry regressions. Its 17 Docker/Harbor tests were deselected;
+the real-network evidence below belongs to the earlier network lane and was not
+rerun for this integration. No new cloud execution or deployment is claimed.
+
+
+## Validation and rollout
+
+The standalone Docker tests exercise real BuildKit daemon and RUN downloads,
+proxy bypass attempts, metadata/private IPv4 and IPv6, authority mismatch,
+redirects, DNS answer changes, disallowed ports, and cancelled startup. Controlled
+endpoints use an isolated synthetic public subnet and real private network routes;
+firewall counters and endpoint logs establish denial independently of HTTP errors.
+An additional controlled registry redirects authentication to a host loopback token
+server: the unsafe positive control reaches it, while the enforced client setting
+produces no host request. This was verified with buildx v0.36.1-desktop.1 (the runner
+pins v0.36.1) and the pinned BuildKit image. BuildKit documents this client token
+switch in its [security boundary](https://github.com/moby/buildkit/blob/master/PROJECT.md).
+
+```sh
+uv run python scripts/build_egress_sidecar_image.py \
+  --registry ge-local --repository egress-sidecar --image-version ge265a --no-push
+GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
+  uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
+```
+
+Local Docker proof does not establish GCP VM acceptance. Keep source-build
+rollout pending provider-specific agent/grader metadata-token and private-service
+probes, exact deployed image/config revisions, cancellation evidence, and the
+TB2/TB4 dataset handoff. This change does not enable or deploy either provider.
+
+New source tasks require protocol 3. Shared-image jobs retain protocol 1 or 2
+through agent/grader transitions. Drain legacy source jobs before rollout: their
+frozen older runners cannot gain the new controls through a worker upgrade.

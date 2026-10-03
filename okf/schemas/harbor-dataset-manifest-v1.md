@@ -13,12 +13,11 @@ timestamp: "2026-10-03T03:46:52Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
-  - "docs/adr/0001-dataset-conversion-import-boundary.md"
 verified:
-  by: "claude-opus-5-5"
-  at: "2026-10-03T09:38:51Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Task record section says Compose is checked from the bundle, not the manifest; read against _validate_task_snapshot in services/api/src/ge_api/services/harbor_dataset_import.py (HarborDatasetManifestV1 itself is unchanged by PR 659)."
-  details: "Earlier: OKF sweep (2026-10-02): read against services/api/src/ge_api/services/harbor_dataset_import.py. Earlier: automated-schema-check OKF sweep (2026-10-02): replaced the invented JSON schema with the fields of HarborDatasetManifestV1 and its nested records."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Task record section says Compose is checked from the bundle, not the manifest; read against _validate_task_snapshot in services/api/src/ge_api/services/harbor_dataset_import.py (HarborDatasetManifestV1 itself is unchanged by PR 659)."
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/adr/0001-dataset-conversion-import-boundary.md as a source, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): read against services/api/src/ge_api/services/harbor_dataset_import.py. Earlier: automated-schema-check OKF sweep (2026-10-02): replaced the invented JSON schema with the fields of HarborDatasetManifestV1 and its nested records."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -32,6 +31,9 @@ implements:
   - "okf/adrs/adr-0002-content-addressed-task-store.md"
 supersedes:
   - ".notes/planning/task-store-architecture.md"
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/adr/0001-dataset-conversion-import-boundary.md"
 ---
 
 # Schema: Harbor Dataset Manifest v1 Specification

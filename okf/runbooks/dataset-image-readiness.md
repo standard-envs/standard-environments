@@ -25,10 +25,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "claude/dataset-images-catalog-dir"
-  at: "2026-10-03T18:46:10Z"
-  method: "Catalog directory lookup (2026-10-03): new paragraph under Commands read against dataset_images.dataset_dir_for and checked on this box's database: 206 of 209 task orgs resolve to an existing catalog directory (177 before), three are ambiguous. Earlier: Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
-  details: "Catalog directory lookup (2026-10-03): the Commands section says how a task org's catalog directory is found and which orgs are refused as ambiguous. Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T20:27:56Z"
+  method: "Docs folded into okf (2026-10-03): attestation only for the rest of the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). The validator resolves the new inline links. Earlier: Catalog directory lookup (2026-10-03): new paragraph under Commands read against dataset_images.dataset_dir_for and checked on this box's database: 206 of 209 task orgs resolve to an existing catalog directory (177 before), three are ambiguous. Earlier: Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
+  details: "Docs folded into okf (2026-10-03): the source image approval and source-build networking links now point at the OKF notes those pages became (okf/architectures/source-image-approval.md, source-build-network.md). No other text changed. The per-task source builds section links okf/architectures/per-task-image-builds.md in place of docs/implementation/per-task-image-builds.md. Earlier: Catalog directory lookup (2026-10-03): the Commands section says how a task org's catalog directory is found and which orgs are refused as ambiguous. Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -259,7 +259,7 @@ evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply t
 task-policy migration and confirm cloud readiness reports no `runner_image_behind_contract`
 reason (`runner_contract.contract_mismatch_reason`) before a scored cloud smoke run; runner
 code ships per job, so only a change to the Harbor pin or the requirements or bootstrap
-digest makes readiness report it. See `docs/implementation/per-task-image-builds.md` for the supported
+digest makes readiness report it. See [per-task image builds](../architectures/per-task-image-builds.md) for the supported
 Compose subset, dependency handling, cleanup, and remaining live acceptance.
 
 ## Compose networks after image readiness (232 follow-up)
@@ -284,7 +284,7 @@ already approved in the task's parsed closure; internal stage names stay local.
 Group admission checks immutable source approval before legacy metadata fallback;
 source tasks fail closed if runtime indexing still fails. Runtime backfill
 refreshes discovery only; legacy tasks need a new imported or reviewed version.
-See [source image approval](../../docs/source-image-approval.md) for the metadata
+See [source image approval](../architectures/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
 Org-level source readiness checks accepted versions that are current or pinned by a canonical dataset publication; benchmark imports land accepted, so every imported on_demand version counts. It excludes unaccepted source drafts and superseded unpinned source versions, while preserving pinned historical versions as blockers when their approval is missing. Shared-image discovery keeps its existing inventory scope. Only included source versions contribute aliases that exclude task-local recipes and source dependencies from portfolio publication; inactive versions cannot hide portfolio shared-image requirements.
@@ -298,7 +298,7 @@ references, so it never pushes task-local recipes or approved source inputs.
 
 ## Isolated source-build networking (GE-265A)
 
-Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowed_hosts for registry/auth/CDN and package destinations, or mode="none" for builds requiring no fetches. Missing/invalid build permissions fail readiness and cloud admission. Immutable source_images approval remains independently required; do not derive build hosts from runtime allowlists. See [source build networking](../../docs/source-build-network.md).
+Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowed_hosts for registry/auth/CDN and package destinations, or mode="none" for builds requiring no fetches. Missing/invalid build permissions fail readiness and cloud admission. Immutable source_images approval remains independently required; do not derive build hosts from runtime allowlists. See [source build networking](../architectures/source-build-network.md).
 
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted

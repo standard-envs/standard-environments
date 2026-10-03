@@ -1,4 +1,0 @@
-Skipping image OS validation for hb__b5a6c5b9d9145068ffb0ec5d1071b663: docker inspect returned 1
-Collecting main service artifacts
-The verifier.env contains an API key (often the case for LLM-based verifiers). You will incur costs associated with the API calls.
-Trial reward-kit-example__7BEgXEC failed: No reward file found at /Users/djb/Projects/general-environments/docs/spike/jobs/rk-oracle3/reward-kit-example__7BEgXEC/verifier/reward.txt or /Users/djb/Projects/general-environments/docs/spike/jobs/rk-oracle3/reward-kit-example__7BEgXEC/verifier/reward.json

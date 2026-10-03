@@ -1,0 +1,113 @@
+---
+type: architecture
+title: "Source Image Approval"
+description: "How an on_demand task approves every external image it builds from by digest in task.toml, and how the builder refuses anything outside that table."
+resource: "packages/ge-core/src/ge_core/harbor/source_approval.py"
+tags:
+  - architecture
+  - source-builds
+  - images
+  - supply-chain
+timestamp: "2026-10-03T18:32:42Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/harbor/source_approval.py"
+  - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+verified:
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
+  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
+  status: pass
+stale_after: "2027-03-30T00:00:00Z"
+related:
+  - "okf/architectures/source-build-network.md"
+  - "okf/runbooks/dataset-image-readiness.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+depends_on: []
+covers:
+  # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
+  - "docs/source-image-approval.md"
+implements: []
+supersedes: []
+---
+
+# Source Image Approval
+
+An `on_demand` task names every external image dependency in its immutable
+`task.toml`. Publishing and accepting that task version approves those exact
+digest references. Source builds on either cloud provider require an accepted
+task. An admin benchmark import both publishes and accepts: `benchmark_reference`
+imports land accepted with no per-task review (principal decision, 2026-09-28).
+An environment-image catalog row cannot approve or replace a dependency.
+
+```toml
+[metadata.ge]
+image_policy = "on_demand"
+
+[metadata.ge.source_images]
+"alpine:3.22" = "docker.io/library/alpine@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce"
+```
+
+The example digest is an example of the required format; dataset owners must
+inspect and review their chosen base. Keys must exactly match the selected
+recipe closures (`FROM`, `COPY/ADD --from`, `RUN --mount=from`) and external
+image-only services. Task-local recipe aliases do not belong in this table.
+Scratch-only tasks declare an empty table. Missing, additional, mutable, and
+invalid references are refused. Explicit shared bases are approved separately
+in every consuming task version; matching alias strings do not confer trust.
+
+Use a fully qualified registry/repository and an OCI digest. An approved OCI
+index binds all its architecture manifests; a recipe's platform still selects
+the platform from that index. A regional mirror may change repository and host
+only when it preserves the approved digest; foreign targets or unavailable digests
+are refused before allocation. Placement and grader relocation preserve the
+frozen reference. There is no mutable-tag fallback or source catalog lookup.
+
+The phase manifest freezes task archive digests and selected image references.
+The VM validates those mappings against each materialized task before staging
+images. Its output includes `source-image-approvals.json`; build JSONL receipts
+include approved dependency images and resulting local image identities.
+
+Without a leading syntax directive, the builder uses the Dockerfile frontend
+bundled in the platform's pinned BuildKit image. A leading `# syntax=` frontend
+is a separate required `metadata.ge.source_images` dependency, even when its
+reference matches a task-local recipe alias. Approve its fully qualified immutable
+digest; the builder selects that approved digest through `BUILDKIT_SYNTAX` without
+rewriting the Dockerfile. Task-supplied `BUILDKIT_SYNTAX` overrides, recipe `ONBUILD`
+declarations, and remote HTTP/Git `ADD` sources remain unsupported.
+BuildKit's source policy denies all sources except local context, approved image
+digests, and task-generated OCI layout digests. Hidden dependencies inherited
+from a base are denied unless their alias is already a parsed dependency of
+another recipe or image-only service in this task. Those approved aliases are
+converted to the frozen digest at the source-policy boundary, without replacing
+internal build stages with the same name. Additional mappings solely for hidden
+inherited dependencies are not supported. A runtime refusal is a task build
+error, not a scored zero.
+
+Org-level dataset readiness checks accepted source versions that are current or
+pinned by any canonical dataset publication. Superseded unpinned versions and
+unaccepted source drafts do not block that sweep; pinned historical versions
+still require valid approvals. It probes each unique approved digest directly
+and reports a missing digest against its task archive and alias. Source aliases never select
+a global catalog mapping or trigger publication during readiness checks.
+
+This pins OCI inputs, not packages fetched by `RUN`. Build-time network policy
+and provider isolation belong to GE-265A. The code does not publish task images
+or use a persistent cloud build cache; the grader rebuilds its own closure.
+
+For older bundles, run the existing runtime metadata backfill to refresh the
+discovery index, then publish a new task version containing reviewed approvals.
+Backfill cannot turn a mutable alias into an approval, and it never rewrites an
+accepted bundle. Plain Harbor/shared-image behavior remains unchanged; explicitly
+using `SourceDockerEnvironment` locally enforces the same immutable-image
+contract. Terminal Bench 2, then Terminal Bench 4, remains pending dataset
+packaging and separately authorized cloud acceptance for both security layers.
+
+New manifests emit source-build protocol 3. Readers retain protocols 1 and 2 for shared
+image jobs already in flight, preserving that protocol while attaching agent
+outputs. A new runner refuses protocols 1 and 2 when it materializes a source task.
+Before deploying this upgrade, drain legacy source jobs: their frozen old runner
+images cannot acquire the new approval and network controls through a worker upgrade.

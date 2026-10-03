@@ -12,13 +12,12 @@ tags:
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "docs/beast-wheel-validation.md"
   - "scripts/validate_beast_wheel.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:44:06Z"
-  details: "OKF sweep (2026-10-02): rewrote Purpose and Scope, CLI usage, the weight table, and replaced the success-criteria gate with statuses and exit codes."
-  method: "OKF sweep (2026-10-02): read scripts/validate_beast_wheel.py (without running it) and docs/beast-wheel-validation.md. Earlier: Harbor fork chain (2026-09-30): Purpose and Scope now points at okf/architectures/harbor-fork-chain.md for where production wheels come from; the validator procedure itself was not re-verified. Earlier: automated-schema-check"
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/beast-wheel-validation.md as a source and superseded document, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): rewrote Purpose and Scope, CLI usage, the weight table, and replaced the success-criteria gate with statuses and exit codes."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: OKF sweep (2026-10-02): read scripts/validate_beast_wheel.py (without running it) and docs/beast-wheel-validation.md. Earlier: Harbor fork chain (2026-09-30): Purpose and Scope now points at okf/architectures/harbor-fork-chain.md for where production wheels come from; the validator procedure itself was not re-verified. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -27,7 +26,9 @@ related:
   - "okf/runbooks/worker-loop.md"
 depends_on: []
 implements: []
-supersedes:
+supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/beast-wheel-validation.md"
 ---
 

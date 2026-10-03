@@ -12,13 +12,13 @@ tags:
   - credentials
   - consent
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:42:08Z"
-  details: "OKF sweep (2026-10-02): The implementation-lane sentence now says the foundation landed on main, and the dev-role retry sentence says the local exception is a dev_header fixture, not any local environment."
-  method: "OKF sweep (2026-10-02): Read the status paragraph and the dev role section against services/api/src/ge_api/services/run_group_retries.py and services/api/src/ge_api/services/platform_spend.py. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the run-security controls here are unchanged; read against the diff."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Review fix (2026-10-03): the rollout plan is named by its `.notes` path as text instead of a link, since `.notes` is absent from a portable checkout. Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): The implementation-lane sentence now says the foundation landed on main, and the dev-role retry sentence says the local exception is a dev_header fixture, not any local environment."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Confirmed the plan file exists at the new .notes path. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): Read the status paragraph and the dev role section against services/api/src/ge_api/services/run_group_retries.py and services/api/src/ge_api/services/platform_spend.py. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the run-security controls here are unchanged; read against the diff."
   status: pass
 sources:
-  - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+  - resource: ".notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "packages/ge-core/src/ge_core/ports/secrets.py"
   - resource: "services/api/src/ge_api/services/credentials.py"
@@ -41,13 +41,16 @@ depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
 implements: []
 supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
 ---
 
 # Draft Specification: Identity, BYOK, and Run Credential Security
 
 ## 1. Status and review contract
 
-The [multi-PR implementation plan](../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md)
+The multi-PR implementation plan (`.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md`, in the owner's private notes)
 documents WorkOS-first delivery, dependencies, acceptance and rollout for the complete
 initial scope. It is documentation only; advanced replacement flows remain deferred.
 

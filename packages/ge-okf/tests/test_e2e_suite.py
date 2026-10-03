@@ -1398,17 +1398,19 @@ class TestTier4RealWorldAcceptance:
             assert any(dpath.glob("*.md")), f"Domain {d} contains no markdown files"
 
     def test_live_legacy_corpus_deprecation_verification(self):
-        """Verify all migrated legacy files in docs/ and .notes/ have valid targets."""
+        """Legacy files still under docs/ or .notes/ redirect to valid targets.
+
+        Neither directory need exist: docs/ is folded into okf/, .notes is external."""
         docs_dir = self.REPO_ROOT / "docs"
         notes_dir = self.REPO_ROOT / ".notes"
 
         legacy_dirs = [d for d in [docs_dir, notes_dir] if d.is_dir()]
-        assert len(legacy_dirs) >= 1, "Expected docs/ or .notes/ in repository"
 
         report = validate_directory(
             self.OKF_ROOT,
             repo_root=self.REPO_ROOT,
             legacy_dirs=legacy_dirs,
+            external_roots=[".notes"],
             strict=True,
             check_sources=True,
             check_anchors=True,

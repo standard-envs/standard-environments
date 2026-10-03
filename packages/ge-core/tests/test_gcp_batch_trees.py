@@ -180,27 +180,131 @@ async def test_a_regrade_of_a_legacy_source_reads_it_from_the_batch_bucket(
     assert (agent / str(source_job_id) / "result.json").is_file()
 
 
-def test_handles_with_trees_are_schema_3_and_v2_handles_upgrade_untouched() -> None:
-    """Codex PR 620: an older worker would drop `trees` and read the wrong bucket, so
-    these handles are v3 (it refuses newer); a v2 handle upgrades with no v1 rewrite."""
+@pytest.mark.parametrize("version", [2, 3])
+def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
+    version,
+) -> None:
+    """Schema 3 introduced trees; schemas 2 and 3 upgrade without v1 phase rewrites."""
     from uuid import uuid4
 
     from ge_core.gcp_batch.handle import HANDLE_SCHEMA_VERSION, PhaseRecord
 
-    assert HANDLE_SCHEMA_VERSION == 3
-    v2 = GcpBatchHandle(
+    assert HANDLE_SCHEMA_VERSION == 4
+    historical = GcpBatchHandle(
         job_id=uuid4(),
         project=PROJECT,
         region="us-east1",
         bucket="proj-batch",
-        agent=PhaseRecord(job_name="ge-x-agent", attempt=2, region="us-west4"),
+        agent=PhaseRecord(job_name="ge-x-agent-r9", attempt=2, region="us-west4"),
+        trees=CAS if version == 3 else None,
     ).model_dump(mode="json")
-    v2["schema_version"] = 2
+    historical["schema_version"] = version
+    historical["agent"].pop("runner_preparation_held_at")
 
-    upgraded = GcpBatchHandle.model_validate(v2)
+    upgraded = GcpBatchHandle.model_validate(historical)
 
-    assert upgraded.schema_version == 3 and upgraded.trees is None
+    expected = dict(historical, schema_version=4)
+    expected["agent"] = dict(historical["agent"], runner_preparation_held_at=None)
+    assert upgraded.model_dump(mode="json") == expected
+    assert upgraded.trees == (CAS if version == 3 else None)
     assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-west4")
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+def test_serialized_preparation_hold_is_refused_by_schema_3_reader(monkeypatch, phase):
+    """An older reader refuses the hold before it can drop placement state."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_core.adapters import gcp_batch_runner
+    from ge_core.gcp_batch.handle import PhaseRecord
+
+    held_at = datetime(2026, 10, 3, tzinfo=UTC)
+    held = PhaseRecord(runner_preparation_held_at=held_at)
+    typed = GcpBatchHandle(
+        job_id=uuid4(),
+        project=PROJECT,
+        region="us-east1",
+        bucket="proj-batch",
+        phase=phase,
+        agent=held if phase is BatchPhase.AGENT else PhaseRecord(state=SUCCEEDED),
+        grader=held if phase is BatchPhase.GRADER else None,
+        trees=CAS,
+        placement_started_at=held_at,
+    )
+    raw = typed.model_dump_json()
+    monkeypatch.setattr(gcp_batch_runner, "HANDLE_SCHEMA_VERSION", 3)
+
+    with pytest.raises(gcp_batch_runner.GcpBatchRefused, match="newer than.*3"):
+        gcp_batch_runner._parse_handle(raw, "runner_handles row")
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+def test_current_reader_roundtrips_preparation_hold_and_placement_state(phase):
+    """Current readers retain either phase's hold, placement clocks and CAS location."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_core.adapters.gcp_batch_runner import _parse_handle
+    from ge_core.gcp_batch.handle import PhaseRecord
+
+    held_at = datetime(2026, 10, 3, tzinfo=UTC)
+    held = PhaseRecord(
+        runner_preparation_held_at=held_at,
+        capacity_wait_started_at=held_at,
+        quota_held_at=held_at,
+        candidate_index=2,
+        attempt=3,
+    )
+    typed = GcpBatchHandle(
+        job_id=uuid4(),
+        project=PROJECT,
+        region="us-east1",
+        bucket="proj-batch",
+        phase=phase,
+        agent=held if phase is BatchPhase.AGENT else PhaseRecord(state=SUCCEEDED),
+        grader=held if phase is BatchPhase.GRADER else None,
+        trees=CAS,
+        placement_started_at=held_at,
+    )
+
+    restored = _parse_handle(typed.model_dump_json(), "external_ref")
+
+    assert restored.schema_version == 4
+    assert restored.model_dump() == typed.model_dump()
+    assert restored.live().runner_preparation_held_at == held_at
+    assert restored.trees == CAS
+
+
+def test_v1_handle_upgrades_phase_attempts_and_preserves_placement_start():
+    """Schema 4 preserves the v1 derivation of phase regions and suffix attempts."""
+    import json
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_core.adapters.gcp_batch_runner import _parse_handle
+
+    created_at = datetime(2026, 10, 1, tzinfo=UTC)
+    raw = {
+        "schema_version": 1,
+        "job_id": str(uuid4()),
+        "project": PROJECT,
+        "region": "us-east1",
+        "bucket": "proj-batch",
+        "phase": "agent",
+        "agent": {"job_name": "ge-x-agent-r2", "created_at": created_at.isoformat()},
+        "grader": {"job_name": "ge-x-grader-r3"},
+    }
+    upgraded = _parse_handle(json.dumps(raw), "legacy handle.json")
+
+    assert upgraded.schema_version == 4
+    assert (upgraded.agent.attempt, upgraded.agent.region) == (2, "us-east1")
+    assert upgraded.grader is not None
+    assert (upgraded.grader.attempt, upgraded.grader.region) == (3, "us-east1")
+    assert upgraded.placement_started_at == created_at
+    assert upgraded.trees is None
+    assert upgraded.agent.runner_preparation_held_at is None
+    assert upgraded.grader.runner_preparation_held_at is None
 
 
 async def test_a_legacy_source_mid_copy_is_read_from_the_batch_bucket(

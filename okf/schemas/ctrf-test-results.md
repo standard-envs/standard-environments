@@ -15,10 +15,10 @@ sources:
   - "images/verifier/README.md"
   - "services/api/tests/test_reward_details.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:53:58Z"
-  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed. Review fix (2026-10-03, round 3): a reward-details value is one detail object or a list when rewards share a dimension name; a list example is added. Review fix (2026-10-03, round 4): the no-CTRF claim is scoped to ge-rewardkit, and the two spike ctrf.json artifacts are named."
-  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Review fix (2026-10-03, round 3): read it against _output_state and _group_scores in ge_criteria/verifier.py and _detail_items in ge_core/harbor/reward_details.py. Review fix (2026-10-03, round 4): listed docs/spike/jobs/*/*/verifier/ctrf.json and read the writer in ge_criteria/verifier.py. Earlier: automated-schema-check"
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the opening paragraph now says no ctrf.json file exists in the repository; the two spike artifacts under docs/spike/jobs/ were deleted with the docs/ tree. Earlier: OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed. Review fix (2026-10-03, round 3): a reward-details value is one detail object or a list when rewards share a dimension name; a list example is added. Review fix (2026-10-03, round 4): the no-CTRF claim is scoped to ge-rewardkit, and the two spike ctrf.json artifacts are named."
+  method: "Docs folded into okf (2026-10-03): ran git ls-files and found no ctrf.json after the deletion. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Review fix (2026-10-03, round 3): read it against _output_state and _group_scores in ge_criteria/verifier.py and _detail_items in ge_core/harbor/reward_details.py. Review fix (2026-10-03, round 4): listed docs/spike/jobs/*/*/verifier/ctrf.json and read the writer in ge_criteria/verifier.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -34,7 +34,7 @@ supersedes:
 
 ## Results Model Overview
 
-The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`) produces no CTRF (Common Test Report Format) report; the file name is kept because other notes link to it. The only `ctrf.json` files in the repository are two pytest spike artifacts under `docs/spike/jobs/`. The verifier writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
+The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`) produces no CTRF (Common Test Report Format) report; the file name is kept because other notes link to it. No `ctrf.json` file exists in the repository. The verifier writes three JSON files next to its `--output` path, by default `/logs/verifier/`:
 
 1. **`reward.json`**: the numeric scores, read by Harbor.
 2. **`reward-details.json`**: the per-dimension breakdown that dataset ingest reads.

@@ -13,14 +13,13 @@ tags:
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "docs/adr/0001-dataset-conversion-import-boundary.md"
   - ".notes/planning/116-m3-private-apps-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
 verified:
-  by: "claude-opus-5-5"
-  at: "2026-10-03T09:38:05Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Runnable Compose bullet read against bundles.parse_bundle, bundle.step_compose_files and harbor_dataset_import._validate_task_snapshot; test_task_compose_admission.py green. The Fail-Closed bullet is main's (PR 662)."
-  details: "Earlier: OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Review fix (2026-10-03, round 3): read it against ingest_dataset, _ingest_one_task and _upsert_dataset in ge_api/services/ingest.py and the dataset command in ge_api/cli.py. Review fix (2026-10-03, round 4): read it against the session_scope uses in ge_orchestrator/dataset_activities.py. Review fix (2026-10-03, round 5): read it against record_terminal in ge_api/services/harbor_dataset_publish.py and its call in the publish activity in ge_orchestrator/dataset_activities.py. Earlier: automated-schema-check OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed. Review fix (2026-10-03, round 3): the sole-writer claim is scoped to canonical v1 publications, and the older ge-ingest dataset directory ingest is named as a second writer of Dataset and Task rows. Review fix (2026-10-03, round 4): the session-scope sentence names the publish activity's short sessions for the requesting User and the import attempts. Review fix (2026-10-03, round 5): Fail-Closed Behavior says an aborted import writes no dataset, task or app rows but does leave an import_attempts receipt."
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Runnable Compose bullet read against bundles.parse_bundle, bundle.step_compose_files and harbor_dataset_import._validate_task_snapshot; test_task_compose_admission.py green. The Fail-Closed bullet is main's (PR 662)."
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/adr/0001-dataset-conversion-import-boundary.md as a source and superseded document, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Review fix (2026-10-03, round 3): read it against ingest_dataset, _ingest_one_task and _upsert_dataset in ge_api/services/ingest.py and the dataset command in ge_api/cli.py. Review fix (2026-10-03, round 4): read it against the session_scope uses in ge_orchestrator/dataset_activities.py. Review fix (2026-10-03, round 5): read it against record_terminal in ge_api/services/harbor_dataset_publish.py and its call in the publish activity in ge_orchestrator/dataset_activities.py. Earlier: automated-schema-check OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed. Review fix (2026-10-03, round 3): the sole-writer claim is scoped to canonical v1 publications, and the older ge-ingest dataset directory ingest is named as a second writer of Dataset and Task rows. Review fix (2026-10-03, round 4): the session-scope sentence names the publish activity's short sessions for the requesting User and the import attempts. Review fix (2026-10-03, round 5): Fail-Closed Behavior says an aborted import writes no dataset, task or app rows but does leave an import_attempts receipt."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -32,7 +31,9 @@ depends_on:
   - "okf/schemas/harbor-dataset-manifest-v1.md"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
-supersedes:
+supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/adr/0001-dataset-conversion-import-boundary.md"
 ---
 

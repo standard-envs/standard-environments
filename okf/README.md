@@ -9,18 +9,15 @@ tags:
   - architecture
   - documentation
 status: stable
-sources:
-  - resource: "docs/benchmark-onboarding.md"
-  - resource: "docs/beast-wheel-validation.md"
-  - resource: "docs/harbor-harness-provider-matrix.md"
+sources: []
 generated:
   by: "process:security-threat-model-index-sync"
   at: "2026-09-03T18:47:09-04:00"
 verified:
-  by: "claude/drop-archipelago-checksum"
-  at: "2026-10-03T16:01:20Z"
-  details: "Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
-  method: "Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T20:20:00Z"
+  details: "Diagram redrawn (2026-10-03): the Diagrams entry gains one sentence on what the drawing shows. Earlier: Docs guard (2026-10-03): the opening paragraph names the gate test that fails on a tracked file under docs/. Docs folded into okf (2026-10-03): this index now says okf/ is the documentation (the docs/ tree was folded in and deleted), lists the three ADRs and seventeen other notes it had not linked, adds a Diagrams entry for okf/diagrams/, and drops its three docs/ sources. Earlier: Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
+  method: "Diagram redrawn (2026-10-03): the Diagrams entry describes what the redrawn canvas covers; checked each topic named here is a section of okf/diagrams/ge-okf-architecture.excalidraw and that the rendered PNG was read at full size and in crops. Earlier: Docs guard (2026-10-03): read the added sentence against cli/tests/test_repo_tooling.py::test_no_file_is_tracked_under_docs, which failed with a probe file added under docs/ and passes without it. A review then showed the hook skipped docs-only pushes as metadata; read scripts/run_touched_tests.py (_is_metadata, touched_surfaces), which now sends a docs/ path to cli/tests, and test_pre_push_runs_the_tooling_suite_for_a_file_under_docs went red then green. Docs folded into okf (2026-10-03): listed every Markdown file under okf/ that has frontmatter (nested folders included) whose path the index body did not link and added each with its frontmatter title; a review found the first pass had missed okf/research/wheel-104d81c8-evidence/README.md, now linked, and the recheck lists none; Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -47,13 +44,18 @@ related:
 depends_on: []
 implements: []
 supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/beast-wheel-validation.md"
+  - "docs/benchmark-onboarding.md"
+  - "docs/harbor-harness-provider-matrix.md"
 ---
 
 # Open Knowledge Format (OKF v0.2) Knowledge Base
 
 ## Welcome to the Canonical Knowledge Base
 
-This directory is the graph-validated foundation for structured `general-environments` knowledge. It summarizes selected material from `docs/` and `.notes/`; those complete legacy documents remain authoritative until their migrations are individually verified.
+This directory is the documentation for `general-environments`: architectures, decisions, runbooks, dataset specs, schemas, research and diagrams, validated as one graph. The former `docs/` tree was folded into it on 2026-10-03, so there is no second place to look. The pre-push gate fails when a file is tracked under `docs/` (`test_no_file_is_tracked_under_docs`).
 
 Every concept document is a UTF-8 Markdown file adhering to the [OKF v0.2 Frontmatter Specification](schemas/okf-frontmatter-v02.md), with automated link resolution and graph verification.
 
@@ -97,6 +99,13 @@ System blueprints, component topologies, and runtime data flows:
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
 - [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
+- [AWS EC2 Lane](architectures/aws-ec2-lane.md)
+- [Harbor Fork Chain: Pin, Wheels, Install and Proof Identity](architectures/harbor-fork-chain.md)
+- [Harness Release Catalog](architectures/harness-release-catalog.md)
+- [Per-Task Image Builds](architectures/per-task-image-builds.md)
+- [Source Image Approval](architectures/source-image-approval.md)
+- [Source-Build Networking](architectures/source-build-network.md)
+- [Identity and BYOK Specification Review Ledger](architectures/auth-byok-spec-review.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
@@ -108,7 +117,10 @@ Immutable historical records of key engineering decisions:
 - [ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay](adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md)
 - [ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store](adrs/adr-0007-platform-gateway-on-cloud-run.md)
 - [ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform](adrs/adr-0008-platform-owned-subscription-refresh.md)
+- [ADR-0009: Retries Preserve the Original Credential Identity](adrs/adr-0009-explicit-credential-retry.md)
 - [ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM](adrs/adr-0010-invite-only-hosted-dev.md)
+- [ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket](adrs/adr-0011-main-vm-hosting.md)
+- [ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored](adrs/adr-0012-user-model-lists-on-main-vm.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
@@ -123,6 +135,13 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: GE Development Database Cloud SQL Cutover](runbooks/cloud-sql-database-cutover.md)
 - [Runbook: Main VM](runbooks/main-vm.md)
 - [Runbook: Nightly Database Dumps](runbooks/nightly-database-dumps.md)
+- [Runbook: Approved Cloud SQL Migrations](runbooks/approved-database-migrations.md)
+- [Runbook: Controlled Taxonomy Rollout](runbooks/controlled-taxonomy-rollout.md)
+- [Runbook: Dataset Image Readiness and Pre-Publish](runbooks/dataset-image-readiness.md)
+- [Runbook: Local WorkOS Setup](runbooks/local-workos-setup.md)
+- [Runbook: WorkOS Identity Lifecycle Preparation](runbooks/workos-identity-lifecycle.md)
+- [Hosted Temporal Server](runbooks/temporal-server.md)
+- [Worker rollback regression fixture](runbooks/worker-poll-order-test.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
@@ -142,6 +161,9 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Research: Relay and Tunnel Options for Self-Hosted Model Servers](research/relay-and-tunnel-options.md)
 - [Research: S4 Acceptance Trials and Model-Agent Journey Verification](research/acceptance-trials.md)
 - [Research: Milestone Ticket History and Monorepo Roadmap Reconciliation](research/milestone-ticket-history.md)
+- [Harbor gateway route matrix (Ticket 152)](research/harbor-gateway-route-matrix.md)
+- [LiteLLM 1.97.0 Runtime Route Inventory](research/litellm-runtime-route-inventory.md)
+- [Reviewed Harbor wheel acceptance at 104d81c8](research/wheel-104d81c8-evidence/README.md)
 
 ### 6. [Schemas](schemas/)
 Formal JSON and TOML contracts, data models, and specification standards:
@@ -151,6 +173,11 @@ Formal JSON and TOML contracts, data models, and specification standards:
 - [Schema: Agent Roster and Harness Interface Contract](schemas/agent-roster.md)
 - [Schema: OKF v0.2 YAML Frontmatter Specification](schemas/okf-frontmatter-v02.md)
 - [Schema: Graphify Structural Knowledge Graph Specification](schemas/graphify-knowledge-graph.md)
+
+### 7. [Diagrams](diagrams/)
+Drawings of the system, kept beside the notes they are drawn from:
+- [Platform architecture](diagrams/ge-okf-architecture.png), rendered from its Excalidraw source [`ge-okf-architecture.excalidraw`](diagrams/ge-okf-architecture.excalidraw).
+  It shows where each part runs, the dataset, submission, model-access and storage paths, and the twelve ADRs, with a caption on every component saying what it does (redrawn 2026-10-03).
 
 ## Tooling & Validation
 

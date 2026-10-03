@@ -791,7 +791,7 @@ imports land `accepted` (`TaskProvenance.imported_state`), and migration
 `1c2a3b4d5e6f` moved existing imports. Forks and uploads stay `draft` until reviewed.
 Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
-See [source image approval](../../docs/source-image-approval.md) for the metadata
+See [source image approval](source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
 ## Isolated source-build networking (GE-265A)

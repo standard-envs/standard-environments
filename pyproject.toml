@@ -70,12 +70,11 @@ dev = [
 [tool.ruff]
 line-length = 88
 target-version = "py312"
-# Throwaway spike probes are not production code and should not gate lint.
 # Alembic version files are generated artifacts whose long lines are `op.*`
 # calls emitted by autogenerate -- reflowing them by hand makes the next
 # regeneration a conflict, and a migration is a historical record rather than
 # code anyone reads for style.
-extend-exclude = ["docs/spike", "services/api/migrations/versions"]
+extend-exclude = ["services/api/migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

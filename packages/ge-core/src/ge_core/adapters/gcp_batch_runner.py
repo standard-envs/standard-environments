@@ -15,6 +15,7 @@ import logging
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -92,7 +93,12 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
-from ge_core.gcp_batch.registry import ImageNotFound, ImageResolveError, ImageResolver
+from ge_core.gcp_batch.registry import (
+    ImageMissingError,
+    ImageNotFound,
+    ImageResolveError,
+    ImageResolver,
+)
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
@@ -113,7 +119,15 @@ from ge_core.runner_contract import (
     image_contract_digest,
     worker_runner_contract_digest,
 )
-from ge_core.runner_images import expected_entrypoint
+from ge_core.runner_images import (
+    PublicationVerifier,
+    RunnerPreparationPending,
+    checkpoint_runner_preparation,
+    compatible_publication,
+    prepare_before_launch,
+    provider_reason,
+)
+from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_tree import ManifestPath
 
 logger = logging.getLogger(__name__)
@@ -355,10 +369,30 @@ class GcpBatchRunner:
         #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
+        self._contract_reason_generation = 0
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
         self.runner_image_info: dict[str, str | None] | None = None
+        self._launch_runner_image: ContextVar[str | None] = ContextVar(
+            "gcp_launch_runner_image", default=None
+        )
+        self._prepared_runner_image: str | None = None
+        # Stack layer 6 configures this verifier in JobService's constructor.
+        # Layer 4 supplies the adapter capability without activating worker policy.
+        self.publication_verifier: PublicationVerifier | None = None
+
+    @property
+    def runner_image_reference(self) -> str:
+        """The configured repository remains the authority for preparation."""
+        return self._settings.runner_image or ""
+
+    def adopt_runner_image(self, reference: str) -> None:
+        """Select a verified publication for this worker without editing settings."""
+        self._prepared_runner_image = reference
+        self.runner_image_info = None
+        self._contract_reason_generation += 1
+        self._contract_reason_cache = None
 
     # -- plumbing --------------------------------------------------------
 
@@ -371,67 +405,127 @@ class GcpBatchRunner:
             return self._clients
 
     async def _resolve_image(
-        self, reference: str, setting: str = "GE_GCPBATCH__RUNNER_IMAGE"
+        self,
+        reference: str,
+        setting: str = "GE_GCPBATCH__RUNNER_IMAGE",
+        *,
+        raise_missing: bool = False,
     ) -> str:
-        """The digest the tag points at right now; a pinned digest is confirmed live,
-        and a gone one is refused naming `setting`, the value to repoint."""
+        """Resolve tags or confirm live pins, naming the setting on ordinary refusal."""
         clients = await self._c()
         if clients.images is None:
             return reference
         if "@sha256:" in reference:
-            await self._confirm_pin(clients.images, reference, setting)
+            await self._confirm_pin(
+                clients.images, reference, setting, raise_missing=raise_missing
+            )
             return reference
         try:
             return await clients.images.digest_for(reference)
+        except ImageMissingError as exc:
+            if raise_missing:
+                raise
+            logger.warning("image tag not resolved: %s", exc)
+            return reference
         except (ImageResolveError, ValueError) as exc:
             # The launch must not wait on a lookup the worker's own role may not
             # allow (403 on 2026-09-03); also catches split_reference's bare ValueError.
             logger.warning("image tag not resolved: %s", exc)
             return reference
 
-    async def _runner_image(self) -> str:
+    async def _runner_image(self, *, refresh: bool = False) -> str:
         """The digest every phase launches, refused when the image's toolchain
         is not the one this worker's code expects."""
-        reference = self._settings.runner_image
+        reference = self._prepared_runner_image or self._settings.runner_image
         assert reference
-        digest = await self._resolve_image(reference)
-        if digest == reference and "@sha256:" not in reference:
-            # The lookup failed and Batch will pull the tag itself: nothing to
-            # compare a label against without naming a digest it may not run.
-            # Codex review round 1 #4: an unresolvable tag is unknown, never
-            # a re-read of whatever the last resolved digest recorded.
-            self.runner_image_info = None
-            logger.warning(
-                "runner image contract not checked: %s unresolved", reference
+        generation = self._contract_reason_generation
+        try:
+            images = (await self._c()).images
+            fresh = getattr(images, "fresh_digest_for", None)
+            if refresh:
+                if fresh is None:
+                    raise ImageResolveError("runner image fresh resolution unavailable")
+                digest = await fresh(reference)
+            else:
+                digest = await self._resolve_image(reference, raise_missing=True)
+            if digest == reference and "@sha256:" not in reference:
+                if generation == self._contract_reason_generation:
+                    self.runner_image_info = None
+                logger.warning(
+                    "runner image contract not checked: %s unresolved", reference
+                )
+                return digest
+            if generation == self._contract_reason_generation and (
+                self.runner_image_info is None
+                or self.runner_image_info["digest"] != digest
+            ):
+                self.runner_image_info = {
+                    "digest": digest,
+                    "source_commit": None,
+                    "source_branch": None,
+                    "built_at": None,
+                    "contract_mismatch": None,
+                }
+            mismatch = await self._check_source_commit(
+                reference, digest, refresh=refresh, generation=generation
             )
-            return digest
-        if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
-            # 233a review round 3 #1: never let a stale record from a
-            # previous digest survive a resolve to a new one -- even if
-            # every check below fails or is skipped.
-            self.runner_image_info = {
-                "digest": digest,
-                "source_commit": None,
-                "source_branch": None,
-                "built_at": None,
-                "contract_mismatch": None,
-            }
-        await self._check_source_commit(reference, digest)
-        mismatch = self.runner_image_info.get("contract_mismatch")
+        except ImageMissingError as exc:
+            candidate = await compatible_publication(
+                (await self._c()).images,
+                reference,
+                "gcpbatch",
+                publication_verifier=self.publication_verifier,
+                refresh=refresh,
+            )
+            if candidate is None:
+                if generation == self._contract_reason_generation:
+                    self._prepared_runner_image = None
+                    self.runner_image_info = None
+                raise GcpBatchRefused(
+                    f"runner_image_missing: {reference}; "
+                    "repoint GE_GCPBATCH__RUNNER_IMAGE to a tag or a live digest"
+                ) from exc
+            if generation == self._contract_reason_generation:
+                self.adopt_runner_image(candidate)
+                generation = self._contract_reason_generation
+            digest = candidate
+            mismatch = await self._check_source_commit(
+                candidate, candidate, refresh=refresh, generation=generation
+            )
         if mismatch is not None:
-            raise GcpBatchRefused(mismatch)
+            candidate = await compatible_publication(
+                (await self._c()).images,
+                reference,
+                "gcpbatch",
+                contract=await asyncio.to_thread(worker_runner_contract_digest),
+                publication_verifier=self.publication_verifier,
+                refresh=refresh,
+            )
+            if candidate is None:
+                raise GcpBatchRefused(mismatch)
+            if generation == self._contract_reason_generation:
+                self.adopt_runner_image(candidate)
+                generation = self._contract_reason_generation
+            await self._check_source_commit(
+                candidate, candidate, refresh=refresh, generation=generation
+            )
+            return candidate
         return digest
 
     @staticmethod
-    async def _confirm_pin(images: Any, reference: str, setting: str) -> None:
-        """Refuse a pinned runner digest the registry reports gone (404); any other
-        fault fails open like a tag lookup, and Batch's own pull is the last check."""
+    async def _confirm_pin(
+        images: Any, reference: str, setting: str, *, raise_missing: bool = False
+    ) -> None:
+        """Missing runner pins may recover; ordinary pins refuse and transport
+        faults remain tolerated."""
         confirm = getattr(images, "confirm", None)
         if confirm is None:
             return
         try:
             await confirm(reference)
         except ImageNotFound as exc:
+            if raise_missing:
+                raise ImageMissingError(str(exc)) from exc
             raise GcpBatchRefused(
                 f"image {reference} is gone from the registry ({exc}); "
                 f"repoint {setting} to a tag or a live digest"
@@ -439,20 +533,38 @@ class GcpBatchRunner:
         except (ImageResolveError, ValueError) as exc:
             logger.warning("runner image pin not confirmed: %s", exc)
 
-    async def _check_source_commit(self, reference: str, digest: str) -> None:
-        """233a: surface `ge.source_commit`/`ge.built_at` as `runner_image_info`
-        and WARN (never refuse) when the image is proven not on worker history."""
+    async def _check_source_commit(
+        self,
+        reference: str,
+        digest: str,
+        *,
+        refresh: bool = False,
+        generation: int | None = None,
+    ) -> str | None:
+        """Return the image mismatch and publish only owned provenance."""
+        if generation is None:
+            generation = self._contract_reason_generation
         clients = await self._c()
         if clients.images is None:
-            return
+            if refresh:
+                raise ImageResolveError("runner image metadata resolver unavailable")
+            return None
         labels_for = getattr(clients.images, "labels_for", None)
         if labels_for is None:
-            return  # an older ImageResolver implementation: nothing to read
+            if refresh:
+                raise ImageResolveError("runner image labels capability unavailable")
+            return None  # an older ImageResolver implementation: nothing to read
         try:
             labels = await labels_for(digest)
+        except ImageMissingError:
+            if refresh:
+                raise
+            labels = {}
         except (ImageResolveError, ValueError) as exc:
+            if refresh:
+                raise
             logger.warning("runner image provenance not read: %s", exc)
-            return
+            return None
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)
         image_commit = build_info.validate_commit(raw_commit)
         # 233a review round 3 #2: a malformed label is unreadable provenance,
@@ -468,15 +580,19 @@ class GcpBatchRunner:
                 digest,
                 raw_commit,
             )
-        self.runner_image_info = {
-            "digest": digest,
-            "source_commit": image_commit,
-            "source_branch": labels.get(SOURCE_BRANCH_LABEL),
-            "built_at": labels.get(BUILT_AT_LABEL),
-            "contract_mismatch": await self._contract_mismatch(
-                digest, labels, image_commit
-            ),
-        }
+        mismatch = await self._contract_mismatch(
+            digest, labels, image_commit, refresh=refresh
+        )
+        if generation == self._contract_reason_generation and (
+            self._prepared_runner_image is None or self._prepared_runner_image == digest
+        ):
+            self.runner_image_info = {
+                "digest": digest,
+                "source_commit": image_commit,
+                "source_branch": labels.get(SOURCE_BRANCH_LABEL),
+                "built_at": labels.get(BUILT_AT_LABEL),
+                "contract_mismatch": mismatch,
+            }
         if digest not in self._provenance_logged:
             self._provenance_logged.add(digest)
             logger.info(
@@ -496,37 +612,44 @@ class GcpBatchRunner:
         if warning is not None and digest not in self._provenance_warned:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", digest, warning)
+        return mismatch
 
-    async def _wrong_provider(self, digest: str) -> str | None:
-        """`runner_image_wrong_provider` when the image's entrypoint starts another
-        provider's runner module (a wrong-provider build under this tag, 2026-09-30)."""
-        entrypoint_for = getattr((await self._c()).images, "entrypoint_for", None)
-        if entrypoint_for is None:
+    async def _wrong_provider(
+        self, digest: str, *, refresh: bool = False
+    ) -> str | None:
+        """Use the shared exact bootstrap policy with ordinary metadata tolerance."""
+        images = (await self._c()).images
+        if images is None or getattr(images, "entrypoint_for", None) is None:
+            if refresh:
+                raise ImageResolveError(
+                    "runner image entrypoint capability unavailable"
+                )
             return None
         try:
-            entrypoint = await entrypoint_for(digest)
+            return await provider_reason(images, digest, "gcpbatch", refresh=refresh)
         except (ImageResolveError, ValueError) as exc:
+            if refresh:
+                raise
             logger.warning("runner image entrypoint not read: %s", exc)
             return None
-        modules = [part for part in entrypoint or () if part.startswith("ge_core.")]
-        expected_module = expected_entrypoint("gcpbatch")[-1]
-        if not modules or expected_module in modules:
-            return None
-        return (
-            f"runner_image_wrong_provider: {digest} starts {modules[-1]}, not "
-            f"{expected_module}; point GE_GCPBATCH__RUNNER_IMAGE at a gcpbatch build"
-        )
 
     async def _contract_mismatch(
-        self, digest: str, labels: dict[str, str], source_commit: str | None
+        self,
+        digest: str,
+        labels: dict[str, str],
+        source_commit: str | None,
+        *,
+        refresh: bool = False,
     ) -> str | None:
         """233c: `runner_image_behind_contract`, or `None`; logs an unknown
         worker side once per digest. Reading the lock stays off the event loop."""
-        wrong_provider = await self._wrong_provider(digest)
+        wrong_provider = await self._wrong_provider(digest, refresh=refresh)
         if wrong_provider is not None:
             return wrong_provider
         image_contract = image_contract_digest(labels)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
+        if worker_contract is None and refresh:
+            raise ImageResolveError("worker runner contract unavailable")
         if worker_contract is None and digest not in self._contract_unknown_logged:
             self._contract_unknown_logged.add(digest)
             logger.info("runner contract not compared for %s: worker unknown", digest)
@@ -540,25 +663,42 @@ class GcpBatchRunner:
             reference_setting="GE_GCPBATCH__RUNNER_IMAGE",
         )
 
-    async def contract_reason(self) -> str | None:
-        """233c: the `runner_image_behind_contract` reason readiness shows, or
-        `None`; cached so a readiness poll adds no registry round trip."""
+    async def contract_reason(self, *, refresh: bool = False) -> str | None:
+        """Cache readiness unless preparation requests fresh manifest availability."""
         now = _monotonic()
         cached = self._contract_reason_cache
-        if cached is not None and cached[0] > now:
+        if not refresh and cached is not None and cached[0] > now:
             return cached[1]
+        self._contract_reason_generation += 1
+        generation = self._contract_reason_generation
         try:
-            await self._runner_image()
+            digest = await self._runner_image(refresh=refresh)
+            if refresh and "@sha256:" in digest:
+                self._launch_runner_image.set(digest)
             reason = None
         except GcpBatchRefused as exc:
             reason = str(exc)
+        except RunnerPublicationConfigurationError as exc:
+            reason = f"runner_publication_configuration: {exc}"
         except Exception as exc:  # Codex review round 1 #2: never 500 readiness
             logger.warning(
                 "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
             )
             reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
-        self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
+        if generation == self._contract_reason_generation:
+            self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
+
+    async def _prepare_launch_image(self) -> str | None:
+        """Capture the fresh immutable image for this task's placement pass."""
+        token = self._launch_runner_image.set(None)
+        try:
+            # Stack layer 6 binds production preparation in JobService.poll;
+            # layer 4 supplies the phase-boundary hook.
+            await prepare_before_launch()
+            return self._launch_runner_image.get()
+        finally:
+            self._launch_runner_image.reset(token)
 
     async def _code_env(self) -> dict[str, str]:
         """Ship this worker's wheels to the shared CAS the VM already reads (U9)."""
@@ -1044,6 +1184,9 @@ class GcpBatchRunner:
         )
 
     def _budget_expired(self, typed: GcpBatchHandle) -> bool:
+        """Check placement expiry; runner preparation suspends this budget."""
+        if typed.live().runner_preparation_held_at is not None:
+            return False
         started = typed.placement_started_at
         if started is None:
             return False
@@ -1088,6 +1231,36 @@ class GcpBatchRunner:
             )
             if typed.placement_started_at is not None:
                 paused = self._clock() - record.quota_held_at
+                updated = updated.model_copy(
+                    update={"placement_started_at": typed.placement_started_at + paused}
+                )
+            return updated
+        return typed
+
+    def _apply_preparation_hold(
+        self, typed: GcpBatchHandle, held: bool
+    ) -> GcpBatchHandle:
+        """Pause placement and quota clocks while the runner publication is pending."""
+        record = typed.live()
+        if held and record.runner_preparation_held_at is None:
+            return _with_record(
+                typed,
+                record.model_copy(update={"runner_preparation_held_at": self._clock()}),
+            )
+        if not held and record.runner_preparation_held_at is not None:
+            paused = self._clock() - record.runner_preparation_held_at
+            updated = _with_record(
+                typed,
+                record.model_copy(
+                    update={
+                        "runner_preparation_held_at": None,
+                        "quota_held_at": record.quota_held_at + paused
+                        if record.quota_held_at
+                        else None,
+                    }
+                ),
+            )
+            if typed.placement_started_at is not None:
                 updated = updated.model_copy(
                     update={"placement_started_at": typed.placement_started_at + paused}
                 )
@@ -1239,7 +1412,6 @@ class GcpBatchRunner:
         record = typed.live()
         attempt = _next_attempt(record)
         phase = typed.phase.value
-        # Every branch below creates a Batch job or a hold, so both gates run first.
         if typed.cancel_requested or await _cancel_wanted(observer):
             await self._release_left_behind(typed)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
@@ -1258,12 +1430,77 @@ class GcpBatchRunner:
         zero_wave = False
         released: set[str] = set()
 
+        def clear_released_capacity(value: GcpBatchHandle) -> GcpBatchHandle:
+            """Confirmed preparation cleanup invalidates the old placement grant."""
+            if value.live().reservation:
+                return value
+            value = _with_record(
+                value,
+                value.live().model_copy(
+                    update={"skip_quota_check": False, "capacity_acquired_at": None}
+                ),
+            )
+            if value.advance_pending is not None:
+                value = value.model_copy(
+                    update={
+                        "advance_pending": value.advance_pending.model_copy(
+                            update={
+                                "skip_quota_check": False,
+                                "capacity_acquired_at": None,
+                            }
+                        )
+                    }
+                )
+            return value
+
         if target is not None:
             adopted = await self._adopt_intended(
-                clients, typed, target, attempt, reserving=reserving
+                clients,
+                self._apply_preparation_hold(typed, False),
+                target,
+                attempt,
+                reserving=reserving,
             )
             if adopted is not None:
                 return adopted
+        if record.runner_preparation_held_at is not None and record.reservation:
+            typed = await self._release(typed, typed.phase)
+            if typed.live().reservation:
+                await self._write_handle(typed)
+                return self._run_handle(typed, RunStatus.RUNNING)
+            typed = clear_released_capacity(typed)
+            await self._write_handle(typed)
+            target = typed.advance_pending
+        typed = self._apply_preparation_hold(typed, True)
+        await self._write_handle(typed)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
+        try:
+            runner_image = await self._prepare_launch_image()
+        # Stack layer 6 JobService.poll settles RunnerPreparationFailed;
+        # this adapter returns only recoverable holds as RUNNING.
+        except RunnerPreparationPending:
+            had_reservation = typed.live().reservation is not None
+            typed = await self._release(typed, typed.phase)
+            if had_reservation:
+                typed = clear_released_capacity(typed)
+            await self._release_left_behind(typed)
+            typed = self._apply_preparation_hold(typed, True)
+            await checkpoint_runner_preparation(
+                typed.model_dump_json(),
+                preparing=typed.live().runner_preparation_held_at is not None,
+            )
+            await self._write_handle(typed)
+            return self._run_handle(typed, RunStatus.RUNNING)
+        typed = self._apply_preparation_hold(typed, False)
+        await self._write_handle(typed)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
+        record = typed.live()
         if target is not None and target.skip_quota_check:
             kept = (
                 ReservationHold(
@@ -1290,7 +1527,12 @@ class GcpBatchRunner:
                 and not _reshaped(settled, position)
             ):
                 return await self._create(
-                    typed, position, attempt, hold=kept, skip_quota_check=True
+                    typed,
+                    position,
+                    attempt,
+                    hold=kept,
+                    skip_quota_check=True,
+                    runner_image=runner_image,
                 )
             else:
                 follow = self._follow_group(typed, phase, position, settled)
@@ -1328,7 +1570,11 @@ class GcpBatchRunner:
                         and not _reshaped(settled, position)
                     ):
                         return await self._create(
-                            typed, position, attempt, hold=left_behind
+                            typed,
+                            position,
+                            attempt,
+                            hold=left_behind,
+                            runner_image=runner_image,
                         )
                     else:
                         follow = self._follow_group(typed, phase, position, settled)
@@ -1414,7 +1660,9 @@ class GcpBatchRunner:
                 # create from this stale position on that answer.
                 break
             if position.zone is None:
-                return await self._create(typed, position, attempt, hold=None)
+                return await self._create(
+                    typed, position, attempt, hold=None, runner_image=runner_image
+                )
             hold, outcome, reason = await self._probe(clients, name, position)
             if outcome in _WAIT_OUTCOMES:
                 waiting = True
@@ -1485,7 +1733,9 @@ class GcpBatchRunner:
                 zone=position.zone,
                 machine_type=position.machine_type,
             )
-            return await self._create(typed, position, attempt, hold=hold)
+            return await self._create(
+                typed, position, attempt, hold=hold, runner_image=runner_image
+            )
 
         if waiting:
             return await self._wait_for_next_poll(
@@ -1709,10 +1959,11 @@ class GcpBatchRunner:
         *,
         hold: ReservationHold | None,
         skip_quota_check: bool = False,
+        runner_image: str | None = None,
     ) -> RunHandle:
-        """Create the Batch job for *position*, recording the handle before the call."""
+        """Create using the placement pass's proven image when supplied."""
         try:
-            runner_image = await self._runner_image()
+            runner_image = runner_image or await self._runner_image()
             code_env = await self._code_env()
         except (GcpBatchRefused, CodeBundleUnavailable) as exc:
             if hold is not None:
@@ -1876,25 +2127,25 @@ class GcpBatchRunner:
     async def _release(
         self, typed: GcpBatchHandle, *phases: BatchPhase
     ) -> GcpBatchHandle:
+        """Retain recorded holds until a reservation client confirms their deletion."""
         clients = await self._c()
+        if clients.reservations is None:
+            return typed
         for phase in phases:
             record = typed.agent if phase is BatchPhase.AGENT else typed.grader
             if record is None or not record.reservation or not record.zone:
                 continue
-            if clients.reservations is not None:
-                try:
-                    await self._release_reservation(
-                        record.reservation, zone=record.zone
-                    )
-                except TimeoutError as exc:
-                    # The delete keeps running server-side; a later release
-                    # (terminal, or reconcile) retries it and NotFound is done.
-                    logger.warning(
-                        "releasing %s timed out; retrying later: %s",
-                        record.reservation,
-                        exc,
-                    )
-                    continue
+            try:
+                await self._release_reservation(record.reservation, zone=record.zone)
+            except TimeoutError as exc:
+                # A timed-out delete may complete server-side; terminal cleanup or
+                # reconciliation retries it, with NotFound confirming absence.
+                logger.warning(
+                    "releasing %s timed out; retrying later: %s",
+                    record.reservation,
+                    exc,
+                )
+                continue
             typed = _with_record_for(
                 typed,
                 phase,

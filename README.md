@@ -118,9 +118,8 @@ catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
                      gcpbatch, aws-ec2, temporal, litellm, relay, db-dumps,
                      beast, systemd units
-okf/                 knowledge base: architectures, ADRs, runbooks, schemas,
-                     datasets, and the generated graph
-docs/                plans, testing audits, diagrams, spikes, older ADRs
+okf/                 the documentation: architectures, ADRs, runbooks, schemas,
+                     datasets, research, diagrams, and the generated graph
 scripts/             repo tooling, including the pre-push classifier and
                      the review-receipt checker
 ```
@@ -250,8 +249,9 @@ holds the run. To migrate by hand, run
 
 ## Knowledge base (OKF)
 
-`okf/` is the maintained description of the system: architectures, ADRs, runbooks,
-schemas and dataset specs in the OKF v0.2 format. `okf/coverage-policy.json` maps source files
+`okf/` is the documentation, and the only place for it: architectures, ADRs, runbooks,
+schemas, dataset specs, research and diagrams in the OKF v0.2 format. Plans and working
+notes are not committed here. `okf/coverage-policy.json` maps source files
 to the notes that cover them. A change that touches covered code updates those notes
 in the same PR, and `make contracts` enforces this with `ge-okf impact` and
 `ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,

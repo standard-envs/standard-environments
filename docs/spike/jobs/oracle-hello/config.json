@@ -1,9 +1,0 @@
-{
-    "job_name": "oracle-hello",
-    "jobs_dir": "/Users/djb/Projects/general-environments/docs/spike/jobs",
-    "tasks": [
-        {
-            "path": "examples/tasks/hello-world"
-        }
-    ]
-}

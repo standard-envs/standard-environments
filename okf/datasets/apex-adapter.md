@@ -12,7 +12,6 @@ tags:
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
-  - "docs/adr/0001-dataset-conversion-import-boundary.md"
   - "packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py"
   - "packages/ge-adapter-apex/src/ge_adapter_apex/loader.py"
   - "packages/ge-adapter-apex/src/ge_adapter_apex/task-template/environment/Dockerfile"
@@ -20,10 +19,10 @@ sources:
   - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/conversion_failures.jsonl"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:53:58Z"
-  details: "OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows. Review fix (2026-10-03, round 4): the loader sentence says a task absent from dataset.toml is still yielded, with no digest."
-  method: "OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Review fix (2026-10-03, round 4): read it against load_tasks and load_task in loader.py. Earlier: automated-schema-check"
+  by: "claude/fold-docs-into-okf"
+  at: "2026-10-03T18:32:42Z"
+  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/adr/0001-dataset-conversion-import-boundary.md as a source, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): rewrote the overview, conversion pipeline, world data and failure sections, and added a section on the loader. Claim-by-claim read (2026-10-03): the conversion-failures keys add exception_type, present on 24 of 33 rows. Review fix (2026-10-03, round 4): the loader sentence says a task absent from dataset.toml is still yielded, with no digest."
+  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): read against packages/ge-adapter-apex adapter.py, loader.py, main.py, and the task-template task.toml, Dockerfile, tests/test.sh, tests/rubric/rubric.toml, plus .notes/planning/conversion_failures.jsonl. Claim-by-claim read (2026-10-03): read every claim against adapter.py, main.py, loader.py and the task template (task.toml, environment/Dockerfile, tests/test.sh, tests/Dockerfile), and the key sets in the conversion failures log. Review fix (2026-10-03, round 4): read it against load_tasks and load_task in loader.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -35,6 +34,9 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
+covers:
+  # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
+  - "docs/adr/0001-dataset-conversion-import-boundary.md"
 ---
 
 # APEX Benchmark Adapter and Conversion Specification
