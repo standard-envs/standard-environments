@@ -143,6 +143,17 @@ async def test_local_source_pins_survive_job_persistence(session, users, tmp_pat
     )
     await session.refresh(job)
     assert job.environment_kwargs == {"source_build_images": images}
+    replay = await submit_task_job(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        environment="docker",
+        environment_kwargs={"source_build_images": images},
+    )
+    assert replay.job_id == job.job_id
 
 
 async def test_generated_admission_batches_exact_receipts_once(
