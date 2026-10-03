@@ -744,3 +744,53 @@ def test_default_build_allowlist_covers_docker_public_pull_endpoints():
     }
     assert required <= set(Skill2EnvSettings().build_allowed_hosts)
     assert Skill2EnvSettings(build_allowed_hosts=[]).build_allowed_hosts == []
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "no_trial", "extra_trial", "exception", "verifier", "rewards"]
+)
+def test_secured_harbor_refuses_incomplete_or_exceptional_trials(
+    tmp_path, monkeypatch, fault
+):
+    """Only one exception-free Harbor trial with verifier rewards can be accepted."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from harbor.job import Job
+
+    from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditError
+    from ge_core.plugins.skill2env.runtime import SecuredHarborTrialRunner
+
+    task = tmp_path / "task"
+    task.mkdir()
+    rewards = {"artifact": 1.0}
+    trial = SimpleNamespace(
+        exception_info="failed" if fault == "exception" else None,
+        verifier_result=None
+        if fault == "verifier"
+        else SimpleNamespace(rewards=None if fault == "rewards" else rewards),
+    )
+    trials = (
+        []
+        if fault == "no_trial"
+        else [trial, trial]
+        if fault == "extra_trial"
+        else [trial]
+    )
+    job = SimpleNamespace(
+        run=AsyncMock(return_value=SimpleNamespace(trial_results=trials))
+    )
+    create = AsyncMock(return_value=job)
+    monkeypatch.setattr(Job, "create", create)
+    runner = SecuredHarborTrialRunner()
+    if fault is None:
+        assert runner.run(task, agent="oracle", jobs_dir=tmp_path / "jobs") == rewards
+    else:
+        with pytest.raises(BuildAuditError):
+            runner.run(task, agent="oracle", jobs_dir=tmp_path / "jobs")
+    config = create.await_args.args[0]
+    assert config.n_attempts == config.n_concurrent_trials == 1
+    assert (
+        config.environment.import_path
+        == "ge_core.harbor.source_environment:SourceDockerEnvironment"
+    )
