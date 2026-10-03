@@ -10,6 +10,7 @@ from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
 from ge_core.harbor.compose_networks import (
+    _check_namespace_chains,
     egress_controlled_phases,
     validate_compose_networks,
 )
@@ -300,6 +301,20 @@ REFUSED = {
     # Review (Sonnet, 4a4b48536): Compose refuses this cycle, so it could never start.
     "mode_service_cycle": "services:\n  main:\n    network_mode: service:proxy\n"
     "  proxy:\n    network_mode: service:main\n",
+    # Review (Codex, PR 659): Compose or Docker refuses each beside a network_mode.
+    "mode_service_with_networks": "services:\n  main:\n"
+    "    network_mode: service:api\n    networks: [app]\n  api: {}\n"
+    "networks:\n  app: {}\n",
+    "mode_none_with_networks": "services:\n  main:\n    network_mode: none\n"
+    "    networks: [app]\nnetworks:\n  app: {}\n",
+    "mode_service_with_ports": "services:\n  main:\n"
+    "    network_mode: service:api\n    ports: ['8080']\n  api: {}\n",
+    "mode_service_with_expose": "services:\n  main:\n"
+    "    network_mode: service:api\n    expose: ['8080']\n  api: {}\n",
+    "mode_service_with_hostname": "services:\n  main:\n"
+    "    network_mode: service:api\n    hostname: web\n  api: {}\n",
+    "mode_service_with_extra_hosts": "services:\n  main:\n"
+    "    network_mode: service:api\n    extra_hosts: ['a:10.0.0.1']\n  api: {}\n",
     "network_external": _network("    external: true\n"),
     "network_named_host": _network("    name: host\n"),
     "network_macvlan": _network("    driver: macvlan\n"),
@@ -521,3 +536,26 @@ async def test_egress_rule_skips_a_compose_file_harbor_never_loads(
     )
     await env.start(False)
     start.assert_awaited_once_with(False)
+
+
+def test_a_long_namespace_chain_is_walked_once():
+    """Review (Codex security, PR 659): the walk restarted at every service, so an
+    uploaded 8,000-service chain cost 32 million hops on the API's event loop."""
+
+    class Counted(dict):
+        """A service map that counts its lookups."""
+
+        reads = 0
+
+        def __getitem__(self, key):
+            """Count, then answer."""
+            Counted.reads += 1
+            return super().__getitem__(key)
+
+    size = 4000
+    services = Counted(
+        {f"s{i}": {"network_mode": f"service:s{i + 1}"} for i in range(size)}
+    )
+    services[f"s{size}"] = {"network_mode": "none"}
+    _check_namespace_chains(services)
+    assert Counted.reads <= size + 1

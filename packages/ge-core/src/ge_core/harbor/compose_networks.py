@@ -243,7 +243,16 @@ def _check_service_network(
                 f"network_mode {mode!r} on service {name!r} is not permitted: "
                 "only none or service:<another service in this file>"
             )
+        # Docker gives a joined namespace no ports, hostname or hosts of its own.
+        for key in ("ports", "expose", "hostname", "extra_hosts"):
+            if service.get(key) is not None:
+                raise _refuse(
+                    f"{key} on service {name!r} cannot be set beside "
+                    f"network_mode {mode!r}"
+                )
     attached = service.get("networks")
+    if mode is not None and attached is not None:
+        raise _refuse(f"service {name!r} sets both network_mode and networks")
     if attached is None or (
         isinstance(attached, list) and all(isinstance(n, str) for n in attached)
     ):
@@ -257,18 +266,23 @@ def _check_service_network(
 
 
 def _check_namespace_chains(services: dict[str, Any]) -> None:
-    """Refuse network_mode service: links that loop; Compose would never start them."""
+    """Refuse network_mode service: links that loop; Compose would never start them.
+    Each service is read once, so a long chain costs its length, not its square."""
+    settled: set[str] = set()
     for start in services:
-        seen, name = {start}, start
-        while isinstance(mode := services[name].get("network_mode"), str):
-            if not mode.startswith("service:"):
-                break
-            name = mode.removeprefix("service:")
-            if name in seen:
+        walk: dict[str, None] = {}
+        name = start
+        while name not in settled:
+            if name in walk:
                 raise _refuse(
                     f"network_mode on service {start!r} loops back to {name!r}"
                 )
-            seen.add(name)
+            walk[name] = None
+            mode = services[name].get("network_mode")
+            if not isinstance(mode, str) or not mode.startswith("service:"):
+                break
+            name = mode.removeprefix("service:")
+        settled.update(walk)
 
 
 def _plain_attachment(options: Any) -> bool:
@@ -331,6 +345,10 @@ def _check_narrowing(name: str, service: dict[str, Any]) -> None:
             raise _refuse(
                 f"security_opt {option!r} on service {name!r} is not permitted"
             )
+    # Review (Codex, PR 659) asked for cap_drop names to be checked against the
+    # kernel's list. Not done: a drop can only narrow, Docker refuses an unknown
+    # name at create, and a list kept here would refuse each capability the kernel
+    # adds (BPF, PERFMON and CHECKPOINT_RESTORE arrived in 5.8 and 5.9).
     drops = _listed(service.get("cap_drop"))
     if not all(isinstance(cap, str) for cap in drops) or not isinstance(
         service.get("read_only", False), bool
