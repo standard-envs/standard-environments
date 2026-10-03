@@ -466,6 +466,7 @@ def _selected_analysis_directories(
 
 
 _HEREDOC_OPEN = r"<<[ \t]*'(?P<delimiter>\w+)'"
+_EQUIVALENT_QUOTING = re.compile(r"<<[ \t]*(?:\"(\w+)\"|\\(\w+))")
 _WRITE_TARGET = r">[ \t]*/app/analysis\.json"
 _ANALYSIS_HEREDOCS = tuple(
     re.compile(
@@ -483,6 +484,9 @@ def _heredoc_analysis_content(command: object) -> str | None:
     """The exact body a lone quoted-heredoc `cat` writes to the analysis path."""
     if not isinstance(command, str):
         return None
+    # `<<"EOF"` and `<<\EOF` suppress expansion exactly as `<<'EOF'` does; only the
+    # first operator is rewritten, so a later look-alike inside the body is untouched.
+    command = _EQUIVALENT_QUOTING.sub(lambda m: f"<<'{m[1] or m[2]}'", command, count=1)
     for pattern in _ANALYSIS_HEREDOCS:
         match = pattern.match(command)
         # The shell ends the heredoc at the first delimiter line, so a greedy body that
@@ -552,22 +556,26 @@ def _call_exited_zero(call: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
     )
 
 
+_ANALYSIS_PATH = r"[\"']?(?:/app/)?analysis\.json[\"']?"
 _UNSEEN_WRITE = re.compile(
-    r"(?:\d?>>?|\btee\b[^\n|;&]*|\bsed\s+-\S*i\b[^\n]*|\b(?:mv|cp)\b[^\n]*|\bof=)"
-    r"\s*[\"']?(?:/app/)?analysis\.json"
+    rf"\d?>>?\s*{_ANALYSIS_PATH}"
+    rf"|\b(?:tee|truncate|rm|shred|unlink|install|ln|mv)\b[^\n;&|]*{_ANALYSIS_PATH}"
+    rf"|\bsed\s+-\S*i\b[^\n]*{_ANALYSIS_PATH}"
+    rf"|\bcp\b[^\n;&|]*\s{_ANALYSIS_PATH}\s*(?:#[^\n]*)?(?:$|[;&|\n])"
+    rf"|\bof={_ANALYSIS_PATH}"
     r"|open\(\s*[\"'][^\"']*analysis\.json[\"']\s*,\s*[\"'][wax]"
-    r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes)"
+    r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes|unlink|touch)"
+    r"|\bos\.(?:remove|unlink|rename|replace|truncate)\(",
+    re.MULTILINE,
 )
 
 
-def _may_rewrite_analysis(
-    command: object, call: Mapping[str, Any], step: Mapping[str, Any]
-) -> bool:
-    """Whether a command that ran may have changed the file without showing how."""
+def _may_rewrite_analysis(command: object) -> bool:
+    """Whether a command may have changed the file, whatever its exit status."""
     return (
         isinstance(command, str)
+        and "analysis.json" in command
         and _UNSEEN_WRITE.search(command) is not None
-        and _call_exited_zero(call, step)
     )
 
 
@@ -594,7 +602,7 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
             if not isinstance(arguments, Mapping):
                 continue
             if call.get("function_name") == "run_command" and _may_rewrite_analysis(
-                arguments.get("CommandLine"), call, step
+                arguments.get("CommandLine")
             ):
                 cores = set()
             if call.get("function_name") == "write_to_file":

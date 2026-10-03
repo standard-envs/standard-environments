@@ -8,7 +8,10 @@ browser checks below.
 ## Existing shared key on Beast
 
 Use `--budget-mode application` for the existing Beast protocol: Jev primary,
-then `codex/gpt-6-luna:medium` on the logged-in subscription. Load the checkout's
+with `GE_API_TAXONOMY_FALLBACK_TRANSPORT=none` (the default): Jev's own low-confidence
+answer is committed as its best guess and an outright Jev failure stays unresolved.
+OpenAI's safety filter refused biology tasks sent through the former
+`codex/gpt-6-luna:medium` subscription fallback. Load the checkout's
 `.env` and `~/.config/ge/orchestrator.env`; keep key values out of logs and shell
 arguments. This mode does not require another key or a provider-side cap.
 Run from a separate merged checkout, leaving `~/ge-release` to the dataset worker.
@@ -24,6 +27,11 @@ while recording zero new calls, tokens or cost.
 Classifier prompt revisions reuse this ledger and its cumulative allowance, but
 reuse only responses from the same classifier version. Old request intents
 without a version inherit the ledger header's original classifier version.
+Dropping the fallback (`GE_API_TAXONOMY_FALLBACK_TRANSPORT=none`) also reuses this
+ledger and its charges. The move is one-way: the ledger records `fallback_dropped`
+and then refuses to reopen with any fallback route, and code from before this record
+existed refuses the ledger. Any other fallback-route change is refused, and each stage
+report still needs a new file because a stage is pinned to one fallback policy.
 After a quality failure, retain the rejected stage and start a new sample report
 at the merged correction commit. Stage journals remain pinned to their original
 commit and classifier version; the global $10 allowance does not restart.
@@ -60,7 +68,8 @@ including any overshoot.
 `--concurrency 100` admits up to 100 classifications at once. The ledger lock
 covers intent and completion writes, not provider waits. Identical in-flight
 evidence on the same route shares one provider call. To allow 100 concurrent
-Luna fallbacks too, set `GE_API_TAXONOMY_SUBSCRIPTION_MAX_CONCURRENCY=100`.
+subscription fallbacks too (only when one is configured), set
+`GE_API_TAXONOMY_SUBSCRIPTION_MAX_CONCURRENCY=100`.
 Changing concurrency or the merged commit requires a new stage report; retain
 the same budget ledger, prior reports and cumulative charges.
 

@@ -1,0 +1,390 @@
+"""A task whose Compose the runtime would refuse is refused at import and publish."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from harbor_dataset_test_support import admin_principal, write_base_fixture
+
+from ge_api.services import bundles
+from ge_api.services.bundles import (
+    TaskComposeRefused,
+    harbor_content_digest,
+    ingest_bundle,
+    parse_bundle,
+    prepare_bundle,
+    prepare_stored_bundle,
+)
+from ge_api.services.forks import ForkRefused, fork_task
+from ge_api.services.harbor_dataset_curate import (
+    MANIFEST_NAME,
+    write_manifest,
+    write_object,
+)
+from ge_api.services.harbor_dataset_import import (
+    HarborDatasetImporter,
+    ImportLimits,
+    LocalManifestReader,
+    ManifestLocation,
+    RejectingDatasetPublisher,
+)
+from ge_api.testing import WholeBundleGuard, write_bundle
+from ge_core.layer_manifest import (
+    decode_layer_manifest,
+    encode_layer_manifest,
+    tree_entries,
+    tree_resources,
+)
+from ge_core.ports.identity import Principal, Role
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+# frontier-cs-algorithm's go-judge verifier as published (CAS sha256:e652b1a4...).
+PRIVILEGED_VERIFIER = """services:
+  judge:
+    image: "frontier-cs-algorithm-judge:0.1.0"
+    privileged: true
+    cgroup: host
+"""
+
+# dealbench-100-suite's networks as published (CAS sha256:479edc1e...).
+DEALBENCH_NETWORKS = """services:
+  main:
+    networks: [agent-egress, dealbench]
+  world:
+    image: dealbench-100-suite-dealbench-075-world:0.1.0
+    networks: [dealbench]
+networks:
+  agent-egress: {}
+  dealbench:
+    internal: true
+"""
+
+
+# terminal-bench-4 nextjs-performance (fe69a3ad) as published, trimmed.
+TB4_EXPOSED_SIBLING = """services:
+  main:
+    network_mode: "service:warehouse-api"
+  warehouse-api:
+    image: warehouse-api:test
+    expose: ["4100", "4101"]
+"""
+
+
+class UntouchableStorage:
+    """Object storage that fails the test if anything reaches it."""
+
+    def __getattr__(self, name: str):
+        """Every storage call is a publish the refusal should have prevented."""
+        raise AssertionError(f"storage.{name} reached before admission refused")
+
+
+def _task(root: Path, compose: str, phase: str = "environment") -> Path:
+    """A minimal task bundle whose *phase* ships *compose*."""
+    (root / phase).mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname = "fixture/compose"\n')
+    (root / "instruction.md").write_text("Do the thing.\n")
+    (root / phase / "docker-compose.yaml").write_text(compose)
+    return root
+
+
+def _fixture_with_compose(root: Path, compose: str, phase: str) -> str:
+    """The base canonical fixture with one Compose file added, every digest redone."""
+    write_base_fixture(root)
+    document = json.loads((root / MANIFEST_NAME).read_bytes())
+    task = document["tasks"][0]
+    task_dir = root / task["bundle_path"]
+    data = compose.encode()
+    (task_dir / phase / "docker-compose.yaml").write_bytes(data)
+    entries = tree_entries(task_dir)
+    layer = encode_layer_manifest(entries)
+    task["bundle_digest"] = harbor_content_digest(task_dir)
+    task["bundle_manifest_digest"] = write_object(root, layer)
+    task["resources"] = tree_resources(entries)
+    document["objects"] += [
+        {
+            "content_type": None,
+            "digest": write_object(root, data),
+            "kind": "blob",
+            "size_bytes": len(data),
+        },
+        {
+            "content_type": "application/vnd.ge.layer-manifest+json",
+            "digest": task["bundle_manifest_digest"],
+            "kind": "layered_manifest",
+            "size_bytes": len(layer),
+        },
+    ]
+    document["objects"].sort(key=lambda item: item["digest"])
+    return write_manifest(root, document)
+
+
+async def _dry_run(root: Path, digest: str, snapshots: Path):
+    """The importer's preflight, which every publish runs first."""
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=RejectingDatasetPublisher(),
+        limits=ImportLimits(),
+        snapshot_parent=snapshots,
+    )
+    return await importer.import_harbor_dataset(
+        ManifestLocation(root=root), digest, dry_run=True
+    )
+
+
+@pytest.mark.parametrize("phase", ["environment", "tests"])
+def test_parse_refuses_a_compose_the_runtime_would_refuse(tmp_path, phase):
+    """parse_bundle raises the runtime's own reason, prefixed with the file."""
+    _task(tmp_path, PRIVILEGED_VERIFIER, phase)
+    with pytest.raises(TaskComposeRefused) as refused:
+        parse_bundle(tmp_path)
+    assert str(refused.value) == (
+        f"{phase}/docker-compose.yaml: task Compose key 'privileged' "
+        "on service 'judge' is not permitted"
+    )
+
+
+def test_parse_admits_bridge_safe_networks(tmp_path):
+    """A bridge-safe file parses as before."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+async def test_publish_refuses_before_storing_anything(tmp_path):
+    """prepare_bundle refuses before a byte reaches storage."""
+    _task(tmp_path, PRIVILEGED_VERIFIER, "tests")
+    with pytest.raises(TaskComposeRefused, match="privileged"):
+        await prepare_bundle(UntouchableStorage(), tmp_path)  # type: ignore[arg-type]
+
+
+async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
+    """The importer's preflight names the code, task, file and reason."""
+    root = tmp_path / "dataset"
+    digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "tests")
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+
+    report = await _dry_run(root, digest, snapshots)
+
+    assert report.status == "refused"
+    assert [(d.code, d.record_kind) for d in report.diagnostics] == [
+        ("task_compose_refused", "task")
+    ]
+    assert report.diagnostics[0].detail == (
+        "dataset import refused: task_compose_refused: fixture/minimal-no-app: "
+        "tests/docker-compose.yaml: task Compose key 'privileged' on service "
+        "'judge' is not permitted"
+    )
+
+
+async def test_import_admits_a_dataset_on_bridge_safe_networks(tmp_path):
+    """The same fixture on bridge-safe networks passes the preflight."""
+    root = tmp_path / "dataset"
+    digest = _fixture_with_compose(root, DEALBENCH_NETWORKS, "environment")
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+
+    report = await _dry_run(root, digest, snapshots)
+
+    assert report.status == "dry_run_valid", report.diagnostics
+
+
+async def test_forking_a_task_published_before_admission_is_a_refusal(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Review (Sonnet, 4a4b48536): such a fork raised past ForkRefused into a 500."""
+    root = write_bundle(tmp_path / "parent")
+    (root / "tests" / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with monkeypatch.context() as unchecked:
+        unchecked.setattr(bundles, "validate_compose_networks", lambda *a, **k: None)
+        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+
+    with pytest.raises(ForkRefused, match="key 'privileged' on service 'judge'"):
+        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="w-fork")
+
+
+def test_parse_refuses_an_exposed_service_the_egress_sidecar_joins(tmp_path):
+    """Review (Codex, PR 659): tb4 nextjs-performance under allowlist never starts."""
+    _task(tmp_path, TB4_EXPOSED_SIBLING)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[environment]\n'
+        "network_mode = 'allowlist'\nallowed_hosts = ['a.example']\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="cannot keep expose"):
+        parse_bundle(tmp_path)
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n')
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+def test_parse_leaves_the_egress_rule_off_a_yml_harbor_never_loads(tmp_path):
+    """Review (Codex, PR 659): admission and runtime agree on which files meet it."""
+    _task(tmp_path, "services:\n  main: {}\n")
+    (tmp_path / "environment" / "docker-compose.yml").write_text(TB4_EXPOSED_SIBLING)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[environment]\n'
+        "network_mode = 'allowlist'\nallowed_hosts = ['a.example']\n"
+    )
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+
+
+STEP_TASK_TOML = (
+    '[task]\nname = "fixture/compose"\n'
+    "[verifier]\nenvironment_mode = 'separate'\n"
+    "[verifier.environment]\nnetwork_mode = 'no-network'\n"
+    "[[steps]]\nname = 'one'\n"
+)
+
+
+async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
+    tmp_path, bundle_storage
+):
+    """Review (Codex, PR 659): Harbor starts `steps/<name>/tests/docker-compose.yaml`
+    for that step's verifier, and admission never opened it."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    with pytest.raises(TaskComposeRefused) as refused:
+        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+    assert str(refused.value).startswith(
+        "steps/one/tests/docker-compose.yaml: task Compose key 'privileged'"
+    )
+
+    # The step's own no-network policy brings the sidecar, which refuses `expose`.
+    (step / "docker-compose.yaml").write_text(
+        "services:\n  judge:\n    image: j:1\n    expose: ['8081']\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="steps/one/tests.*cannot keep expose"):
+        parse_bundle(tmp_path)
+
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    prepared = await prepare_stored_bundle(
+        bundle_storage, stored.digest, unpacked_bytes=1
+    )
+    assert prepared.metadata.qualified_name == "fixture/compose"
+
+
+async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_storage):
+    """Review (Codex, PR 659): a wildcard read every `steps/*/tests` Compose file an
+    upload carried; now only the task's declared steps are read, at most 32."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    for name in ("one", "stray-1", "stray-2", "stray-3"):
+        step = tmp_path / "steps" / name / "tests"
+        step.mkdir(parents=True)
+        (step / "docker-compose.yaml").write_text(f"# {name}\n{DEALBENCH_NETWORKS}")
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    entries = decode_layer_manifest(await bundle_storage.get_bytes(stored.digest))
+    step_files = {
+        entry.path.split("/")[1]: entry.digest
+        for entry in entries
+        if entry.path.startswith("steps/") and entry.path.endswith("compose.yaml")
+    }
+    guard = WholeBundleGuard(bundle_storage)
+
+    await prepare_stored_bundle(guard, stored.digest, unpacked_bytes=1)
+
+    read = {name for name, digest in step_files.items() if digest in guard.reads}
+    assert read == {"one"}
+
+
+def test_a_task_with_too_many_steps_may_not_ship_step_compose(tmp_path):
+    """Past the step limit no step Compose is read, so shipping one is refused."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(33))
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+    step = tmp_path / "steps" / "s0" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    with pytest.raises(TaskComposeRefused, match="more than 32 steps may not ship"):
+        parse_bundle(tmp_path)
+
+
+def test_a_step_named_with_a_space_has_its_compose_checked(tmp_path):
+    """Review (Codex, PR 659): a grammar narrower than `is_step_name` skipped it."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[[steps]]\nname = "phase one"\n'
+    )
+    step = tmp_path / "steps" / "phase one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with pytest.raises(
+        TaskComposeRefused, match="steps/phase one/tests/docker-compose"
+    ):
+        parse_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("steps", ["steps = 1\n", "steps = [1]\n", "steps = [{}]\n"])
+def test_a_malformed_step_list_reads_no_step_compose_and_does_not_crash(
+    tmp_path, steps
+):
+    """Review (Codex, PR 659): `steps = 1` raised TypeError inside the view."""
+    from ge_core.bundle import step_compose_files
+
+    toml = steps + '[task]\nname = "fixture/compose"\n'
+    assert step_compose_files(toml.encode()) is None
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(toml)
+    assert parse_bundle(tmp_path).schema_valid is False
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    with pytest.raises(TaskComposeRefused, match="may not ship a step Compose file"):
+        parse_bundle(tmp_path)
+
+
+async def test_an_oversized_step_compose_is_refused_before_it_is_read(
+    tmp_path, bundle_storage
+):
+    """Review (Codex security, PR 659): 64 step Compose files at 2 MiB each took
+    77 s to parse; each is now capped at 64 KiB, checked against its recorded size."""
+    from ge_core.storage_stream import TooLarge
+
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    padded = "# pad\n" * 11_000 + DEALBENCH_NETWORKS
+    (step / "docker-compose.yaml").write_text(padded)
+
+    with pytest.raises(TaskComposeRefused, match="steps/one/tests.*over 65536 bytes"):
+        parse_bundle(tmp_path)
+
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    entries = decode_layer_manifest(await bundle_storage.get_bytes(stored.digest))
+    [big] = [e.digest for e in entries if e.path.startswith("steps/one/tests/d")]
+    guard = WholeBundleGuard(bundle_storage)
+    with pytest.raises(TooLarge, match="over the 65536-byte cap"):
+        await prepare_stored_bundle(guard, stored.digest, unpacked_bytes=1)
+    assert big not in guard.reads
+
+
+async def test_forking_a_task_whose_step_compose_is_over_the_cap_is_a_refusal(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Review (Codex, PR 659): the view's `TooLarge` escaped `ForkRefused` as a 500."""
+    import ge_core.bundle as core_bundle
+
+    root = write_bundle(tmp_path / "parent")
+    with (root / "task.toml").open("a") as toml:
+        toml.write('\n[[steps]]\nname = "one"\n')
+    step = root / "steps" / "one"
+    (step / "tests").mkdir(parents=True)
+    (step / "instruction.md").write_text("do it\n")
+    padded = "# pad\n" * 11_000 + DEALBENCH_NETWORKS
+    (step / "tests" / "docker-compose.yaml").write_text(padded)
+    with monkeypatch.context() as uncapped:
+        uncapped.setattr(core_bundle, "_STEP_COMPOSE_CAPS", {})
+        uncapped.setattr(bundles, "MAX_STEP_COMPOSE_BYTES", 10**9)
+        parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+
+    with pytest.raises(ForkRefused, match="over the 65536-byte cap"):
+        await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="big-fork")

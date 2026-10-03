@@ -50,6 +50,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
+    TaskComposeRefused,
     TaskIdentityInAuthoring,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
@@ -72,6 +73,7 @@ from ge_core.bundle import (
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
@@ -261,14 +263,22 @@ async def fork_task(
             f"{qualified} already exists ({occupied}); pick a name nothing holds"
         )
 
-    async with parse_view(storage, parent.archive_digest) as opened:
-        rewrite_task_name(opened.root / "task.toml", qualified)
-        stored, entries = await derive_bundle(storage, opened.entries, opened.changes())
-        prepared = PreparedBundle(
-            metadata=parse_bundle(opened.root),
-            digest=harbor_content_digest_from_entries(opened.root, entries),
-            stored=stored,
-        )
+    try:
+        async with parse_view(storage, parent.archive_digest) as opened:
+            rewrite_task_name(opened.root / "task.toml", qualified)
+            metadata = parse_bundle(opened.root)
+            stored, entries = await derive_bundle(
+                storage, opened.entries, opened.changes()
+            )
+            prepared = PreparedBundle(
+                metadata=metadata,
+                digest=harbor_content_digest_from_entries(opened.root, entries),
+                stored=stored,
+            )
+    except (TaskComposeRefused, TooLarge) as exc:
+        # A task published before admission checked Compose, or with a file over a
+        # view's cap; its fork stops here.
+        raise ForkRefused(f"{qualified} cannot be forked: {exc}") from exc
     try:
         result = await index_prepared_bundle(
             session,

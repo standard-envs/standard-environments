@@ -449,6 +449,8 @@ def test_inventory_links_legacy_aggregate_to_exact_analyzer_trajectory(
 _HEREDOC_FORMS = {
     "redirect_after": "cat << 'EOF' > /app/analysis.json\n{body}\nEOF",
     "redirect_before": "cat > /app/analysis.json << 'ENDJSON'\n{body}\nENDJSON\n",
+    "double_quoted": 'cat << "EOF" > /app/analysis.json\n{body}\nEOF',
+    "backslash": "cat << \\EOF > /app/analysis.json\n{body}\nEOF",
 }
 
 
@@ -673,10 +675,21 @@ def test_a_later_unusable_write_replaces_an_earlier_proven_report(
     assert issue.code == "analysis_invalid"
 
 
+_LATER_COMMANDS = {
+    "redirect": "printf '%s' '{{}}' > /app/analysis.json # {body}",
+    "failing_redirect": "printf '{{}}' > /app/analysis.json; false # {body}",
+    "truncate": "truncate -s 0 /app/analysis.json # {body}",
+    "rm": "rm /app/analysis.json # {body}",
+    "install": "install /tmp/new /app/analysis.json # {body}",
+    "cp_destination": "cp /tmp/new /app/analysis.json # {body}",
+}
+
+
+@pytest.mark.parametrize("command", sorted(_LATER_COMMANDS))
 def test_a_later_unseen_rewrite_of_the_analysis_file_drops_the_proof(
-    tmp_path: Path,
+    tmp_path: Path, command: str
 ) -> None:
-    """A successful printf over the file leaves no proof it still holds the report."""
+    """Any command that may have changed the file, however it exits, drops the proof."""
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
     candidate_dir = analysis_dir / "analysis-0"
@@ -685,7 +698,7 @@ def test_a_later_unseen_rewrite_of_the_analysis_file_drops_the_proof(
     steps = [
         _legacy_analysis_write(kept)["steps"][0],
         _legacy_heredoc_analysis_write(
-            "printf '%s' '{{}}' > /app/analysis.json # {body}", kept
+            _LATER_COMMANDS[command], kept, outcome="The command exited with code 1."
         )["steps"][0],
     ]
     (candidate_dir / "artifacts/analysis.json").unlink()
@@ -696,6 +709,28 @@ def test_a_later_unseen_rewrite_of_the_analysis_file_drops_the_proof(
 
     [issue] = inventory.issues
     assert issue.code == "analysis_invalid"
+
+
+def test_copying_the_analysis_file_elsewhere_keeps_the_proof(tmp_path: Path) -> None:
+    """A cp that only reads the file as its source leaves the proven report standing."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    steps = [
+        _legacy_analysis_write(kept)["steps"][0],
+        _legacy_heredoc_analysis_write(
+            "cp /app/analysis.json /tmp/backup.json # {body}", kept
+        )["steps"][0],
+    ]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert not inventory.issues
 
 
 def test_view_file_readback_with_a_lone_surrogate_is_quarantined(

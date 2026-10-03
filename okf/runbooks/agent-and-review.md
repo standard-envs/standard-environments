@@ -1,25 +1,29 @@
 ---
 type: runbook
 title: "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review"
-description: "Standard operating procedures for running implementation agents, invoking LLM judges, generating proof packets, and executing code reviews."
+description: "How a verifier is run with ge-rewardkit, ge grade and ge run, how judge failures are recorded, and the review receipt and local gate a branch passes before its first push."
 resource: ".notes/runbooks/agent-and-review.md"
 tags:
   - runbook
   - code-review
-  - llm-judge
-  - proof-packets
+  - rewardkit
+  - verifier
   - engineering-standards
 status: stable
 sources:
   - resource: ".notes/runbooks/agent-and-review.md"
   - resource: ".notes/tickets/PROGRESS.md"
+  - resource: "CLAUDE.md"
+  - resource: "scripts/review_receipt.py"
+  - resource: "images/verifier/README.md"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-08-30T12:31:48-04:00"
+  at: "2026-10-03T04:05:48Z"
 verified:
-  by: "ge-okf/0.1.0"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:41Z"
+  details: "OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
+  method: "OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -35,45 +39,53 @@ supersedes:
 
 ## Purpose
 
-This runbook establishes strict standard operating procedures for executing implementation subagents, invoking LLM judges via RewardKit, generating immutable proof packets, and conducting independent peer code reviews across the monorepo.
+This runbook covers three things: the test rules implementation work follows, how a verifier runs and records judge failures, and how a branch gets its review receipt and passes the local gate before its first push.
 
-## Implementation Agent Protocol
+## Implementation Protocol
 
-When executing an engineering ticket via autonomous agent:
+The rules are in `CLAUDE.md`:
 
-1. **Pre-Implementation Proof Packet**:
-   - The agent MUST draft a structured plan in `.agents/<worker_id>/` before modifying source files.
-   - The plan MUST identify affected packages, interfaces, and test strategies.
-2. **Strict Test-Driven Modification**:
-   - Write or update automated tests covering intended behavioral changes.
-   - Avoid "tautological tests" that assert mocked return values without testing real logic.
-3. **Execution Guardrails**:
-   - Follow the minimal-change principle: avoid unrelated cosmetic refactoring.
-   - Re-read every target file immediately before editing.
+1. Every fix has a test that fails before it and passes after it, and fixtures match the shape production writes.
+2. Never weaken an assertion to go green, and never claim done without the real command output.
+3. Run the suites for the surface you changed before pushing.
+4. Agents a Claude Code session delegates to run on Sonnet and never spawn subagents, teams or workflows.
 
-## RewardKit LLM Judge Invocation Protocol
+## Verifier Invocation Protocol
 
-When invoking LLM judges (`RewardKit`):
+The platform verifier image runs `ge-rewardkit` (`ge_criteria.__main__`, from `packages/ge-criteria`). A task's `tests/test.sh` calls it:
 
 ```bash
-# Execute LLM Judge with Structured Rubric
-uv run python -m harbor_rewardkit.judge \
-  --rubric tests/rubric.toml \
-  --judge-model openai/gpt-4o \
-  --artifacts-dir /tmp/trial_artifacts \
-  --output reward-details.json
+ge-rewardkit /tests --workspace /app --output /logs/verifier/reward.json
 ```
 
-### Invariants for LLM Judges:
-- **Temperature = 0.0**: Judges must run deterministically.
-- **Strict Schema Adherence**: Judge reasoning and numerical criteria scores must parse cleanly into CTRF-compatible JSON.
-- **Fail-Safe Formatting**: If model response fails JSON extraction, the validator returns score 0.0 with `error: "invalid_judge_json"`.
+The CLI in `cli/src/ge_cli/main.py` exposes the same grading:
 
-## Independent Monorepo Review Protocol
+```bash
+ge grade tests --workspace /app --output reward.json   # runs ge-rewardkit
+ge run --task <task-dir> --agent claude-code           # harbor run, then reads the reward files
+```
 
-Reviewers (human engineers or QA verification subagents) must enforce the following checklist:
+`ge-rewardkit` also takes `--judge`, `--model`, `--judge-attempt-timeout`, `--judge-env-file` and `--redaction-file`.
 
-- [ ] **Zero Hardcoded Facades**: Ensure logic maintains real state rather than returning hardcoded strings or mock constants.
-- [ ] **Schema & Typings Integrity**: All public models must have Pydantic v2 schemas and strict field validations.
-- [ ] **Test Coverage**: Run `uv run pytest` across affected packages to confirm 100% pass rate.
-- [ ] **Lint and Formatting**: Confirm zero warnings via `uv run ruff check` and `uv run ruff format --check`.
+### Invariants for Judges
+
+- **Failure boundary is the dimension**: a judge failure never erases other dimensions. `reward.json` holds only numeric scores.
+- **Judge failures** go to `reward-errors.json` beside it, keyed by dimension, each with `status`, `kind`, `error` and `attempts`. `reward-details.json` holds the per-criterion detail.
+- **Retries and time**: up to 3 judge attempts inside a 570 s overall deadline, under Harbor's 600 s limit. An attempt gets `--judge-attempt-timeout` when given, else the rubric's `judge.timeout`, else 180 s, capped at the time left (`_attempt_timeout`). A rubric that declares 600 s, as the APEX template does, can spend the whole deadline on its first attempt and leave no retry.
+- **Empty declared evidence** is a real 0.0 and does not call a reference-aware judge.
+- **Void runs**: `ge run` exits 1 when `reward-errors.json` is non-empty, or when `reward.json` is missing or unreadable.
+- **Scrubbing**: error and detail sidecars are scrubbed of credential values before they are written. See `images/verifier/README.md`.
+
+## Review and Gate Protocol
+
+Before a branch's first push (`CLAUDE.md`, Git rules 6 to 8):
+
+1. Start from a clean tree and run the headless `/compound-engineering:ce-code-review` command from Git rule 6 once on Sonnet 5.5. It writes `.review/<short-sha>.json`.
+2. `.githooks/pre-push` runs `scripts/review_receipt.py` and refuses the first push of a branch unless the receipt covers a commit in the push. An earlier Opus 5.5 receipt also counts.
+3. Validate each finding against the code. Fix a valid one with a failing-then-passing test. Answer an invalid one with the evidence and a note at the flagged code.
+
+The hook then runs `scripts/run_touched_tests.py`, which selects the suites for the changed surfaces, and `GE_PRE_PUSH_FULL=1` opts into the complete gate. The checks it draws on are:
+
+- [ ] `make test-py` for the Python suites, and the per-surface `make test-*` targets.
+- [ ] `make lint-py` (`ruff check`, `ruff format --check`) and `make type-py` (mypy).
+- [ ] `make lint-web` and `make test-web` for web changes.
