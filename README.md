@@ -159,7 +159,10 @@ database: `GE_API_DATABASE_URL` must be set. Copy one of the two blocks in
 - **Isolated mode** (friends, and branches that add a migration): `mise run dev:db`
   creates and migrates your own `ge_test_dev_<user>` database on the local
   PostgreSQL and prints its `GE_API_DATABASE_URL`. Use it with local storage, file
-  secrets and the loopback Temporal server.
+  secrets and the loopback Temporal server. This is the "own database" local
+  development that [ADR-0011](okf/adrs/adr-0011-main-vm-hosting.md) allows; it never
+  holds the shared application data, which stays on Cloud SQL, and its name is one
+  of the `ge_test*` databases the local PostgreSQL is reserved for.
 - **Shared mode** (the owner): the Cloud SQL instance `ge-dev-pg`, the GCS bucket
   and the KMS vault, under a deployment name of your own. The API, worker and
   orchestrator open Cloud SQL themselves (`services/api/src/ge_api/db/cloud_sql.py`)
