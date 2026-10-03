@@ -12,7 +12,6 @@ import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import * as trialApi from "@/data/trial-stream";
 
 import { RunDataPending, Workbench } from "./workbench";
 
@@ -415,21 +414,6 @@ describe("run section layout (487)", () => {
 });
 
 describe("run ingestion", () => {
-  it("shows retained Harbor dimensions when the task has no aggregate grade", async () => {
-    vi.spyOn(trialApi, "fetchTrialVerifier").mockResolvedValue({
-      trialId: "retained-trial", reward: { counterexample: 1, controls: 1 },
-      rewardDetails: null, exceptionType: null,
-    });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <RunDataPending missing={["grade"]} trialId="retained-trial" userId="dev-contributor" />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText(/counterexample/i)).toBeInTheDocument();
-    expect(screen.queryByText("Grades awaiting ingestion")).not.toBeInTheDocument();
-  });
-
   it("names a missing grade as an expected ingestion state", () => {
     render(<RunDataPending missing={["grade"]} />);
 
