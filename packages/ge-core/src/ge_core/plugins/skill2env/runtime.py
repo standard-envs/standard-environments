@@ -193,20 +193,20 @@ async def run_phase(job_id: UUID, phase: str) -> None:
         os.environ["GE_SKILL2ENV_CAS_BUCKET"],
         project=os.environ["GE_SKILL2ENV_CAS_PROJECT"],
     )
-    request = GenerationInput.model_validate_json(
-        await named.read(object_name(job_id, "control", "request.json"))
-    )
-    if request.job_id != job_id:
-        raise ValueError("Skill2Env request identity mismatch")
-    policy = json.loads(os.environ["GE_SKILL2ENV_POLICY"])
     work = Path("/work/skill2env") / str(job_id) / phase
-    work.mkdir(parents=True, mode=0o700, exist_ok=True)
     auth = work.parent / "credential" / "auth.json"
     secret = os.environ.pop(SECRET_ENV, None)
     original_auth = secret
     candidate_root = work / "candidates"
     network: BuildNetwork | None = None
     try:
+        request = GenerationInput.model_validate_json(
+            await named.read(object_name(job_id, "control", "request.json"))
+        )
+        if request.job_id != job_id:
+            raise ValueError("Skill2Env request identity mismatch")
+        policy = json.loads(os.environ["GE_SKILL2ENV_POLICY"])
+        work.mkdir(parents=True, mode=0o700, exist_ok=True)
         source = await materialise_bundle(
             storage, request.source.manifest_digest, work / "source-cache"
         )
@@ -338,6 +338,18 @@ async def run_phase(job_id: UUID, phase: str) -> None:
         rotation = (
             native_auth_rotation(original_auth, auth) if phase == "generation" else None
         )
+        try:
+            if auth.parent.exists():
+                shutil.rmtree(auth.parent)
+        finally:
+            try:
+                if network:
+                    await network.close(docker_command)
+            finally:
+                try:
+                    await storage.close()
+                finally:
+                    await named.close()
         if rotation is not None:
             from google.cloud import secretmanager
 
@@ -351,12 +363,6 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 )
             finally:
                 secret_client.transport.close()
-        if network:
-            await network.close(docker_command)
-        if auth.parent.exists():
-            shutil.rmtree(auth.parent)
-        await storage.close()
-        await named.close()
     # A receipt is written only after resource cleanup completed successfully.
     named = GcsNamedObjectStore(bucket, project=project)
     try:

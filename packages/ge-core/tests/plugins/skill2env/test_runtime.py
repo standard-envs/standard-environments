@@ -371,7 +371,16 @@ async def test_runtime_does_not_publish_corrupt_or_foreign_native_rotation(
 
 
 async def _generation_rotation_probe(
-    harness, tmp_path, monkeypatch, rotated, *, expected=None, real_network=False
+    harness,
+    tmp_path,
+    monkeypatch,
+    rotated,
+    *,
+    expected=None,
+    real_network=False,
+    phase="generation",
+    failure=None,
+    credential=True,
 ):
     """Execute the phase adapter with mocked cloud and creator channels."""
     from types import SimpleNamespace
@@ -383,6 +392,7 @@ async def _generation_rotation_probe(
     _, _, _, _, request, _ = harness
     published = []
     written = {}
+    closed = set()
     original = json.dumps(
         {
             "auth_mode": "chatgpt",
@@ -421,14 +431,33 @@ async def _generation_rotation_probe(
 
         async def read(self, name):
             """Return the source request published by the API."""
+            if name.endswith("candidates.tar.gz"):
+                candidates = tmp_path / "handoff"
+                candidates.mkdir()
+                (candidates / "inventory.json").write_text(
+                    json.dumps(
+                        {
+                            "job_id": str(request.job_id),
+                            "owner_id": request.owner_id,
+                            "source_bundle_digest": request.source.bundle_digest,
+                            "attempts": [
+                                {"variant": 0, "status": "candidate", "path": "task"}
+                            ],
+                        }
+                    )
+                )
+                return runtime.archive_candidates(candidates)
             return request.model_dump_json().encode()
 
         async def write(self, name, data):
             """Capture only trusted progress and completion objects."""
+            if name.endswith("done.json"):
+                assert {"named", "storage"} <= closed
             written[name] = data
 
         async def close(self):
             """Close the mock channel without external resources."""
+            closed.add("named")
 
     class Network:
         """Represent an already established isolated creator network."""
@@ -443,6 +472,9 @@ async def _generation_rotation_probe(
 
         async def close(self, command):
             """Simulate complete cleanup of the isolated network."""
+            closed.add("network")
+            if failure == "network":
+                raise RuntimeError("network cleanup failed")
 
         def proxy_environment(self):
             """Return no ambient credentials to the creator."""
@@ -450,6 +482,7 @@ async def _generation_rotation_probe(
 
     async def close():
         """Close the mock content-addressed storage channel."""
+        closed.add("storage")
 
     async def materialise(*args):
         """Supply the selected source snapshot without writing outside test scratch."""
@@ -469,6 +502,8 @@ async def _generation_rotation_probe(
     def create(request, auth, work, *args, **kwargs):
         """Simulate the native creator changing only its private login file."""
         auth.write_text(rotated)
+        if failure == "creator":
+            raise RuntimeError("creator failed")
         candidate = work / "candidates"
         candidate.mkdir()
         (candidate / "inventory.json").write_text("{}")
@@ -476,7 +511,24 @@ async def _generation_rotation_probe(
 
     def add_version(**kwargs):
         """Observe the only sealed payload publication boundary."""
+        assert not (tmp_path / "work" / str(request.job_id) / "credential").exists()
+        if failure == "rotation":
+            raise RuntimeError("rotation publication failed")
         published.append(bytes(kwargs["payload"].data))
+
+    async def validate(request, work, candidates, storage, **kwargs):
+        """Observe credential-free validation of the bound generation handoff."""
+        assert not (work.parent / "credential").exists()
+        inventory = json.loads((candidates / "inventory.json").read_text())
+        assert inventory["job_id"] == str(request.job_id)
+        assert inventory["owner_id"] == request.owner_id
+        assert inventory["source_bundle_digest"] == request.source.bundle_digest
+        return GenerationResult(
+            job_id=request.job_id,
+            owner_id=request.owner_id,
+            source_bundle_digest=request.source.bundle_digest,
+            candidates=[],
+        )
 
     monkeypatch.setattr(
         runtime,
@@ -492,6 +544,7 @@ async def _generation_rotation_probe(
     monkeypatch.setattr(runtime, "materialise_bundle", materialise)
     monkeypatch.setattr(runtime, "docker_command", docker)
     monkeypatch.setattr(engine, "generate_candidates", create)
+    monkeypatch.setattr(engine, "validate_candidates", validate)
     monkeypatch.setattr(
         secretmanager,
         "SecretManagerServiceClient",
@@ -500,10 +553,36 @@ async def _generation_rotation_probe(
             transport=SimpleNamespace(close=lambda: None),
         ),
     )
-    await runtime.run_phase(request.job_id, "generation")
-    assert published == ([] if expected is None else [expected.encode()])
-    assert object_name(request.job_id, "generation", "done.json") in written
+    if failure == "missing_credential" or not credential:
+        monkeypatch.delenv("GE_SKILL2ENV_AUTH_JSON")
+    run_id = uuid4() if failure == "identity" else request.job_id
+    if failure or (phase == "validation" and credential):
+        error = {
+            "creator": "creator failed",
+            "rotation": "rotation publication failed",
+            "network": "network cleanup failed",
+            "identity": "identity mismatch",
+            "missing_credential": "conversion credential missing",
+        }.get(failure, "forbidden credential material")
+        with pytest.raises((RuntimeError, ValueError), match=error):
+            await runtime.run_phase(run_id, phase)
+        assert object_name(run_id, phase, "done.json") not in written
+        assert object_name(run_id, phase, "result.json") not in written
+    else:
+        await runtime.run_phase(request.job_id, phase)
+        assert published == ([] if expected is None else [expected.encode()])
+        assert object_name(request.job_id, phase, "done.json") in written
+        if phase == "validation":
+            result = GenerationResult.model_validate_json(
+                written[object_name(request.job_id, phase, "result.json")]
+            )
+            assert (
+                result.job_id == request.job_id and result.owner_id == request.owner_id
+            )
     assert not (tmp_path / "work" / str(request.job_id) / "credential").exists()
+    assert {"named", "storage"} <= closed
+    if failure in {"creator", "rotation", "network"}:
+        assert "network" in closed
 
 
 @pytest.mark.asyncio
@@ -517,6 +596,46 @@ async def test_generation_creates_private_root_for_real_network_policy(
     root = tmp_path / "work" / str(harness[4].job_id) / "network"
     assert root.stat().st_mode & 0o777 == 0o700
     assert (root / "network-policy" / "build-client.nft").is_file()
+
+
+@pytest.mark.parametrize(
+    "failure", ["creator", "rotation", "network", "identity", "missing_credential"]
+)
+async def test_runtime_failure_cleans_every_phase_boundary(
+    harness, tmp_path, monkeypatch, failure
+):
+    """Every failure removes the usable login and closes phase resources."""
+    rotated = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "account_id": "owner",
+                "access_token": "rotated",
+                "refresh_token": "rotated",
+            },
+        }
+    )
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, rotated, failure=failure
+    )
+
+
+async def test_validation_phase_refuses_creator_credentials(
+    harness, tmp_path, monkeypatch
+):
+    """Validation refuses native login material without writing a completion receipt."""
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, "{}", phase="validation"
+    )
+
+
+async def test_validation_phase_publishes_bound_result_after_cleanup(
+    harness, tmp_path, monkeypatch
+):
+    """Credential-free validation writes the result before its completion receipt."""
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, "{}", phase="validation", credential=False
+    )
 
 
 @pytest.mark.asyncio
