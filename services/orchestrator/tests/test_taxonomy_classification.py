@@ -1987,6 +1987,7 @@ async def test_subscription_transport_makes_no_paid_fallback_call(
 async def test_without_a_fallback_jev_commits_its_own_best_guess(
     tmp_path: Path,
 ) -> None:
+    """With no fallback, the report keeps Jev's low-confidence answer as Jev's."""
     _write_bundles(tmp_path)
 
     report = await build_report(
@@ -2011,6 +2012,7 @@ async def test_without_a_fallback_jev_commits_its_own_best_guess(
 async def test_without_a_fallback_an_outright_jev_failure_is_retried(
     tmp_path: Path, error: ClassificationError, code: str
 ) -> None:
+    """With no fallback, an outright Jev failure is retryable, never a guess."""
     _write_bundles(tmp_path)
 
     with pytest.raises(TaxonomyClassificationRetryable) as caught:
@@ -2022,12 +2024,14 @@ async def test_without_a_fallback_an_outright_jev_failure_is_retried(
 
 
 def test_the_none_transport_builds_no_fallback_route() -> None:
+    """The none transport builds no fallback classifier."""
     activities = DatasetActivities(SimpleNamespace(taxonomy_fallback_transport="none"))
 
     assert activities._taxonomy_fallback_route(None, "key", None) is None  # type: ignore[arg-type]
 
 
 def test_jev_decides_is_the_default_taxonomy_transport() -> None:
+    """An unset transport means Jev decides."""
     assert ApiSettings.model_fields["taxonomy_fallback_transport"].default == "none"
 
 

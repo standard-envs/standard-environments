@@ -2156,6 +2156,7 @@ async def test_controlled_backfill_uses_fallback_after_zero_cost_route_rejection
 async def test_without_a_fallback_jev_commits_its_own_low_confidence_answer(
     session, users, bundle_storage, tmp_path
 ) -> None:
+    """With no fallback, a low-confidence Jev answer is committed as its best guess."""
     await _publish_controlled_task(
         session,
         users["admin"],
@@ -2193,6 +2194,7 @@ async def test_without_a_fallback_jev_commits_its_own_low_confidence_answer(
 async def test_without_a_fallback_an_outright_jev_failure_stays_unresolved(
     session, users, bundle_storage, tmp_path
 ) -> None:
+    """With no fallback, an unusable Jev answer leaves the task unresolved."""
     await _publish_controlled_task(
         session,
         users["admin"],
