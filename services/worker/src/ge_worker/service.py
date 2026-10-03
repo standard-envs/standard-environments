@@ -2021,12 +2021,19 @@ class JobService:
         if not isinstance(runner, RunnerImagePreparation):
             raise RunnerPreparationFailed("VM runner lacks preparation capability")
         request = await asyncio.to_thread(runner.runner_image_request, job.environment)
-        if (
-            job.runner_image_workflow_id != request.workflow_id
-            or not store.runner_preparation_complete(job)
-        ):
-            raise RunnerPreparationFailed(
+        if job.runner_image_workflow_id != request.workflow_id:
+            job.runner_image_workflow_id = request.workflow_id
+            job.runner_image_run_id = None
+            job.runner_image_digest = None
+            job.runner_image_error = None
+            raise RunnerPreparationPending(
                 "runner preparation identity changed before launch"
+            )
+        if not store.runner_preparation_complete(job):
+            if job.runner_image_error:
+                raise RunnerPreparationFailed(job.runner_image_error)
+            raise RunnerPreparationPending(
+                "runner preparation incomplete before launch"
             )
         digest = job.runner_image_digest
         assert digest is not None

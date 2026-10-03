@@ -347,3 +347,109 @@ async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
     statement = session.execute.await_args.args[0]
     assert not _evaluate_admission_predicate(statement.whereclause, "ec2")
     assert _evaluate_admission_predicate(statement.whereclause, "gcpbatch")
+
+
+@pytest.mark.parametrize(
+    "change", ["contract", "repository", "authority", "provider", "missing_digest"]
+)
+@pytest.mark.parametrize("active_hold", [False, True])
+@pytest.mark.parametrize("attempt", ["first", "last"])
+async def test_late_launch_identity_change_returns_to_owned_preparation(
+    session, monkeypatch, change, active_hold, attempt
+):
+    """A deployment race restores the claimed attempt and its original hold clock."""
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40, "c" * 64
+    )
+    old = (
+        replace(
+            request,
+            **{
+                change: {
+                    "contract": "d" * 16,
+                    "repository": "registry.test/old/runner",
+                    "authority": "e" * 64,
+                }[change]
+            },
+        )
+        if change not in ("missing_digest", "provider")
+        else request
+    )
+    digest = request.repository + "@sha256:" + "a" * 64
+
+    class CurrentRunner(FakeRunner):
+        """Expose the currently served identity through the real capability boundary."""
+
+        def runner_image_request(self, provider):
+            """Return this deployment's frozen request without starting a build."""
+            assert provider == "gcpbatch"
+            return request
+
+        async def inspect_runner_image(self, reference=None):
+            """Refuse to use a completion captured under the previous identity."""
+            assert reference is None or reference == digest
+            return [], reference or digest
+
+    runner = CurrentRunner()
+    service = make_service(session, runner, WorkerSettings())
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
+    monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    row = await store.enqueue(
+        session, harbor_job_config={"agents": [{"name": "nop"}]}, environment="gcpbatch"
+    )
+    row.status = RunStatus.RUNNING
+    row.workflow_run_id = "owner"
+    charged_attempt = 1 if attempt == "first" else row.max_attempts
+    row.attempts = charged_attempt
+    row.runner_image_workflow_id = (
+        request.workflow_id.replace("/gcpbatch/", "/oldprovider/")
+        if change == "provider"
+        else old.workflow_id
+    )
+    row.runner_image_run_id = "old-run"
+    row.runner_image_error = "obsolete failure" if change != "missing_digest" else None
+    row.runner_image_digest = (
+        None if change == "missing_digest" else old.repository + "@sha256:" + "f" * 64
+    )
+    held_at = datetime.now(UTC) - timedelta(minutes=4) if active_hold else None
+    row.runner_image_started_at = held_at
+    await session.commit()
+
+    await service.claim_and_launch(session, claimed_job=row, run_id="owner")
+    await session.commit()
+    await session.refresh(row)
+    assert row.status is RunStatus.PENDING
+    assert row.wait_reason == "runner_image"
+    assert row.workflow_run_id == "owner"
+    assert row.attempts == charged_attempt - 1
+    assert row.runner_image_workflow_id == request.workflow_id
+    assert row.runner_image_digest is None
+    assert row.runner_image_error is None
+    if change != "missing_digest":
+        assert row.runner_image_run_id is None
+    assert (
+        row.runner_image_started_at == held_at
+        if active_hold
+        else row.runner_image_started_at is not None
+    )
+    assert row.external_ref is None and not runner.submissions
+
+    assert await service._prepare_runner_image(session, row) is None
+    assert row.runner_image_workflow_id == request.workflow_id
+    assert row.runner_image_digest == digest
+    assert row.runner_image_run_id is None
+    assert row.runner_image_started_at is None
+    assert row.wait_reason is None
+    assert row.attempts == charged_attempt - 1
+    assert not runner.submissions
+
+
+async def test_incomplete_launch_keeps_a_stored_permanent_preparation_failure(
+    preparation,
+):
+    """An incomplete row cannot turn a stored permanent refusal into a retry hold."""
+    service, job, _, _, _, _ = preparation
+    job.runner_image_error = "non-retryable signing refusal"
+    with pytest.raises(RunnerPreparationFailed):
+        await service._prepared_launch_runner(job)
