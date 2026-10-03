@@ -2776,6 +2776,8 @@ class GcpBatchRunner:
         if not target.skip_quota_check:
             typed = await self._release(typed, typed.phase)
             await self._write_handle(typed)
+            if typed.live().reservation:
+                return self._run_handle(typed, RunStatus.RUNNING)
         return await self._place(typed, observer)
 
     async def _expire_budget(

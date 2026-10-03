@@ -7514,3 +7514,220 @@ async def test_original_probe_generation_preserves_newer_configured_metadata(
     assert await h.runner.contract_reason() is None
     assert configured_calls == 2
     assert h.runner.runner_image_info == metadata_b
+
+
+async def _ordinary_advance_cleanup_harness(tmp_path, mode):
+    """Cancel a real zone-stall advance while the old named hold cannot be confirmed."""
+    h = _reserving(
+        tmp_path, {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.async_cancel = True
+    observer = RecordingObserver()
+    handle = await h.launch(h.spec(), observer)
+    first = _typed(handle).live()
+    assert first.job_name and first.reservation and first.zone
+    h.batch.set_state(first.job_name, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle, observer=observer)
+    assert _typed(handle).advance_pending is not None
+    assert not _typed(handle).advance_pending.skip_quota_check
+    h.batch.set_state(first.job_name, CANCELLED)
+    reservations = h.reservations
+    unresolved = [True]
+    release = reservations.release
+
+    async def uncertain_release(name, *, zone):
+        """Compute may complete deletion while the client observes only a timeout."""
+        if unresolved[0]:
+            if mode == "timeout_completed" and name in reservations.held:
+                await release(name, zone=zone)
+            raise TimeoutError("reservation deletion unconfirmed")
+        await release(name, zone=zone)
+
+    if mode.startswith("timeout"):
+        reservations.release = uncertain_release
+    elif mode.startswith("no_client"):
+        del h.reservations
+        h.settings.reserve_first = mode != "no_client_disabled"
+    elif mode == "missing_zone":
+        typed = _typed(handle)
+        typed = typed.model_copy(
+            update={"agent": typed.agent.model_copy(update={"zone": None})}
+        )
+        await h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+    _restart_preparation_runner(h, tmp_path / "first-recovery-host")
+    return h, handle, first, reservations, unresolved, observer
+
+
+async def _restore_ordinary_advance_cleanup(h, handle, first, reservations, unresolved):
+    """Restore the client and zone so a retried delete can confirm absence."""
+    h.reservations = reservations
+    unresolved[0] = False
+    typed = await h.runner.read_typed_handle(handle.job_id)
+    assert typed is not None
+    if typed.live().zone is None:
+        typed = typed.model_copy(
+            update={"agent": typed.agent.model_copy(update={"zone": first.zone})}
+        )
+        await h.runner._write_handle(typed)
+    _restart_preparation_runner(h, h.runner._work_dir.parent / "restored-client-host")
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "no_client",
+        "no_client_disabled",
+        "timeout_pending",
+        "timeout_completed",
+        "missing_zone",
+    ],
+)
+async def test_ordinary_advance_waits_for_recorded_release_without_pausing_budget(
+    tmp_path, mode
+):
+    """Unconfirmed old capacity blocks replacement across polls and host restarts."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    (
+        h,
+        handle,
+        first,
+        reservations,
+        unresolved,
+        observer,
+    ) = await _ordinary_advance_cleanup_harness(tmp_path, mode)
+    before = _typed(handle)
+    ready = AsyncMock(side_effect=RuntimeError("cleanup must precede preparation"))
+    for attempt in range(2):
+        h.now += timedelta(seconds=30)
+        with runner_launch_preparation(ready):
+            waiting = await h.runner.status(handle, observer=observer)
+        assert waiting.status is RunStatus.RUNNING
+        durable = await h.runner.read_typed_handle(handle.job_id)
+        assert durable is not None
+        assert durable.advance_pending == before.advance_pending
+        assert durable.live().reservation == first.reservation
+        assert durable.live().reservation_state == first.reservation_state
+        assert durable.live().capacity_acquired_at == first.capacity_acquired_at
+        assert durable.live().runner_preparation_held_at is None
+        assert durable.placement_started_at == before.placement_started_at
+        assert len(h.batch.requests) == 1 and len(reservations.attempts) == 1
+        ready.assert_not_awaited()
+        assert (first.reservation in reservations.held) == (mode != "timeout_completed")
+        handle = waiting
+        _restart_preparation_runner(h, tmp_path / f"repeat-host-{attempt}")
+    await _restore_ordinary_advance_cleanup(h, handle, first, reservations, unresolved)
+    ready = AsyncMock()
+    with runner_launch_preparation(ready):
+        resumed = await h.runner.status(handle, observer=observer)
+    typed = _typed(resumed)
+    assert resumed.status is RunStatus.RUNNING and len(h.batch.requests) == 2
+    assert typed.advance_pending is None
+    assert typed.live().reservation != first.reservation
+    assert first.reservation not in reservations.held
+    assert typed.placement_started_at == before.placement_started_at
+    assert typed.live().runner_preparation_held_at is None
+    ready.assert_awaited_once()
+    assert h.batch.requests[-1].zone == (
+        None if mode == "no_client_disabled" else "us-east1-c"
+    )
+
+
+@pytest.mark.parametrize("mode", ["no_client", "timeout_pending", "missing_zone"])
+@pytest.mark.parametrize("bound", ["budget", "cancel"])
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_ordinary_advance_cleanup_preserves_budget_and_cancel_bounds(
+    tmp_path, mode, bound, confirmed
+):
+    """Cleanup waiting preserves cancellation and the active placement budget."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    (
+        h,
+        handle,
+        first,
+        reservations,
+        unresolved,
+        observer,
+    ) = await _ordinary_advance_cleanup_harness(tmp_path, mode)
+    waiting = await h.runner.status(handle, observer=observer)
+    durable = await h.runner.read_typed_handle(handle.job_id)
+    assert durable is not None and durable.advance_pending is not None
+    assert durable.live().reservation == first.reservation
+    assert durable.live().runner_preparation_held_at is None
+    original_clock = durable.placement_started_at
+    if confirmed:
+        await _restore_ordinary_advance_cleanup(
+            h, waiting, first, reservations, unresolved
+        )
+    ready = AsyncMock(
+        side_effect=RuntimeError("bounded jobs cannot prepare or replace")
+    )
+    with runner_launch_preparation(ready):
+        if bound == "budget":
+            h.now = original_clock + timedelta(
+                seconds=h.settings.placement_total_seconds + 1
+            )
+            bounded = await h.runner.status(waiting, observer=observer)
+            assert bounded.status is RunStatus.FAILED
+        else:
+            bounded = await h.runner.cancel(waiting, observer=observer)
+            assert bounded.status is RunStatus.CANCELLED
+    saved = await h.runner.read_typed_handle(handle.job_id)
+    assert saved is not None and saved.advance_pending is None
+    assert saved.placement_started_at == original_clock
+    assert saved.live().runner_preparation_held_at is None
+    assert saved.live().reservation == (None if confirmed else first.reservation)
+    assert (first.reservation in reservations.held) == (not confirmed)
+    assert len(h.batch.requests) == 1 and len(reservations.attempts) == 1
+    ready.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["no_client", "timeout_pending"])
+async def test_ordinary_advance_recovers_accepted_target_after_old_hold_cleanup(
+    tmp_path, mode
+):
+    """An accepted target cannot erase the old hold before its deletion is confirmed."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    (
+        h,
+        handle,
+        first,
+        reservations,
+        unresolved,
+        observer,
+    ) = await _ordinary_advance_cleanup_harness(tmp_path, mode)
+    before = _typed(handle)
+    target = before.advance_pending
+    assert target is not None
+    name = (
+        f"projects/{PROJECT}/locations/{target.region}/jobs/"
+        f"{batch_job_id(handle.job_id, before.phase, first.attempt + 1)}"
+    )
+    h.batch.jobs[name] = replace(h.batch.jobs[first.job_name], name=name, state=RUNNING)
+    ready = AsyncMock(
+        side_effect=RuntimeError("accepted target needs no new preparation")
+    )
+    with runner_launch_preparation(ready):
+        waiting = await h.runner.status(handle, observer=observer)
+    durable = await h.runner.read_typed_handle(handle.job_id)
+    assert durable is not None
+    assert durable.live().reservation == first.reservation
+    assert durable.live().job_name == first.job_name
+    assert durable.advance_pending == target
+    assert durable.live().runner_preparation_held_at is None
+    assert durable.placement_started_at == before.placement_started_at
+    assert len(h.batch.requests) == 1
+    await _restore_ordinary_advance_cleanup(h, waiting, first, reservations, unresolved)
+    with runner_launch_preparation(ready):
+        adopted = await h.runner.status(waiting, observer=observer)
+    assert adopted.status is RunStatus.RUNNING
+    assert _typed(adopted).live().job_name == name
+    assert _typed(adopted).live().reservation is None
+    assert _typed(adopted).advance_pending is None
+    assert first.reservation not in reservations.held
+    assert len(h.batch.requests) == 1
+    ready.assert_not_awaited()
