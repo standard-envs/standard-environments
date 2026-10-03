@@ -937,16 +937,24 @@ async def test_docker_lane_freezes_when_no_sandbox_is_named_and_docker_is_the_ru
     assert kwargs["images"]["apex-agents-env:0.2.0"].endswith(f"@{digest}")
 
 
-async def test_docker_lane_refuses_a_pinned_image_outside_the_central_registry(
+async def test_docker_lane_admits_a_pinned_public_image_as_itself(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """Codex (PR 345): an immutable digest on docker.io is still Docker Hub."""
+    """A docker.io digest is staged by that digest and verified at the worker."""
+    pinned = "docker.io/acme/env@sha256:" + "e" * 64
+    root = _docker_bundle(tmp_path, f'docker_image = "{pinned}"')
+    resolved = await _docker_resolve(monkeypatch, root, AsyncMock())
+    assert resolved == [("docker", {"images": {pinned: pinned}})]
+
+
+async def test_docker_lane_refuses_a_malformed_digest_reference(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A truncated digest is not a pin; it never reaches the worker."""
     from ge_api.services.jobs import JobSubmissionRefused
 
-    root = _docker_bundle(
-        tmp_path, 'docker_image = "docker.io/acme/env@sha256:' + "e" * 64 + '"'
-    )
-    with pytest.raises(JobSubmissionRefused, match="central registry"):
+    root = _docker_bundle(tmp_path, 'docker_image = "docker.io/acme/env@sha256:e"')
+    with pytest.raises(JobSubmissionRefused, match="is not digest-pinned"):
         await _docker_resolve(monkeypatch, root, AsyncMock())
 
 
@@ -1076,14 +1084,13 @@ async def test_docker_lane_falls_back_only_for_a_reference_the_version_never_bou
     assert resolved == [("docker", {"images": {"apex-agents-env:0.2.0": pinned}})]
 
 
-async def test_docker_lane_refuses_an_on_demand_source_approved_outside_the_registry(
+async def test_docker_lane_stages_an_on_demand_source_approved_on_docker_hub(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """Codex (PR 345): an external approved digest cannot be staged on this
-    lane, so it is refused at submit rather than failing at the worker."""
+    """bun-sourcemap-leak (2026-10-02): an approved docker.io digest is frozen
+    as approved; the worker pulls exactly that digest and verifies it."""
     from uuid import uuid4
 
-    from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.models.review import ReviewState
 
     external = "docker.io/library/alpine@sha256:" + "b" * 64
@@ -1105,8 +1112,8 @@ async def test_docker_lane_refuses_an_on_demand_source_approved_outside_the_regi
         state=ReviewState.ACCEPTED,
     )
 
-    with pytest.raises(JobSubmissionRefused, match="not stageable on this lane"):
-        await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+    resolved = await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+    assert resolved == [("docker", {"images": {"alpine:3": external}})]
 
 
 async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(

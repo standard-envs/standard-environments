@@ -1165,7 +1165,7 @@ class LocalHarborRunner:
 
     def _stage_frozen_images(self, spec: JobSpec) -> None:
         """Docker lane: the daemon must hold every image the job froze at
-        submit, staged from the central registry, never from Docker Hub."""
+        submit, staged by its pinned digest, never by a bare tag."""
         images = frozen_images(spec.environment_kwargs)
         # A bound environment runs on its own host and stages them there.
         if not images or self._environment_binding is not None:

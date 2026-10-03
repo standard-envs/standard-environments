@@ -571,3 +571,29 @@ async def test_an_ec2_task_with_a_compose_build_service_is_still_refused(
             task=task,
             session=session,
         )
+
+
+async def test_a_pinned_public_image_is_refused_on_ec2_naming_the_mirror(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The docker lane stages a pinned public image; ec2 pulls central pins only,
+    and its refusal says which lane needs the mirror."""
+    pinned = "docker.io/acme/verifier@sha256:" + "e" * 64
+    task = await _bundle(
+        session,
+        monkeypatch,
+        tmp_path,
+        f'[verifier.environment]\ndocker_image = "{pinned}"\n',
+    )
+
+    with pytest.raises(
+        JobSubmissionRefused,
+        match="ec2 lane requires; mirror it into the central registry",
+    ):
+        await resolve_sandbox(
+            SandboxSelection(provider="ec2"),
+            settings=_settings(),
+            storage=object(),
+            task=task,
+            session=session,
+        )
