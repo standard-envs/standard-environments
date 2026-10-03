@@ -8,7 +8,7 @@ tags: [user-flows, security, byok, identity]
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
-  details: "Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): no text change. The spec's two corrected sentences (foundation work landed on main; non-owner operator retries follow may_spend_platform) have no counterpart in these flows."
+  details: "Review fix (2026-10-03): the rollout plan is named by its `.notes` path as text instead of a link, since `.notes` is absent from a portable checkout. Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): no text change. The spec's two corrected sentences (foundation work landed on main; non-owner operator retries follow may_spend_platform) have no counterpart in these flows."
   method: "Docs folded into okf (2026-10-03): attestation only for the body. Confirmed the plan file exists at the new .notes path. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): searched the flows for worktree, foundation lane, operator retry, non-owner and launched; the only hit is Flow 5's cancellation wording, which the spec change does not touch. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the onboarding, replace and revoke flows keep their steps; read against the diff."
   status: pass
 sources:
@@ -32,7 +32,7 @@ covers:
 to begin, then steered the next step to reviewing user flows first. No application
 changes had been made. Start review here, then reconcile the detailed security spec.
 
-The [multi-PR implementation plan](../../.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md)
+The multi-PR implementation plan (`.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md`, in the owner's private notes)
 maps these flows to WorkOS, existing Settings/launcher changes, credential custody,
 runtime isolation and release verification. Screen B reuses the existing launcher.
 

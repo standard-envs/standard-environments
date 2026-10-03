@@ -8,7 +8,7 @@ tags: [security, byok, specification, review]
 verified:
   by: "claude/fold-docs-into-okf"
   at: "2026-10-03T18:32:42Z"
-  details: "Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): the implementation-readiness paragraph says the WorkOS foundation work landed on main; the worktree lane it named no longer exists."
+  details: "Review fix (2026-10-03): the rollout plan is named by its `.notes` path as text instead of a link, since `.notes` is absent from a portable checkout. Docs folded into okf (2026-10-03): the multi-PR rollout plan moved out of the repository to .notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md; the source entry and the inline link follow it. No other text changed. Earlier: OKF sweep (2026-10-02): the implementation-readiness paragraph says the WorkOS foundation work landed on main; the worktree lane it named no longer exists."
   method: "Docs folded into okf (2026-10-03): attestation only for the body. Confirmed the plan file exists at the new .notes path. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: OKF sweep (2026-10-02): searched the ledger for the two claims the spec changed (the foundation worktree lane and non-owner operator retries); read the implementation-readiness paragraph against the repo, where the WorkOS adapter and its runbook are on main and no such worktree exists. Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; the review findings here do not concern the sweep; read against the diff."
   status: pass
 sources:
@@ -41,7 +41,7 @@ replacement-consent system is deferred. This does not mark either full review co
 ## Review sequence
 
 The user subsequently agreed to WorkOS-first integration and requested a comprehensive
-[multi-PR plan](../../.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md), explicitly
+multi-PR plan (`.notes/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md`, in the owner's private notes), explicitly
 for documentation. Its PR00–PR16 sequence and deferred extensions do not authorize
 implementation or mark these design-review rounds complete.
 
