@@ -72,7 +72,12 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import COMPOSE_FILES, STEP_COMPOSE_FILES
+from ge_core.bundle import (
+    COMPOSE_FILES,
+    MAX_STEP_COMPOSE_STEPS,
+    STEP_COMPOSE_FILES,
+    step_compose_files,
+)
 from ge_core.harbor.compose_networks import (
     egress_controlled_phases,
     validate_compose_networks,
@@ -404,11 +409,14 @@ def parse_bundle(
         raise BundleError(f"invalid task image source: {exc}") from exc
     # The runtime's own check, so a task that could never start is never published.
     egress = egress_controlled_phases(root)
-    steps = [
-        path.relative_to(root).as_posix()
-        for pattern in STEP_COMPOSE_FILES
-        for path in sorted(root.glob(pattern))
-    ]
+    steps = step_compose_files(task_toml.read_bytes())
+    if steps is None:
+        if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
+            raise TaskComposeRefused(
+                f"a task with more than {MAX_STEP_COMPOSE_STEPS} steps may not "
+                "ship a step Compose file"
+            )
+        steps = ()
     for compose in (*COMPOSE_FILES, *steps):
         # Harbor loads only docker-compose.yaml, so only it meets the sidecar.
         phase = compose.rpartition("/")[0]

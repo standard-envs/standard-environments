@@ -87,7 +87,7 @@ The Import Module (`packages/ge-core/src/ge_core/dataset_pipeline.py` and `servi
 - **Fast Integrity Verification**: Verifies the manifest schema, validates cryptographic signatures, and asserts that all referenced task bundle digests exist in CAS.
 - **Idempotent Atomic Commits**: Executes an atomic transaction writing dataset records, task rows, version indices, and app registrations into Postgres.
 - **Fail-Closed Behavior**: If any digest is missing in CAS, any schema constraint fails, or duplicate task identities with conflicting hashes are detected, the entire import aborts with zero side effects.
-- **Runnable Compose (2026-10-02)**: `parse_bundle` runs the runtime's own Compose check on `environment/` and `tests/` Compose files and on each step's own `steps/<name>/tests/` Compose file (`STEP_COMPOSE_FILES`, which stored-bundle views now read), so dataset import (dry run included), publish, upload and fork refuse a task whose Compose could never start. The importer reports it as `task_compose_refused` with the task name, file and reason (`services/api/src/ge_api/services/harbor_dataset_import.py`).
+- **Runnable Compose (2026-10-02)**: `parse_bundle` runs the runtime's own Compose check on `environment/` and `tests/` Compose files and on the `steps/<name>/tests/` Compose file of each step `task.toml` declares (`step_compose_files`; stored-bundle views read only those, and a task with more than 32 steps may ship none), so dataset import (dry run included), publish, upload and fork refuse a task whose Compose could never start. The importer reports it as `task_compose_refused` with the task name, file and reason (`services/api/src/ge_api/services/harbor_dataset_import.py`).
 
 ## Canonical Seam Contract: `harbor-dataset-manifest.v1.json`
 

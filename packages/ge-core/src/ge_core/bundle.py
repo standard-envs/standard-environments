@@ -44,11 +44,15 @@ COMPOSE_FILES: tuple[str, ...] = (
     "tests/docker-compose.yaml",
     "tests/docker-compose.yml",
 )
-#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs).
+#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs
+#: for existence only; `step_compose_files` names the ones a view reads).
 STEP_COMPOSE_FILES: tuple[str, ...] = (
     "steps/*/tests/docker-compose.yaml",
     "steps/*/tests/docker-compose.yml",
 )
+#: Declared steps whose Compose a view reads; a task past this ships none.
+MAX_STEP_COMPOSE_STEPS = 32
+_STEP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -56,7 +60,6 @@ ADMISSION_FILES: tuple[str, ...] = (
     "environment/Dockerfile",
     "tests/Dockerfile",
     *COMPOSE_FILES,
-    *STEP_COMPOSE_FILES,
 )
 #: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
 TAXONOMY_FILES: tuple[str, ...] = (
@@ -181,17 +184,41 @@ async def bundle_view(
 def admission_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[ManifestPath]:
-    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names."""
-    return bundle_view(
-        storage, archive_digest, ADMISSION_FILES, expand=source_build_files
-    )
+    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names and
+    each declared step's own Compose."""
+    return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
 
 
 def parse_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[OpenedBundle]:
-    """`PARSE_FILES` (with source Dockerfiles); every other file only exists."""
-    return open_bundle(storage, archive_digest, PARSE_FILES, expand=source_build_files)
+    """`PARSE_FILES` (with source Dockerfiles and declared steps' Compose); every
+    other file only exists."""
+    return open_bundle(storage, archive_digest, PARSE_FILES, expand=_named_files)
+
+
+def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
+    """The Compose paths of each step `task.toml` declares, by exact name; None
+    when it declares more than `MAX_STEP_COMPOSE_STEPS`, so none is read."""
+    try:
+        steps = tomllib.loads(task_toml.decode("utf-8")).get("steps") or []
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return ()
+    names = [step.get("name") for step in steps if isinstance(step, dict)]
+    if len(names) > MAX_STEP_COMPOSE_STEPS:
+        return None
+    return tuple(
+        pattern.replace("*", name)
+        for name in names
+        if isinstance(name, str) and _STEP_NAME.fullmatch(name)
+        for pattern in STEP_COMPOSE_FILES
+    )
+
+
+def _named_files(files: dict[str, bytes]) -> set[str]:
+    """What a view reads beyond its patterns, named by the files already read."""
+    steps = step_compose_files(files.get("task.toml", b""))
+    return source_build_files(files) | set(steps or ())
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:

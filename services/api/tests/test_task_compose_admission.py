@@ -30,8 +30,13 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     RejectingDatasetPublisher,
 )
-from ge_api.testing import write_bundle
-from ge_core.layer_manifest import encode_layer_manifest, tree_entries, tree_resources
+from ge_api.testing import WholeBundleGuard, write_bundle
+from ge_core.layer_manifest import (
+    decode_layer_manifest,
+    encode_layer_manifest,
+    tree_entries,
+    tree_resources,
+)
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -263,3 +268,40 @@ async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
         bundle_storage, stored.digest, unpacked_bytes=1
     )
     assert prepared.metadata.qualified_name == "fixture/compose"
+
+
+async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_storage):
+    """Review (Codex, PR 659): a wildcard read every `steps/*/tests` Compose file an
+    upload carried; now only the task's declared steps are read, at most 32."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    for name in ("one", "stray-1", "stray-2", "stray-3"):
+        step = tmp_path / "steps" / name / "tests"
+        step.mkdir(parents=True)
+        (step / "docker-compose.yaml").write_text(f"# {name}\n{DEALBENCH_NETWORKS}")
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    entries = decode_layer_manifest(await bundle_storage.get_bytes(stored.digest))
+    step_files = {
+        entry.path.split("/")[1]: entry.digest
+        for entry in entries
+        if entry.path.startswith("steps/") and entry.path.endswith("compose.yaml")
+    }
+    guard = WholeBundleGuard(bundle_storage)
+
+    await prepare_stored_bundle(guard, stored.digest, unpacked_bytes=1)
+
+    read = {name for name, digest in step_files.items() if digest in guard.reads}
+    assert read == {"one"}
+
+
+def test_a_task_with_too_many_steps_may_not_ship_step_compose(tmp_path):
+    """Past the step limit no step Compose is read, so shipping one is refused."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(33))
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+    step = tmp_path / "steps" / "s0" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    with pytest.raises(TaskComposeRefused, match="more than 32 steps"):
+        parse_bundle(tmp_path)
