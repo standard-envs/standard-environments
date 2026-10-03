@@ -12,6 +12,7 @@ import type {
 } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
+import { cardRow } from "@/lib/harness-versions";
 import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 /** The provider the platform's own key funds: the retained smoke model is
@@ -109,8 +110,13 @@ export function credentialListingRefusal(
     if (target.credentialSource !== "byo_api_key" || !target.credentialId) continue;
     const listing = listings.get(target.credentialId);
     if (!listing) continue;
-    const route = roster
-      .find((agent) => agent.name === target.harness)
+    const row = cardRow(roster, target);
+    const nativeCatalog =
+      row?.credentialChoices?.find((choice) => choice.credentialId === target.credentialId)
+        ?.modelCatalog ?? row?.modelCatalog;
+    // A stored CLI list is read at the card's own release; the card row decides.
+    if (!target.gateway && nativeCatalog?.userListed) continue;
+    const route = row
       ?.modelRoutes?.find(
         (candidate) =>
           candidate.fundingRoute === "byo_api_key" &&
@@ -157,7 +163,7 @@ export function studioLoadRefusal(
   endpointsError: Error | null = null,
 ): string | null {
   const selfHostedTargets = targets.filter((target) => {
-    const agent = roster.find((candidate) => candidate.name === target.harness);
+    const agent = cardRow(roster, target);
     return agentOffersSelfHostedModel(agent, target.providerModelId);
   });
   if (selfHostedTargets.length === 0) return null;
@@ -198,7 +204,7 @@ export function studioLoadNotices(
   const seen = new Set<string>();
   const aliases: (string | null | undefined)[] = targets
     .filter((target) => {
-      const agent = roster.find((candidate) => candidate.name === target.harness);
+      const agent = cardRow(roster, target);
       return agentOffersSelfHostedModel(agent, target.providerModelId);
     })
     .map((target) => target.providerModelId);
@@ -509,6 +515,8 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
   cache_expired: "The cached catalog expired before it could refresh.",
   platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
   listing_unsupported: "This credential's provider has no account listing.",
+  listing: "The main VM is listing this sign-in's models…",
+  listing_timed_out: "The main VM could not list this sign-in's models; refresh to retry.",
   platform_key_unusable:
     "The provider rejected the operator's enumeration key; only the operator can fix this.",
 };

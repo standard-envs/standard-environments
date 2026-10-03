@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.services.run_group_lanes import LaneStatus, lane_readiness
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
-from ge_core.adapters.model_catalogs import CLI_CATALOG_ADAPTERS, ModelCatalogService
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import Settings
 from ge_core.deployment_switches import DEPLOYMENT_SWITCHES
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -67,18 +66,6 @@ def switch_capabilities(core: Settings, api: ApiSettings) -> list[Capability]:
     return items
 
 
-def cli_capabilities() -> list[Capability]:
-    """Each CLI a model catalog shells out to, by its `CLI_CATALOG_ADAPTERS` key."""
-    items = []
-    for cli in CLI_CATALOG_ADAPTERS:
-        name, enables = f"cli:{cli}", f"{cli} subscription model lists"
-        if shutil.which(cli):
-            items.append(Capability(name, enables, "on"))
-        else:
-            items.append(Capability(name, enables, "off", f"{cli} is not on PATH"))
-    return items
-
-
 def harbor_identity_capability() -> Capability:
     """Whether installed Harbor proves the pinned commit smoke proofs bind to."""
     name, enables = "harbor-identity", "committed gateway smoke proofs"
@@ -103,7 +90,6 @@ def static_capabilities(core: Settings, api: ApiSettings) -> list[Capability]:
     """The checks that need no I/O, safe to run inline at startup."""
     return [
         *switch_capabilities(core, api),
-        *cli_capabilities(),
         harbor_identity_capability(),
     ]
 

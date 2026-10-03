@@ -174,7 +174,6 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
             secret_store=services.secrets,
             catalog_refresh_seconds=api.catalog_refresh_seconds,
             catalog_keys=resolved_catalog_keys(api),
-            cli_home_root=services.settings.cli_home_root,
         )
         request.app.state.model_catalogs = service
     return service

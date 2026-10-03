@@ -1076,7 +1076,9 @@ describe("selectAvailableTargets", () => {
     };
 
     expect(selectAvailableTargets([stale], [target])).toEqual([]);
-    expect(runTargetRefusal([stale], [target])).toBe("cache_expired");
+    expect(runTargetRefusal([stale], [target])).toBe(
+      "The cached catalog expired before it could refresh.",
+    );
   });
 
   // Catalog health errors take precedence over model-selection errors.
@@ -1087,7 +1089,7 @@ describe("selectAvailableTargets", () => {
       credentialSource: "byo_api_key",
     };
     expect(runTargetRefusal([staleAgent("aider")], [unpicked])).toBe(
-      "cache_expired",
+      "The cached catalog expired before it could refresh.",
     );
   });
 

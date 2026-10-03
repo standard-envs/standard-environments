@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import dataclasses
 import json
 import shutil
 from copy import deepcopy
@@ -5091,6 +5092,9 @@ async def test_submission_rejects_model_outside_exact_credential_catalog(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session, created.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
 
     response = await client.post(
         "/jobs",
@@ -5110,41 +5114,23 @@ async def test_submission_rejects_model_outside_exact_credential_catalog(
     )
 
 
-def _fake_codex_catalog_service(slugs: list[str]):
-    """A hermetic live codex catalog (191: no static credential-path list left
-    to validate against; mirrors `test_agents_roster._service_with_fake_codex`)."""
+def _catalog_service():
+    """The catalog service with no fakes: codex reads the sign-in's stored rows."""
     from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
-    row = MODEL_PROVIDERS["codex"]
+    return build_model_catalog_service(object())
 
-    class _FakeCodex:
-        def __init__(self, provider) -> None:
-            del provider
 
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del credential, freshness
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="fake codex",
-                freshness=CatalogFreshness.FRESH,
-                models=tuple(
-                    CatalogModel(
-                        provider_model_id=slug,
-                        harbor_model_name=row.harbor_model_name(slug),
-                        display_name=slug,
-                    )
-                    for slug in slugs
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=len(slugs),
-            )
+async def _listed_codex(
+    session, credential_id, *, slugs: list, version: str = "0.159.3"
+) -> None:
+    """The codex models the main VM listed for this sign-in at `version`."""
+    from ge_api.testing import seed_cli_listing
 
-    return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
+    credential = await session.get(UserCredential, UUID(str(credential_id)))
+    await seed_cli_listing(
+        session, credential, harness="codex", version=version, slugs=slugs
+    )
 
 
 async def test_shared_submission_service_requires_exact_credential_model_catalog(
@@ -5164,10 +5150,11 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
     )
     assert created.status_code == 201, created.text
     credential_id = UUID(created.json()["credential_id"])
+    await _listed_codex(session, credential_id, slugs=["gpt-5.4-mini"])
     submit = {
         "meter": api_app.state.services.meter,
         "model_catalogs": ApiSettings().credential_model_catalogs,
-        "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
+        "catalogs": _catalog_service(),
         "agents": ["codex"],
         "credential_id": credential_id,
         "submitted_by": "dev-contributor",
@@ -5200,7 +5187,7 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     client, api_app, session, task, tmp_path, fake_catalogs
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    fake_catalogs(codex=["gpt-5.4-mini"])
+    del fake_catalogs  # codex lists are seeded rows
     created = await client.post(
         "/settings/credentials",
         json={
@@ -5212,6 +5199,9 @@ async def test_submission_persists_allowed_model_with_exact_credential(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session, created.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
     credential_id = created.json()["credential_id"]
 
     response = await client.post(
@@ -5320,7 +5310,7 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
     """Agent model effort (2026-09-14): a codex run's effort lands on Harbor's
     `agents[].kwargs`; an unknown level and a target matrix are refused."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     created = await client.post(
         "/settings/credentials",
         json={
@@ -5332,6 +5322,11 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session,
+        created.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
     credential_id = created.json()["credential_id"]
     body = {
         "task_id": str(task.task_id),
@@ -5404,7 +5399,7 @@ async def test_submission_admits_generic_agent_options_against_the_declared_sche
     """Launch options (layer 2): `agent_options` ride to Harbor kwargs through the
     pinned agent's declared schema and the policy; the effort alias shares the kwarg."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    del fake_catalogs  # codex lists are seeded rows
     created = await client.post(
         "/settings/credentials",
         json={
@@ -5416,6 +5411,11 @@ async def test_submission_admits_generic_agent_options_against_the_declared_sche
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session,
+        created.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
     body = {
         "task_id": str(task.task_id),
         "agents": ["codex"],
@@ -7164,7 +7164,7 @@ async def test_every_agent_in_a_run_must_admit_every_requested_model(
     """Devin, PR 262: a union across agents let codex's catalog vouch for
     qwen-coder's model and vice versa; each agent is checked on its own."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    fake_catalogs(codex=["gpt-5.4-mini"], openai=["gpt-5.4"])
+    fake_catalogs(openai=["gpt-5.4"])
     created = await client.post(
         "/settings/credentials",
         json={
@@ -7177,6 +7177,7 @@ async def test_every_agent_in_a_run_must_admit_every_requested_model(
     )
     assert created.status_code == 201, created.text
     credential_id = created.json()["credential_id"]
+    await _listed_codex(session, credential_id, slugs=["gpt-5.4-mini"])
 
     for model, blamed in (
         ("openai/gpt-5.4", "codex"),
@@ -7216,6 +7217,9 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session, created.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
     submit = {
         "meter": api_app.state.services.meter,
         "model_catalogs": [
@@ -7225,7 +7229,7 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
                 choices=["openai/gpt-5.4"],
             )
         ],
-        "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
+        "catalogs": _catalog_service(),
         "agents": ["codex"],
         "credential_id": UUID(created.json()["credential_id"]),
         "submitted_by": "dev-contributor",
@@ -7328,160 +7332,6 @@ async def test_submit_task_job_without_a_pending_publish_is_not_held(
     assert job.last_error is None
 
 
-async def test_oauth_launch_beside_an_api_key_enumerates_with_the_api_key(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """PR 262/264: when the user holds both kinds, admission follows the roster's
-    preference (API key first), so picker and admission see the same list."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    api_key = "sk-ant-api03-" + "Q4mZ7pLx" * 8
-    oauth = "sk-ant-oat01-" + "A9x_Kd3" * 8
-    seen: list[tuple[str | None, str | None]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(
-            (request.headers.get("x-api-key"), request.headers.get("authorization"))
-        )
-        if request.headers.get("x-api-key") != api_key:
-            return httpx.Response(401, content=b"{}")
-        return httpx.Response(
-            200,
-            content=json.dumps(
-                {
-                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
-                    "has_more": False,
-                }
-            ).encode(),
-        )
-
-    def claude(provider, secret_store, *, refresh_seconds, platform_key):
-        return AnthropicModelsCatalog(
-            provider,
-            secret_store,
-            refresh_seconds=refresh_seconds,
-            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-            platform_key=platform_key,
-        )
-
-    service = build_model_catalog_service(
-        object(),
-        secret_store=api_app.state.services.secrets,
-        http_adapters={"claude-code": claude},
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        for kind, secret, label in (
-            ("api_key", api_key, "claude api"),
-            ("oauth_subscription", oauth, "claude sub"),
-        ):
-            created = await client.post(
-                "/settings/credentials",
-                json={
-                    "provider": "anthropic",
-                    "kind": kind,
-                    "label": label,
-                    "secret": secret,
-                },
-                headers=as_user("dev-contributor"),
-            )
-            assert created.status_code == 201, created.text
-            credential_id = created.json()["credential_id"]
-
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": credential_id,
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-    assert seen == [(api_key, None)]
-
-
-#: 192: a real recorded `GET /v1/models` response, obtained with the Claude
-#: Code OAuth token -- 11 models, extra fields ignored by the parser.
-_ANTHROPIC_OAUTH_FIXTURE = (
-    Path(__file__).resolve().parents[3]
-    / "packages/ge-core/tests/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
-)
-
-
-async def test_explicit_model_oauth_only_launch_is_admitted_with_no_platform_key(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """192: an OAuth-only caller with no platform key launches claude-code on
-    an explicit model; enumeration authenticates with Bearer, not x-api-key."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    oauth_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
-    seen_authorization: list[str | None] = []
-    seen_api_key: list[str | None] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen_authorization.append(request.headers.get("authorization"))
-        seen_api_key.append(request.headers.get("x-api-key"))
-        return httpx.Response(200, content=_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
-
-    def claude(provider, secret_store, *, refresh_seconds, platform_key):
-        return AnthropicModelsCatalog(
-            provider,
-            secret_store,
-            refresh_seconds=refresh_seconds,
-            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-            platform_key=platform_key,
-        )
-
-    service = build_model_catalog_service(
-        object(),
-        secret_store=api_app.state.services.secrets,
-        http_adapters={"claude-code": claude},
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        created = await client.post(
-            "/settings/credentials",
-            json={
-                "provider": "anthropic",
-                "kind": "oauth_subscription",
-                "label": "claude sub only",
-                "secret": oauth_secret,
-            },
-            headers=as_user("dev-contributor"),
-        )
-        assert created.status_code == 201, created.text
-        credential_id = created.json()["credential_id"]
-
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": credential_id,
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-    assert f"Bearer {oauth_secret}" in seen_authorization
-    assert all(key is None for key in seen_api_key)
-
-
 async def test_explicit_api_key_launch_enumerates_with_the_selected_key(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -7563,7 +7413,7 @@ async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
     """Codex P1, PR 262: `nop` consumes no model, so it must not be required to
     admit codex's explicit model through the direct OpenAI row."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    fake_catalogs(codex=["gpt-5.4-mini"])
+    del fake_catalogs  # codex lists are seeded rows
     created = await client.post(
         "/settings/credentials",
         json={
@@ -7575,6 +7425,9 @@ async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
+    await _listed_codex(
+        session, created.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
     response = await client.post(
         "/jobs",
         json={
@@ -7586,166 +7439,6 @@ async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
         headers=as_user("dev-contributor"),
     )
     assert response.status_code == 202, response.text
-
-
-async def test_explicit_oauth_launch_enumerates_with_the_selected_oauth_credential(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """Codex, PR 264: with two Anthropic OAuth credentials and no platform key, the
-    one the job selected enumerates, not the user's default (as for API keys)."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    seen: list[str] = []
-    row = MODEL_PROVIDERS["claude-code"]
-
-    class _Recording:
-        def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
-            del provider, secret_store, refresh_seconds, platform_key
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del freshness
-            seen.append(str(credential.credential_id) if credential else "none")
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="fake",
-                freshness=CatalogFreshness.FRESH,
-                models=(
-                    CatalogModel(
-                        provider_model_id="claude-sonnet-5",
-                        harbor_model_name="anthropic/claude-sonnet-5",
-                        display_name="claude-sonnet-5",
-                    ),
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            )
-
-    service = build_model_catalog_service(
-        object(), secret_store=object(), http_adapters={"claude-code": _Recording}
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        ids = []
-        for n in (1, 2):
-            created = await client.post(
-                "/settings/credentials",
-                json={
-                    "provider": "anthropic",
-                    "kind": "oauth_subscription",
-                    "label": f"sub {n}",
-                    "secret": "sk-ant-oat01-" + f"A{n}x_Kd3" * 8,
-                },
-                headers=as_user("dev-contributor"),
-            )
-            assert created.status_code == 201, created.text
-            ids.append(created.json()["credential_id"])
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": ids[1],
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-    assert seen == [ids[1]]
-
-
-async def test_oauth_launch_with_two_non_default_api_keys_enumerates_with_its_oauth(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """Devin, PR 264: two non-default API keys made the roster's pick ambiguous;
-    the selected OAuth credential must still enumerate its own catalog."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    seen: list[str] = []
-    row = MODEL_PROVIDERS["claude-code"]
-
-    class _Recording:
-        def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
-            del provider, secret_store, refresh_seconds, platform_key
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del freshness
-            seen.append(str(credential.credential_id) if credential else "none")
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="fake",
-                freshness=CatalogFreshness.FRESH,
-                models=(
-                    CatalogModel(
-                        provider_model_id="claude-sonnet-5",
-                        harbor_model_name="anthropic/claude-sonnet-5",
-                        display_name="claude-sonnet-5",
-                    ),
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            )
-
-    service = build_model_catalog_service(
-        object(), secret_store=object(), http_adapters={"claude-code": _Recording}
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        for n in (1, 2):
-            created = await client.post(
-                "/settings/credentials",
-                json={
-                    "provider": "anthropic",
-                    "kind": "api_key",
-                    "label": f"key {n}",
-                    "secret": "sk-ant-api03-" + f"K{n}mZ7pLx" * 8,
-                },
-                headers=as_user("dev-contributor"),
-            )
-            assert created.status_code == 201, created.text
-        created = await client.post(
-            "/settings/credentials",
-            json={
-                "provider": "anthropic",
-                "kind": "oauth_subscription",
-                "label": "sub",
-                "secret": "sk-ant-oat01-" + "A9x_Kd3" * 8,
-            },
-            headers=as_user("dev-contributor"),
-        )
-        assert created.status_code == 201, created.text
-        oauth_id = created.json()["credential_id"]
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": oauth_id,
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-    assert seen == [oauth_id]
 
 
 _ANTHROPIC_UNSCOPED_KEY_REFUSAL = (
@@ -7776,239 +7469,6 @@ def _anthropic_catalog_by_kind(request: httpx.Request) -> httpx.Response:
             "last_id": "claude-sonnet-5",
         },
     )
-
-
-def _anthropic_catalogs(api_app, gateway: object | None = None) -> object:
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-
-    def claude_code(provider, secret_store, *, refresh_seconds, platform_key):
-        return AnthropicModelsCatalog(
-            provider,
-            secret_store,
-            refresh_seconds=refresh_seconds,
-            platform_key=platform_key,
-            transport=httpx.AsyncClient(
-                transport=httpx.MockTransport(_anthropic_catalog_by_kind)
-            ),
-        )
-
-    return build_model_catalog_service(
-        gateway if gateway is not None else object(),  # type: ignore[arg-type]
-        secret_store=api_app.state.services.secrets,
-        http_adapters={"claude-code": claude_code},
-    )
-
-
-async def _anthropic_key_and_subscription(client) -> dict[str, str]:
-    ids = {}
-    for kind, secret in (
-        ("api_key", "sk-ant-api03-" + "K1mZ7pLx" * 8),
-        ("oauth_subscription", "sk-ant-oat01-" + "A9x_Kd3" * 8),
-    ):
-        created = await client.post(
-            "/settings/credentials",
-            json={
-                "provider": "anthropic",
-                "kind": kind,
-                "label": f"anthropic {kind}",
-                "secret": secret,
-            },
-            headers=as_user("dev-contributor"),
-        )
-        assert created.status_code == 201, created.text
-        ids[kind] = created.json()["credential_id"]
-    return ids
-
-
-async def test_a_subscription_launch_survives_a_sibling_key_the_provider_refuses(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The API key enumerates first; an unscoped organization key makes that list
-    unavailable, so admission lists with the subscription that launches."""
-    from ge_api.deps import get_model_catalogs
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    service = _anthropic_catalogs(api_app)
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        ids = await _anthropic_key_and_subscription(client)
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": ids["oauth_subscription"],
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-
-
-async def test_a_subscription_revoked_during_the_fallback_listing_is_refused(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """The fallback re-list is provider I/O with no DB lock, so admission rechecks
-    the launching credential after it, as the roster and the judge picker do."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import build_model_catalog_service
-    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    ids: dict[str, str] = {}
-
-    async def revoke_while_listing(request: httpx.Request) -> httpx.Response:
-        if "x-api-key" not in request.headers:
-            await session.execute(
-                sa.update(UserCredential)
-                .where(UserCredential.credential_id == UUID(ids["oauth_subscription"]))
-                .values(revoked_at=datetime.now(UTC))
-            )
-        return _anthropic_catalog_by_kind(request)
-
-    def claude_code(provider, secret_store, *, refresh_seconds, platform_key):
-        return AnthropicModelsCatalog(
-            provider,
-            secret_store,
-            refresh_seconds=refresh_seconds,
-            platform_key=platform_key,
-            transport=httpx.AsyncClient(
-                transport=httpx.MockTransport(revoke_while_listing)
-            ),
-        )
-
-    service = build_model_catalog_service(
-        object(),  # type: ignore[arg-type]
-        secret_store=api_app.state.services.secrets,
-        http_adapters={"claude-code": claude_code},
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        ids.update(await _anthropic_key_and_subscription(client))
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["claude-code"],
-                "credential_id": ids["oauth_subscription"],
-                "models": ["anthropic/claude-sonnet-5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 409, response.text
-    assert "claude-code catalog credential_unusable" in response.text
-
-
-async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rejected(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """Codex (PR 391 r3): the sibling API key enumerates first; once the provider
-    rejects it, admission re-enumerates with the OAuth credential that launches."""
-    from ge_api.deps import get_model_catalogs
-    from ge_core.adapters.model_catalogs import (
-        CodexModelsCatalog,
-        build_model_catalog_service,
-    )
-    from ge_core.models.model_providers import MODEL_PROVIDERS
-    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
-
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    row = MODEL_PROVIDERS["codex"]
-    seen: list[str] = []
-
-    class _FakeCli:
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            del freshness
-            seen.append(credential.kind.value if credential else "none")
-            return ModelCatalog(
-                provider=row.credential_provider,
-                credential_id=None,
-                endpoint="codex debug models",
-                freshness=CatalogFreshness.FRESH,
-                models=(
-                    CatalogModel(
-                        provider_model_id="gpt-5.5",
-                        harbor_model_name="openai/gpt-5.5",
-                        display_name="gpt-5.5",
-                    ),
-                ),
-                observed_at=None,
-                fresh_until=None,
-                stale_until=None,
-                provider_total=1,
-            )
-
-    def codex(provider, secret_store, *, refresh_seconds, platform_key):
-        return CodexModelsCatalog(
-            provider,
-            secret_store,
-            refresh_seconds=refresh_seconds,
-            transport=httpx.AsyncClient(
-                transport=httpx.MockTransport(
-                    lambda r: httpx.Response(401, content=b"{}")
-                )
-            ),
-            platform_key=platform_key,
-            cli_catalog=_FakeCli(),
-        )
-
-    service = build_model_catalog_service(
-        object(),
-        secret_store=api_app.state.services.secrets,
-        http_adapters={"codex": codex},
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    try:
-        ids = {}
-        for kind, secret in (
-            ("api_key", "sk-proj-" + "Vx3Kq9m" * 7),
-            (
-                "oauth_subscription",
-                json.dumps(
-                    {
-                        "tokens": {
-                            "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
-                            "refresh_token": "rt_" + "E4pLm7q" * 6,
-                        }
-                    }
-                ),
-            ),
-        ):
-            created = await client.post(
-                "/settings/credentials",
-                json={
-                    "provider": "openai",
-                    "kind": kind,
-                    "label": f"codex {kind}",
-                    "secret": secret,
-                },
-                headers=as_user("dev-contributor"),
-            )
-            assert created.status_code == 201, created.text
-            ids[kind] = created.json()["credential_id"]
-
-        response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["codex"],
-                "credential_id": ids["oauth_subscription"],
-                "models": ["openai/gpt-5.5"],
-            },
-            headers=as_user("dev-contributor"),
-        )
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert response.status_code == 202, response.text
-    assert seen == ["oauth_subscription"]
 
 
 async def test_a_job_whose_publish_started_is_held_not_refused(
@@ -8550,108 +8010,210 @@ async def test_a_grading_retry_keeps_its_sources_deployment(
     assert replacement is not None and replacement.deployment == "prod"
 
 
-async def test_a_codex_subscription_launch_is_admitted_by_its_own_cli_models(
-    client, api_app, task, tmp_path
-) -> None:
-    """2026-09-30: beside an OpenAI key, a subscription launch was checked against
-    the key's `/v1/models`. It is checked against the models its CLI serves."""
-    from ge_api.deps import get_model_catalogs
-    from ge_api.testing import InertOpenRouterGateway
-    from ge_core.adapters.model_catalogs import (
-        CodexCliCatalog,
-        CodexModelsCatalog,
-        build_model_catalog_service,
+# -- each sign-in's own stored list (plan U7, KTD2) ---------------------------
+# Admission once listed with whichever credential the roster preferred (PRs
+# 262/264/391); each sign-in now has its own list, read at the launch's version.
+
+_SIGN_INS = {
+    ("anthropic", "api_key"): "sk-ant-api03-" + "Q4mZ7pLx" * 8,
+    ("anthropic", "oauth_subscription"): "sk-ant-oat01-" + "A9x_Kd3" * 8,
+    ("openai", "api_key"): "sk-proj-" + "S1bL1ngK" * 6,
+    ("openai", "oauth_subscription"): json.dumps(
+        {
+            "tokens": {
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                "refresh_token": "rt_" + "S1bL1ng" * 6,
+            }
+        }
+    ),
+}
+
+
+async def _register_sign_in(
+    client, provider: str, kind: str, label: str, n: int = 0
+) -> str:
+    """Register one sign-in through Settings; `n` makes its secret distinct."""
+    secret = _SIGN_INS[(provider, kind)]
+    if n:
+        secret = secret.replace("S1bL1ng", f"S{n}bL1ng").replace("A9x_", f"A{n}x_")
+        secret = secret.replace("Q4mZ7pLx", f"Q{n}mZ7pLx")
+    created = await client.post(
+        "/settings/credentials",
+        json={"provider": provider, "kind": kind, "label": label, "secret": secret},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+async def _listed(session, credential_id, *, harness: str, slugs: list) -> None:
+    """The list the main VM recorded for this sign-in (Claude's is unversioned)."""
+    from ge_api.testing import seed_cli_listing
+
+    credential = await session.get(UserCredential, UUID(str(credential_id)))
+    version = "*" if harness == "claude-code" else "0.159.3"
+    await seed_cli_listing(
+        session, credential, harness=harness, version=version, slugs=slugs
     )
 
-    recorded = json.loads(
+
+async def _launch(client, task, credential_id, *, agent: str, model: str):
+    """POST one job for `agent` and `model` on the given sign-in."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": [agent],
+            "credential_id": str(credential_id),
+            "models": [model],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("agent", "provider", "sibling_kind", "launcher_kind", "prefix"),
+    [
+        ("claude-code", "anthropic", "api_key", "oauth_subscription", "anthropic"),
         (
-            Path(__file__).resolve().parents[3]
-            / "packages/ge-core/tests/fixtures/codex-debug-models-0.159.2.json"
-        ).read_text()
-    )
-
-    class _RecordedCli(CodexCliCatalog):
-        async def _read(self) -> dict:
-            return recorded
-
-    class _Store:
-        async def get(self, ref: str) -> str:
-            del ref
-            return "fake-key"
-
-    # The key's account lists an old model the subscription refuses.
-    api = {
-        "object": "list",
-        "data": [
-            {"id": slug, "object": "model"}
-            for slug in ("gpt-5.4-mini", "gpt-5.5", "gpt-6-sol", "gpt-6.1-sol")
-        ],
-    }
-
-    def codex_models(provider, secret_store, **kwargs):
-        return CodexModelsCatalog(
-            provider,
-            secret_store,
-            transport=httpx.AsyncClient(
-                transport=httpx.MockTransport(lambda _: httpx.Response(200, json=api))
-            ),
-            cli_catalog=_RecordedCli(provider),
-            **kwargs,
-        )
-
-    service = build_model_catalog_service(
-        InertOpenRouterGateway(),
-        secret_store=_Store(),
-        http_adapters={"codex": codex_models},
-    )
-    api_app.dependency_overrides[get_model_catalogs] = lambda: service
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    headers = as_user("dev-contributor")
-    for kind, label, secret in (
-        ("api_key", "codex api", "sk-proj-" + "Nr6Wx3p" * 7),
-        (
+            "claude-code",
+            "anthropic",
             "oauth_subscription",
-            "codex sub",
-            json.dumps(
-                {
-                    "tokens": {
-                        "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
-                        "refresh_token": "rt_" + "Wx5pQr8" * 6,
-                    }
-                }
-            ),
+            "oauth_subscription",
+            "anthropic",
         ),
-    ):
-        created = await client.post(
-            "/settings/credentials",
-            json={"provider": "openai", "kind": kind, "label": label, "secret": secret},
-            headers=headers,
+        ("codex", "openai", "api_key", "oauth_subscription", "openai"),
+        ("codex", "openai", "oauth_subscription", "api_key", "openai"),
+    ],
+)
+async def test_a_launch_is_admitted_only_by_its_own_sign_ins_list(
+    client,
+    api_app,
+    session,
+    task,
+    tmp_path,
+    agent,
+    provider,
+    sibling_kind,
+    launcher_kind,
+    prefix,
+) -> None:
+    """Admission reads the launching sign-in's stored list, never a sibling's."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    sibling = await _register_sign_in(client, provider, sibling_kind, "sibling", n=1)
+    launcher = await _register_sign_in(client, provider, launcher_kind, "launcher", n=2)
+    await _listed(session, sibling, harness=agent, slugs=["only-the-sibling-lists"])
+    await _listed(session, launcher, harness=agent, slugs=["the-launcher-lists"])
+
+    borrowed = await _launch(
+        client, task, launcher, agent=agent, model=f"{prefix}/only-the-sibling-lists"
+    )
+    own = await _launch(
+        client, task, launcher, agent=agent, model=f"{prefix}/the-launcher-lists"
+    )
+
+    assert borrowed.status_code == 409, borrowed.text
+    assert "not allowed" in borrowed.json()["detail"]
+    assert f"{prefix}/only-the-sibling-lists" in borrowed.json()["detail"]
+    assert own.status_code == 202, own.text
+
+
+async def test_a_siblings_failed_listing_never_hides_the_launchers_list(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A sibling sign-in's failed listing leaves the launcher's own list admitting."""
+    from ge_api.services.user_cli_models import record_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    refused = await _register_sign_in(
+        client, "anthropic", "api_key", "unscoped org key"
+    )
+    launcher = await _register_sign_in(client, "anthropic", "oauth_subscription", "sub")
+    await record_listing(
+        session,
+        user_id="dev-contributor",
+        harness="claude-code",
+        credential_id=UUID(refused),
+        version="*",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+    )
+    await _listed(session, launcher, harness="claude-code", slugs=["claude-sonnet-5"])
+
+    response = await _launch(
+        client, task, launcher, agent="claude-code", model="anthropic/claude-sonnet-5"
+    )
+
+    assert response.status_code == 202, response.text
+
+
+async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A failed own listing refuses the launch naming the CLI, release and sign-in."""
+    from ge_api.services.user_cli_models import record_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    launcher = await _register_sign_in(
+        client, "openai", "oauth_subscription", "Main Sub"
+    )
+    await _listed(session, launcher, harness="codex", slugs=["gpt-5.4-mini"])
+    await record_listing(
+        session,
+        user_id="dev-contributor",
+        harness="codex",
+        credential_id=UUID(launcher),
+        version="0.159.3",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+    )
+
+    response = await _launch(
+        client, task, launcher, agent="codex", model="openai/gpt-5.4-mini"
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "codex 0.159.3" in detail and "'Main Sub'" in detail
+    assert "credential_unusable" in detail
+
+
+async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """With no list yet the launch is refused and a listing is requested."""
+    from ge_api.db.tables import HarnessReleaseRow
+    from ge_api.services.user_cli_models import read_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    launcher = await _register_sign_in(client, "openai", "api_key", "fresh key")
+    now = datetime.now(UTC)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.159.3",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
         )
-        assert created.status_code == 201, created.text
-    subscription = created.json()["credential_id"]
+    )
+    await session.flush()
 
-    def launch(model: str):
-        return client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "agents": ["codex"],
-                "credential_id": subscription,
-                "models": [model],
-            },
-            headers=headers,
-        )
+    response = await _launch(
+        client, task, launcher, agent="codex", model="openai/gpt-5.4-mini"
+    )
 
-    try:
-        # Refused first: an admitted job would own the task's active intent.
-        refused = await launch("openai/gpt-5.4-mini")
-        served = await launch("openai/gpt-6-astra")
-    finally:
-        api_app.dependency_overrides.pop(get_model_catalogs)
-
-    assert refused.status_code == 409, refused.text
-    assert "openai/gpt-5.4-mini" in refused.json()["detail"]
-    assert served.status_code == 202, served.text
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "codex 0.159.3 models for sign-in 'fresh key'" in detail
+    assert "being listed" in detail
+    row = await read_listing(session, user_id="dev-contributor", harness="codex")
+    assert [(r["credential_id"], r["version"]) for r in row.requested] == [
+        (launcher, "0.159.3")
+    ]
 
 
 async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
@@ -8756,3 +8318,76 @@ async def test_a_zero_cost_agent_cannot_fan_out_attempts(
     assert "n_attempts" in response.json()["detail"]
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
+
+
+async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """AE3: a re-login drops the sign-in's lists; its retry at the version the
+    first run froze waits for the main VM to list that version again."""
+    from ge_api.services.user_cli_models import read_listing
+    from ge_core.ports.runner import RunStatus
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+    launcher = await _register_sign_in(client, "openai", "api_key", "retry key")
+    await _listed(session, launcher, harness="codex", slugs=["gpt-5.4-mini"])
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "credential_id": launcher,
+            "models": ["openai/gpt-5.4-mini"],
+            "harness_versions": {"codex": "0.159.3"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    relogin = await client.patch(
+        f"/settings/credentials/{launcher}",
+        json={"secret": "sk-proj-" + "R3l0g1nK" * 6},
+        headers=as_user("dev-contributor"),
+    )
+    assert relogin.status_code == 200, relogin.text
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert "codex 0.159.3 models for sign-in 'retry key'" in response.json()["detail"]
+    row = await read_listing(session, user_id="dev-contributor", harness="codex")
+    assert [(r["credential_id"], r["version"]) for r in row.requested] == [
+        (launcher, "0.159.3")
+    ]
+
+
+async def test_a_claude_oauth_launch_is_admitted_from_its_unversioned_list(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """192's OAuth-only caller: the main VM lists Claude over the models API once
+    per sign-in, and that one list admits every claude-code version."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    launcher = await _register_sign_in(client, "anthropic", "oauth_subscription", "sub")
+    await _listed(session, launcher, harness="claude-code", slugs=["claude-sonnet-5"])
+
+    response = await _launch(
+        client, task, launcher, agent="claude-code", model="anthropic/claude-sonnet-5"
+    )
+
+    assert response.status_code == 202, response.text

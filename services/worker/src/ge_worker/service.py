@@ -211,6 +211,7 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
+from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
     fail_exhausted_image_build,
@@ -4021,6 +4022,23 @@ class JobService:
         if errors:
             raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
         return sum(outcome.synced or 0 for outcome in report.outcomes)
+
+    async def list_cli_models(self) -> int:
+        """One `cli-model-listing` pass: run requested listings with users' own
+        sign-ins; claims nothing unless this deployment lists (the main VM)."""
+        settings = self._services.settings
+        if not settings.cli_model_listing_enabled:
+            return 0
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            return await run_listing_sweep(
+                ListingDeps(
+                    sessions=self._sessionmaker,
+                    store=self._services.secrets,
+                    home_root=settings.cli_home_root,
+                    http=http,
+                ),
+                limit=self._settings.cli_model_listing_concurrency,
+            )
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:

@@ -40,6 +40,7 @@ from ge_api.services.model_catalogs import (
     rejected_elsewhere,
     selected_account_catalog,
     surface_catalogs,
+    user_listed_catalog,
 )
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -69,6 +70,7 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.model_providers import (
+    CatalogSource,
     ModelSurface,
     gateway_only_credential_providers,
     litellm_byok_provider,
@@ -319,13 +321,14 @@ def _deferred_catalog(definition: NativeAgentDefinition) -> AgentModelCatalogRea
 def _unread_catalogs(
     catalogs: ModelCatalogService, *, only: str | None, include_models: bool
 ) -> frozenset[str]:
-    """Run-surface catalogs this read never needs: a deferred read keeps only the
-    OpenRouter list verdicts read, and one agent skips other agents' CLIs."""
+    """Run-surface catalogs this read never needs: a deferred read keeps the OpenRouter
+    list, one agent skips other CLIs, and stored lists are read per choice."""
     return frozenset(
         provider.id
         for provider in catalogs.providers_for(ModelSurface.RUN)
         if (not include_models and provider.id != _OPENROUTER)
         or (only is not None and provider.harness not in (None, only))
+        or provider.catalog_source is CatalogSource.USER_LISTED
     )
 
 
@@ -355,10 +358,27 @@ async def _native_catalog_for(
     served: Mapping[str, ModelCatalog],
     provider_by_credential_path: Mapping[tuple[Any, Any], Any],
     catalog_by_credential_path: Mapping[tuple[Any, Any], CredentialModelCatalog],
+    harness_version: str | None = None,
 ) -> AgentModelCatalogRead:
-    """The catalog one credential path derives: the provider's live row outranks
-    the credential-path settings list, and unavailability is shown, never hidden."""
+    """The catalog one credential path derives (live row over the settings list,
+    unavailability shown); a `USER_LISTED` row reads its list at `harness_version`."""
     row = catalogs.provider_for_harness(definition.name)
+    if (
+        row is not None
+        and row.catalog_source is CatalogSource.USER_LISTED
+        and selected.provider is row.credential_provider
+    ):
+        listed = await user_listed_catalog(
+            session, row, selected, version=harness_version
+        )
+        return _live_catalog(listed, list(listed.models)).model_copy(
+            update={"user_listed": True}
+            | (
+                {"listed_release": listed.listed_release}
+                if listed.listed_release is not None
+                else {}
+            )
+        )
     served_row = served.get(row.id) if row is not None else None
     if served_row is None:
         cred_row = provider_by_credential_path.get((selected.provider, selected.kind))
@@ -407,9 +427,10 @@ async def list_agent_roster(
     platform_funded_routes: bool = True,
     only: str | None = None,
     include_models: bool = True,
+    harness_version: str | None = None,
 ) -> list[AgentRosterRead]:
-    """`only` resolves one agent; `include_models=False` resolves every verdict
-    but fetches no model list beyond the OpenRouter one verdicts read."""
+    """`only` resolves one agent, its stored lists read at `harness_version`;
+    `include_models=False` resolves each verdict, fetching only the OpenRouter list."""
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
     )
@@ -553,6 +574,7 @@ async def list_agent_roster(
                 served=served,
                 provider_by_credential_path=provider_by_credential_path,
                 catalog_by_credential_path=catalog_by_credential_path,
+                harness_version=harness_version,
             )
             choice_catalogs.append(native_catalogs[credential.credential_id])
         credential_choices = [
@@ -786,6 +808,7 @@ async def list_agent_roster(
                 served=served,
                 provider_by_credential_path=provider_by_credential_path,
                 catalog_by_credential_path=catalog_by_credential_path,
+                harness_version=harness_version,
             )
             model_choices = list(model_catalog.choices)
         elif runnable:

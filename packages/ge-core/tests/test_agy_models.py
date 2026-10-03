@@ -4,8 +4,8 @@ These assert the *rule*, not a restated model list. A test that pinned the
 current slugs would pass whether or not `agy models` had ever actually been
 queried -- exactly the failure a frozen list produced: it went stale the day
 the account picked up Gemini 3.8 and dropped 3.5. The live parse itself is
-covered in ``test_model_catalogs.py`` (``AgyCliCatalog``), against the real
-recorded fixture.
+covered in ``test_cli_listing.py`` (``parse_tab_separated``), against the
+real body recorded on the main VM.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ def test_the_provider_row_is_wired_to_the_measured_rule_not_a_list() -> None:
     row = MODEL_PROVIDERS["agy"]
     assert row.credential_provider is CredentialProvider.ANTIGRAVITY
     assert row.credential_kinds == (CredentialKind.OAUTH_SUBSCRIPTION,)
-    assert row.catalog_source is CatalogSource.LIVE_ENUMERATED
+    assert row.catalog_source is CatalogSource.USER_LISTED
     assert row.frozen_models == ()
     assert row.admits is is_agy_model_id
     assert row.effort_for_slug is agy_model_efforts
