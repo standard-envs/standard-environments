@@ -52,9 +52,10 @@ generated:
   by: "publish-transient-storage-retry"
   at: "2026-10-02T13:11:24Z"
 verified:
-  by: "claude/gcp-keyless-batch-worker"
-  at: "2026-10-03T00:57:05Z"
-  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the stage-6 diagram against factory.build_services (runners[ec2] from build_ec2_runner); config.py's other settings this note cites are unchanged. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): job_output_reference returns a local lane's own tree only while it is complete and otherwise, and always for a remote lane, the shipped tree; the 449 scratch rule is gone with the scratch trees. Read against run_outputs.py; test_a_remote_lane_never_reads_this_hosts_tree green."
+  by: "claude/okf-stale-claims"
+  at: "2026-10-03T01:24:03Z"
+  details: "Stale-claim repair (2026-10-02, external repository review): dataset-pipeline and job-submit commands are ge-ingest (services/api), not ge; the API is on 127.0.0.1:8001 and the database is whatever GE_API_DATABASE_URL names."
+  method: "Stale-claim repair (2026-10-02): read the sync paragraph, config table and Operating Steps against services/api/src/ge_api/cli.py (prog ge-ingest), services/api/pyproject.toml and mise.toml tasks.dev; the dated 2026-09-02 snapshot left as recorded. Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the stage-6 diagram against factory.build_services (runners[ec2] from build_ec2_runner); config.py's other settings this note cites are unchanged. Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): job_output_reference returns a local lane's own tree only while it is complete and otherwise, and always for a remote lane, the shipped tree; the 449 scratch rule is gone with the scratch trees. Read against run_outputs.py; test_a_remote_lane_never_reads_this_hosts_tree green."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -266,7 +267,7 @@ Readiness is computed per dataset from `verification.json` plus any structural p
 
 The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_root`, default `~/HDD14TB/datasets/harbor-datasets`, and `dataset_envelope_root`, default `~/HDD14TB/envelopes`. Both defaults name this build box.
 
-`POST /dataset-pipelines/sync` (admin) or `ge dataset-pipeline-sync [--catalog PATH]` calls `load_catalog_snapshot`. The route does not read the catalog itself: it runs `CatalogSyncWorkflow` on the dataset queue and waits up to 90 s, so the catalog is read and the definitions written on the orchestrator's host (beast) while the API runs elsewhere. A refusal comes back as the same 409 `{code, detail}`; no dataset worker answers 503 `workflow_dispatch_failed`. The CLI still reads a local checkout.
+`POST /dataset-pipelines/sync` (admin) or `ge-ingest dataset-pipeline-sync [--catalog PATH]` calls `load_catalog_snapshot`. The route does not read the catalog itself: it runs `CatalogSyncWorkflow` on the dataset queue and waits up to 90 s, so the catalog is read and the definitions written on the orchestrator's host (beast) while the API runs elsewhere. A refusal comes back as the same 409 `{code, detail}`; no dataset worker answers 503 `workflow_dispatch_failed`. The CLI still reads a local checkout.
 
 1. Parse `catalog.json` as a closed model (schema `1.0` or `1.1`; unknown keys and unknown readiness values are refused with `catalog_invalid`, duplicate logical keys with `catalog_duplicate`, an unreadable file with `catalog_unreadable`).
 2. Build one `DatasetPipelineDefinition` per entry (`ge_core.dataset_pipeline`): catalog id, dataset/tasks/manifest/task-index paths, source identity, family, readiness, task count, the catalog adapter name/version, a `mapping_digest` over the entry, and the admission path/digest when present.
@@ -282,7 +283,7 @@ to one bundle:
 ```bash
 bin/harbor-catalog --root /mnt/HDD14TB/datasets/harbor-datasets \
   --dataset dra-bench --update-catalog build
-ge dataset-pipeline-sync --catalog /mnt/HDD14TB/datasets/harbor-datasets
+ge-ingest dataset-pipeline-sync --catalog /mnt/HDD14TB/datasets/harbor-datasets
 ```
 
 The first command deterministically preserves every unselected catalog entry;
@@ -291,7 +292,7 @@ stored definition becomes runnable.
 
 ## Stage 5: Temporal `DatasetPublishWorkflow`
 
-`POST /dataset-pipelines/{definition_id}/runs` (or `ge dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`) and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
+`POST /dataset-pipelines/{definition_id}/runs` (or `ge-ingest dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`) and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
 
 | Stage | Activity | What it does | Distinct failure codes |
 |---|---|---|---|
@@ -581,7 +582,7 @@ remain importable.
 | `ApiSettings.database_url` | same | no default; `GE_API_DATABASE_URL` names it. Development is Cloud SQL `ge-dev-pg`, opened in-process by the Cloud SQL Python Connector when `GE_API_CLOUD_SQL_INSTANCE` (and `GE_API_CLOUD_SQL_IMPERSONATE`) are set in the root `.env`; the URL then names only the IAM user and database, with no proxy or socket. `required_database_url` raises `DatabaseNotConfigured` at the first use (engine, share listener, Alembic) rather than at import, so the OpenAPI export still runs with no database. The former local default was a stale copy last written 2026-09-04; it is renamed `ge_retired_20260904` on the dev host. The local Postgres remains the test engine only (`ge_test*`). |
 | `ApiSettings.trial_artifact_snapshot_max_bytes` / `_max_files` | same | 2 GiB / 100,000 filesystem entries |
 | Temporal frontend | `services/orchestrator` | `localhost:7233` |
-| API | `services/api` | `localhost:8000` |
+| API | `services/api` | `127.0.0.1:8001` (`mise run dev`) |
 | `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |
 | `StorageSettings.bucket` (`GE_STORAGE__BUCKET`) | same | `general-envs-poc-20260824-cas` in the acceptance plans |
 | Feed path | `hp_emit_completed.py` | `<root>/docs/inventory/completed.jsonl`, root default `/mnt/HDD14TB/datasets` |
@@ -606,14 +607,15 @@ python3 ~/Projects/plugins/plugins/harbor-portfolio/scripts/hp_emit_completed.py
 /mnt/HDD14TB/datasets/bin/harbor-catalog build --dataset SLUG --update-catalog
 /mnt/HDD14TB/datasets/bin/harbor-catalog check
 
-# 5. Platform side (stack must be up: postgres :5432, temporal :7233, api :8000)
-uv run ge dataset-pipeline-sync            # registry <- catalog.json, prints active/blocked + catalog digest
-uv run ge dataset-pipeline-list            # find the definition_id and its blocked_reasons
-uv run ge dataset-pipeline-start <definition_id>
+# 5. Platform side (stack must be up: the database GE_API_DATABASE_URL names, temporal :7233, api :8001)
+# These are `ge-ingest` (services/api), not the `ge` authoring CLI.
+uv run ge-ingest dataset-pipeline-sync            # registry <- catalog.json, prints active/blocked + catalog digest
+uv run ge-ingest dataset-pipeline-list            # find the definition_id and its blocked_reasons
+uv run ge-ingest dataset-pipeline-start <definition_id>
 # or: POST /dataset-pipelines/sync ; POST /dataset-pipelines/{id}/runs {"force_add": false}
 
 # 6. Trials
-uv run ge job-submit <task> --agent <agent> --model <model> --sandbox docker|gcpbatch [--project P --region R]
+uv run ge-ingest job-submit <task> --agent <agent> --model <model> --sandbox docker|gcpbatch [--project P --region R]
 ```
 
 Rules that fall out of the code:

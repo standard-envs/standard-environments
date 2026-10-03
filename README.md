@@ -90,6 +90,7 @@ real-login and production-authorization gates are still open
 | --- | --- | --- |
 | `docker` | This machine | Harbor's Docker provider. The default for local work. |
 | `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
+| `ec2` | AWS EC2 | One VM per trial under a keyless role, with host attestation ([architecture](okf/architectures/aws-ec2-lane.md)). The hosted VM allows `gcpbatch` and `ec2`. |
 
 Inside a trial, apps and their MCP servers live in the agent container, never as
 sidecars. The verifier runs separately, with no network, and sees only declared
@@ -112,10 +113,11 @@ packages/
   ge-cloud-run-identity/
 cli/                 the `ge` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
-                     gateway-runtime, minimal
+                     gateway-runtime, control-plane, db-dump, web, minimal
 catalog/mcp/         reviewed MCP server catalog
-infra/               Terraform and ops: control-plane (Cloud SQL), gcpbatch,
-                     litellm, relay, systemd units
+infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
+                     gcpbatch, aws-ec2, temporal, litellm, relay, db-dumps,
+                     beast, systemd units
 okf/                 knowledge base: architectures, ADRs, runbooks, schemas,
                      datasets, and the generated graph
 docs/                plans, testing audits, diagrams, spikes, older ADRs
@@ -130,10 +132,12 @@ scripts/             repo tooling, including the pre-push classifier and
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
 - Node 24.14.0 (`.nvmrc`) and pnpm
 - [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
-  Cloud SQL Auth Proxy and Terraform (`mise install`)
+  Terraform and Cloud SQL Auth Proxy (`mise install`); the proxy is for operator
+  migrations only, since the app opens Cloud SQL itself
 - Docker, for the local lane
 - Terraform 1.16.4 from `mise.toml` (not Homebrew), which `make contracts` uses to test the LiteLLM module
-- A local PostgreSQL on `localhost:5432` for test databases
+- A local PostgreSQL on `localhost:5432` for test databases and the isolated
+  development database
 - `gcloud` with access to the GE GCP project, for the development database
 - Read access to `harbor-patches`
 
@@ -149,30 +153,27 @@ make install-hooks            # points core.hooksPath at this checkout's .githoo
 
 Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
 `__` for nesting), and an exported variable takes precedence. There is no default
-database: `GE_API_DATABASE_URL` must name the development database, the Cloud SQL
-instance `ge-dev-pg`, reached through the Cloud SQL Auth Proxy as the runtime
-service account. The [cutover runbook](okf/runbooks/cloud-sql-database-cutover.md)
-covers access. The sequence:
+database: `GE_API_DATABASE_URL` must be set. Copy one of the two blocks in
+[`.env.local.example`](.env.local.example) into the root `.env`:
+
+- **Isolated mode** (friends, and branches that add a migration): `mise run dev:db`
+  creates and migrates your own `ge_test_dev_<user>` database on the local
+  PostgreSQL and prints its `GE_API_DATABASE_URL`. Use it with local storage, file
+  secrets and the loopback Temporal server.
+- **Shared mode** (the owner): the Cloud SQL instance `ge-dev-pg`, the GCS bucket
+  and the KMS vault, under a deployment name of your own. The API, worker and
+  orchestrator open Cloud SQL themselves (`services/api/src/ge_api/db/cloud_sql.py`)
+  when `GE_API_CLOUD_SQL_INSTANCE` and `GE_API_CLOUD_SQL_IMPERSONATE` are set, using
+  your `gcloud auth application-default login`. There is no proxy, socket file or
+  `/tmp` path.
 
 ```bash
-# once, as the operator: resolve the instance and service-account names
-mise run control-plane:db:prepare
-source infra/control-plane/dev/.terraform/ge-cloud-sql-target.env
-
-# terminal 1: authenticate as the runtime service account; the proxy keeps running
-gcloud auth application-default login \
-  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
-mise run control-plane:db:proxy
-
-# terminal 2: print the runtime URL, then put GE_API_DATABASE_URL in the root .env
-# (or run `eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"` in each
-# service shell)
-GE_DB_ENV_MODE=runtime mise run control-plane:db:env
+mise run dev:db                   # isolated mode: prints GE_API_DATABASE_URL
 mise run migrate:status           # which migrations the database has applied
 ```
 
-The local PostgreSQL on port 5432 is only for `ge_test*` databases, never for
-application data.
+The local PostgreSQL on port 5432 holds only `ge_test*` databases: test databases
+and each developer's `ge_test_dev_<user>`, never the shared application data.
 
 ### Run the stack
 
