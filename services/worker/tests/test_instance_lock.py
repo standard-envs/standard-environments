@@ -10,6 +10,7 @@ import textwrap
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -168,7 +169,7 @@ async def test_a_schema_refusal_releases_the_lock(monkeypatch, tmp_path) -> None
 async def test_the_worker_pool_can_grow_to_one_connection_per_vm(
     monkeypatch, tmp_path
 ) -> None:
-    """Each running VM's poll holds a connection across `runner.status`."""
+    """Each running VM's poll holds two connections: its job row and its handle."""
     from ge_api.settings import ApiSettings
     from ge_worker.settings import WorkerSettings
 
@@ -203,7 +204,7 @@ async def test_the_worker_pool_can_grow_to_one_connection_per_vm(
     with pytest.raises(Stop):
         await worker_main.run()
 
-    assert sized[0].database_max_overflow == WorkerSettings().max_concurrent_vms
+    assert sized[0].database_max_overflow == 2 * WorkerSettings().max_concurrent_vms
 
 
 async def test_an_empty_kind_list_is_refused_before_any_lock(
@@ -257,3 +258,55 @@ def test_a_stop_lets_in_flight_steps_finish_for_one_heartbeat(
     worker_main._worker(object(), scope, "q", activities, settings)  # type: ignore[arg-type]
 
     assert built[0]["graceful_shutdown_timeout"] == timedelta(seconds=45)
+
+
+async def test_every_running_vms_poll_gets_its_handle_connection(
+    isolated_engine,
+) -> None:
+    """Review (layer 4): a poll holds its job connection while the handle store
+    takes a second, so the pool fits two per VM even with the base slots busy."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from ge_api.services.runner_handles import PostgresHandleStore
+    from ge_api.settings import ApiSettings
+    from ge_worker.settings import WorkerSettings
+
+    vms = 3
+    sized = worker_main.database_settings(
+        WorkerSettings(max_concurrent_vms=vms),
+        ApiSettings(database_pool_size=2, database_max_overflow=0),
+    )
+    engine = create_async_engine(
+        isolated_engine.url,
+        pool_size=sized.database_pool_size,
+        max_overflow=sized.database_max_overflow,
+        pool_timeout=3,
+    )
+    sessions = async_sessionmaker(engine)
+    store = PostgresHandleStore(sessions)
+    polled = asyncio.Event()
+
+    async def other_work() -> None:
+        """Another activity holding a pooled connection until the polls finish."""
+        async with sessions() as session:
+            await session.execute(sa.text("select 1"))
+            await polled.wait()
+
+    async def poll() -> None:
+        """One VM's poll: hold the job connection, then read the handle."""
+        async with sessions() as session:
+            await session.execute(sa.text("select 1"))
+            await store.load(uuid4())
+
+    try:
+        others = [asyncio.create_task(other_work()) for _ in range(2)]
+        await asyncio.sleep(0.2)
+        await asyncio.gather(*(poll() for _ in range(vms)))
+        polled.set()
+        await asyncio.gather(*others)
+    finally:
+        polled.set()
+        await engine.dispose()

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobProviderPhase, JobSubmission
 from ge_core.adapters.local_runner import holds_credential_material
-from ge_core.bundle import digest_from_bundle_path
+from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.batch_evidence import batch_job_dir, manifest_receipt
 from ge_core.lanes import REMOTE_PHASE_LANES, WORKER_LOCAL_ENVIRONMENTS
@@ -60,8 +60,8 @@ async def live_trial_refs(
 ) -> list[str]:
     """445: a job's live streams; a batch lane's are listed from its bucket, and a
     bucket this estate cannot open lists none rather than failing the job read."""
-    if not job.output_dir:
-        return []
+    if not job.output_dir or task_reference_digest(job.output_dir) is not None:
+        return []  # a stored snapshot (a CLI import) was never a live run
     try:
         store = (
             await live_relay_store(job, LIVE_RELAY_PHASE)
@@ -325,7 +325,7 @@ async def job_output_reference(
     snapshot, or the shipped phase tree sliced to *trial_name* when one is given."""
     if job.output_dir is None:
         return None
-    snapshot = digest_from_bundle_path(job.output_dir)
+    snapshot = task_reference_digest(job.output_dir)
     if snapshot is not None:
         # A CLI import's snapshot exists only in the store; its path names the digest.
         return JobOutputReference(None, default_storage, snapshot)

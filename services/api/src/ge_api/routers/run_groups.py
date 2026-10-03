@@ -337,7 +337,6 @@ async def _fan_out_group(
             session,
             selected.task,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             agents=launch.agents,
             targets=(
                 [

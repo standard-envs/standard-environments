@@ -62,6 +62,7 @@ from ge_api.schemas import (
     TrialRewardRead,
     UserCredentialRead,
 )
+from ge_api.services import transcript_projection
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -91,6 +92,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import pick_reward, trial_reward_summaries
+from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
@@ -114,10 +116,12 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     open_run_folder_archive,
     project_oversized_transcript,
+    projection_eligible,
     read_artifact,
     read_output_member,
     read_run_file,
     resolve_trial_artifacts,
+    trial_traces_visible_to,
 )
 from ge_api.services.trial_projection import trial_read, viewer_owns
 from ge_api.services.trial_stream import (
@@ -166,11 +170,6 @@ async def _analysis_read(
     )
 
 
-#: Whole-transcript re-folds are CPU and memory heavy; two run at once per
-#: process, the rest queue (PR 243, Codex security finding).
-_PROJECTION_SLOTS = asyncio.Semaphore(2)
-
-
 def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
     """The sealed document bounded, or its structured re-fold (181) when it is one
     oversized agent step."""
@@ -195,19 +194,24 @@ def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
 
 
 async def _authoritative_or_projected_trajectory(
-    resolved: ResolvedTrialStream, trial_dir: Path
+    resolved: ResolvedTrialStream, trial_dir: Path, stream_sessionmaker: Any
 ) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
-    """The sealed trajectory or its re-fold, plus whether a `None` result means
-    absent (419) or refused."""
+    """The sealed trajectory or its re-fold (the stored row once the trial has
+    one), plus whether a `None` result means absent (419) or refused."""
     availability, trajectory = await asyncio.to_thread(
         resolved.authoritative_trajectory_state
     )
     if trajectory is None:
         return None, availability
-    async with _PROJECTION_SLOTS:
-        projected = await asyncio.to_thread(
-            project_oversized_transcript, trial_dir, resolved.meta.agent_name
+    agent_name = resolved.meta.agent_name
+    async with stream_sessionmaker() as projection_session:
+        projected = await projected_transcript(
+            projection_session,
+            resolved.meta.trial_id,
+            agent_name,
+            lambda: project_oversized_transcript(trial_dir, agent_name),
         )
+        await projection_session.commit()
     return _fold_into(trajectory, projected), availability
 
 
@@ -456,6 +460,7 @@ async def stream_trial(
             await relay.close()
 
     async def unleased_events(trial_dir: Path):
+        """Events from a trial dir on this host, watched until it is sealed."""
         nonlocal cursor
         degraded_announced = False
         watcher = awatch(
@@ -541,7 +546,7 @@ async def stream_trial(
                             trajectory,
                             availability,
                         ) = await _authoritative_or_projected_trajectory(
-                            resolved, trial_dir
+                            resolved, trial_dir, stream_sessionmaker
                         )
                         failure = await _closing_failure(
                             meta, resolved, stream_sessionmaker
@@ -986,6 +991,7 @@ async def analyze_trial(
     trial_id: UUID,
     body: TrialAnalyzeRequest,
 ) -> TrialAnalysisRead:
+    """Queue an analysis of the trial with the chosen agent and model."""
     trial = await _get_visible_trial(session, principal, trial_id)
     if not (principal.is_admin or trial.submitted_by == principal.user_id):
         raise HTTPException(
@@ -999,7 +1005,6 @@ async def analyze_trial(
             model=body.model,
             credential_id=body.credential_id,
             submitted_by=principal.user_id,
-            bundle_root=services.settings.bundle_root,
             environment=services.settings.runner.environment.value,
         )
     except TrialAnalysisRefused as exc:
@@ -1108,30 +1113,34 @@ async def get_trial_projected_transcript(
     trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
-    one agent step, any size (181). Declared before the greedy `{name:path}` route."""
-    resolved = await _resolve_trial_artifacts(
-        session,
-        principal,
-        artifact_storage,
-        original_artifact_storage,
-        trial_id,
-        lane_outputs=lane_outputs,
-    )
-    if resolved is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+    one agent step (181): its stored row (SN-U7b), else projected once and stored."""
+    known, projected = await _stored_trial_projection(session, principal, trial_id)
+    if not known:
+        resolved = await _resolve_trial_artifacts(
+            session,
+            principal,
+            artifact_storage,
+            original_artifact_storage,
+            trial_id,
+            lane_outputs=lane_outputs,
         )
-    try:
-        # A wait cancelled before a slot frees still releases the bucket client.
-        async with _PROJECTION_SLOTS:
-            projected = await _run_reader(
-                resolved,
-                lambda artifacts: project_oversized_transcript(
-                    artifacts.trial_dir, artifacts.agent_name, artifacts.tree
-                ),
+        if resolved is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
             )
-    finally:
-        await resolved.aclose()
+        try:
+            # A wait cancelled before a slot frees still releases the bucket client.
+            async with transcript_projection.PROJECTION_SLOTS:
+                projected = await _run_reader(
+                    resolved,
+                    lambda artifacts: project_oversized_transcript(
+                        artifacts.trial_dir, artifacts.agent_name, artifacts.tree
+                    ),
+                )
+        finally:
+            await resolved.aclose()
+        # The request's session commits this when the response is sent.
+        await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1303,6 +1312,25 @@ async def get_trial_artifact(
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
     return artifact
+
+
+async def _stored_trial_projection(
+    session: DbSession, principal: Principal, trial_id: UUID
+) -> tuple[bool, ProjectedTranscriptRead | None]:
+    """(whether a visible trial's projection is already decided, the projection);
+    404 for a trial this principal may not read, before any row is read."""
+    agent_name = await session.scalar(
+        sa.select(Trial.agent_name).where(
+            Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+        )
+    )
+    if agent_name is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    if not projection_eligible(agent_name):
+        return True, None
+    return await transcript_projection.stored_projection(session, trial_id)
 
 
 async def _owned_run_folder_trial(

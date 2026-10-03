@@ -43,6 +43,7 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
     trial_present,
 )
+from ge_core.bundle import resolve_task_path, wrapper_reference
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
@@ -76,11 +77,12 @@ class TrialAnalysisRefused(RuntimeError):
         self.code = code
 
 
-def _config(wrapper: Path, *, agent: str, model: str) -> dict:
+def _config(wrapper: str, *, agent: str, model: str) -> dict:
+    """The analysis Harbor config; *wrapper* is a `local:` reference built at claim."""
     return {
         "n_attempts": 1,
         "agents": [{"name": agent, "model_name": model}],
-        "tasks": [{"path": str(wrapper)}],
+        "tasks": [{"path": wrapper}],
     }
 
 
@@ -171,9 +173,9 @@ async def enqueue_trial_analysis(
     model: str,
     credential_id: UUID | None,
     submitted_by: str,
-    bundle_root: Path,
     environment: str,
 ) -> TrialAnalysis:
+    """Queue an analysis job for *trial* on *agent* and *model*."""
     if trial.finished_at is None:
         raise TrialAnalysisRefused("only completed trials can be analyzed")
     source_job = await _source_job(session, trial)
@@ -230,7 +232,7 @@ async def enqueue_trial_analysis(
         else []
     )
     job_id = uuid4()
-    wrapper = bundle_root / f"analysis-{job_id}"
+    wrapper = wrapper_reference(f"analysis-{job_id}")
     job = JobSubmission(
         job_id=job_id,
         credentials=credentials,
@@ -446,11 +448,13 @@ async def prepare_trial_analysis(
     session: AsyncSession,
     job: JobSubmission,
     *,
+    bundle_root: Path,
     storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
 ) -> Path:
-    """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
+    """Build Harbor's wrapper under this host's *bundle_root* from a bounded,
+    scrubbed trial snapshot."""
     if job.environment in REMOTE_PHASE_LANES:
         raise TrialAnalysisRefused(
             f"trial analysis runs on a local lane, not {job.environment}"
@@ -465,7 +469,7 @@ async def prepare_trial_analysis(
     source_job = await _load_job(session, trial.job_id)
     if source_job is None or source_job.output_dir is None:
         raise TrialAnalysisRefused("analysis source job is unavailable")
-    wrapper = Path(job.harbor_job_config["tasks"][0]["path"])
+    wrapper = resolve_task_path(job.harbor_job_config["tasks"][0]["path"], bundle_root)
     trial_id = trial.trial_id
     trial_name = trial.trial_name
     agent_name = trial.agent_name

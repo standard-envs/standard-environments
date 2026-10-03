@@ -4,11 +4,12 @@ title: "Worker rollback regression fixture"
 description: "Keep the rollback regression's first and second polls deterministic."
 resource: "services/worker/tests/test_durability.py"
 tags: [runbook, testing, worker-queue]
-timestamp: "2026-10-01T19:28:57Z"
+timestamp: "2026-10-02T20:00:48Z"
 verified:
-  by: "codex/local-workos-setup"
-  at: "2026-10-01T19:28:57Z"
-  method: "Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
+  by: "store-nothing"
+  at: "2026-10-02T20:00:48Z"
+  method: "Store nothing, layer 4 (SN-U10, 2026-10-02): test_durability.py gained test_a_remote_lanes_async_handle_and_cleanup_are_awaited; the rollback poll-order fixture this note documents is unchanged. Attestation only."
+  details: "Earlier: Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
   status: pass
 sources:
   - resource: "services/worker/tests/test_durability.py"

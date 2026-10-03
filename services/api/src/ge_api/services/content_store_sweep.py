@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 _BARE_DIGEST = re.compile(PG_DIGEST_REGEX)
 #: `PG_DIGEST_REGEX` is anchored; unwrapped so it can sit inside a larger pattern.
 _DIGEST_BODY = PG_DIGEST_REGEX.strip("^$")
-#: `cas:<digest>:<job_id>` (182): a retained digest and whose CAS layout it uses.
-_WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY}):")
+#: `cas:<digest>:<job_id>` (182), or a bare `cas:<digest>` (a CLI snapshot, SN-U9).
+_WRAPPED_DIGEST = re.compile(rf"^cas:({_DIGEST_BODY})(?::|$)")
 #: A CLI import's `output_dir` ends in the retained bundle's digest as a path part.
 _PATH_DIGEST = re.compile(r"(?:^|/)sha256-([0-9a-f]{64})/?$")
 #: CLI-import projection keys whose values are snapshot roots (`cli_evidence_policy`).

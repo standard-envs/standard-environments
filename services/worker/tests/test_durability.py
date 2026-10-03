@@ -1659,6 +1659,46 @@ async def test_cancel_after_runtime_completion_preserves_paid_trials(
     )
 
 
+async def test_a_remote_lanes_async_handle_and_cleanup_are_awaited(
+    session, users, worker_settings
+) -> None:
+    """SN-U10: a remote runner reads its handle row and deletes its secret with
+    coroutines; the worker awaits both rather than running them off-loop."""
+
+    class RowBackedRunner(FakeRunner):
+        """A runner whose handle is only a row: nothing live, a settled handle."""
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            """Nothing is live."""
+            return RuntimeState.INACTIVE
+
+        async def read_handle(self, job_id: UUID) -> RunHandle:
+            """The settled handle its row records."""
+            return RunHandle(
+                job_id=job_id, status=RunStatus.SUCCEEDED, external_ref="4242"
+            )
+
+        async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+            """Record the discard and report it complete."""
+            self.discarded.append(job_id)
+            return EvidenceCleanupResult(complete=True, progressed=True)
+
+    runner = RowBackedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.external_ref == "4242"
+    assert runner.discarded == [job.job_id]
+
+
 async def test_cancel_rehydrates_terminal_result_without_database_external_ref(
     session, users, worker_settings
 ) -> None:

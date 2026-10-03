@@ -89,6 +89,7 @@ from ge_api.db.tables.harbor import (
     Trial,
     TrialAnalysis,
     TrialReward,
+    TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
@@ -108,6 +109,7 @@ from ge_api.db.tables.jobs import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    RunnerHandle,
 )
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
@@ -235,6 +237,7 @@ __all__ = [
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",
+    "RunnerHandle",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",
@@ -284,6 +287,7 @@ __all__ = [
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialReward",
+    "TrialTranscriptProjection",
     "User",
     "UserCredential",
     "UserCliModels",

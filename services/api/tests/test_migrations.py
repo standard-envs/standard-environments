@@ -2669,7 +2669,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
                 "SELECT table_name, column_name FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND data_type IN ('jsonb', 'json') "
                 "AND table_name NOT IN "
-                "('trials', 'jobs', 'datasets', 'trial_analyses')"
+                "('trials', 'jobs', 'datasets', 'trial_analyses', "
+                "'trial_transcript_projections')"
             )
         )
     )

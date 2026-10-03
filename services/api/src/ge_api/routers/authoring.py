@@ -1089,6 +1089,7 @@ async def create_draft_gate_run(
     settings: ApiConfig,
     draft_id: UUID,
 ) -> DraftGateRunRead:
+    """Queue a gate run of the draft's pinned revision for its owner."""
     # Resource privacy precedes global capability errors: another principal
     # must still see a hidden draft as 404 even when platform revalidation is
     # unavailable for every caller.
@@ -1147,7 +1148,6 @@ async def create_draft_gate_run(
             expected_revision_id=body.expected_revision_id,
             principal=principal,
             meter=services.meter,
-            bundle_root=services.settings.bundle_root,
             estimated_usd=workflow_estimate,
             quality_estimated_usd=quality_estimate,
             environment=services.settings.runner.environment.value,

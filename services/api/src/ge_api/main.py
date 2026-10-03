@@ -92,6 +92,7 @@ from ge_api.services.model_catalogs import (
     schedule_platform_catalog_warm,
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
+from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
@@ -185,6 +186,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             principal_repository,
             key_prefix=core_settings.identity.api_key_prefix,
         ),
+        handle_store=PostgresHandleStore(app.state.sessionmaker),
     )
     artifact_storage = None
     original_artifact_storage = None

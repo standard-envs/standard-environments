@@ -1076,14 +1076,21 @@ def read_artifact(
     )
 
 
+def projection_eligible(agent_name: str | None) -> bool:
+    """Whether the agent folds its whole run into one trajectory step (181)."""
+    return (
+        agent_name is not None
+        and _AGENT_NAME.fullmatch(agent_name) is not None
+        and agent_name in SAME_FILE_PROJECTED_AGENTS
+    )
+
+
 def project_oversized_transcript(
     trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
     """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
     any size (181; goose folds every run that way); ``None`` = not eligible."""
-    if not _AGENT_NAME.fullmatch(agent_name):
-        return None
-    if agent_name not in SAME_FILE_PROJECTED_AGENTS:
+    if not projection_eligible(agent_name):
         return None
     projector = incremental_projector_for(agent_name)
     if projector is None:
@@ -2018,11 +2025,8 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
 
 
 def _safe_cut(buffer: str) -> int | None:
-    """The largest newline no scrubber pattern can straddle, or ``None``.
-
-    Only `bearer` (whitespace-separated) and PEM blocks (`[\\s\\S]*?`) span
-    lines, so a newline outside both is a cut point a secret cannot cross.
-    """
+    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block,
+    or a key and its value across lines), or ``None``."""
     end = len(buffer)
     for _ in range(4):
         index = buffer.rfind("\n", 0, end)
@@ -2031,10 +2035,29 @@ def _safe_cut(buffer: str) -> int | None:
         head = buffer[: index + 1]
         if head.count("-----BEGIN ") != head.count("-----END "):
             return None
-        if not _DANGLING_BEARER.search(head[-16:]):
+        if not _DANGLING_BEARER.search(head[-16:]) and not _splits_keyed_value(
+            buffer, index + 1
+        ):
             return index + 1
         end = index
     return None
+
+
+def _splits_keyed_value(buffer: str, cut: int) -> bool:
+    """Whether *cut* falls between a JSON key, its `:` and its value, which the
+    keyed-value pass joins across whitespace (newlines included)."""
+    before = cut - 1
+    while before >= 0 and buffer[before].isspace():
+        before -= 1
+    after = cut
+    while after < len(buffer) and buffer[after].isspace():
+        after += 1
+    previous = buffer[before] if before >= 0 else ""
+    if previous == ":":
+        return True
+    # A key closed before the newline whose `:` follows after it; past the
+    # buffer's end the next character is unknown, so that is unsafe too.
+    return previous == '"' and (after == len(buffer) or buffer[after] == ":")
 
 
 # -- the hardened reader ----------------------------------------------------

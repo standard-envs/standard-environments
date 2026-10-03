@@ -81,8 +81,15 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
         resolved_ready.set()
         return resolved
 
+    async def no_row(*_args, **_kwargs):
+        """No stored projection row."""
+        return False, None
+
+    monkeypatch.setattr(router, "_stored_trial_projection", no_row)
     monkeypatch.setattr(router, "_resolve_trial_artifacts", resolve)
-    monkeypatch.setattr(router, "_PROJECTION_SLOTS", asyncio.Semaphore(0))
+    monkeypatch.setattr(
+        router.transcript_projection, "PROJECTION_SLOTS", asyncio.Semaphore(0)
+    )
     request = asyncio.create_task(
         router.get_trial_projected_transcript(
             None, None, None, None, None, resolved.trial_id
@@ -687,13 +694,16 @@ async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
     assert response.status_code == 404, response.text
 
 
-async def test_a_rewritten_trajectory_invalidates_the_cached_projection(
+async def test_the_first_view_stores_the_projection_and_later_views_read_it(
     client, session, users, tmp_path
 ) -> None:
-    """The cache key carries the trajectory's identity too: shrinking it to a
-    normal multi-step document must not keep serving the fold (PR 243, Codex)."""
+    """SN-U7b: a trial ingested before the row existed is projected on its first
+    view and stored; the next view reads the row, with the tree gone entirely."""
+    import shutil
 
-    task = await _task(session, name="goose-trajectory-swap")
+    from ge_api.db.tables import TrialTranscriptProjection
+
+    task = await _task(session, name="goose-row")
     trial = await _run(
         session,
         tmp_path,
@@ -702,22 +712,32 @@ async def test_a_rewritten_trajectory_invalidates_the_cached_projection(
         trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
     )
     url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+
+    first = await client.get(url, headers=as_user(RUNNER))
+    assert first.status_code == 200, first.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None and row.document == first.json()
+
+    shutil.rmtree(_trajectory_json(trial).parents[4])
+    second = await client.get(url, headers=as_user(RUNNER))
+
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+
+
+async def test_a_stranger_reads_no_stored_projection(
+    client, session, users, tmp_path
+) -> None:
+    """The row is read only after the trial's own visibility check."""
+    task = await _task(session, name="goose-row-private")
+    trial = await _run(
+        session, tmp_path, task=task, agent_name="goose", trajectory_step_bytes=64
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
     assert (await client.get(url, headers=as_user(RUNNER))).status_code == 200
 
-    _trajectory_json(trial).write_text(
-        json.dumps(
-            {
-                "schema_version": "ATIF-v1.2",
-                "agent": {"name": "goose"},
-                "steps": [
-                    {"step_id": 1, "source": "user", "message": "do the task"},
-                    {"step_id": 2, "source": "agent", "message": "done"},
-                ],
-            }
-        )
-    )
+    response = await client.get(url, headers=as_user(STRANGER))
 
-    response = await client.get(url, headers=as_user(RUNNER))
     assert response.status_code == 404, response.text
 
 
