@@ -3792,7 +3792,12 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    resolve = _admin_trial_resolver("attempt-outcome-backfill")
+    # Only score reasons read stored trees; the agent-failure pass is database-only.
+    resolve = (
+        _admin_trial_resolver("attempt-outcome-backfill")
+        if args.include_score_reasons
+        else None
+    )
     async with session_scope() as session:
         report = await backfill_attempt_outcomes(
             session,

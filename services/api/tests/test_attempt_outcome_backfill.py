@@ -305,6 +305,46 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
     assert seen["resolve"] is not seen["backfill"]
 
 
+async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
+    monkeypatch,
+) -> None:
+    """Review (#654): the agent-failure pass reads only the database, so a storage
+    credential or outage cannot abort it when score reasons are not requested."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    def no_storage(*_args):
+        """GCS loads ADC at construction; here it is unavailable."""
+        raise RuntimeError("default credentials were not found")
+
+    async def backfill(_session, *, resolve, **_kwargs):
+        """Record the resolver the command handed over."""
+        seen["resolve"] = resolve
+        return AttemptOutcomeBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", no_storage)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=False
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+    assert seen["resolve"] is None
+
+
 async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
     """Review (#654): a numeric-grading-v1 import resolves to its private original,
     so no score reason is derived from it for the public trial view."""
