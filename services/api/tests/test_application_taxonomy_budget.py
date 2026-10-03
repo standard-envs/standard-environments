@@ -223,6 +223,14 @@ async def test_dropping_the_fallback_keeps_the_ledger_and_its_spend(tmp_path):
     reopened = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=jev_only)
 
     assert reopened.spent == Decimal("0.4")
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    again = ApplicationTaxonomyBudget(
+        path, limit=Decimal(1), identity={**jev_only, "classifier_version": "v2"}
+    )
+    assert again.spent == Decimal("0.4")
+    kinds = [json.loads(line)["type"] for line in path.read_text().splitlines()]
+    assert kinds.count("fallback_dropped") == 1
     assert (
         await BudgetedTaxonomyClassifier(
             answer, reopened, route="jev", paid=True
