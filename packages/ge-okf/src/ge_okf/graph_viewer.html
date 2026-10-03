@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OKF knowledge graph</title>
+<style>
+  :root { --ink: #1c2330; --muted: #5b6676; --line: #d9dee6; --paper: #ffffff; --panel: #f6f7f9; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-rows: auto 1fr; color: var(--ink); background: var(--paper);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px;
+    padding: 8px 12px; border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 15px; margin: 0; }
+  h2 { font-size: 13px; margin: 0 0 6px; display: flex; align-items: baseline; gap: 6px; }
+  h3 { font-size: 12px; margin: 12px 0 4px; }
+  header span { color: var(--muted); }
+  #search { margin-left: auto; width: 240px; padding: 4px 8px; font: inherit; }
+  main { display: grid; grid-template-columns: 230px minmax(0, 1fr) 340px; min-height: 0; }
+  aside { overflow: auto; padding: 10px 12px; background: var(--panel); }
+  #filters { border-right: 1px solid var(--line); }
+  #details { border-left: 1px solid var(--line); overflow-wrap: anywhere; }
+  #filters section + section { margin-top: 14px; }
+  #filters label { display: flex; align-items: center; gap: 6px; padding: 1px 0; cursor: pointer; }
+  .swatch { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+  button { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  h2 button { font-size: 11px; padding: 0 6px; }
+  #stage { position: relative; min-width: 0; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #zoom { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+  #zoom button { min-width: 28px; height: 28px; }
+  .hint, .note { color: var(--muted); }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 8px 0 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; white-space: pre-wrap; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li button { display: block; width: 100%; margin: 2px 0; padding: 3px 6px; text-align: left; }
+  li button.hidden { color: var(--muted); border-style: dashed; }
+  li small { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="graph-name">OKF knowledge graph</h1>
+  <span id="extracted"></span>
+  <span id="totals"></span>
+  <span id="showing"></span>
+  <input id="search" type="search" placeholder="Search nodes, Enter for next" autocomplete="off">
+  <span id="search-count"></span>
+</header>
+<main>
+  <aside id="filters">
+    <section>
+      <h2>Domains <button id="domain-all" type="button">all</button><button id="domain-none" type="button">none</button></h2>
+      <div id="domain-filter"></div>
+    </section>
+    <section>
+      <h2>Relations <button id="relation-all" type="button">all</button><button id="relation-none" type="button">none</button></h2>
+      <div id="relation-filter"></div>
+    </section>
+  </aside>
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="zoom">
+      <button id="zoom-in" type="button" title="Zoom in">+</button>
+      <button id="zoom-out" type="button" title="Zoom out">&minus;</button>
+      <button id="zoom-fit" type="button" title="Fit the visible graph">fit</button>
+    </div>
+  </div>
+  <aside id="details"></aside>
+</main>
+<script type="application/x-ndjson" id="okf-graph-data">
+__OKF_GRAPH_RECORDS__
+</script>
+<script>
+"use strict";
+// Viewer for ge-okf's HTML graph export. Every list, colour and filter below is derived
+// from the records in the data block, so a new field, relation or domain needs no edit.
+const TICKS = 300;
+const LABEL_BUDGET = 40;
+const REACH = 450;
+const INK = "#1c2330";
+const PAPER = "#ffffff";
+const STALE = "#d0342c";
+const $ = (id) => document.getElementById(id);
+
+// ---- data: one JSON record per line (view, graph_header, node, edge) ----
+const view = { hidden_domains: [] };
+let header = {};
+const nodes = [];
+const links = [];
+const byId = new Map();
+for (const line of $("okf-graph-data").textContent.split("\n")) {
+  if (!line.trim()) continue;
+  const record = JSON.parse(line);
+  if (record.type === "view") Object.assign(view, record.data);
+  else if (record.type === "graph_header") header = record.data;
+  else if (record.type === "edge") links.push({ data: record.data, visible: false });
+  else if (record.type === "node") {
+    const node = {
+      data: record.data, index: nodes.length, text: searchText(record.data),
+      x: 0, y: 0, vx: 0, vy: 0, out: [], in: [], visible: false, placed: false,
+    };
+    nodes.push(node);
+    byId.set(record.data.id, node);
+  }
+}
+for (const link of links) {
+  link.source = byId.get(link.data.source);
+  link.target = byId.get(link.data.target);
+  if (!link.source || !link.target) continue;
+  link.source.out.push(link);
+  link.target.in.push(link);
+}
+for (const node of nodes) node.r = 3 + 1.5 * Math.sqrt(node.out.length + node.in.length);
+const labelOrder = [...nodes].sort((a, b) => b.r - a.r || a.index - b.index);
+
+// Lower-cased text of every string and string-list field, so search needs no field list.
+function searchText(data) {
+  const parts = [];
+  for (const value of Object.values(data)) {
+    if (typeof value === "string") parts.push(value);
+    else if (Array.isArray(value)) parts.push(...value.filter((item) => typeof item === "string"));
+  }
+  return parts.join("\n").toLowerCase();
+}
+
+// Count items by key, as a Map of key to count.
+function countBy(list, key) {
+  const counts = new Map();
+  for (const item of list) counts.set(key(item), (counts.get(key(item)) || 0) + 1);
+  return counts;
+}
+
+// One hue per distinct value, spread by the golden angle over the sorted names.
+function palette(names, saturation, lightness) {
+  const sorted = [...names].sort();
+  return new Map(sorted.map((name, i) => [name, `hsl(${Math.round((i * 137.508) % 360)} ${saturation}% ${lightness}%)`]));
+}
+
+const domainCounts = countBy(nodes, (node) => node.data.domain);
+const relationCounts = countBy(links, (link) => link.data.relation);
+const domainColor = palette(domainCounts.keys(), 65, 45);
+const relationColor = palette(relationCounts.keys(), 50, 50);
+const hiddenDomains = new Set(view.hidden_domains.filter((name) => domainCounts.has(name)));
+const hiddenRelations = new Set();
+
+// ---- state ----
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d");
+const cam = { k: 1, tx: 0, ty: 0 };
+let selected = null;
+let query = "";
+let hits = new Set();
+let cursor = -1;
+let labelled = new Set();
+let frame = 0;
+
+// ---- layout: short-range repulsion, a spring per visible edge, a pull toward the domain's anchor ----
+// Place every visible node; runs to completion before the next paint.
+function layout() {
+  const shown = nodes.filter((node) => node.visible);
+  const springs = links.filter((link) => link.visible && link.source !== link.target);
+  const names = [...new Set(shown.map((node) => node.data.domain))].sort();
+  const ring = names.length > 1 ? 34 * Math.sqrt(shown.length) : 0;
+  const anchors = new Map(names.map((name, i) => {
+    const angle = (2 * Math.PI * i) / names.length;
+    return [name, [ring * Math.cos(angle), ring * Math.sin(angle)]];
+  }));
+  const degree = new Map(shown.map((node) => [node, 0]));
+  for (const link of springs) {
+    degree.set(link.source, degree.get(link.source) + 1);
+    degree.set(link.target, degree.get(link.target) + 1);
+  }
+  for (const node of shown) {
+    node.vx = node.vy = 0;
+    if (node.placed) continue;
+    // Phyllotaxis start: the same file always draws the same picture.
+    const radius = 12 * Math.sqrt(node.index + 0.5);
+    node.x = radius * Math.cos(node.index * 2.399963);
+    node.y = radius * Math.sin(node.index * 2.399963);
+    node.placed = true;
+  }
+  for (let tick = 0; tick < TICKS; tick++) {
+    const alpha = 1 - tick / TICKS;
+    for (let i = 0; i < shown.length; i++) {
+      const a = shown[i];
+      for (let j = i + 1; j < shown.length; j++) {
+        const b = shown[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const gap = dx * dx + dy * dy || 1e-6;
+        // Nodes push apart only at close range, so unlinked ones settle near their anchor.
+        if (gap > REACH * REACH) continue;
+        const force = (520 * alpha) / gap;
+        dx *= force; dy *= force;
+        a.vx -= dx; a.vy -= dy; b.vx += dx; b.vy += dy;
+      }
+    }
+    for (const link of springs) {
+      const a = link.source;
+      const b = link.target;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const distance = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+      const pull = (((distance - 80) / distance) * 0.7 * alpha) / Math.min(degree.get(a), degree.get(b));
+      // The better-connected end moves less, so a hub with many leaves stays stable.
+      const share = degree.get(a) / (degree.get(a) + degree.get(b));
+      a.vx += dx * pull * (1 - share); a.vy += dy * pull * (1 - share);
+      b.vx -= dx * pull * share; b.vy -= dy * pull * share;
+    }
+    for (const node of shown) {
+      const [ax, ay] = anchors.get(node.data.domain);
+      node.vx = (node.vx + (ax - node.x) * 0.03 * alpha) * 0.6;
+      node.vy = (node.vy + (ay - node.y) * 0.03 * alpha) * 0.6;
+      node.x += node.vx;
+      node.y += node.vy;
+    }
+  }
+}
+
+// ---- drawing ----
+// Ask for one repaint on the next animation frame.
+function schedule() {
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+
+// A node's position on the canvas, in CSS pixels.
+function screenOf(node) {
+  return [node.x * cam.k + cam.tx, node.y * cam.k + cam.ty];
+}
+
+// How much node circles grow with zoom, kept within a readable range.
+function nodeScale() {
+  return Math.min(1.6, Math.max(0.5, cam.k));
+}
+
+// The nodes to keep bright: search hits, else the selected node and its visible neighbours.
+function focusSet() {
+  if (query) return hits;
+  if (!selected || !selected.visible) return null;
+  const focus = new Set([selected]);
+  for (const link of selected.out) if (link.visible) focus.add(link.target);
+  for (const link of selected.in) if (link.visible) focus.add(link.source);
+  return focus;
+}
+
+// Paint edges, then nodes, then labels.
+function draw() {
+  frame = 0;
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const focus = focusSet();
+  const scale = nodeScale();
+
+  for (const link of links) {
+    if (!link.visible) continue;
+    const touching = selected !== null && (link.source === selected || link.target === selected);
+    const lit = !focus || (focus.has(link.source) && focus.has(link.target));
+    const [x1, y1] = screenOf(link.source);
+    const [x2, y2] = screenOf(link.target);
+    ctx.globalAlpha = touching ? 0.95 : lit ? 0.4 : 0.05;
+    ctx.lineWidth = touching ? 1.6 : 1;
+    ctx.strokeStyle = ctx.fillStyle = relationColor.get(link.data.relation);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    if (cam.k >= 0.45 && (touching || lit)) arrowHead(x1, y1, x2, y2, link.target.r * scale + 1);
+  }
+
+  for (const node of nodes) {
+    if (!node.visible) continue;
+    const [x, y] = screenOf(node);
+    const radius = node.r * scale;
+    ctx.globalAlpha = !focus || focus.has(node) || node === selected ? 1 : 0.12;
+    ctx.fillStyle = domainColor.get(node.data.domain);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    ctx.fill();
+    if (node.data.is_stale === true) ringAt(x, y, radius + 3, STALE);
+    if (node === selected) ringAt(x, y, radius + 1.5, INK);
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  // Best-connected first; a label that would cover one already drawn is skipped.
+  const placed = [];
+  for (const node of labelOrder) {
+    if (!node.visible) continue;
+    const wanted = focus
+      ? node === selected || (focus.has(node) && (focus.size <= 60 || cam.k >= 1.2))
+      : cam.k >= 1.4 || labelled.has(node);
+    if (!wanted) continue;
+    const [x, y] = screenOf(node);
+    if (x < -200 || x > width || y < 0 || y > height) continue;
+    const label = String(node.data.label);
+    const text = label.length > 48 ? `${label.slice(0, 47)}…` : label;
+    const box = [x + node.r * scale + 4, y - 8, ctx.measureText(text).width, 16];
+    const covers = placed.some((other) => box[0] < other[0] + other[2] && other[0] < box[0] + box[2]
+      && box[1] < other[1] + other[3] && other[1] < box[1] + box[3]);
+    if (covers && node !== selected) continue;
+    placed.push(box);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = PAPER;
+    ctx.strokeText(text, box[0], y);
+    ctx.fillStyle = INK;
+    ctx.fillText(text, box[0], y);
+  }
+}
+
+// Stroke a ring, used for the selected node and for stale notes.
+function ringAt(x, y, radius, colour) {
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = colour;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  ctx.stroke();
+}
+
+// Fill an arrowhead at the target end of an edge, just outside the node circle.
+function arrowHead(x1, y1, x2, y2, inset) {
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  if (length < inset + 8) return;
+  const ux = (x2 - x1) / length;
+  const uy = (y2 - y1) / length;
+  const tipX = x2 - ux * inset;
+  const tipY = y2 - uy * inset;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX - ux * 7 - uy * 3, tipY - uy * 7 + ux * 3);
+  ctx.lineTo(tipX - ux * 7 + uy * 3, tipY - uy * 7 - ux * 3);
+  ctx.fill();
+}
+
+// ---- camera ----
+// Zoom about a canvas point so the graph under the pointer stays put.
+function zoomAt(px, py, factor) {
+  const next = Math.min(8, Math.max(0.05, cam.k * factor));
+  cam.tx = px - ((px - cam.tx) * next) / cam.k;
+  cam.ty = py - ((py - cam.ty) * next) / cam.k;
+  cam.k = next;
+  schedule();
+}
+
+// Frame every visible node, leaving room on the right for labels.
+function fit() {
+  const shown = nodes.filter((node) => node.visible);
+  if (shown.length) {
+    const xs = shown.map((node) => node.x);
+    const ys = shown.map((node) => node.y);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    const spanX = Math.max(...xs) - left || 1;
+    const spanY = Math.max(...ys) - top || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    cam.k = Math.min(2, Math.max(0.05, Math.min((width - 180) / spanX, (height - 80) / spanY)));
+    cam.tx = (width - 100) / 2 - (left + spanX / 2) * cam.k;
+    cam.ty = height / 2 - (top + spanY / 2) * cam.k;
+  }
+  schedule();
+}
+
+// Move the camera so the node sits in the middle of the canvas.
+function centerOn(node) {
+  cam.tx = canvas.clientWidth / 2 - node.x * cam.k;
+  cam.ty = canvas.clientHeight / 2 - node.y * cam.k;
+  schedule();
+}
+
+// The visible node nearest a canvas point, or null when none is under it.
+function nodeAt(px, py) {
+  const scale = nodeScale();
+  let best = null;
+  let bestDistance = Infinity;
+  for (const node of nodes) {
+    if (!node.visible) continue;
+    const [x, y] = screenOf(node);
+    const distance = Math.hypot(px - x, py - y);
+    if (distance <= node.r * scale + 4 && distance < bestDistance) {
+      best = node;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+// ---- details panel: every non-empty field of the record, then its edges ----
+// Create an element; its text is always set as text, never parsed as markup.
+function el(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+// True for null, an empty string, an empty list or an empty object.
+function isEmpty(value) {
+  if (value === null || value === undefined || value === "") return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === "object" && Object.keys(value).length === 0;
+}
+
+// Render any field value as text: lists joined, objects as JSON.
+function formatValue(value) {
+  if (Array.isArray(value) && value.every((item) => typeof item !== "object")) return value.join(", ");
+  return typeof value === "object" ? JSON.stringify(value, null, 1) : String(value);
+}
+
+// A titled list of edges; each row selects the node at the other end.
+function edgeList(title, list, other) {
+  const section = el("section");
+  section.append(el("h3", `${title} (${list.length})`));
+  const items = el("ul");
+  for (const link of list) {
+    const node = other(link);
+    const shown = link.visible;
+    const button = el("button", node.data.label, shown ? "" : "hidden");
+    button.type = "button";
+    button.prepend(el("small", `${link.data.relation}${shown ? "" : " (hidden)"} `));
+    button.title = Object.entries(link.data)
+      .filter(([, value]) => !isEmpty(value))
+      .map(([key, value]) => `${key}: ${formatValue(value)}`)
+      .join("\n");
+    button.addEventListener("click", () => {
+      select(node);
+      if (node.visible) centerOn(node);
+    });
+    const item = el("li");
+    item.append(button);
+    items.append(item);
+  }
+  section.append(items);
+  return section;
+}
+
+// Fill the side panel for the selected node, or show the hint.
+function renderDetails() {
+  const panel = $("details");
+  panel.replaceChildren();
+  if (!selected) {
+    panel.append(el("p", "Click a node to see its details. Drag to pan, scroll to zoom.", "hint"));
+    return;
+  }
+  panel.append(el("h2", selected.data.label));
+  if (!selected.visible) panel.append(el("p", "This node's domain is hidden by the filter.", "note"));
+  const fields = el("dl");
+  for (const [key, value] of Object.entries(selected.data)) {
+    if (key === "label" || isEmpty(value)) continue;
+    fields.append(el("dt", key), el("dd", formatValue(value)));
+  }
+  panel.append(fields);
+  panel.append(edgeList("Outgoing", selected.out, (link) => link.target));
+  panel.append(edgeList("Incoming", selected.in, (link) => link.source));
+}
+
+// Select a node (or clear the selection with null) and repaint.
+function select(node) {
+  selected = node || null;
+  renderDetails();
+  schedule();
+}
+
+// ---- search ----
+// Recompute the search hits and the count shown beside the box.
+function runSearch() {
+  hits = new Set();
+  let hidden = 0;
+  if (query) {
+    for (const node of nodes) {
+      if (!node.text.includes(query)) continue;
+      if (node.visible) hits.add(node);
+      else hidden += 1;
+    }
+  }
+  const plural = hits.size === 1 ? "match" : "matches";
+  const extra = hidden ? `, ${hidden} more in hidden domains` : "";
+  $("search-count").textContent = query ? `${hits.size} ${plural}${extra}` : "";
+}
+
+// ---- filters: one checkbox per distinct domain and relation in the data ----
+// Recompute what is visible, lay it out again and repaint.
+function applyFilters() {
+  for (const node of nodes) node.visible = !hiddenDomains.has(node.data.domain);
+  for (const link of links) {
+    link.visible = Boolean(link.source && link.target) && link.source.visible && link.target.visible
+      && !hiddenRelations.has(link.data.relation);
+  }
+  layout();
+  const shown = nodes.filter((node) => node.visible);
+  labelled = new Set(labelOrder.filter((node) => node.visible).slice(0, LABEL_BUDGET));
+  const edgeCount = links.filter((link) => link.visible).length;
+  $("showing").textContent = `showing ${shown.length} nodes, ${edgeCount} edges`;
+  runSearch();
+  renderDetails();
+  fit();
+}
+
+// Draw one checkbox row per distinct value, most frequent first.
+function buildFilter(container, counts, hidden, colours) {
+  container.replaceChildren();
+  const names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+  for (const name of names) {
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = !hidden.has(name);
+    box.addEventListener("change", () => {
+      if (box.checked) hidden.delete(name);
+      else hidden.add(name);
+      applyFilters();
+    });
+    const swatch = el("span", "", "swatch");
+    swatch.style.background = colours.get(name);
+    const row = el("label");
+    row.append(box, swatch, `${name} (${counts.get(name)})`);
+    container.append(row);
+  }
+}
+
+// Build one filter group and hook up its all and none buttons.
+function wireFilter(prefix, counts, hidden, colours) {
+  const container = $(`${prefix}-filter`);
+  const setAll = (show) => {
+    hidden.clear();
+    if (!show) for (const name of counts.keys()) hidden.add(name);
+    buildFilter(container, counts, hidden, colours);
+    applyFilters();
+  };
+  $(`${prefix}-all`).addEventListener("click", () => setAll(true));
+  $(`${prefix}-none`).addEventListener("click", () => setAll(false));
+  buildFilter(container, counts, hidden, colours);
+}
+
+// ---- wiring ----
+let drag = null;
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  drag = { startX: event.offsetX, startY: event.offsetY, x: event.offsetX, y: event.offsetY, moved: false };
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (!drag) {
+    const over = nodeAt(event.offsetX, event.offsetY);
+    canvas.title = over ? over.data.label : "";
+    canvas.style.cursor = over ? "pointer" : "grab";
+    return;
+  }
+  const travelled = Math.abs(event.offsetX - drag.startX) + Math.abs(event.offsetY - drag.startY);
+  if (!drag.moved && travelled <= 4) return;
+  drag.moved = true;
+  cam.tx += event.offsetX - drag.x;
+  cam.ty += event.offsetY - drag.y;
+  drag.x = event.offsetX;
+  drag.y = event.offsetY;
+  schedule();
+});
+canvas.addEventListener("pointerup", (event) => {
+  if (drag && !drag.moved) select(nodeAt(event.offsetX, event.offsetY));
+  drag = null;
+});
+canvas.addEventListener("pointercancel", () => { drag = null; });
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  zoomAt(event.offsetX, event.offsetY, Math.exp(-event.deltaY * 0.0015));
+}, { passive: false });
+$("zoom-in").addEventListener("click", () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1.3));
+$("zoom-out").addEventListener("click", () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.3));
+$("zoom-fit").addEventListener("click", fit);
+window.addEventListener("resize", schedule);
+
+$("search").addEventListener("input", (event) => {
+  query = event.target.value.trim().toLowerCase();
+  cursor = -1;
+  runSearch();
+  schedule();
+});
+$("search").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !hits.size) return;
+  const ordered = [...hits];
+  cursor = (cursor + 1) % ordered.length;
+  select(ordered[cursor]);
+  centerOn(ordered[cursor]);
+});
+
+const stamp = String(header.extracted_at || "");
+$("graph-name").textContent = header.name || "OKF knowledge graph";
+$("extracted").textContent = stamp ? `extracted ${stamp.slice(0, 10)}` : "";
+$("extracted").title = stamp;
+$("totals").textContent = `${header.node_count ?? nodes.length} nodes, ${header.edge_count ?? links.length} edges`;
+if (stamp) document.title = `${$("graph-name").textContent} (${stamp.slice(0, 10)})`;
+wireFilter("domain", domainCounts, hiddenDomains, domainColor);
+wireFilter("relation", relationCounts, hiddenRelations, relationColor);
+applyFilters();
+</script>
+</body>
+</html>

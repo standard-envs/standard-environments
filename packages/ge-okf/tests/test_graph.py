@@ -1,9 +1,14 @@
 """Unit tests for Graphify structural knowledge graph builder and exporters."""
 
 import json
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from datetime import datetime
+from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -354,3 +359,245 @@ def test_export_all_helper(sample_populated_kb: Path, tmp_path: Path):
     assert "report" in written
     for path in written.values():
         assert path.exists()
+
+
+_HTML_DATA_OPEN = '<script type="application/x-ndjson" id="okf-graph-data">\n'
+
+
+def _split_html_page(page: str) -> tuple[str, str]:
+    """Return the page with its data block emptied, and the block's text."""
+    head, rest = page.split(_HTML_DATA_OPEN, 1)
+    block, tail = rest.split("</script>", 1)
+    return head + _HTML_DATA_OPEN + "</script>" + tail, block
+
+
+def _html_records(block: str) -> list[dict[str, Any]]:
+    """Parse the data block's one-record-per-line JSON."""
+    return [json.loads(line) for line in block.splitlines() if line]
+
+
+def _export_html_page(okf_root: Path, tmp_path: Path, out_name: str = "out") -> str:
+    """Build the bundle's graph, export it as HTML and return the page text."""
+    kg = build_knowledge_graph(okf_root, workspace_root=tmp_path)
+    written = export_all(
+        kg, tmp_path / out_name, format="html", workspace_root=tmp_path
+    )
+    return written["html"].read_text(encoding="utf-8")
+
+
+def _viewer_text() -> str:
+    """Return the packaged viewer page that export_html fills."""
+    return files("ge_okf").joinpath("graph_viewer.html").read_text(encoding="utf-8")
+
+
+def test_export_all_writes_html_only_when_asked(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """`html` is its own format; `all` keeps writing the four hook-built exports."""
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    only_html = export_all(
+        kg, tmp_path / "html_out", format="html", workspace_root=tmp_path
+    )
+    everything = export_all(
+        kg, tmp_path / "all_out", format="all", workspace_root=tmp_path
+    )
+
+    assert only_html == {"html": (tmp_path / "html_out" / "graph.html").resolve()}
+    assert [path.name for path in (tmp_path / "html_out").iterdir()] == ["graph.html"]
+    assert list(everything) == ["json", "jsonl", "graphml", "report"]
+    assert not (tmp_path / "all_out" / "graph.html").exists()
+
+
+def test_graph_export_html_embeds_every_node_and_edge_exactly_once(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """The page carries one header and each node and edge of the graph once."""
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+    written = export_all(kg, tmp_path / "out", format="html", workspace_root=tmp_path)
+    _, block = _split_html_page(written["html"].read_text(encoding="utf-8"))
+    records = _html_records(block)
+
+    headers = [r["data"] for r in records if r["type"] == "graph_header"]
+    node_ids = [r["data"]["id"] for r in records if r["type"] == "node"]
+    edge_keys = [
+        (r["data"]["source"], r["data"]["target"], r["data"]["relation"])
+        for r in records
+        if r["type"] == "edge"
+    ]
+
+    assert len(headers) == 1
+    assert headers[0]["extracted_at"] == kg.graph.extracted_at
+    assert headers[0]["node_count"] == len(kg.nodes) == len(node_ids)
+    assert headers[0]["edge_count"] == len(kg.edges) == len(edge_keys)
+    assert node_ids == [node.id for node in kg.nodes]
+    assert len(set(node_ids)) == len(node_ids)
+    assert edge_keys == [(e.source, e.target, e.relation.value) for e in kg.edges]
+    assert len(set(edge_keys)) == len(edge_keys)
+
+
+def test_graph_export_html_escapes_text_that_would_close_the_data_block(
+    tmp_path: Path,
+):
+    """Note text holding markup, quotes or separators stays inside the data block."""
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "hostile.md").write_text(
+        "---\n"
+        "type: architecture\n"
+        "title: 'Bad </script><script>alert(1)</script> <!-- \"q\" & it''s'\n"
+        'description: "Line\\u2028sep </script>"\n'
+        'tags: ["</script>", "a&b"]\n'
+        "depends_on:\n"
+        '  - "okf/missing<x>.md"\n'
+        "sources:\n"
+        '  - resource: "https://example.com/?a=1&b=<2>"\n'
+        "---\n\n"
+        "# Bad\n",
+        encoding="utf-8",
+    )
+
+    page = _export_html_page(okf_dir, tmp_path)
+    outside, block = _split_html_page(page)
+    nodes = {
+        r["data"]["id"]: r["data"] for r in _html_records(block) if r["type"] == "node"
+    }
+    hostile = nodes["okf/hostile.md"]
+
+    assert page.count("</script") == _viewer_text().count("</script")
+    assert outside == _viewer_text().replace("__OKF_GRAPH_RECORDS__\n", "")
+    assert not {"<", ">", "&", " "} & set(block)
+    assert hostile["label"] == 'Bad </script><script>alert(1)</script> <!-- "q" & it\'s'
+    assert hostile["description"] == "Line sep </script>"
+    assert hostile["tags"] == ["</script>", "a&b"]
+    assert {"okf/missing<x>.md", "https://example.com/?a=1&b=<2>"} <= set(nodes)
+
+
+def test_graph_export_html_page_outside_the_data_block_is_the_static_viewer(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """No graph text is written into markup: only the data block differs."""
+    other = tmp_path / "other" / "okf"
+    other.mkdir(parents=True)
+    (other / "lonely.md").write_text(
+        "---\ntype: concept\ntitle: Lonely <b>note</b>\n---\n\n# Lonely\n",
+        encoding="utf-8",
+    )
+
+    populated, populated_block = _split_html_page(
+        _export_html_page(sample_populated_kb, tmp_path)
+    )
+    lonely, lonely_block = _split_html_page(
+        _export_html_page(other, tmp_path / "other")
+    )
+
+    assert populated_block != lonely_block
+    assert populated == lonely
+    assert populated == _viewer_text().replace("__OKF_GRAPH_RECORDS__\n", "")
+
+
+def test_graph_export_html_is_self_contained_for_offline_use(
+    temp_okf_workspace: Path, tmp_path: Path
+):
+    """The page names no outside resource and never writes data as markup."""
+    (temp_okf_workspace / "architectures" / "linked.md").write_text(
+        "---\n"
+        "type: architecture\n"
+        "title: Linked\n"
+        "sources:\n"
+        "  - resource: https://example.com/source\n"
+        "---\n\n"
+        "# Linked\n",
+        encoding="utf-8",
+    )
+
+    outside, block = _split_html_page(_export_html_page(temp_okf_workspace, tmp_path))
+
+    assert "https://example.com/source" in block
+    for forbidden in (
+        "http://",
+        "https://",
+        "src=",
+        "<link",
+        "@import",
+        "url(",
+        "fetch(",
+        "XMLHttpRequest",
+        "innerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+    ):
+        assert forbidden not in outside, forbidden
+
+
+def test_graph_export_html_hides_domains_that_hold_no_note_by_default(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """Domains made only of referenced targets start hidden but stay embedded."""
+    _, block = _split_html_page(_export_html_page(sample_populated_kb, tmp_path))
+    records = _html_records(block)
+    views = [r["data"] for r in records if r["type"] == "view"]
+    domains = {r["data"]["domain"] for r in records if r["type"] == "node"}
+
+    assert views == [{"hidden_domains": ["codebase", "legacy"]}]
+    assert {"codebase", "legacy", "architectures", "schemas", "adrs", "root"} <= domains
+
+
+def test_export_html_replaces_a_symlinked_output_instead_of_writing_through_it(
+    sample_populated_kb: Path, tmp_path: Path
+):
+    """A symlink planted at graph.html is replaced by a regular file."""
+    out_dir = tmp_path / "okf_out"
+    out_dir.mkdir()
+    target = tmp_path / "outside.env"
+    target.write_text("SECRET=keep\n", encoding="utf-8")
+    (out_dir / "graph.html").symlink_to(target)
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    export_all(kg, out_dir, format="html", workspace_root=tmp_path)
+
+    assert target.read_text(encoding="utf-8") == "SECRET=keep\n"
+    assert not (out_dir / "graph.html").is_symlink()
+    assert (out_dir / "graph.html").stat().st_size > 0
+    assert not list(out_dir.glob(".*.tmp"))
+
+
+def test_export_html_keeps_the_previous_file_when_the_stream_fails(
+    sample_populated_kb: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A failure partway through the records leaves the earlier page untouched."""
+    out_dir = tmp_path / "okf_out"
+    out_dir.mkdir()
+    (out_dir / "graph.html").write_text("previous page\n", encoding="utf-8")
+    kg = build_knowledge_graph(sample_populated_kb, workspace_root=tmp_path)
+
+    def failing_records(self: KnowledgeGraphBuilder) -> Iterator[dict[str, Any]]:
+        """Yield one record, then fail as a broken node dump would."""
+        yield {"type": "graph_header", "data": {}}
+        raise RuntimeError("record stream broke")
+
+    monkeypatch.setattr(KnowledgeGraphBuilder, "_jsonl_records", failing_records)
+
+    with pytest.raises(RuntimeError, match="record stream broke"):
+        export_all(kg, out_dir, format="html", workspace_root=tmp_path)
+
+    assert (out_dir / "graph.html").read_text(encoding="utf-8") == "previous page\n"
+    assert not list(out_dir.glob(".*.tmp"))
+
+
+def test_graph_viewer_script_is_valid_javascript(tmp_path: Path):
+    """Node parses the viewer's inline script, so a syntax error cannot ship."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not on PATH")
+    script = _viewer_text().rsplit("<script>\n", 1)[1].rsplit("</script>", 1)[0]
+    path = tmp_path / "viewer.js"
+    path.write_text(script, encoding="utf-8")
+
+    result = subprocess.run(
+        [node, "--check", str(path)], capture_output=True, text=True, check=False
+    )
+
+    assert "getElementById" in script
+    assert result.returncode == 0, result.stderr

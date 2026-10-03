@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, date, datetime
+from importlib.resources import files
+from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ge_okf.models import (
     ConfidenceLevel,
@@ -23,6 +25,10 @@ from ge_okf.models import (
 )
 from ge_okf.parser import OKFParser
 from ge_okf.validator import find_repo_root
+
+# Node types parsed from the bundle's own notes; the rest are referenced targets.
+_NOTE_NODE_TYPES = (NodeType.OKF_CONCEPT, NodeType.OKF_INDEX)
+_HTML_DATA_MARKER = "__OKF_GRAPH_RECORDS__\n"
 
 
 def _as_utc(value: datetime | date) -> datetime:
@@ -47,6 +53,11 @@ def _write_output(path: Path, content: str | Iterable[str]) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _html_safe(text: str) -> str:
+    """Escape JSON text so nothing in it can end the page's data block."""
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
 class KnowledgeGraphBuilder:
@@ -661,7 +672,7 @@ class KnowledgeGraphBuilder:
         """Return top hub nodes sorted by (in_degree, total_degree) descending."""
         scored = []
         for nid, node in self._nodes.items():
-            if node.file_type in (NodeType.OKF_CONCEPT, NodeType.OKF_INDEX):
+            if node.file_type in _NOTE_NODE_TYPES:
                 in_d = self.in_degree(nid)
                 out_d = self.out_degree(nid)
                 scored.append((nid, in_d, out_d, in_d + out_d))
@@ -776,22 +787,55 @@ class KnowledgeGraphBuilder:
         _write_output(p, content)
         return content
 
+    def _jsonl_records(self) -> Iterator[dict[str, Any]]:
+        """Yield the graph header, then every node and every edge, one record each."""
+        yield {
+            "type": "graph_header",
+            "data": self._compute_metadata().model_dump(mode="json"),
+        }
+        for node in self._nodes.values():
+            yield {"type": "node", "data": node.model_dump(mode="json")}
+        for edge in self._edges:
+            yield {"type": "edge", "data": edge.model_dump(mode="json")}
+
     def export_jsonl(self, output_path: str | Path) -> None:
         """Export streaming line-delimited JSONL format."""
         p = Path(output_path)
         p.parent.mkdir(parents=True, exist_ok=True)
 
-        def records() -> Iterable[dict[str, Any]]:
-            yield {
-                "type": "graph_header",
-                "data": self._compute_metadata().model_dump(mode="json"),
-            }
-            for node in self._nodes.values():
-                yield {"type": "node", "data": node.model_dump(mode="json")}
-            for edge in self._edges:
-                yield {"type": "edge", "data": edge.model_dump(mode="json")}
+        _write_output(
+            p, (json.dumps(record) + "\n" for record in self._jsonl_records())
+        )
 
-        _write_output(p, (json.dumps(record) + "\n" for record in records()))
+    def _default_hidden_domains(self) -> list[str]:
+        """Return the domains holding no OKF note; the viewer starts them hidden."""
+        with_notes = {
+            node.domain
+            for node in self._nodes.values()
+            if node.file_type in _NOTE_NODE_TYPES
+        }
+        return sorted({node.domain for node in self._nodes.values()} - with_notes)
+
+    def export_html(self, output_path: str | Path) -> None:
+        """Export a self-contained interactive viewer page that opens from disk."""
+        p = Path(output_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+
+        viewer = files("ge_okf").joinpath("graph_viewer.html")
+        head, tail = viewer.read_text(encoding="utf-8").split(_HTML_DATA_MARKER)
+        view = {
+            "type": "view",
+            "data": {"hidden_domains": self._default_hidden_domains()},
+        }
+
+        def chunks() -> Iterator[str]:
+            """Yield the page: viewer head, one escaped record per line, viewer tail."""
+            yield head
+            for record in chain([view], self._jsonl_records()):
+                yield _html_safe(json.dumps(record)) + "\n"
+            yield tail
+
+        _write_output(p, chunks())
 
     def export_graphml(self, output_path: str | Path) -> str:
         """Export GraphML XML format for Gephi/Cytoscape/Neo4j."""
@@ -1034,6 +1078,41 @@ class KnowledgeGraphBuilder:
         return content
 
 
+class GraphExport(NamedTuple):
+    """One `ge-okf graph --format` choice: its names, output file and exporter."""
+
+    key: str
+    aliases: tuple[str, ...]
+    file_name: str
+    write: Callable[[KnowledgeGraphBuilder, Path], object]
+    in_all: bool
+
+
+GRAPH_EXPORTS = (
+    GraphExport("json", (), "graph.json", KnowledgeGraphBuilder.export_json, True),
+    GraphExport("jsonl", (), "graph.jsonl", KnowledgeGraphBuilder.export_jsonl, True),
+    GraphExport(
+        "graphml", (), "graph.graphml", KnowledgeGraphBuilder.export_graphml, True
+    ),
+    GraphExport(
+        "report",
+        ("md", "markdown"),
+        "GRAPH_REPORT.md",
+        KnowledgeGraphBuilder.export_markdown_report,
+        True,
+    ),
+    GraphExport("html", (), "graph.html", KnowledgeGraphBuilder.export_html, False),
+)
+
+
+def graph_export_formats() -> list[str]:
+    """Return every accepted `--format` value: `all`, then each key and its aliases."""
+    return [
+        "all",
+        *(name for export in GRAPH_EXPORTS for name in (export.key, *export.aliases)),
+    ]
+
+
 def build_knowledge_graph(
     target_path: str | Path = "okf",
     workspace_root: str | Path | None = None,
@@ -1072,25 +1151,12 @@ def export_all(
 
     fmt_lower = format.lower()
 
-    if fmt_lower in ("all", "json"):
-        json_file = out_p / "graph.json"
-        builder.export_json(json_file)
-        written["json"] = json_file
-
-    if fmt_lower in ("all", "jsonl"):
-        jsonl_file = out_p / "graph.jsonl"
-        builder.export_jsonl(jsonl_file)
-        written["jsonl"] = jsonl_file
-
-    if fmt_lower in ("all", "graphml"):
-        graphml_file = out_p / "graph.graphml"
-        builder.export_graphml(graphml_file)
-        written["graphml"] = graphml_file
-
-    if fmt_lower in ("all", "report", "md", "markdown"):
-        report_file = out_p / "GRAPH_REPORT.md"
-        builder.export_markdown_report(report_file)
-        written["report"] = report_file
+    for export in GRAPH_EXPORTS:
+        named = fmt_lower in (export.key, *export.aliases)
+        if named or (fmt_lower == "all" and export.in_all):
+            target = out_p / export.file_name
+            export.write(builder, target)
+            written[export.key] = target
 
     return written
 

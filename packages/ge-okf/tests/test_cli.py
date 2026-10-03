@@ -1,6 +1,7 @@
 """Unit tests for ge-okf CLI commands and options."""
 
 import json
+import re
 import textwrap
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from typer.testing import CliRunner
 
 from ge_cli.main import app as ge_app
 from ge_okf.cli import app
+from ge_okf.graph import graph_export_formats
 
 runner = CliRunner()
 
@@ -163,6 +165,30 @@ def test_cli_graph_rejects_unknown_format(sample_populated_kb: Path, tmp_path: P
     )
 
     assert result.exit_code == 2
+
+
+def test_cli_graph_export_html(sample_populated_kb: Path, tmp_path: Path):
+    """`--format html` writes the viewer page and none of the other exports."""
+    out_dir = tmp_path / "graph_out"
+    result = runner.invoke(
+        app,
+        ["graph", str(sample_populated_kb), "-o", str(out_dir), "--format", "html"],
+    )
+
+    assert result.exit_code == 0
+    assert [path.name for path in out_dir.iterdir()] == ["graph.html"]
+    assert 'id="okf-graph-data"' in (out_dir / "graph.html").read_text(encoding="utf-8")
+    assert "HTML" in result.stdout
+
+
+def test_cli_graph_help_names_every_format():
+    """The `--format` help lists each registered export, its aliases and `all`."""
+    result = runner.invoke(app, ["graph", "--help"])
+    words = set(re.findall(r"[a-z]+", result.stdout))
+
+    assert result.exit_code == 0
+    assert set(graph_export_formats()) <= words
+    assert "html" in graph_export_formats()
 
 
 def test_cli_validate_rejects_empty_directory(tmp_path: Path):
