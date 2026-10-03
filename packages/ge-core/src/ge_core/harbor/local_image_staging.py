@@ -3,12 +3,15 @@ before Harbor starts, so a bare `docker_image` tag never falls back to Docker Hu
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.harbor.source_approval import normalized_image
 from ge_core.models.sandbox_images import (
     CENTRAL_REGISTRY_PLATFORM,
     CENTRAL_REPOSITORY,
@@ -69,8 +72,9 @@ def _login(docker: list[str], *, host: str, token_path: Path, run: Runner) -> No
         )
 
 
-def _present(local: str, digest: str, *, run: Runner) -> bool:
-    """The local tag already is the frozen digest, built for the runner platform."""
+def _present(local: str, remote: str, *, run: Runner) -> bool:
+    """The local tag already is the frozen `repository@digest`, for the runner
+    platform; the pinned environment starts that exact reference."""
     inspected = _run(
         [
             "docker",
@@ -83,10 +87,16 @@ def _present(local: str, digest: str, *, run: Runner) -> bool:
         run=run,
         timeout=60,
     )
+    platform, _, recorded = inspected.stdout.strip().partition(" ")
+    try:
+        carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
+        wanted = normalized_image(remote)
+    except (ValueError, TypeError, ImageSourceError):
+        return False
     return (
         inspected.returncode == 0
-        and inspected.stdout.startswith(CENTRAL_REGISTRY_PLATFORM)
-        and digest in inspected.stdout
+        and platform == CENTRAL_REGISTRY_PLATFORM
+        and wanted in carried
     )
 
 
@@ -107,7 +117,7 @@ def stage_local_images(
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
-        if not _present(local, remote.rsplit("@", 1)[1], run=run)
+        if not _present(local, remote, run=run)
     ]
     if not wanted:
         return []

@@ -86,6 +86,25 @@ def test_a_stale_local_image_is_replaced_by_the_frozen_digest() -> None:
     assert docker.calls[1][1] == "pull"
 
 
+def test_a_matching_digest_under_another_repository_is_pulled_again() -> None:
+    """The pinned environment starts `repository@digest`, so that exact reference
+    must be in the daemon; the same digest recorded elsewhere does not resolve."""
+    docker = _Docker(present=f'linux/amd64 ["elsewhere/apex-agents-env@{DIGEST}"]\n')
+    assert stage_local_images({LOCAL: REMOTE}, run=docker) == [LOCAL]
+    assert docker.calls[1][1] == "pull"
+
+
+def test_docker_hub_familiar_names_still_count_as_present() -> None:
+    """Docker records a docker.io pull without the host; that is the same reference."""
+    digest = "sha256:" + "fd" * 32
+    docker = _Docker(present=f'linux/amd64 ["oven/bun@{digest}"]\n')
+    hub = f"docker.io/oven/bun@{digest}"
+    assert (
+        stage_local_images({"oven/bun:1": hub}, run=docker, repository="docker.io/oven")
+        == []
+    )
+
+
 def test_a_matching_digest_on_the_wrong_platform_is_pulled_again() -> None:
     """CodeRabbit (PR 345): the arm64 variant of the same manifest list is not
     the runner image; only `linux/amd64` short-circuits the pull."""

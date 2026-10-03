@@ -107,6 +107,8 @@ _LOG_FILE = "harbor.log"
 _FAILURE_LOG_START_FILE = ".failure-log-start"
 _JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
+#: The Docker lane's Harbor environment when a job froze image aliases.
+_PINNED_ENVIRONMENT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 
 
 def holds_credential_material(job_dir: Path) -> bool:
@@ -619,6 +621,12 @@ class LocalHarborRunner:
                     self._source_build_registry_token_path
                 ),
             }
+        elif environment["type"] == "docker" and (
+            frozen := frozen_images(spec.environment_kwargs)
+        ):
+            # The daemon is shared: builds and services read the digest, never the tag.
+            environment["import_path"] = _PINNED_ENVIRONMENT
+            environment["kwargs"] = {"frozen_images": frozen}
         config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)

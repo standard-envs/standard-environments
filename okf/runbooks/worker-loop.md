@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T04:11:08Z"
+timestamp: "2026-10-03T14:59:46Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,10 +17,10 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T09:22:45Z"
-  details: "OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
-  method: "OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  by: "claude/local-docker-pin-build-contexts"
+  at: "2026-10-03T14:59:46Z"
+  details: "Docker-lane image pins (2026-10-03): new section on the pinned environment a docker job with frozen aliases launches. Earlier: OKF sweep (2026-10-02): The lane list names docker, gke, gcpbatch and ec2; discard_output reworded to no batch discard; LOCAL_SHIP_LANES names docker, gke and ec2; the backfill command is ge-ingest; the cutover section is labelled the 2026-09-25 rehearsal with a no-downgrade warning; run_phase opens the source token channel only when given a token source, and the shipped phase entry point passes none (run_phase call in gcp_batch/runner.py main), so no deployed lane opens it."
+  method: "Docker-lane image pins (2026-10-03): new section read against local_runner._render_config and pinned_environment.PinnedDockerEnvironment; a live bun-server-bench oracle run on this box wrote pinned-images-tests.json and scored 1. Earlier: OKF sweep (2026-10-02): read the lane, discard, LOCAL_SHIP_LANES, backfill, cutover and token channel passages against ge_worker/service.py _discard_run_output, ge_core/lanes.py, services/api run_outputs.py, services/api pyproject.toml and cli.py, the temporal_job_execution migration chain and ge_core/gcp_batch/runner.py. Earlier: Read against LocalHarborRunner._child_env/_has_home and images/control-plane/Dockerfile (useradd ge 65532, /home/ge). Earlier: Read against LocalHarborRunner._child_env; test_harbor_gets_a_per_job_home_when_the_worker_has_none red then green; local runner + EC2 suites 186 passed. Earlier: CLI model listing (2026-10-02): the Schedule list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -438,6 +438,18 @@ These procedures were reconciled against the worker entrypoint, activities,
 workflows and store source on 2026-09-25.
 [Outcome classification](../architectures/run-outcome-classification.md)
 describes why a terminal job is not sufficient evidence of a valid score.
+
+## Docker-lane image pins (2026-10-03)
+
+A docker job that froze image aliases at submit launches Harbor with
+`ge_core.harbor.pinned_environment:PinnedDockerEnvironment` and the alias map as
+its only environment kwarg (`local_runner._render_config`); a job that froze
+nothing keeps Harbor's own environment. The class writes
+`pinned-images-<role>.json` in the trial directory and passes it as the last
+Compose file, so a build resolves `FROM <alias>` to the frozen digest whatever
+the daemon's tag says. Harbor must be able to import `ge_core`, which holds for
+the stack's own `harbor` (`uv run` puts `.venv/bin` first on `PATH`). Tests:
+`packages/ge-core/tests/test_pinned_environment.py` (one needs Docker).
 
 ## Per-task source builds (GE-265)
 

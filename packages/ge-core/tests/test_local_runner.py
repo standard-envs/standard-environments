@@ -2917,6 +2917,39 @@ def test_pinned_harbor_accepts_rendered_environment_and_role_env(
     assert judge_secret not in persisted
 
 
+def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
+    tmp_path: Path,
+) -> None:
+    """The submit-time alias map reaches Harbor as the runner's own environment
+    kwargs; nothing the job config carries can replace it."""
+    frozen = {"oven/bun:1.2.15-debian": "docker.io/oven/bun@sha256:" + "fd" * 32}
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(
+            environment_kwargs={"images": frozen},
+            harbor_job_config={
+                "agents": [{"name": "nop"}],
+                "environment": {"kwargs": {"frozen_images": {"x": "hostile"}}},
+            },
+        )
+    )
+
+    environment = rendered["environment"]
+    assert environment["import_path"] == (
+        "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
+    )
+    assert environment["kwargs"] == {"frozen_images": frozen}
+
+
+def test_a_docker_job_that_froze_nothing_keeps_harbors_environment(
+    tmp_path: Path,
+) -> None:
+    """Without frozen images there is nothing to pin and no import path is set."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(_spec())
+    assert rendered["environment"]["import_path"] is None
+
+
 def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
     tmp_path: Path,
 ) -> None:

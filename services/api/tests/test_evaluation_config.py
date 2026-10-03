@@ -221,6 +221,47 @@ def test_source_build_environment_projects_no_private_values() -> None:
     assert "private-token" not in str(projected[0])
 
 
+def test_pinned_environment_projects_as_the_default_docker_identity() -> None:
+    """Pinning an alias to the digest already frozen at submit changes no result,
+    so a pinned trial keeps the identity and digest of a plain Docker one."""
+    trial = retained_config_payload()
+    plain = resolved_config(trial)
+    pinned_ref = "docker.io/oven/bun@sha256:" + "fd" * 32
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "import_path": "ge_core.harbor.pinned_environment:PinnedDockerEnvironment",
+        "kwargs": {"frozen_images": {"oven/bun:1.2.15-debian": pinned_ref}},
+    }
+
+    projected = resolved_config(trial)
+
+    assert projected is not None and plain is not None
+    assert projected[0]["environment"] == {"type": "docker", "source_build": False}
+    assert projected[1] == plain[1]
+    assert "oven/bun" not in str(projected[0])
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"frozen_images": {"alias:1": "docker.io/oven/bun:latest"}},
+        {"frozen_images": {"alias:1": 7}},
+        {"frozen_images": ["alias:1"]},
+        {"frozen_images": {}, "platform_option": "x"},
+    ],
+)
+def test_an_unsafe_pinned_environment_is_rejected(kwargs: dict) -> None:
+    """Only the runner's own shape passes: one map of aliases to pinned digests."""
+    trial = retained_config_payload()
+    trial["config"]["environment"] = {
+        "type": "docker",
+        "import_path": "ge_core.harbor.pinned_environment:PinnedDockerEnvironment",
+        "kwargs": kwargs,
+    }
+    assert resolved_config(trial) is None
+
+
 def test_default_environment_is_projected_and_unsafe_source_build_is_rejected() -> None:
     trial = retained_config_payload()
     projected = resolved_config(trial)
