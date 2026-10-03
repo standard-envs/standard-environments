@@ -32,9 +32,10 @@ from ge_api.services.task_runtime import (
     inspect_image_references,
     inspect_task_runtime,
 )
-from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
+from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -425,6 +426,8 @@ async def resolve_sandbox(
                 reasons.append("task bundle has no task.toml")
             else:
                 reasons.extend(task_regrade_reasons(toml_path.read_text()))
+                kwargs.update(_task_gpus(toml_path.read_text()))
+                reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources = (
                 _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
             )
@@ -487,6 +490,22 @@ def _retain_runtime(
         if hasattr(task, attribute):
             setattr(task, attribute, value)
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
+
+
+def _task_gpus(task_toml: str) -> dict[str, Any]:
+    """The `gpus` sandbox kwarg for a task's declared GPUs; empty when it needs none.
+    A task.toml Harbor cannot read is refused here, never admitted as a CPU task."""
+    try:
+        requests = task_gpu_requests(task_toml)
+    except ValueError as exc:
+        raise JobSubmissionRefused(
+            f"gcpbatch refused at submit: task.toml GPUs unreadable: {exc}"
+        ) from exc
+    if not requests:
+        return {}
+    return {
+        "gpus": {phase: req.model_dump(mode="json") for phase, req in requests.items()}
+    }
 
 
 #: Compose pull policies that keep a staged image; anything else re-pulls.
@@ -760,10 +779,18 @@ async def resolve_run_group_sandboxes(
     facts = dict(zip(map(id, stored), outcomes, strict=True))
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
+    task_gpus: dict[str, dict[str, Any]] = {}
     for task in tasks:
         found = facts.get(id(task))
         if isinstance(found, BaseException):
             raise found
+        if found is not None and found.gpus:
+            refused = gpu_reasons(settings.gcpbatch, {**kwargs, **found.gpus})
+            if refused:
+                raise JobSubmissionRefused(
+                    "gcpbatch refused at submit: " + "; ".join(refused)
+                )
+            task_gpus[task.archive_digest or ""] = found.gpus
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
@@ -836,11 +863,14 @@ async def resolve_run_group_sandboxes(
                     dataset=task.org,
                     workflow_id=started[0],
                     run_id=started[1],
-                    environment_kwargs=dict(kwargs),
+                    environment_kwargs={
+                        **kwargs,
+                        **task_gpus.get(task.archive_digest or "", {}),
+                    },
                 )
             )
             continue
-        child_kwargs = dict(kwargs)
+        child_kwargs = {**kwargs, **task_gpus.get(task.archive_digest or "", {})}
         child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
@@ -861,6 +891,7 @@ class _GroupFacts:
     approved: dict[str, str] | None
     refs: list[str]
     runtime: tuple[str | None, bool | None, list[str] | None]
+    gpus: dict[str, Any]
 
 
 async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _GroupFacts:
@@ -879,7 +910,9 @@ async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _Group
             getattr(task, "runtime_image_references", None),
         )
         runtime = (None, None, None) if indexed else _retain_runtime(task, root)
-    return _GroupFacts(sources, approved, refs, runtime)
+        toml_path = root / "task.toml"
+        gpus = _task_gpus(toml_path.read_text()) if toml_path.is_file() else {}
+    return _GroupFacts(sources, approved, refs, runtime, gpus)
 
 
 async def _unmapped_reasons(

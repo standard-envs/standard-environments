@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-03T14:45:46Z"
+timestamp: "2026-10-03T16:01:29Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -33,7 +33,7 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "claude/local-docker-public-digests"
-  at: "2026-10-03T14:45:46Z"
+  at: "2026-10-03T16:01:29Z"
   details: "OKF sweep (2026-10-02): The deployment diagram now shows agent and judge processes calling the public runtime facade and only the API and worker calling the IAM-only management service; the Terraform paragraph states the invoker IAM rule; the catalog sync names its real module."
   method: "Local Docker public digests (2026-10-02): attestation only: re-read the submit-refusal table row and source-build sections against sandbox.py; only Docker-lane image admission changed, no gateway code or runtime origin. Earlier: OKF sweep (2026-10-02): read the two-addresses, deployment and Terraform-root passages and the CheaperInference sync paragraph against infra/litellm/gcp/main.tf, variables.tf, outputs.tf, infra/litellm/sync_cheaperinference.py and ge_core/adapters/cheaperinference_sync.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; no gateway, provider registry or HTTP catalog claim moves."
   status: pass

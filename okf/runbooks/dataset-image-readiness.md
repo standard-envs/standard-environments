@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-10-03T14:45:46Z"
+timestamp: "2026-10-03T16:01:29Z"
 status: stable
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
@@ -26,7 +26,7 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "claude/local-docker-public-digests"
-  at: "2026-10-03T14:45:46Z"
+  at: "2026-10-03T16:01:29Z"
   method: "Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
   details: "Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
   status: pass

@@ -174,9 +174,12 @@ if key="$(gcloud secrets versions access latest --secret "${TAILSCALE_SECRET}" 2
   systemctl daemon-reload
   systemctl enable --now tailscaled >/dev/null
   if ! "${bin}/tailscale" status >/dev/null 2>&1; then
-    "${bin}/tailscale" up --authkey "${key}" --hostname ge-temporal
+    "${bin}/tailscale" up --authkey "${key}" --hostname ge-temporal --accept-dns=false
     changed "tailnet join"
   fi
+  # MagicDNS must never be the VM's only resolver: a wedged tailscaled (a live
+  # migration on 2026-10-03) then cut the Cloud SQL proxy off from Google's APIs.
+  "${bin}/tailscale" set --accept-dns=false
 else
   echo "tailnet: no key version in ${TAILSCALE_SECRET} yet; reachable through IAP only"
 fi
