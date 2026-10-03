@@ -588,3 +588,14 @@ def test_aliases_that_expand_past_the_node_cap_are_refused_before_any_scan(tmp_p
     path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
     with pytest.raises(ValueError, match="expands past 20000 nodes"):
         validate_compose_networks(path)
+
+
+def test_aliased_scalars_that_expand_past_the_file_cap_are_refused(tmp_path):
+    """Review (Codex security, PR 659): 6,000 services aliasing one map with a 1.9 MB
+    `extra_hosts` entry stayed under the node cap and took 13 s to check."""
+    shared = f"  extra_hosts: ['{'h' * 4000}:10.0.0.1']\n"
+    services = "".join(f"  s{i}: *shared\n" for i in range(1000))
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
+    with pytest.raises(ValueError, match="expands past 2097152 characters"):
+        validate_compose_networks(path)
