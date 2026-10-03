@@ -5977,7 +5977,11 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     from contextvars import ContextVar
     from types import SimpleNamespace
 
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     from ge_api.services.temporal_control import StartedImages
+    from ge_core import runner_build_admission
     from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
     from ge_core.runner_images import RunnerImageRequest
     from ge_worker.testing import bind_all
@@ -5992,8 +5996,40 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     job.wait_reason = "runner_image"
     await session.commit()
     owner = (await bind_all(service))[job.job_id]
+    from ge_core.runner_publications import publication_authority
+
+    admission_key = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "evaluator-admission-private.pem"
+    public_path = tmp_path / "evaluator-admission-public.pem"
+    private_path.write_bytes(
+        admission_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    private_path.chmod(0o600)
+    public_path.write_bytes(
+        admission_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    monkeypatch.setattr(
+        runner_build_admission,
+        "get_settings",
+        lambda: SimpleNamespace(
+            runner_publication=SimpleNamespace(
+                admission_signing_key_file=private_path,
+                admission_public_key_file=public_path,
+            )
+        ),
+    )
     request = RunnerImageRequest(
-        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(Ed25519PrivateKey.generate().public_key()),
     )
     digest = request.repository + "@sha256:" + "c" * 64
     pending = True
@@ -6031,7 +6067,12 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
 
         async def start_runner_image(self, build):
             """Starting is done once per job, and Temporal deduplicates globally."""
-            assert build == request
+            runner_build_admission.verify_build_admission(build)
+            assert (
+                replace(build, admission_expires_at=0, admission_signature="")
+                == request
+            )
+            assert build.workflow_id == request.workflow_id
             self.starts += 1
             return StartedImages(request.workflow_id, "exact-run")
 
