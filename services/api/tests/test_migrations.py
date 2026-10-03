@@ -4946,7 +4946,7 @@ def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
         database_url, purpose="runner-preparation-lock"
     ) as url:
         config = _alembic_config(url)
-        command.downgrade(config, "3b8d5e2f7a10")
+        command.downgrade(config, "3b8d5f2a0c6e")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         job_id = uuid4()
         added: list[str] = []
@@ -4993,7 +4993,7 @@ def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
             )
             for operation, revision in (
                 (command.upgrade, "c81a9e20f601"),
-                (command.downgrade, "3b8d5e2f7a10"),
+                (command.downgrade, "3b8d5f2a0c6e"),
             ):
                 operation(config, revision)
                 with engine.connect() as connection:
@@ -5063,7 +5063,7 @@ def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
                 connection.execute(insert, {"id": live, "status": "pending"})
                 connection.execute(insert, {"id": ended, "status": "failed"})
             with pytest.raises(RuntimeError, match="drain runner image"):
-                command.downgrade(config, "3b8d5e2f7a10")
+                command.downgrade(config, "3b8d5f2a0c6e")
             with engine.begin() as connection:
                 assert (
                     connection.scalar(
@@ -5078,7 +5078,7 @@ def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
                     sa.text("DELETE FROM job_submissions WHERE job_id = :id"),
                     {"id": live},
                 )
-            command.downgrade(config, "3b8d5e2f7a10")
+            command.downgrade(config, "3b8d5f2a0c6e")
             with engine.connect() as connection:
                 assert (
                     connection.scalar(
