@@ -178,7 +178,7 @@ def test_catalogsync_build_args_carry_ge_core_and_its_workspace_wheels() -> None
 def test_the_retired_aws_runner_is_no_provider_or_target() -> None:
     """The AWS Batch lane is gone: no build provider, repository or Dockerfile stage."""
     mod = _load()
-    assert set(mod.PROVIDER_REPOSITORIES) == {"gcpbatch", "catalogsync"}
+    assert set(mod.PROVIDER_REPOSITORIES) == {"gcpbatch", "catalogsync", "skill2env"}
     assert "AS awsbatch" not in mod.DOCKERFILE.read_text()
 
 
