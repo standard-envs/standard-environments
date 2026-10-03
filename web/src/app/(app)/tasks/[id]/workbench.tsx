@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import { openTaskDraft, submitTaskForReview } from "@/data/authoring-client";
@@ -29,8 +30,8 @@ import { EntityChip } from "@/components/ui/entity-chip";
 import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
-import { workbenchLayout } from "@/data/layouts";
-import { fetchTrialTraces } from "@/data/trial-stream";
+import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
+import { fetchTrialTraces, fetchTrialVerifier } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -179,6 +180,9 @@ export function Workbench({
     refreshedJobState.current = observed;
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["skill2env", "history", identity.userId, taskId],
     });
     /* A retained trial ingested before the job's own status turns terminal
        can still have a partial archive; re-read once it does. */
@@ -396,6 +400,7 @@ export function Workbench({
             <Chip>task.toml</Chip>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} /> : null}
             <ModuleHost
               layout={workbenchLayout}
               slot="author"
@@ -446,7 +451,7 @@ export function Workbench({
               capabilities={capabilities}
               className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
-                <RunDataPending missing={missing} />
+                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} />
               )}
               toolbar={
                 <div className="flex items-center gap-1.5">
@@ -614,7 +619,32 @@ export function WorkbenchOutputsTab({
   );
 }
 
-export function RunDataPending({ missing }: { missing: readonly string[] }) {
+/** Display retained Harbor dimensions when no aggregate grade was reported. */
+function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?: string }) {
+  const verifier = useQuery({
+    queryKey: ["trial", trialId, "verifier", userId],
+    queryFn: () => fetchTrialVerifier(trialId),
+  });
+  if (verifier.isError) {
+    return <p role="alert" className="p-3 text-xs text-err">Unable to load Harbor rewards: {verifier.error.message}</p>;
+  }
+  if (!verifier.data) return <RunDataPending missing={["grade"]} />;
+  return <ModuleHost
+    layout={trialReviewLayout}
+    slot="verifier"
+    resources={{ verifier: verifier.data, validityGate: null }}
+    actions={{}}
+    capabilities={{ canWrite: false, canReview: false, isAdmin: false, isOwner: false }}
+  />;
+}
+
+/** Show an ingestion state or the retained trial's own verifier verdict. */
+export function RunDataPending({ missing, trialId, userId }: {
+  missing: readonly string[]; trialId?: string; userId?: string;
+}) {
+  if (missing.includes("grade") && trialId) {
+    return <RetainedHarborVerifier trialId={trialId} userId={userId} />;
+  }
   return (
     <div className="m-3 rounded-[var(--radius)] border border-border-soft bg-panel p-3.5">
       <div className="text-[12.5px] font-medium text-muted">
@@ -848,4 +878,3 @@ export function GatePanel({
     </footer>
   );
 }
-
