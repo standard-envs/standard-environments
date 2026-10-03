@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def _frps() -> dict[str, Any]:
+    """The shipped frps configuration, parsed."""
     return tomllib.loads((ROOT / "infra" / "relay" / "frps.toml").read_text())
 
 
@@ -31,12 +32,14 @@ def _api_port() -> int:
 
 
 def test_the_plugin_calls_the_port_the_api_listens_on() -> None:
+    """The plugin address is loopback on the main VM API's port."""
     (plugin,) = _frps()["httpPlugins"]
     address = urlsplit(plugin["addr"])
     assert (address.hostname, address.port) == ("127.0.0.1", _api_port())
 
 
 def test_the_public_bind_and_port_range_match_the_relay_settings() -> None:
+    """`bindPort` and `allowPorts` equal the `RelaySettings` defaults."""
     frps, settings = _frps(), RelaySettings()
     first, last = (int(part) for part in settings.port_range.split("-"))
     assert frps["bindPort"] == settings.public_port
