@@ -467,6 +467,15 @@ describe("catalogUnavailableReasonLabel", () => {
     );
   });
 
+  it("labels a stored CLI list the main VM is listing or gave up on", () => {
+    expect(catalogUnavailableReasonLabel("listing")).toBe(
+      "The main VM is listing this sign-in's models…",
+    );
+    expect(catalogUnavailableReasonLabel("listing_timed_out")).toBe(
+      "The main VM could not list this sign-in's models; refresh to retry.",
+    );
+  });
+
   it("returns undefined for no reason at all", () => {
     expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
   });

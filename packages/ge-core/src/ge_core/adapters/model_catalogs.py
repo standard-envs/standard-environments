@@ -938,14 +938,15 @@ def build_model_catalog_service(
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
     cli_home_root: Path | None = None,
 ) -> ModelCatalogService:
-    """One adapter per row: direct provider-key fetch, gateway, live CLI, or the
-    frozen enumeration; an `http_adapters` row with no `secret_store` gets none.
-    CLI lists run under `cli_home_root` (`Settings.cli_home_root`), none without it."""
+    """One adapter per row (provider-key fetch, gateway, frozen enumeration); none
+    for a `USER_LISTED` row or an `http_adapters` row with no `secret_store`."""
     keys = catalog_keys or {}
     if cli_home_root is not None:
         sweep_homes(cli_home_root)
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
+        if provider.catalog_source is CatalogSource.USER_LISTED:
+            continue  # read from `user_cli_models`, never listed in this process
         http_adapter = http_adapters.get(provider.id)
         if http_adapter is not None and secret_store is not None:
             sources[provider.id] = http_adapter(

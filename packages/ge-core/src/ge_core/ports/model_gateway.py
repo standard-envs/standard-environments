@@ -64,6 +64,10 @@ class CatalogUnavailableReason(StrEnum):
     LISTING_UNSUPPORTED = "listing_unsupported"
     #: The operator's platform key was rejected; only the operator can fix it.
     PLATFORM_KEY_UNUSABLE = "platform_key_unusable"
+    #: The main VM is listing this sign-in at this version; read again shortly.
+    LISTING = "listing"
+    #: Every main-VM attempt at that listing expired without a result.
+    LISTING_TIMED_OUT = "listing_timed_out"
 
 
 @dataclass(frozen=True, repr=False)

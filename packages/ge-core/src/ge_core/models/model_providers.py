@@ -77,6 +77,9 @@ class CatalogSource(StrEnum):
     LIVE_ENUMERATED = "live_enumerated"
     FROZEN_PROBED = "frozen_probed"
     SHAPE_ADMITTED = "shape_admitted"
+    #: Each user's own list per sign-in and version, read from `user_cli_models`;
+    #: the main VM's worker writes it from the real CLI (plan KTD10).
+    USER_LISTED = "user_listed"
 
 
 class ModelSurface(StrEnum):
@@ -331,7 +334,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
@@ -341,9 +344,11 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
-                #: An API key lists `/v1/models`; a subscription lists what its
-                #: CLI serves (`codex debug models`), never the key's (2026-09-30).
-                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                #: Both sign-ins list through the CLI at the picked version.
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
             ),
             ModelProvider(
                 id="claude-code",
@@ -354,7 +359,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
@@ -374,7 +379,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: `agy models` runs signed in as the caller's own vault token, never
                 #: a login the host happens to hold (2026-09-30).
                 catalog_credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
-                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                catalog_source=CatalogSource.USER_LISTED,
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=ANTIGRAVITY_ROUTE_PREFIX,

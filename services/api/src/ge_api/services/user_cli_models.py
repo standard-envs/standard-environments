@@ -25,10 +25,11 @@ __all__ = [
     "read_listing",
     "record_listing",
     "request_listing",
+    "request_relisting",
 ]
 
 #: The reason recorded when every claim of a request expired without a result.
-LISTING_TIMED_OUT = "listing_timed_out"
+LISTING_TIMED_OUT = CatalogUnavailableReason.LISTING_TIMED_OUT.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,3 +271,33 @@ async def drop_credential_listings(
             row.requested = requested
             row.updated_at = await database_now(session)
     await session.flush()
+
+
+async def request_relisting(
+    session: AsyncSession, *, user_id: str, credential_id: UUID
+) -> list[tuple[str, str]]:
+    """Queue one fresh listing per CLI this sign-in has a list for, noting its newest
+    listed version; returns the `(harness, version)` pairs queued."""
+    # Reviewed (L4 #10): a sign-in with no stored list is skipped on purpose. Its
+    # first read already queued the listing (`user_listed_catalog`), so a refresh
+    # has nothing to add; queuing here would only guess a version for it.
+    key = str(credential_id)
+    listed: list[tuple[str, str]] = []
+    for row in await session.scalars(
+        sa.select(UserCliModels)
+        .where(UserCliModels.user_id == user_id)
+        .order_by(UserCliModels.harness)
+    ):
+        mine = {v: s[key] for v, s in row.versions.items() if key in s}
+        if mine:
+            newest = max(mine, key=lambda version: mine[version]["listed_at"])
+            listed.append((row.harness, newest))
+    for harness, version in listed:
+        await request_listing(
+            session,
+            user_id=user_id,
+            harness=harness,
+            credential_id=credential_id,
+            version=version,
+        )
+    return listed
