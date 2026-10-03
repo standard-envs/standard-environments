@@ -392,6 +392,9 @@ def _seeded(row: ListingRow, secret: str | None, kind: CredentialKind) -> str | 
     if secret is None:
         return None
     if kind is CredentialKind.API_KEY and row.api_key_field is not None:
+        # Reviewed (PR 625): with a key codex prints its bundled list, unchecked; the
+        # principal keeps keys listing through the CLI beside subscriptions
+        # (2026-10-02), and a dead key surfaces at launch, not here.
         return json.dumps({row.api_key_field: secret})
     return secret
 
