@@ -74,7 +74,7 @@ target-version = "py312"
 # calls emitted by autogenerate -- reflowing them by hand makes the next
 # regeneration a conflict, and a migration is a historical record rather than
 # code anyone reads for style.
-extend-exclude = ["services/api/migrations/versions"]
+extend-exclude = ["services/api/migrations/versions", "packages/ge-core/src/ge_core/plugins/skill2env/_upstream"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -165,3 +165,7 @@ markers = [
     "gcs: publishes to a real GCS bucket; excluded from CI",
     "live: reads machine-local repository companions; run explicitly",
 ]
+
+[[tool.mypy.overrides]]
+module = "ge_core.plugins.skill2env._upstream.*"
+ignore_errors = true

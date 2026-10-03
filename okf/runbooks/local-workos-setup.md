@@ -103,6 +103,10 @@ configured host; `localhost` and `127.0.0.1` have different cookie origins.
 
 ## Configure and verify
 
+The workspace also packages Skill2Env's upstream Dockerfile, license and notices
+inside `ge_core.plugins.skill2env`. Those package resources do not supply a login;
+local conversion uses the owner's saved native credential after normal sign-in.
+
 From the checkout root:
 
 ```bash
