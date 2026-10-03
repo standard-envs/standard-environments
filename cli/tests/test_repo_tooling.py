@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ge_okf.graph import GRAPH_EXPORTS
+
 
 def _load_suite_lock():
     path = Path(__file__).parents[2] / "scripts" / "suite_lock.py"
@@ -194,12 +196,8 @@ def test_ci_okf_base_step_fails_when_the_merge_base_is_unavailable(tmp_path: Pat
 def test_okf_graph_exports_are_ignored_not_committed() -> None:
     # The exports derive from the notes; committed copies conflicted on every merge.
     repo = Path(__file__).parents[2]
-    exports = [
-        "okf/graph.json",
-        "okf/graph.jsonl",
-        "okf/graph.graphml",
-        "okf/GRAPH_REPORT.md",
-    ]
+    exports = [f"okf/{export.file_name}" for export in GRAPH_EXPORTS]
+    assert "okf/graph.json" in exports and "okf/graph.html" in exports
     tracked = subprocess.run(
         ["git", "ls-files", "--", *exports],
         cwd=repo,
@@ -216,6 +214,29 @@ def test_okf_graph_exports_are_ignored_not_committed() -> None:
     ).stdout.split()
     assert tracked == []
     assert sorted(ignored) == sorted(exports)
+
+
+def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
+    """The dated page under okf/diagrams is tracked; only okf/graph.html is ignored."""
+    repo = Path(__file__).parents[2]
+    snapshot = "okf/diagrams/graph.html"
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", snapshot],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--", snapshot],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    assert tracked == [snapshot]
+    assert ignored == []
+    assert 'id="okf-graph-data"' in (repo / snapshot).read_text(encoding="utf-8")
 
 
 def test_full_python_suite_excludes_machine_local_markers() -> None:
