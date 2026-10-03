@@ -19398,7 +19398,7 @@
             "description": "A field names a value the benchmark cannot hold"
           }
         },
-        "summary": "Reorder or remove members; forking is the only way to add one",
+        "summary": "Reorder or remove existing members",
         "tags": [
           "custom-benchmarks"
         ]
