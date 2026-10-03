@@ -13583,9 +13583,21 @@
       "SkillConfigurationRead": {
         "description": "Operator enablement and converter choices without private configuration.",
         "properties": {
+          "default_effort": {
+            "title": "Default Effort",
+            "type": "string"
+          },
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "max_upload_bytes": {
+            "title": "Max Upload Bytes",
+            "type": "integer"
           },
           "reasoning_efforts": {
             "items": {
@@ -13597,7 +13609,10 @@
         },
         "required": [
           "enabled",
-          "reasoning_efforts"
+          "reasoning_efforts",
+          "default_model",
+          "default_effort",
+          "max_upload_bytes"
         ],
         "title": "SkillConfigurationRead",
         "type": "object"

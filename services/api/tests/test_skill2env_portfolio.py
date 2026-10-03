@@ -300,7 +300,15 @@ async def conversion_fixture(session, users, bundle_dir, bundle_storage):
     )
     session.add(generation)
     await session.flush()
+    from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditReport
+
     evidence = {
+        "harbor": BuildAuditReport(
+            status="accepted",
+            task_digest=task_digest,
+            oracle_reward={"reward": 1},
+            nop_reward={"reward": 0},
+        ).to_dict(),
         "task_digest": task_digest,
         "archive_digest": stored.digest,
         "job_id": str(job_id),

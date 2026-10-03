@@ -30,3 +30,5 @@ Owner-scoped routes expose bounded intake, conversion, cancellation, revalidatio
 The local upload route streams at most 32 MiB into a private intake spool beneath the configured bundle root. The host-boundary registry reports that control-plane disk write separately from owner-confirmed execution-folder cleanup. No whole-object read is admitted by either entry.
 
 Deletion previews persist across API replicas and restart; atomic owner-scoped consumption accepts one confirmation. Task-history API tests retain earlier-version attribution, omit purged runs and refuse foreign owners and ordinary tasks.
+
+Revalidation uses the shared admission service and preserves its credential-free exact bundle request. Configuration returns the server model, effort and upload limit. Import fixtures retain the complete Harbor audit report written by the validator.

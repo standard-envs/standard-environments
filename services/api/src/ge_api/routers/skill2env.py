@@ -29,7 +29,12 @@ from ge_api.deps import (
 )
 from ge_api.schemas import Page
 from ge_api.services.jobs import request_job_cancellation
-from ge_api.services.skill2env import Skill2EnvRefused, store_sources, submit_generation
+from ge_api.services.skill2env import (
+    Skill2EnvRefused,
+    store_sources,
+    submit_generation,
+    submit_revalidation,
+)
 from ge_api.skill2env_schemas import (
     SkillConfigurationRead,
     SkillGenerationRead,
@@ -41,7 +46,12 @@ from ge_api.skill2env_schemas import (
     SkillSourceRead,
     SkillTaskHistoryRead,
 )
-from ge_core.plugins.skill2env.contracts import MAX_UPLOAD_BYTES, GenerationOptions
+from ge_core.plugins.skill2env.contracts import (
+    DEFAULT_EFFORT,
+    DEFAULT_MODEL,
+    MAX_UPLOAD_BYTES,
+    GenerationOptions,
+)
 
 router = APIRouter(prefix="/skill2env", tags=["skill2env"])
 
@@ -393,6 +403,9 @@ async def configuration(principal: CurrentUser, services: CoreServices) -> dict:
     """Expose enablement and accepted efforts without private configuration."""
     return {
         "enabled": services.settings.skill2env.enabled,
+        "default_model": DEFAULT_MODEL,
+        "default_effort": DEFAULT_EFFORT,
+        "max_upload_bytes": MAX_UPLOAD_BYTES,
         "reasoning_efforts": get_args(
             GenerationOptions.model_fields["reasoning_effort"].annotation
         ),
@@ -406,16 +419,6 @@ async def revalidate_task(
     task_id: UUID, principal: Contributor, session: DbSession, services: CoreServices
 ) -> SkillGenerationRead:
     """Queue isolated, credential-free validation of an exact edited owned version."""
-    from uuid import uuid4
-
-    from ge_core.plugins.skill2env.contracts import (
-        GENERATION_KIND,
-        GenerationInput,
-        GenerationOptions,
-        SkillSource,
-    )
-    from ge_core.ports.runner import RunStatus
-
     if not services.settings.skill2env.enabled or services.settings.skill2env.missing():
         raise HTTPException(409, "Skill2Env validation is not enabled or ready")
     task = await session.scalar(
@@ -425,72 +428,10 @@ async def revalidate_task(
     )
     if task is None:
         raise HTTPException(404, "generated task not found")
-    if not task.archive_digest:
-        raise HTTPException(409, "task bundle unavailable")
-    origin = await session.get(Skill2EnvTaskOrigin, task_id)
-    assert origin is not None
-    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
-    assert parent is not None
-    source = await session.get(Skill2EnvSource, parent.source_id)
-    assert source is not None
-    from ge_api.db.tables import User
-
-    await session.scalar(
-        sa.select(User.user_id)
-        .where(User.user_id == principal.user_id)
-        .with_for_update()
-    )
-    active = await session.scalar(
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.kind == GENERATION_KIND,
-            JobSubmission.submitted_by == principal.user_id,
-            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-        )
-    )
-    if active:
-        raise HTTPException(409, "one Skill2Env conversion is already active")
-    job_id = uuid4()
-    options = GenerationOptions.model_validate(parent.options)
-    request = GenerationInput(
-        job_id=job_id,
-        owner_id=principal.user_id,
-        source=SkillSource.model_validate(source.snapshot),
-        options=options,
-        revalidate_task_id=task.task_id,
-        revalidate_task_digest=task.digest,
-        revalidate_archive_digest=task.archive_digest,
-    )
-    job = JobSubmission(
-        job_id=job_id,
-        kind=GENERATION_KIND,
-        submitted_by=principal.user_id,
-        status=RunStatus.PENDING,
-        environment=services.settings.skill2env.backend,
-        max_attempts=1,
-        harbor_job_config={
-            "skill2env": request.model_dump(mode="json"),
-            "skill2env_revalidate": {
-                "task_id": str(task_id),
-                "digest": task.digest,
-                "archive_digest": task.archive_digest,
-                "owner_id": principal.user_id,
-                "variant": 0,
-            },
-        },
-    )
-    session.add(job)
-    await session.flush()
-    generation = Skill2EnvGeneration(
-        job_id=job_id,
-        source_id=parent.source_id,
-        owner_id=principal.user_id,
-        idempotency_key=f"revalidate:{job_id}",
-        options=parent.options,
-        stage="queued",
-        candidates=[],
-    )
-    session.add(generation)
-    await session.flush()
+    try:
+        generation = await submit_revalidation(session, task, services.settings)
+    except Skill2EnvRefused as exc:
+        raise HTTPException(409, str(exc)) from exc
     return await generation_read(session, generation)
 
 
