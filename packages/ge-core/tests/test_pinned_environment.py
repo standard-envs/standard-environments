@@ -57,6 +57,13 @@ def test_task_compose_services_are_pinned_by_what_they_declare() -> None:
     assert "cache" not in overlay["services"]
 
 
+def test_a_malformed_service_image_is_left_for_compose_to_report() -> None:
+    """Review (Sonnet): a list-valued `image` is unhashable; it pins nothing here."""
+    compose = {"services": {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}}
+    overlay = pin_overlay(PINS, [compose], main_builds=False)
+    assert overlay == {"services": {"ok": {"image": ENV}}}
+
+
 def test_a_job_with_no_aliases_adds_nothing() -> None:
     """Only a digest named as itself was frozen, so there is nothing to pin."""
     assert pin_overlay({BUN: BUN}, [], main_builds=True) == {}

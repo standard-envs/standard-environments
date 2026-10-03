@@ -38,8 +38,9 @@ def pin_overlay(
                 services.setdefault(str(name), {})["build"] = {
                     "additional_contexts": contexts
                 }
-            if body.get("image") in aliases:
-                services.setdefault(str(name), {})["image"] = aliases[body["image"]]
+            image = body.get("image")
+            if isinstance(image, str) and image in aliases:
+                services.setdefault(str(name), {})["image"] = aliases[image]
     return {"services": services} if services else {}
 
 
