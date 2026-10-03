@@ -22,10 +22,10 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "claude/cli-model-lists"
-  at: "2026-10-02T11:00:00Z"
-  method: "Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
-  details: "Earlier: Attestation only (CLI model listing, 2026-10-02): config.py adds cli_model_listing_enabled, the worker gains the cli-model-listing sweep and credentials.py gains refresh_subscription_credential_if_due and publish_rotated_sign_in; no gateway runbook step here moved; read against the diff. Earlier: Attestation only (parity lane C, 2026-09-30): config.py gained only the derived Settings.cli_home_root property; re-read the gateway settings this runbook sets, unchanged. Earlier: Invite friends (2026-09-25): re-read section 2 against config.py and infra/hosted-vm/env.example. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: harness versions layer 2 (2026-09-23): config.py gained two top-level Settings fields, harness_versions_enabled (default off) and harness_version_window (default 20), for the harness version picker; re-read the settings this note documents, none of them changed. Earlier: 420 revert: the runbook describes the restored six-hourly Cloud Scheduler trigger again, with no worker key and no manual-run guard. Earlier: re-reviewed, nothing this note documents changed. Earlier: Ticket 424 follow-up (Codex security review, PR 423): POST /settings/credentials now refuses past Settings.max_credentials_per_user (default 20) active credentials per user, checked under the existing secret-registry advisory lock so two concurrent registrations at the cap cannot both succeed; services/api settings/credentials/credential_models_api suites 132 passed, ruff/mypy clean. PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:15Z"
+  details: "OKF sweep (2026-10-02): The deploy snippet sources the repo .env before exporting the OpenRouter key and its comment names the repo .env; the Cloud SQL protections are described as checked in rather than proposed."
+  method: "OKF sweep (2026-10-02): read the deploy snippet, tear-down bullet and hardening table against infra/litellm/gcp/main.tf (connector_enforcement, ssl_mode, both deletion protections, runtime invoker IAM). Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -49,8 +49,8 @@ Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 
 ```bash
 REPO_ROOT=$(git rev-parse --show-toplevel)
-export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from ~/.env, never a tfvars file
 set -a; source "$REPO_ROOT/.env"; set +a
+export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from the repo .env, never a tfvars file
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
 export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
@@ -242,14 +242,14 @@ handful of instances.
 - Rotate the CheaperInference key: change `TF_VAR_cheaperinference_api_key`,
   apply, force a new Cloud Run revision as above, rerun the catalog sync, and
   complete one bounded canary before revoking the previous key.
-- Tear down: the proposed configuration enables Terraform and Cloud SQL API
+- Tear down: the checked-in configuration enables Terraform and Cloud SQL API
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups remain disabled; protection is not recovery.
 
 
 ## 7. Auth/BYOK hardening and recovery gates
 
-**2026-09-05 local configuration evidence only:** this PR11 foundation proposes
+**2026-09-05 local configuration evidence only:** this PR11 foundation checks in
 connector enforcement, encrypted-only transport and both deletion protections for
 LiteLLM's database. No infrastructure plan against live state, apply, IAM probe,
 secret inspection or restore was performed. The earlier live deployment evidence
@@ -265,7 +265,7 @@ make the gateway HTTP service private. The provider documents the controls in
 | Surface | Checked-in configuration | Evidence still required before production |
 | --- | --- | --- |
 | GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Live backup success, effective database grants, impersonation policy and isolated restore rehearsal |
-| LiteLLM database | Connector mount and client IAM; proposed enforced connector/encrypted transport and dual deletion protection; backups still disabled | Approved backup/PITR retention and cost, live connector verification, separate recovery exercise |
+| LiteLLM database | Connector mount and client IAM; enforced connector, encrypted-only transport and dual deletion protection (`main.tf` sets all four); backups still disabled | Approved backup/PITR retention and cost, live connector verification, separate recovery exercise |
 | Gateway HTTP administration | LiteLLM origin has named IAM invokers; a secretless public facade allowlists runtime inference routes | Protected plan, live negative management tests, direct-origin bypass denial, and a budgeted inference canary |
 | Gateway database role | One password-based `litellm` database user; startup image owns migration behavior | Inspect pinned image's runtime/migration requirements, then split and verify actual SQL privileges without breaking startup |
 | Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Determine actual stored-record encryption and required key/salt versions, designate operator access, prove decryption after isolated restore |

@@ -1,8 +1,8 @@
 ---
 type: dataset
 title: "Canonical Harbor Task Shape Specification"
-description: "Exhaustive structure and filesystem contract for canonical Harbor evaluation tasks."
-resource: "docs/spike/a2-sep/task.toml"
+description: "The task directory layout the authoring scaffold writes, and what each part is for."
+resource: "packages/ge-core/src/ge_core/harbor/scaffold.py"
 tags:
   - dataset
   - harbor-task
@@ -13,15 +13,13 @@ tags:
 timestamp: "2026-10-02T19:52:04Z"
 status: stable
 sources:
-  - ".notes/planning/131-harbor-task-shape.md"
-  - "docs/spike/a2-pg/task.toml"
-  - "docs/spike/a2-sep/task.toml"
-  - "docs/spike/a3-mcp/task.toml"
+  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "cli/example/demo-sheet/task.toml"
 verified:
-  by: "store-nothing"
-  at: "2026-10-02T19:52:04Z"
-  method: "Store nothing, layer 2 (SN-U4, 2026-10-02): new section says scaffold_directories lists the scaffold's directories with write_scaffold's path refusals and authoring stores a new task from memory through derive_bundle; read against scaffold.py and authoring.py."
-  details: "Earlier: Pin gate removal (2026-09-30): read against ge_core.harbor.scaffold.build_task_scaffold; test_a_moved_pin_still_scaffolds_a_task red before, green after."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:14Z"
+  details: "OKF sweep (2026-10-02): rewrote the directory layout, component roles and artifact boundary to the scaffold's real files."
+  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet and cli/src/ge_cli/main.py. Earlier: Store nothing, layer 2 (SN-U4, 2026-10-02): new section says scaffold_directories lists the scaffold's directories with write_scaffold's path refusals and authoring stores a new task from memory through derive_bundle; read against scaffold.py and authoring.py."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -44,43 +42,42 @@ supersedes:
 Every canonical Harbor task directory in `general-environments` adheres to a standardized multi-file layout, ensuring consistent agent evaluation, isolation, and automated verification:
 
 ```text
-task-<dataset>-<task_id>/
-├── task.toml            # Canonical task manifest (resources, timeout, verifier mode)
-├── instruction.md       # Natural language task instruction / prompt fed to the agent
-├── environment/         # Agent runtime definition & world files
-│   ├── Dockerfile       # Container build instructions (or base image reference)
-│   └── setup.sh         # Optional environment initialization script
-├── solution/            # Reference solution (for baseline verification)
-│   └── solve.sh         # Shell script executing gold solution
-└── tests/               # Evaluation verifier definition
-    ├── Dockerfile       # Grader container definition
-    ├── test.sh          # Evaluation harness entrypoint invoking RewardKit
-    └── rubric/          # Evaluation rubrics and test assertions
-        └── rubric.toml  # Multi-criterion structured scoring rules
+<task>/
+├── task.toml            # Task manifest (limits, environment, artifacts, ge profile)
+├── instruction.md       # Instruction fed to the agent, starting with the canary line
+├── README.md            # Title line with the qualified task name
+├── .gitignore
+├── environment/         # Empty in the scaffold; the selected image is the world
+├── solution/
+│   └── solve.sh         # Reference solution (executable)
+└── tests/
+    ├── criteria.py      # RewardKit criteria
+    ├── test.sh          # Runs `ge-rewardkit /tests` (executable)
+    └── Dockerfile       # Separate verifier image; absent with --shared-verifier
 ```
 
 ## Component Roles & Invariants
 
 ### 1. `task.toml`
-The root descriptor for the task. It specifies CPU and memory allocations, agent timeouts, Docker image references, and the execution mode (`separate` vs `shared`). See full specification in [task-toml.md](../schemas/task-toml.md).
+The root descriptor for the task. It sets agent and verifier timeouts, the environment image and network mode, `artifacts`, and the `[ge]` profile. A separate verifier is selected by declaring `[verifier.environment]`. See [task-toml.md](../schemas/task-toml.md).
 
 ### 2. `instruction.md`
-Contains the precise problem prompt presented to the agent. It may include scenario context, file locations, expected output formats, and constraints.
-A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `ge validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads a bounded prefix (2 MiB per file, 8 MiB in total, distinct files once) of the instructions Harbor runs (every declared step, else the root file; a step directory `task.toml` does not declare is ignored, and a symlinked `steps/` or step directory is never followed).
+Contains the problem prompt presented to the agent. The scaffold writes only the `harbor-canary` line.
+A multi-step task has no root file; each `[[steps]]` entry in `task.toml` needs `steps/<name>/instruction.md` (bundle parsing and `ge task validate` require them), the first sorted step stands in as the task's instruction, and the canary check reads a bounded prefix (2 MiB per file, 8 MiB in total, distinct files once) of the instructions Harbor runs (every declared step, else the root file; a step directory `task.toml` does not declare is ignored, and a symlinked `steps/` or step directory is never followed).
 
 ### 3. `environment/`
-Defines the world container where the agent operates. For two-VM setups, this container runs on Phase 1 (Agent VM) with agent tools and MCP servers.
+Harbor requires the directory even when `[environment].docker_image` selects a prebuilt image, so the scaffold creates it empty. A task that builds its own world adds a `Dockerfile` here, as `cli/example/demo-sheet/environment/Dockerfile` does.
 
 ### 4. `solution/`
-Contains reference scripts used during benchmark onboarding to prove that the task is solvable and that the verifier correctly scores a gold submission with reward 1.0.
+Holds `solve.sh`, which onboarding runs to prove the task is solvable and that the verifier scores it.
 
 ### 5. `tests/`
-Contains the grading harness executed on Phase 2 (Grader VM). It mounts the artifacts exported by the agent environment, executes unit tests, runs LLM judges, and writes `reward.json`.
+Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image and copies `tests/` to `/tests`.
 
 ## Artifact Boundary Hand-off
 
-The boundary between `environment/` and `tests/` is governed strictly by the `artifacts` list declared in `task.toml`:
-- Only declared paths (e.g. `/app/output.json`, `/workdir/solution.patch`) are captured upon agent completion.
+The boundary between the agent and a separate verifier is the top-level `artifacts` list in `task.toml`:
+- Only declared sources (e.g. `{ source = "/app/output.txt" }`) are captured upon agent completion.
 - Undeclared changes in the agent environment are discarded, guaranteeing that verifiers depend only on explicit outputs.
 
 

@@ -15,10 +15,10 @@ status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
-  by: "claude/okf-stale-claims"
-  at: "2026-10-03T01:28:16Z"
-  details: "Stale-claim repair (2026-10-02, PR review): Step 6 submits through ge-ingest job-submit with --sandbox gcpbatch; the nonexistent trial-inspect command is replaced by where ingest records the evidence authority."
-  method: "Stale-claim repair (2026-10-02): read Step 6 against ge_api/cli.py job-submit flags (--sandbox, --project, --region) and its task argument (a stored Task UUID, per Codex review on PR 656), searched cli/ and services/ for trial-inspect (none), and read trial_policy.completed_graded_run for _ge_evidence_authority, including its legacy_unverified CLI_TASK_RUN import exception (Codex review on PR 656). Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Batch NAT ports (2026-10-01): step 5 now says each region's Cloud NAT allocates ports dynamically (64 doubling to 4,096) and that a plan turning it off is wrong; re-read against infra/gcpbatch/README.md and main.tf. Earlier: ticket 453 (2026-09-20): the README no longer lists retention as a tfvars setting and says the batch bucket has no delete rule; step 5 now warns against a plan that adds one; re-read against infra/gcpbatch/README.md and main.tf. Earlier: 420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:53:58Z"
+  details: "OKF sweep (2026-10-02): steps 2 to 5 now use the beast catalog Dockerfile layout and build.sh, push_task_image.py push and record subcommands, the bake Makefile variables, the datasets tfvars variable and make tf-plan and tf-apply; image builds and applies are marked as the principal's. Review fix (2026-10-03, round 4): the submit-time publish sentence is scoped to admin gcpbatch submissions, with the hold only when images are the sole refusal."
+  method: "OKF sweep (2026-10-02): read steps 2 to 5 against Makefile (bake and tf targets), scripts/push_task_image.py, scripts/bake_batch_boot_image.py arguments, infra/gcpbatch variables.tf, outputs.tf, poc.auto.tfvars and README.md, docs/benchmark-onboarding.md, and cli.py dataset-images. Review fix (2026-10-03, round 4): read it against _unmapped_reasons and the ImagePublishPending branch in ge_api/services/sandbox.py and the image_publisher argument in routers/jobs.py and routers/run_groups.py. Earlier: Stale-claim repair (2026-10-02): read Step 6 against ge_api/cli.py job-submit flags (--sandbox, --project, --region) and its task argument (a stored Task UUID, per Codex review on PR 656), searched cli/ and services/ for trial-inspect (none), and read trial_policy.completed_graded_run for _ge_evidence_authority, including its legacy_unverified CLI_TASK_RUN import exception (Codex review on PR 656). Earlier: U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Batch NAT ports (2026-10-01): step 5 now says each region's Cloud NAT allocates ports dynamically (64 doubling to 4,096) and that a plan turning it off is wrong; re-read against infra/gcpbatch/README.md and main.tf. Earlier: ticket 453 (2026-09-20): the README no longer lists retention as a tfvars setting and says the batch bucket has no delete rule; step 5 now warns against a plan that adds one; re-read against infra/gcpbatch/README.md and main.tf. Earlier: 420 revert: the worker settings no longer carry a provider key, so this runbook is unchanged in substance. Earlier: re-reviewed, nothing this note documents changed. Earlier: PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -39,9 +39,9 @@ supersedes:
 This runbook specifies the end-to-end operational procedure for onboarding a new evaluation dataset onto the isolated Two-VM GCP Batch execution lane. Following this procedure guarantees that container images, boot disks, Terraform variables, and task shapes satisfy platform invariants.
 
 ## Prerequisites
-- Administrative access to Google Cloud Artifact Registry (`us-east1-docker.pkg.dev/general-environments/...`).
+- Administrative access to Google Cloud Artifact Registry (the `ge` repo at `<region>-docker.pkg.dev/<project>/ge`).
 - A Linux x86_64 host (e.g. Beast build server) with Docker and `gcloud` CLI installed.
-- Local repository clone with dependencies installed (`mise run setup` or `uv sync`).
+- Local repository clone with dependencies installed (`uv sync --all-packages`).
 - Gateway-backed harnesses require the API and worker to use the IAM-private
   `gateway_url` plus its identity-token audience for management, and the public
   `runtime_gateway_url` for sandbox inference. Follow the platform-gateway
@@ -58,58 +58,56 @@ Ensure all tasks in the dataset follow the canonical two-phase shape:
 2. `[verifier.env]` must use safe parameter expansion (`${NAME:-}`) so containers run cleanly when optional secrets are absent.
 
 ## Step 2: Build Base Images on Beast
-Execute Docker image builds on the x86_64 Beast build host:
+The principal runs image builds on the x86_64 Beast build host; an agent never builds or publishes a shared image by hand. Each dataset's Dockerfiles live in its catalog directory on Beast (`harbor-datasets/<dataset>/environment/agent/Dockerfile` and `environment/grader/Dockerfile`, built by the dataset's `build.sh`), not in this repository:
 
 ```bash
-# Build Agent Environment Image (World + Agent CLIs)
-docker build -t us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version> \
-  -f datasets/<dataset>/Dockerfile.env .
-
-# Build Grader Environment Image (RewardKit + Judge CLIs)
-docker build -t us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-grader:<version> \
-  -f datasets/<dataset>/Dockerfile.grader .
+# on Beast, in harbor-datasets/<dataset>/
+./build.sh --agent    # Agent Environment Image (World + Agent CLIs): <dataset>-env:<version>
+./build.sh --grader   # Grader Environment Image (RewardKit + Judge CLIs): <dataset>-grader:<version>
 ```
 
 ## Step 3: Push Images to Artifact Registry and Record Metadata
-Authenticate and push built images to Google Artifact Registry:
+On a `gcpbatch` submission by an admin, a task whose images have no live registry row starts or joins the `dataset-images/plain/<org>` workflow, which publishes and records them. When those images are the only refusal the job is held for the publish; with any other refusal the submission is refused and names the workflow. A non-admin submission is refused without starting it. `ge-ingest dataset-images plan <org>` is its dry run. The manual path is run by the principal. `$R` is the `ge` Artifact Registry repo (`<registry-host>/<project>/ge`):
 
 ```bash
-# Push Images
-docker push us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version>
-docker push us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-grader:<version>
+# Push and record one image (arm64 builds are refused; cross-build and use `record`)
+uv run python scripts/push_task_image.py push <dataset>-env:<version> --registry $R
+uv run python scripts/push_task_image.py push <dataset>-grader:<version> --registry $R
 
-# Record Image Records in Platform Registry
-uv run python scripts/push_task_image.py \
-  --image us-east1-docker.pkg.dev/general-environments/datasets/<dataset>-env:<version> \
-  --kind agent
+# Record an image already pushed, by its resolved digest
+uv run python scripts/push_task_image.py record <dataset>-env:<version> $R/<dataset>-env@sha256:<digest>
 ```
 
+Both subcommands write one `environment_images` row per image, which submit-time preflight reads.
+
 ## Step 4: Bake GCP Resident Boot Disk Image
-Bake Docker layers into the GCP Batch VM boot image family to ensure sub-second startup:
+The principal bakes Docker layers into the GCP Batch VM boot image family so the runner's digest pull is a manifest check, not a download. The Makefile target has no family variable, so `--family` travels in `IMAGES`, ahead of the digest-pinned refs:
 
 ```bash
-# Execute Boot Image Baking Workflow
-make bake-batch-boot-image DATASET=<dataset> VERSION=<version>
+make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
+  GE_BATCH_RUNNER_SA=ge-batch-runner@<project>.iam.gserviceaccount.com \
+  IMAGES="--family ge-batch-<dataset> $R/batch-runner@sha256:<digest> $R/<dataset>-env@sha256:<digest> $R/<dataset>-grader@sha256:<digest>"
 ```
 
 Verify that the new image family `ge-batch-<dataset>` exists in GCP Compute Engine.
 
 ## Step 5: Update Terraform Infrastructure Configuration
-Update `infra/gcpbatch/<env>.auto.tfvars`:
+Add the dataset to the `datasets` variable in `infra/gcpbatch/<env>.auto.tfvars` (for example `poc.auto.tfvars`). The key is the task org and the value names the baked family:
 
 ```hcl
-dataset_boot_images = {
-  "<dataset>" = "projects/general-environments/global/images/family/ge-batch-<dataset>"
+datasets = {
+  "<dataset>" = { boot_image_family = "ge-batch-<dataset>" }
 }
 ```
 
-Apply Terraform updates:
+Initialize once with `terraform init -backend-config=bucket=<project>-tfstate` in `infra/gcpbatch`, then plan and apply with the Makefile targets. The principal reviews the plan and runs the apply:
 
 ```bash
-cd infra/gcpbatch
-terraform init
-terraform apply
+make tf-plan
+make tf-apply
 ```
+
+`terraform output -json dataset_boot_images` feeds `GE_GCPBATCH__DATASET_BOOT_IMAGES` on the worker.
 
 The batch bucket is the record of every finished run and carries no delete rule (453). A plan
 that adds a `lifecycle_rule` to `google_storage_bucket.batch` is wrong: stop and do not apply it.

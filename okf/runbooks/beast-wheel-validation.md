@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Beast RewardKit Wheel Validation"
-description: "Procedure for validating Beast-built harbor-rewardkit wheels using automated capability scoring and coverage verification."
+description: "What scripts/validate_beast_wheel.py checks in a Beast-built harbor-rewardkit wheel, its weights, statuses and exit codes."
 resource: "scripts/validate_beast_wheel.py"
 tags:
   - runbook
@@ -15,9 +15,10 @@ sources:
   - "docs/beast-wheel-validation.md"
   - "scripts/validate_beast_wheel.py"
 verified:
-  by: "claude/parity-wheels"
-  at: "2026-09-30T20:49:26Z"
-  method: "Harbor fork chain (2026-09-30): Purpose and Scope now points at okf/architectures/harbor-fork-chain.md for where production wheels come from; the validator procedure itself was not re-verified. Earlier: automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:44:06Z"
+  details: "OKF sweep (2026-10-02): rewrote Purpose and Scope, CLI usage, the weight table, and replaced the success-criteria gate with statuses and exit codes."
+  method: "OKF sweep (2026-10-02): read scripts/validate_beast_wheel.py (without running it) and docs/beast-wheel-validation.md. Earlier: Harbor fork chain (2026-09-30): Purpose and Scope now points at okf/architectures/harbor-fork-chain.md for where production wheels come from; the validator procedure itself was not re-verified. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -34,48 +35,50 @@ supersedes:
 
 ## Purpose and Scope
 
-This runbook outlines the validation procedure for pre-release Python wheels of `harbor-rewardkit` built on the Beast build server. The validation script (`scripts/validate_beast_wheel.py`) executes an exhaustive series of capability checks, verifying judge registries, structured output schemas, CLI command construction, and live LLM judging.
+This runbook covers `scripts/validate_beast_wheel.py`, which scores a Beast-built `harbor-rewardkit` wheel by what it can do. It installs the wheel into a fresh target directory, runs a probe in a child interpreter, and prints a text or JSON report. The report informs whether to accept the wheel. It does not gate any image build.
 
 Production images do not install a validated `dist/` wheel. They build `harbor` and `harbor-rewardkit` from the pinned fork commit at image build time and record them in a wheel manifest, as the [Harbor fork chain](../architectures/harbor-fork-chain.md) describes.
 
 ## Validation Script CLI Usage
 
-Run the wheel validator against the target distribution wheel:
-
 ```bash
-# Basic Validation (Offline Tests: 80 Points Total)
-uv run python scripts/validate_beast_wheel.py dist/harbor_rewardkit-*.whl
+# Offline checks only (80 of 100 points)
+uv run python scripts/validate_beast_wheel.py /path/to/harbor_rewardkit-*.whl
 
-# Full Validation with Live Antigravity LLM Judge (100 Points Total)
-uv run python scripts/validate_beast_wheel.py dist/harbor_rewardkit-*.whl \
-  --live-agy-model openai/gpt-4o \
-  --live-agy-effort medium \
+# Add one authenticated AGY call (100 of 100 points) and a JSON report
+uv run python scripts/validate_beast_wheel.py /path/to/harbor_rewardkit-*.whl \
+  --live-agy-model gemini-3.7-flash-low \
+  --live-agy-effort low \
   --json
 ```
 
+Other flags are `--live-agy-timeout` and `--install-timeout`, both 180 s by default. `--live-agy-effort` (`low`, `medium` or `high`) requires `--live-agy-model`. The live call uses the operator's AGY authentication and may use provider quota. The script executes code from the wheel, so run it only where that is acceptable.
+
 ## Capability Scoring and Coverage Model
 
-The validator reports two distinct metrics:
+The report (`schema_version` `beast-wheel-validation-v1`) carries two numbers:
 
-1. **`capability_score`**: The ratio of passed test weight to executed test weight:
-   $$\text{Capability Score} = \frac{\text{Passed Weight}}{\text{Executed Weight}} \times 100$$
-2. **`validation_coverage`**: The percentage of total possible test capability executed in this run:
-   $$\text{Validation Coverage} = \frac{\text{Executed Weight}}{\text{Total Available Weight (100)}} \times 100$$
+1. **`capability_score`**: passed weight divided by executed weight, times 100.
+2. **`validation_coverage`**: executed weight divided by 100, times 100.
+
+A check that is not run adds nothing to either weight.
 
 ### Weight Breakdown Table
 
-| Stage | Test Category | Max Weight | Description |
-|---|---|---|---|
-| 1 | **Wheel Archive Integrity** | 5 pts | Validates ZIP structure, metadata files, and entrypoints |
-| 2 | **Import & Symbol Export** | 10 pts | Tests clean Python imports in an isolated virtual environment |
-| 3 | **Judge Registry Probing** | 15 pts | Probes registered judge classes (`LLMJudge`, `CodeJudge`, `RubricJudge`) |
-| 4 | **Reference Acceptance** | 15 pts | Evaluates reference test suites with known truth fixtures |
-| 5 | **AGY Command Construction** | 20 pts | Validates deterministic CLI argument building for Antigravity runners |
-| 6 | **Structured JSON Parsing** | 15 pts | Tests resilient CTRF and `reward-details.json` schema decoders |
-| 7 | **Live LLM Judge Execution** | 20 pts | Executes an end-to-end evaluation against a live model endpoint |
+| Check | Weight | What it checks |
+|---|---|---|
+| `wheel_archive` | 5 | The archive has one `dist-info/METADATA` and its distribution name is `harbor-rewardkit` |
+| `rewardkit_import` | 10 | The wheel installs with `uv pip install --target` and `rewardkit` imports |
+| `judge_registry` | 15 | `agy`, `claude-code` and `codex` are registered agent backends |
+| `agent_reference` | 15 | `AgentJudge` has a `reference` field |
+| `agy_command` | 20 | The AGY backend builds a command with the expected flags, `--effort low` and `--model` |
+| `agy_result_parser` | 15 | The AGY backend parses a structured-output result |
+| `agy_live` | 20 | One authenticated AGY structured-output call returns score `yes` with reasoning; run only with `--live-agy-model` |
 
-## Success Criteria and Quality Gate
+If the archive check fails, the later checks are `not_run` with the detail "blocked by prior failure".
 
-- A wheel passes **offline gate** if `capability_score == 100.0` and `validation_coverage >= 80.0`.
-- A wheel passes **full production gate** if `capability_score == 100.0` and `validation_coverage == 100.0`.
-- Any non-zero failure code halts the deployment pipeline and blocks updating base grader container images.
+## Statuses and Exit Codes
+
+- `rejected`: an offline check failed. Exit code 2.
+- `compatible`: every offline check passed and no live call passed. An offline-only run reports 100.0 capability at 80.0 coverage and exits 0. A requested live call that fails also leaves `compatible`, at 80.0 capability and 100.0 coverage, and exits 3.
+- `live_validated`: the offline checks and the live call passed, at 100.0 and 100.0. Exit code 0.

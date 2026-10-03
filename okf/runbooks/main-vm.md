@@ -7,10 +7,10 @@ status: draft
 timestamp: "2026-10-03T03:59:25Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "claude/worker-passwd-entry"
-  at: "2026-10-03T03:59:25Z"
-  details: "Control-plane uid (2026-10-03): the EC2 lane item says the image gives uid 65532 a passwd entry and /home/ge, since OpenSSH and Harbor need one (EC2 canary dac7b07c)."
-  method: "Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  by: "claude/okf-sweep"
+  at: "2026-10-03T09:22:45Z"
+  details: "OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
+  method: "OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -68,8 +68,9 @@ supersedes: []
 Production is one e2-standard-2 VM, `ge-dev-main`, on the `ge-dev-app` VPC. It egresses
 from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and admits
 only IAP SSH; there is no Cloud NAT. Compose runs the API, web, one worker, the WorkOS identity sync
-from the two images built on beast. Each opens Cloud SQL in-process with IAM login
-(`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy or socket. The worker
+from the two images built on beast. The API, worker and identity sync each open Cloud SQL
+in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
+or socket; web talks only to the API. The worker
 reaches the Temporal server over VPC peering. A Cloudflare tunnel on the host is
 the only way in from the internet, and SSH goes through IAP with OS Login.
 Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
@@ -93,8 +94,8 @@ change `startup-script`. The VM's own account only reads the bucket.
 
 ## 1. Apply the VM
 
-Set `main_vm_enabled = true` in `infra/control-plane/dev/dev.auto.tfvars`, run
-`mise run control-plane:tf:plan`, review it, and apply the saved plan. The plan adds
+`main_vm_enabled = true` is already set in `infra/control-plane/dev/dev.auto.tfvars`; run
+`mise run control-plane:tf:plan`, review it, and apply the saved plan. From a bare project, the plan adds
 the instance, its scratch disk, the empty secrets and the grants below, the release
 bucket, the deployer account and its workload identity pool, and a Cloud SQL connections alert at 300. The
 first boot stops at the first secret with no version; step 3 reruns it.
@@ -124,9 +125,10 @@ re-mints every client.
   that stack before turning `legacy_public_management_enabled` off.
 - Deployment switches: the control-plane env carries every row of
   `packages/ge-core/src/ge_core/deployment_switches.py` that is `required` or `prod-only`,
-  at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. To add
-  them to an existing version with the values held only in shell variables (bash, from the
-  laptop checkout root; `P=general-envs-poc-20260824`):
+  at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. The
+  snippet below adds only the four rows the 2026-10-02 secret lacked; any other row in `env.example`
+  must already be in it. To add them to an existing version with the values held only in shell
+  variables (bash, from the laptop checkout root; `P=general-envs-poc-20260824`):
 
   ```
   old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)"
@@ -217,7 +219,7 @@ so a Mac release and a merge's never overwrite each other (the loser exits with
   web's `/health` answered `"status":"ok"`, every compose service is running, and none restarted
   during the next 30 s (the worker answers no HTTP, so a startup crash shows only as restarts).
   Unused images are then pruned from the 20 GB boot disk; a rollback pulls by digest.
-- `<commit> failed:<service>`: `pull`, `up`, `metadata`, or the service whose health
+- `<commit> failed:<service>`: `pull`, `up`, `config`, `compose`, or the service whose health
   check failed or the service that is not running. `/opt/ge/deploy.env.previous` holds the
   release before it; only a rewrite of the identical release (same commit and digests)
   leaves it alone, so a rebuilt commit still records the build it replaced.

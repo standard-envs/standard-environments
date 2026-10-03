@@ -21,10 +21,10 @@ covers:
   - "services/api/src/ge_api/db/cloud_sql.py"
   - "infra/control-plane/dev/**"
 verified:
-  by: "claude/u6-terraform-lock-url"
-  at: "2026-10-02T01:38:34Z"
-  details: "Terraform through mise (2026-10-02): steps 1 and 2 run show and plan as mise exec -- terraform, so PATH's binary is never used."
-  method: "Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T03:43:10Z"
+  details: "OKF sweep (2026-10-02): section 5 and the handoff text now describe the in-process Cloud SQL connection (three .env values) for the API, worker, orchestrator and main VM; the migrator proxy stays for operator migrations; the 2026-09-05 results are unchanged."
+  method: "OKF sweep (2026-10-02): read the handoff checklist, section 5 and Local restarts against services/api/src/ge_api/db/cloud_sql.py, .env.local.example, infra/main-vm/compose.yaml, mise.toml db:proxy and db:env tasks and infra/control-plane/scripts/print_database_env.sh. Earlier: Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
 related:
@@ -78,8 +78,8 @@ Remaining rollout checklist:
 - [ ] Coordinate restart of each worktree API with its owning agent.
 - [ ] Switch orchestrator and workers; verify their database connectivity before
       resuming queued work.
-- [ ] Give remote ingestion agents their own runtime proxy configuration and
-      confirm their reads before resuming writes.
+- [ ] Give remote ingestion agents their own in-process Cloud SQL settings
+      (section 5) and confirm their reads before resuming writes.
 - [ ] Verify one end-to-end smoke run. (Proxy supervision is moot for local
       services since 2026-09-30: they connect in-process, section 5.)
 
@@ -94,8 +94,8 @@ Relay this to every agent using the shared application database:
 > section 5 of this runbook. Never use the shared cloud database for tests
 > that drop schemas or tables.
 
-Each machine needs its own authenticated proxy and local socket path; do not
-copy another machine's socket URL. Dataset ingestion that requires DDL needs
+Each machine needs its own `.env` with the three Cloud SQL values from section 5
+and its own gcloud login; do not copy another machine's `.env`. Dataset ingestion that requires DDL needs
 explicit coordination with the migration controller; runtime credentials
 receive DML privileges only. Keep the local source for rollback, and do not
 resume local ingestion after cloud writes begin.
@@ -291,18 +291,21 @@ Confirm both restored settings before restarting a source writer.
 
 ## 5. Switch to the runtime identity
 
-The main VM runs as this runtime account and reaches the database through its own Cloud SQL Auth Proxy socket ([main VM](main-vm.md)); `dev.auto.tfvars` enables it since 2026-09-29, and nothing else in that file or in the database settings changed.
+The main VM runs as this runtime account and opens Cloud SQL in-process from `GE_API_CLOUD_SQL_INSTANCE` in `deploy.env`, with no proxy or socket ([main VM](main-vm.md)); `dev.auto.tfvars` enables it since 2026-09-29, and nothing else in that file or in the database settings changed.
 
-Stop the migrator proxy. Authenticate as the runtime service account and start
-a new proxy session. Generate only the runtime environment and use its
-`GE_API_DATABASE_URL` for the API, worker, and orchestrator:
+Stop the migrator proxy: only operator migrations (steps 1 to 4) use it. The API,
+worker, and orchestrator connect in-process. Log in with
+`gcloud auth application-default login`, then put these three values in the
+checkout's `.env` (`.env.local.example` shows them):
 
 ```sh
-gcloud auth application-default login \
-  --impersonate-service-account="${GE_DB_RUNTIME_SERVICE_ACCOUNT}"
-mise run control-plane:db:proxy
-eval "$(GE_DB_ENV_MODE=runtime mise run control-plane:db:env)"
+GE_API_DATABASE_URL=postgresql+asyncpg://<runtime-iam-user>@/ge
+GE_API_CLOUD_SQL_INSTANCE=<project>:<region>:<instance>
+GE_API_CLOUD_SQL_IMPERSONATE=<the runtime service account, GE_DB_RUNTIME_SERVICE_ACCOUNT>
 ```
+
+`GE_DB_ENV_MODE=runtime mise run control-plane:db:env` still prints a socket-style
+`GE_API_DATABASE_URL` for the retired proxy path; do not use it for these processes.
 
 Start the API first. Verify health/readiness, open the benchmark and run views,
 and confirm known pre-cutover records are present. Start the orchestrator and
@@ -317,10 +320,9 @@ one: without `GE_API_DATABASE_URL` the first thing that needs the database raise
 `DatabaseNotConfigured` (the engine, the share listener, Alembic, the migration
 scripts), so a checkout with no `.env` fails at once. Until 2026-09-20 it defaulted
 to local PostgreSQL and quietly ran against the pre-cutover copy, which is renamed
-`ge_retired_20260904` on the dev host. Set `GE_API_DATABASE_URL` to the
-runtime URL generated above in each checkout's private `.env`, or export it
-in the launching terminal. An exported shell value takes precedence over `.env`.
-Never commit runtime environment files or copy another machine's socket URL.
+`ge_retired_20260904` on the dev host. Set the three values from the step above in each
+checkout's private `.env`, or export them in the launching terminal. An exported shell value takes precedence over `.env`.
+Never commit runtime environment files or copy another machine's `.env`.
 
 Since 2026-09-30 a local API, worker or orchestrator needs no proxy: with
 `GE_API_CLOUD_SQL_INSTANCE` set, `ge_api.db.session.get_engine` opens Cloud SQL
@@ -330,7 +332,8 @@ in as the IAM user and database `GE_API_DATABASE_URL` names
 `GE_API_CLOUD_SQL_IMPERSONATE` through the gcloud Application Default Credentials.
 All three values live in the checkout's `.env` (`.env.local.example`); nothing sits
 in `/tmp` or outside the repository, and a reboot needs no restart step. The main VM
-keeps its compose proxy and socket URL. An unset instance uses the URL as written.
+sets the same instance variable in `infra/main-vm/compose.yaml`, so it has no proxy
+either. An unset instance uses the URL as written.
 
 The protected `runtime.env` listed above names the retired 2026-09-05 socket; use
 the three `.env` values instead, then `mise run dev` starts main on `8001`.

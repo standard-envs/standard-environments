@@ -1,26 +1,27 @@
 ---
 type: dataset
 title: "Supported Benchmark Suites and Corpus Inventory"
-description: "Inventory, evaluation rubrics, task distribution, and completeness requirements for supported benchmark suites."
+description: "What the dataset inventory records per task, task counts and conversion state for a sample of its datasets, and the task checks the dataset manifest enforces."
 resource: ".notes/planning/dataset_inventory.jsonl"
 tags:
   - dataset
   - benchmarks
   - apex-agents
-  - agencybench
-  - ace-food
-  - swe-bench
+  - inventory
+  - manifest
 timestamp: "2026-08-29T12:00:00Z"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/harbor_dataset_import.py"
   - ".notes/planning/DATASET_HARBOR_INVENTORY_ANSWERS.md"
   - ".notes/tickets/functional/README.md"
   - ".notes/tickets/PROGRESS.md"
   - ".notes/planning/dataset_inventory.jsonl"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): replaced the invented suite list and completeness guarantees with inventory-derived counts and the manifest task checks. Review fix (2026-10-03): the overview calls the rows inventoried tasks and gives the count per conversion_status."
+  method: "OKF sweep (2026-10-02): counted .notes/planning/dataset_inventory.jsonl rows per dataset and read HarborDatasetManifestV1 and the task checks in services/api/src/ge_api/services/harbor_dataset_import.py. Review fix (2026-10-03): counted conversion_status over the dataset inventory file (16,597 converted_unvalidated, 2,790 partially_blocked, 1,351 conversion_in_progress, 810 validated). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,29 +38,28 @@ supersedes:
 
 ## Corpus Overview
 
-`general-environments` supports a comprehensive portfolio of production AI benchmark suites. The canonical inventory is indexed via `.notes/planning/dataset_inventory.jsonl` and continuously verified for completeness.
+`.notes/planning/dataset_inventory.jsonl` holds one JSON row per inventoried task: 21,548 rows across 36 datasets. By `conversion_status`, 16,597 are `converted_unvalidated`, 2,790 `partially_blocked`, 1,351 `conversion_in_progress` and 810 `validated`. Each row names its `dataset`, `task_id`, `conversion_status`, `catalog_readiness`, `validation_status` and `verifier_type`, plus `criteria_count`, `dimensions`, `apps`, `environment_image` and `has_solution`. Counts below are rows per dataset in that file. The inventory carries no total-task or subset field.
 
-## Supported Benchmark Suites
+## Datasets in the Inventory
 
-### 1. `apex-agents` (480 Canonical Tasks)
-- **Domain**: Complex multi-step office productivity, database analysis, calendar/email workflows, and spreadsheet operations.
-- **Evaluation Mechanism**: Deterministic state assertions combined with RewardKit structured rubric judges.
-- **Environment**: Multi-MCP server environments (e.g. SQLite MCP, filesystem MCP, Google Calendar/Sheets mock MCPs).
+| Dataset | Tasks | `conversion_status` | `catalog_readiness` |
+|---------|-------|---------------------|---------------------|
+| `healthbench` | 5000 | `converted_unvalidated` | `generated` |
+| `enterpriseops` | 2560 | `partially_blocked` | `blocked` |
+| `apex-agents` | 480 | `converted_unvalidated` | `generated` |
+| `scipredict-bk` | 405 | `validated` | `benchmark-faithful` |
+| `scipredict-nbk` | 405 | `validated` | `benchmark-faithful` |
+| `gdpval` | 220 | `converted_unvalidated` | `generated` |
+| `fortress-adversarial` | 500 | `conversion_in_progress` | `NOT IN CATALOG` |
+| `fortress-benign` | 500 | `conversion_in_progress` | `NOT IN CATALOG` |
 
-### 2. `agencybench` (Digital Agency Tasks)
-- **Domain**: Creative agency operations, campaign brief execution, client asset assembly, copy revision.
-- **Evaluation Mechanism**: Artifact existence, content keyword analysis, and LLM rubric grading.
+Each dataset above has `docker` environments. All but `enterpriseops` declare a `separate` verifier; `enterpriseops` declares none and takes the Harbor default (shared). The `apex-agents` tasks are built by the adapter in `okf/datasets/apex-adapter.md`. The `gdpval` tasks carry 10,980 criteria in total and `healthbench` tasks carry 62,305. The other 28 datasets are in the inventory file.
 
-### 3. `ace-food` (Logistics & Operations)
-- **Domain**: Restaurant inventory reconciliation, recipe costing, supply order validation.
-- **Evaluation Mechanism**: SQL queries, tabular data comparisons.
+## Task Checks in the Dataset Manifest
 
-### 4. `swe-bench` (Software Bug Repair)
-- **Domain**: Real-world GitHub issues from popular Python repositories.
-- **Evaluation Mechanism**: Unit test patch execution (`git apply`, `pytest -k`).
+`HarborDatasetManifestV1` (`format_version` `ge.harbor-dataset-manifest/v1`) lists apps, conversion failures, the converter, the dataset, the Harbor version, objects, provenance and tasks. See `okf/schemas/harbor-dataset-manifest-v1.md`. The importer in `harbor_dataset_import.py` refuses a manifest with `manifest_schema_invalid` when:
+1. A task's `ordinal` differs from its 0-based position in `tasks`, which keeps task order stable.
+2. A `source_task_id`, `harbor_name` or `bundle_path` repeats.
+3. A task's `app_identities` or `topology.dimensions` is unsorted or repeats, or an app identity is missing from `apps`.
 
-## Benchmark Completeness Guarantees (Ticket 157)
-
-To prevent truncated imports or incomplete benchmark sets:
-1. **Total Task Count Assertions**: Every dataset manifest includes an exact integer `total_tasks`. The import module rejects partial manifests unless an explicit `subset` flag is provided.
-2. **Deterministic Task Ordering**: Tasks are indexed with stable 0-based ordinals, ensuring repeatable batch evaluation runs.
+The manifest has no task-count field.

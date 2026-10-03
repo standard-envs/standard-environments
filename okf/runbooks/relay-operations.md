@@ -19,9 +19,10 @@ sources:
   - "infra/litellm/config.yaml"
   - "services/api/src/ge_api/services/relay_plugin.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
+  by: "claude/okf-sweep"
+  at: "2026-10-03T04:05:48Z"
+  details: "OKF sweep (2026-10-02): The frps plugin addr passage now says the shipped frps.toml has port 8000 while the main VM API listens on 8001; the smoke-gateway alias form is sh-<endpoint8hex>-<slug>[-<quant>]. Review fix (2026-10-03): the smoke-gateway alias template carries the optional 8-hex collision suffix."
+  method: "OKF sweep (2026-10-02): read the frps.toml edit passage and the smoke-gateway example against infra/relay/frps.toml, infra/relay/README.md, infra/main-vm/compose.yaml and ge_core/models/self_hosted.py gateway_alias. Review fix (2026-10-03): read it against gateway_alias and _digest in ge_core/models/self_hosted.py. Earlier: automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -54,8 +55,11 @@ Edit `frps.toml`:
 
 - `path = "/relay/plugin/<GE_RELAY__PLUGIN_TOKEN>"` — frps sends no
   authentication header to plugins, so the operator secret is the last path
-  segment. Keep frps and the API on one host over loopback (`addr =
-  "http://127.0.0.1:8000"`) or put TLS between them.
+  segment. Keep frps and the API on one host over loopback or put TLS
+  between them. The shipped `infra/relay/frps.toml` has `addr =
+  "http://127.0.0.1:8000"`, but on the main VM the API listens on
+  `127.0.0.1:8001` (`infra/main-vm/compose.yaml`); set `addr` to the port the
+  API actually listens on.
 - `transport.tls.certFile` and `transport.tls.keyFile` must point at the
   certificate and key for `GE_RELAY__PUBLIC_HOST`. Connectors verify this
   certificate, so a hostname mismatch fails every login.
@@ -201,8 +205,8 @@ run directory after cleanup, so `--record-dir` is the durable record.
 ge registry smoke-gateway \
   --task /path/to/harbor-datasets/<benchmark>/tasks/<id> \
   --harness goose \
-  --model sh-<endpoint8hex>-<slug>-<model8hex> \
-  --judge sh-<endpoint8hex>-<slug>-<model8hex> \
+  --model sh-<endpoint8hex>-<slug>[-<quant>][-<8hex>] \
+  --judge sh-<endpoint8hex>-<slug>[-<quant>][-<8hex>] \
   --record-dir /path/to/jobs/<benchmark> \
   --record-tag real-goose-lmstudio-qwen-relay
 ```
