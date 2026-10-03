@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -390,11 +391,43 @@ class DatasetImagePublisher:
         return ImageOutcome(plan.reference, plan.action, mapped)
 
 
+def _registry_scope(reference: str, *, iam_repository: bool = False) -> str:
+    """Artifact Registry IAM repository identity is independent of endpoint ports."""
+    authority, separator, path = reference.partition("/")
+    host = urlsplit("//" + authority).hostname or ""
+    if host.endswith("-docker.pkg.dev"):
+        canonical = (host + separator + path).rstrip("/")
+        return "/".join(canonical.split("/")[:3]) if iam_repository else canonical
+    return reference.rstrip("/")
+
+
 def batch_registry(settings: ApiSettings, core: Settings) -> str:
-    """`host/project/repo` images are pushed to; derived from the runner image."""
+    """Signed runner authority requires a separate catalog registry write scope."""
+    runner = core.gcpbatch.runner_image or ""
+    if core.runner_publication.public_key_file is not None:
+        registry = settings.image_registry
+        from ge_core.runner_images import repository_of
+
+        scopes = (
+            {_registry_scope(repository_of(runner), iam_repository=True)}
+            if runner
+            else set()
+        )
+        catalog_scope = _registry_scope(registry) if registry else ""
+        if not registry or any(
+            catalog_scope == scope
+            or catalog_scope.startswith(scope + "/")
+            or scope.startswith(catalog_scope.rstrip("/") + "/")
+            for scope in scopes
+        ):
+            raise ImagePublishError(
+                "image_registry_runner_scope",
+                "set GE_API_IMAGE_REGISTRY outside the runner registry repository; "
+                "catalog builders require separate registry credentials",
+            )
+        return registry
     if settings.image_registry:
         return settings.image_registry
-    runner = core.gcpbatch.runner_image or ""
     if "/" not in runner:
         raise ImagePublishError(
             "image_registry_unset",

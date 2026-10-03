@@ -116,6 +116,31 @@ another registry or project, such as `ghcr.io/acme/batch-runner-env` or another 
 `ge/batch-runner-env`, is recorded as usual, and `plan()` keeps a live mapping like that
 before it names a local target, so the reservation binds only when one is published.
 
+### Catalog registry when runner signing is enabled
+
+With `GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE` configured, set an explicit
+`GE_API_IMAGE_REGISTRY` outside the configured GCP runner write scope. The
+publisher refuses matching repositories, child paths and
+ancestor scopes with `image_registry_runner_scope`; the activity marks that
+configuration error non-retryable. Without public trust, the existing registry
+fallback remains.
+
+Artifact Registry scope is the hostname, project and IAM repository; endpoint
+ports do not change it. Explicit `:443` and omitted ports therefore share the
+protected scope. Use distinct repositories and separate registry identities.
+Catalog scripts must
+have neither the runner private key nor runner-repository write permission.
+The catalog worker serves publishing and receipt storage with public trust only;
+runner signing uses a dedicated worker queue, host and Docker daemon.
+See [runner signing setup](../../infra/beast/runner-publications.md).
+
+This section was read against `batch_registry`, the catalog worker startup and
+the activity's non-retryable error set. The protected-registry tests passed for
+GCP repository port aliases in both directions, ancestor and descendant paths,
+and distinct-repository acceptance. The guard no longer reads retired AWS
+settings. Source checks do not prove production host or IAM isolation; that
+provisioning remains required.
+
 ## The submit-time gate
 
 When `GE_API_IMAGE_LIVENESS_CHECK` is on, every job and run-group submission

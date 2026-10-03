@@ -22,7 +22,7 @@ sources:
 verified:
   by: "claude/worker-passwd-entry"
   at: "2026-10-03T03:59:25Z"
-  method: "Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
+  method: "Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
   details: "Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
   status: pass
 stale_after: "2027-03-30"
@@ -66,6 +66,12 @@ digest recorded in
 equals the hash prod's install recorded on 2026-09-30.
 
 ## Two install paths
+
+Managed runner publication supplies `GE_RUNNER_BUILD_BACKENDS` from the immutable
+build toolchain. Both private-fork wheel builds then run with `--offline`,
+`--no-index` and that verified backend wheelhouse. The batch Dockerfile installs
+the locked runtime requirements with `--require-hashes --only-binary=:all:`;
+unhashed requirements, substituted wheel bytes and source archives refuse.
 
 - **Git install** (the laptop dev stack, beast checkouts). uv installs from
   the pin, and PEP 610's `direct_url.json` records `vcs_info.commit_id`.

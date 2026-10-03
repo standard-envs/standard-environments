@@ -590,6 +590,29 @@ async def test_cancelled_run_argv_kills_its_subprocess(tmp_path: Path) -> None:
     await _wait_until_dead(child_id)
 
 
+@pytest.mark.parametrize(
+    "registry", [None, REGISTRY, REGISTRY + "/nested", REGISTRY.rsplit("/", 1)[0]]
+)
+def test_signed_runner_authority_refuses_shared_dataset_registry(registry) -> None:
+    """Protected catalog publication refuses the configured runner registry scope."""
+    core = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/runner-publication-public.pem"},
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=registry), core)
+
+
+def test_signed_runner_authority_allows_separate_dataset_registry() -> None:
+    """Dataset publishing uses an explicitly separate Artifact Registry repository."""
+    core = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/runner-publication-public.pem"},
+    )
+    registry = "us-east1-docker.pkg.dev/p/ge-datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
 def _is_zombie(pid: int) -> bool:
     state = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
@@ -1212,3 +1235,61 @@ async def test_the_managed_repository_is_reserved_wherever_the_runner_image_live
             session, "batch-runner-env:1", f"{REGISTRY}/batch-runner-env:1", DIGEST
         )
     assert refused.value.code == "registry_path_reserved"
+
+
+def test_nested_runner_paths_protect_the_whole_artifact_registry_repository():
+    """Catalog writes cannot target a sibling image inside the runner IAM repository."""
+    image = REGISTRY + "/nested/batch-runner:main"
+    core = Settings(
+        gcpbatch={"runner_image": image},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=REGISTRY + "/datasets"), core)
+
+
+@pytest.mark.parametrize("runner_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("catalog_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("path", ["p/runners", "p/runners/datasets", "p"])
+def test_catalog_registry_refuses_artifact_repository_port_aliases(
+    runner_port, catalog_port, path
+) -> None:
+    """Ports cannot split one Artifact Registry repository's IAM write scope."""
+    host = "us-east1-docker.pkg.dev"
+    core = Settings(
+        gcpbatch={"runner_image": f"{host}{runner_port}/p/runners/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    registry = f"{host}{catalog_port}/{path}"
+    with pytest.raises(ImagePublishError, match="image_registry_runner_scope"):
+        batch_registry(ApiSettings(image_registry=registry), core)
+
+
+@pytest.mark.parametrize("runner_port", ["", ":443", ":8443"])
+@pytest.mark.parametrize("catalog_port", ["", ":443", ":8443"])
+def test_catalog_registry_allows_distinct_artifact_repository_with_ports(
+    runner_port, catalog_port
+) -> None:
+    """A separate IAM repository remains authorized with its original port spelling."""
+    host = "us-east1-docker.pkg.dev"
+    core = Settings(
+        gcpbatch={"runner_image": f"{host}{runner_port}/p/runners/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    registry = f"{host}{catalog_port}/p/datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry
+
+
+def test_catalog_registry_uses_only_current_gcp_runner_configuration() -> None:
+    """The retired AWS settings are not required to authorize catalog destinations."""
+    from types import SimpleNamespace
+
+    configured = Settings(
+        gcpbatch={"runner_image": REGISTRY + "/batch-runner:main"},
+        runner_publication={"public_key_file": "/etc/ge/public.pem"},
+    )
+    core = SimpleNamespace(
+        gcpbatch=configured.gcpbatch, runner_publication=configured.runner_publication
+    )
+    registry = "us-east1-docker.pkg.dev/p/datasets"
+    assert batch_registry(ApiSettings(image_registry=registry), core) == registry

@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import UUID, uuid4
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
-from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.service import RPCError, TLSConfig
 
@@ -25,6 +25,20 @@ from ge_api.services.dataset_pipelines import (
 )
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_core.runner_images import (
+    RUNNER_PREPARATION_DEADLINE,
+    RunnerImagePublication,
+    RunnerImageRequest,
+    publication_from,
+)
+from ge_core.runner_publications import (
+    public_key,
+    publication_authority,
+    verify_publication,
+)
+
+if TYPE_CHECKING:
+    from ge_core.adapters.factory import Services
 
 
 class StartedImages(NamedTuple):
@@ -163,6 +177,113 @@ class TemporalDatasetWorkflowClient:
             return StartedImages(workflow_id, exc.run_id)  # await the run already going
         return StartedImages(workflow_id, handle.result_run_id)
 
+    async def start_runner_image(self, request: RunnerImageRequest) -> StartedImages:
+        """Join a running build under the configured external signing authority."""
+        if request.authority != publication_authority(public_key()):
+            raise ValueError(
+                "runner publication configuration: request authority differs"
+            )
+        client = await self._client()
+        try:
+            handle = await client.start_workflow(
+                "RunnerImageWorkflow",
+                request,
+                id=request.workflow_id,
+                task_queue=self._settings.runner_image_task_queue,
+                execution_timeout=RUNNER_PREPARATION_DEADLINE,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+            )
+        except WorkflowAlreadyStartedError as exc:
+            return StartedImages(request.workflow_id, exc.run_id)
+        return StartedImages(request.workflow_id, handle.result_run_id)
+
+    async def runner_image_result(
+        self, workflow_id: str, run_id: str | None
+    ) -> str | None:
+        """Return the exact preparation run's signed digest without waiting."""
+        key = public_key()
+        if not workflow_id.startswith(f"runner-image/v2/{publication_authority(key)}/"):
+            raise ValueError(
+                "runner preparation returned no authenticated build receipt"
+            )
+        client = await self._client()
+        handle = client.get_workflow_handle(workflow_id, run_id=run_id)
+        if (await handle.describe()).status is WorkflowExecutionStatus.RUNNING:
+            return None
+        publication = publication_from(await handle.result())
+        if (
+            publication is None
+            or not verify_publication(publication, key)
+            or publication.request.workflow_id != workflow_id
+        ):
+            raise ValueError(
+                "runner preparation returned no authenticated build receipt"
+            )
+        return publication.digest
+
+    async def runner_publication(
+        self, provider: str, repository: str, contract: str, digest: str
+    ) -> RunnerImagePublication | None:
+        """Verify the builder signature before trusting namespace-controlled data."""
+        key = public_key()
+        request = RunnerImageRequest(
+            provider, repository, contract, "0" * 40, publication_authority(key)
+        )
+        async with asyncio.timeout(10):
+            client = await self._client()
+            try:
+                value = await client.get_workflow_handle(
+                    request.publication_workflow_id
+                ).query("publication")
+            except RPCError as exc:
+                from temporalio.service import RPCStatusCode
+
+                if exc.status == RPCStatusCode.NOT_FOUND:
+                    return None
+                raise
+            publication = publication_from(value)
+            if (
+                publication is not None
+                and verify_publication(publication, key)
+                and (
+                    publication.request.provider,
+                    publication.request.repository,
+                    publication.request.contract,
+                    publication.digest,
+                )
+                == (provider, repository, contract, digest)
+            ):
+                return publication
+        return None
+
+    async def record_runner_publication(
+        self, publication: RunnerImagePublication
+    ) -> None:
+        """Store a signed receipt; storage alone never authenticates its contents."""
+        if not verify_publication(publication, public_key()):
+            raise ValueError("runner publication has no authenticated build receipt")
+        client = await self._client()
+        try:
+            await client.start_workflow(
+                "RunnerPublicationWorkflow",
+                publication,
+                id=publication.request.publication_workflow_id,
+                task_queue=self._settings.dataset_task_queue,
+            )
+        except WorkflowAlreadyStartedError as exc:
+            await client.get_workflow_handle(
+                publication.request.publication_workflow_id, run_id=exc.run_id
+            ).signal("record", publication)
+
+    async def trusted_runner_publication(
+        self, provider: str, repository: str, contract: str, digest: str
+    ) -> bool:
+        """Require a trusted receipt before adopting a publication."""
+        return (
+            await self.runner_publication(provider, repository, contract, digest)
+            is not None
+        )
+
     async def await_images(
         self,
         workflow_id: str,
@@ -275,6 +396,17 @@ def dataset_workflow_client(
     return _CLIENTS.setdefault(
         settings.model_dump_json(), TemporalDatasetWorkflowClient(settings)
     )
+
+
+def configure_runner_publications(services: Services) -> None:
+    """Bind remote adoption to the deployment's existing trusted Temporal authority."""
+    for runner in [services.runner, *services.runners.values()]:
+        # VM adapters declare this capability as None; ordinary runners omit it.
+        # False skips unsupported runners and preserves any supplied verifier.
+        if getattr(runner, "publication_verifier", False) is None:
+            cast(Any, runner).publication_verifier = dataset_workflow_client(
+                services.settings.temporal
+            ).trusted_runner_publication
 
 
 __all__ = [

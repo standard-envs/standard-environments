@@ -4,6 +4,7 @@ installs them on the VM before the phase module starts."""
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -318,3 +319,259 @@ def test_a_malformed_manifest_is_unavailable_code_not_a_crash(
 
     with pytest.raises(runner_code.CodeBundleUnavailable, match="manifest"):
         runner_code.read_manifest(tmp_path)
+
+
+def _dependency_wheel(body: bytes) -> bytes:
+    """One valid wheel whose package/version remain fixed when its bytes change."""
+    import io
+
+    files = {
+        "demo_dep/__init__.py": body,
+        "demo_dep-1.0.dist-info/METADATA": (
+            b"Metadata-Version: 2.1\nName: demo-dep\nVersion: 1.0\n"
+        ),
+        "demo_dep-1.0.dist-info/WHEEL": (
+            b"Wheel-Version: 1.0\n"
+            b"Generator: ge-test\n"
+            b"Root-Is-Purelib: true\n"
+            b"Tag: py3-none-any\n"
+        ),
+    }
+    files["demo_dep-1.0.dist-info/RECORD"] = "".join(
+        f"{name},,\n" for name in [*files, "demo_dep-1.0.dist-info/RECORD"]
+    ).encode()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as wheel:
+        for name, payload in files.items():
+            wheel.writestr(name, payload)
+    return buffer.getvalue()
+
+
+def _dependency_sdist(marker: Path) -> bytes:
+    """A source build would execute its backend and leave an observable marker."""
+    import io
+    import tarfile
+
+    files = {
+        "pyproject.toml": (
+            b"[build-system]\n"
+            b"requires=[]\n"
+            b'build-backend="backend"\n'
+            b'backend-path=["."]\n'
+        ),
+        "backend.py": (
+            f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+            "raise RuntimeError('source backend executed')\n"
+        ).encode(),
+    }
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, payload in files.items():
+            info = tarfile.TarInfo("demo-dep-1.0/" + name)
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+def _locked_dependency_project(root: Path, wheel: bytes, sdist: bytes = b"") -> None:
+    """A frozen UV project authorizes known artifacts without contacting a registry."""
+    root.mkdir()
+    (root / "pyproject.toml").write_text(
+        '[project]\nname="ge-core"\nversion="0.1.0"\nrequires-python=">=3.13"\n'
+        'dependencies=["demo-dep==1.0"]\n'
+    )
+    digest = hashlib.sha256(wheel).hexdigest()
+    source = (
+        'sdist = { url = "https://registry.invalid/demo-dep-1.0.tar.gz", '
+        f'hash = "sha256:{hashlib.sha256(sdist).hexdigest()}" }}\n'
+        if sdist
+        else ""
+    )
+    (root / "uv.lock").write_text(
+        'version=1\nrevision=3\nrequires-python=">=3.13"\n\n'
+        '[[package]]\nname="demo-dep"\nversion="1.0"\n'
+        'source={registry="https://registry.invalid/simple"}\n'
+        + source
+        + 'wheels=[{url="https://registry.invalid/demo_dep-1.0-py3-none-any.whl", '
+        + f'hash="sha256:{digest}"}}]\n\n'
+        '[[package]]\nname="ge-core"\nversion="0.1.0"\nsource={virtual="."}\n'
+        'dependencies=[{name="demo-dep"}]\n'
+        '[package.metadata]\nrequires-dist=[{name="demo-dep",specifier="==1.0"}]\n'
+    )
+
+
+def _docker_dependency_install(
+    python: Path, requirements: Path, index: Path, target: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the Dockerfile dependency-install arguments against an offline index."""
+    import shlex
+    import subprocess
+
+    root = repo_root()
+    assert root is not None
+    line = next(
+        line
+        for line in (root / "images/batch-runner/Dockerfile").read_text().splitlines()
+        if "pip install " in line and "/stage/requirements.txt" in line
+    )
+    argv = shlex.split(line.strip().rstrip("; \\"))
+    argv[0:1] = [str(python), "-m", "pip", "--isolated"]
+    argv[argv.index("/stage/requirements.txt")] = str(requirements)
+    return subprocess.run(
+        [
+            *argv,
+            "--disable-pip-version-check",
+            "--no-index",
+            "--find-links",
+            str(index),
+            "--target",
+            str(target),
+            "--ignore-installed",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("kind", ["tampered", "unhashed", "sdist"])
+def test_image_dependency_install_verifies_locked_artifacts_offline(
+    tmp_path: Path, kind: str
+) -> None:
+    """Fixed build instructions reject unauthorized bytes and source backends."""
+    import subprocess
+    import sys
+
+    from ge_core.runner_code import export_requirements
+
+    installer = tmp_path / "installer"
+    subprocess.run(
+        [sys.executable, "-m", "venv", str(installer)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    python = installer / "bin/python"
+    wheel = _dependency_wheel(b"VALUE = 'locked'\n")
+    marker = tmp_path / "backend-ran"
+    sdist = _dependency_sdist(marker)
+    project = tmp_path / "project"
+    _locked_dependency_project(project, wheel, sdist)
+    requirements = tmp_path / "requirements.txt"
+    exported = export_requirements(project)
+    requirements.write_text("demo-dep==1.0\n" if kind == "unhashed" else exported)
+    index = tmp_path / "index"
+    index.mkdir()
+    wheel_path = index / "demo_dep-1.0-py3-none-any.whl"
+    if kind == "sdist":
+        (index / "demo-dep-1.0.tar.gz").write_bytes(sdist)
+    else:
+        wheel_path.write_bytes(
+            _dependency_wheel(b"VALUE = 'tampered'\n") if kind == "tampered" else wheel
+        )
+    rejected = _docker_dependency_install(python, requirements, index, tmp_path / "bad")
+    assert not marker.exists(), rejected.stdout + rejected.stderr
+    assert rejected.returncode != 0, rejected.stdout + rejected.stderr
+    reason = {
+        "tampered": "do not match the hashes",
+        "unhashed": "hashes are required",
+        "sdist": "no matching distribution",
+    }[kind]
+    assert reason in (rejected.stdout + rejected.stderr).lower()
+    requirements.write_text(exported)
+    wheel_path.write_bytes(wheel)
+    accepted = _docker_dependency_install(
+        python, requirements, index, tmp_path / "good"
+    )
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert (
+        tmp_path / "good/demo_dep/__init__.py"
+    ).read_bytes() == b"VALUE = 'locked'\n"
+    assert not marker.exists()
+
+
+def test_image_export_retains_locked_hashes_and_markers_without_workspace_members() -> (
+    None
+):
+    """Image export binds lock artifacts; workspace builds stay editable."""
+    import re
+    import tomllib
+
+    from ge_core.runner_code import export_requirements, uv_export, workspace_members
+
+    root = repo_root()
+    assert root is not None
+    original = (root / "uv.lock").read_bytes()
+    text = export_requirements(root)
+    assert "--hash=sha256:" in text
+    assert ";" in text
+    assert not re.search(r"^\s*-e ", text, re.MULTILINE)
+    assert "git+" not in text
+    assert not re.search(r"^harbor(?:-rewardkit)?[= @]", text, re.MULTILINE)
+    lock = tomllib.loads(original.decode())
+    known = {
+        artifact["hash"]
+        for package in lock["package"]
+        for artifact in [
+            *package.get("wheels", []),
+            *([package["sdist"]] if "sdist" in package else []),
+        ]
+    }
+    hashes = set(re.findall(r"--hash=(sha256:[a-f0-9]{64})", text))
+    assert hashes and hashes <= known
+    editable = uv_export(root, "--no-emit-project")
+    assert "--hash=" not in editable
+    assert "packages/ge-cloud-run-identity" in workspace_members(editable)
+    assert (root / "uv.lock").read_bytes() == original
+
+
+def test_requirement_digest_keeps_each_hash_bound_to_its_requirement_and_marker() -> (
+    None
+):
+    """Moving a hash to another marked requirement changes identity."""
+    from ge_core.runner_code import requirements_digest
+
+    first = "\n".join(
+        [
+            'alpha==1 ; sys_platform == "linux" \\',
+            " --hash=sha256:aaa",
+            'beta==1 ; sys_platform == "win32" \\',
+            " --hash=sha256:bbb",
+            "",
+        ]
+    )
+    swapped = (
+        first.replace("sha256:aaa", "sha256:ccc")
+        .replace("sha256:bbb", "sha256:aaa")
+        .replace("sha256:ccc", "sha256:bbb")
+    )
+    assert requirements_digest(first) != requirements_digest(swapped)
+
+
+def test_requirement_digest_ignores_annotations_and_artifact_order_within_one_pin() -> (
+    None
+):
+    """Only requirement/hash/marker meaning changes the image dependency contract."""
+    from ge_core.runner_code import requirements_digest
+
+    first = "\n".join(
+        [
+            'alpha==1 ; sys_platform == "linux" \\',
+            " --hash=sha256:aaa \\",
+            " --hash=sha256:bbb",
+            "# via other",
+            "beta==2",
+            "",
+        ]
+    )
+    reordered = "\n".join(
+        [
+            "beta==2",
+            "# generated",
+            'alpha==1 ; sys_platform == "linux" \\',
+            " --hash=sha256:bbb \\",
+            " --hash=sha256:aaa",
+            "",
+        ]
+    )
+    assert requirements_digest(first) == requirements_digest(reordered)

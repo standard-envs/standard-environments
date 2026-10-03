@@ -4,12 +4,14 @@ job ships its own ge-core (`runner_code`). Only a toolchain change moves it.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
 import os
 import re
 import subprocess
+import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -27,6 +29,8 @@ BOOTSTRAP_LABEL = "ge.bootstrap"
 RECIPE_LABEL = "ge.recipe"
 #: A readiness poll must not add a registry round trip per call.
 READINESS_CACHE_TTL_SECONDS = 60.0
+#: Managed uv never discovers an environment inside selected source.
+MANAGED_UV_PROJECT_ENVIRONMENT = "/workspace/runner-venv"
 #: Set by a deploy to override the computed digest (233c-2).
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
@@ -65,9 +69,297 @@ def bootstrap_ingredient() -> str:
     return hashlib.sha256(Path(runner_bootstrap.__file__).read_bytes()).hexdigest()[:16]
 
 
+def _recipe_module(root: Path, module: str) -> Path | None:
+    """Locate a build import within this checkout's workspace source roots."""
+    roots = [
+        root,
+        *root.glob("packages/*/src"),
+        *root.glob("services/*/src"),
+        root / "cli/src",
+    ]
+    for source_root in roots:
+        relative = Path(*module.split("."))
+        for path in [
+            source_root / relative.with_suffix(".py"),
+            source_root / relative / "__init__.py",
+        ]:
+            if path.is_file():
+                return path
+    return None
+
+
+def _recipe_imports(tree: ast.Module, package: str) -> set[str]:
+    """Find static local imports without executing selected build source."""
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            parent = package.split(".") if package else []
+            parent = parent[: len(parent) - node.level + 1] if node.level else []
+            parts = [*parent, *node.module.split(".")] if node.module else parent
+            module = ".".join(parts)
+            modules.add(module)
+            modules.update(".".join([*parts, alias.name]) for alias in node.names)
+    return modules
+
+
+def _recipe_hooks(config: dict, project: Path) -> list[Path]:
+    """Bind supported Hatch hooks; unknown executable entrypoints refuse."""
+    paths: list[Path] = []
+    for name, value in config.items():
+        if name == "hooks":
+            for hook, options in value.items():
+                if hook != "custom":
+                    raise ValueError("runner recipe has an unsupported build hook")
+                path = (project / options.get("path", "hatch_build.py")).resolve()
+                if not path.is_relative_to(project.resolve()) or path.suffix != ".py":
+                    raise ValueError("runner recipe has an unsupported hook path")
+                paths.append(path)
+        elif isinstance(value, dict):
+            paths.extend(_recipe_hooks(value, project))
+    return paths
+
+
+def _recipe_environment(uv: dict) -> dict:
+    """Unsupported backend execution overrides fail before selecting source."""
+    if any(
+        uv.get(key)
+        for key in {
+            "extra-build-variables",
+            "extra-build-dependencies",
+            "config-settings",
+            "no-build-isolation",
+            "no-build-isolation-package",
+        }
+    ):
+        raise ValueError("runner recipe has unsupported build environment overrides")
+    return {
+        key: value
+        for key, value in uv.items()
+        if key
+        not in {
+            "sources",
+            "workspace",
+            "exclude-newer",
+            "exclude-newer-package",
+        }
+    }
+
+
+def validate_recipe_configuration(root: Path) -> None:
+    """Refuse auto-discovered configuration and implicit Python startup entrypoints."""
+    environment = root / ".venv"
+    if (root / ".git").exists() or environment.exists() or environment.is_symlink():
+        tracked = subprocess.run(
+            [
+                "git",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                str(root),
+                "ls-files",
+                "-z",
+                "--",
+                ".venv",
+            ],
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+        if tracked.returncode or tracked.stdout:
+            raise ValueError(
+                "runner recipe has unsupported tracked project environment"
+            )
+    if (root / "uv.toml").exists():
+        raise ValueError("runner recipe has unsupported standalone uv configuration")
+    source_roots = [
+        root,
+        root / "scripts",
+        *root.glob("packages/*/src"),
+        *root.glob("services/*/src"),
+        root / "cli/src",
+    ]
+    for source_root in source_roots:
+        for name in ("sitecustomize", "usercustomize"):
+            if any(
+                (source_root / (name + suffix)).exists()
+                for suffix in (".py", ".pyc", "/__init__.py", "/__init__.pyc")
+            ) or any(
+                path.is_file()
+                for pattern in (
+                    name + ".so",
+                    name + ".*.so",
+                    name + "/__init__.so",
+                    name + "/__init__.*.so",
+                )
+                for path in source_root.glob(pattern)
+            ):
+                raise ValueError("runner recipe has unsupported Python startup source")
+
+
+def _recipe_builds(root: Path) -> tuple[str, list[Path]]:
+    """Bind ge-core's selected workspace backend configuration and hook sources."""
+    validate_recipe_configuration(root)
+    config = tomllib.loads((root / "pyproject.toml").read_text())
+    uv = config.get("tool", {}).get("uv", {})
+    workspace = uv.get("workspace", {})
+    members: dict[str, tuple[Path, dict]] = {}
+    for pattern in workspace.get("members", []):
+        for project in root.glob(pattern):
+            if any(
+                project.match(excluded) for excluded in workspace.get("exclude", [])
+            ):
+                continue
+            manifest = project / "pyproject.toml"
+            if manifest.is_file():
+                data = tomllib.loads(manifest.read_text())
+                members[data["project"]["name"].replace("_", "-").lower()] = (
+                    project,
+                    data,
+                )
+    if "ge-core" not in members:
+        raise ValueError("runner recipe requires the ge-core workspace member")
+    environment = _recipe_environment(uv)
+    if uv.get("default-groups", ["dev"]) not in [[], ["dev"]]:
+        raise ValueError("runner recipe has unsupported default dependency groups")
+    selected: dict[str, dict] = {}
+    hooks: list[Path] = []
+    pending = {"ge-core"}
+    while pending:
+        name = pending.pop()
+        if name in selected:
+            continue
+        project, data = members[name]
+        backend = data.get("build-system", {})
+        if backend.get("build-backend") != "hatchling.build" or backend.get(
+            "backend-path"
+        ):
+            raise ValueError("runner recipe has an unsupported local build backend")
+        hatch = data.get("tool", {}).get("hatch", {})
+        if data["project"].get("dynamic") or hatch.get("version", {}).get("source"):
+            raise ValueError("runner recipe has unsupported dynamic build metadata")
+        member_uv = data.get("tool", {}).get("uv", {})
+        selected[name] = {
+            "build-system": backend,
+            "hatch": hatch,
+            "build-environment": _recipe_environment(member_uv),
+        }
+        hooks.extend(_recipe_hooks(hatch, project))
+        dependencies = [
+            *data["project"].get("dependencies", []),
+            *backend.get("requires", []),
+        ]
+        dependency_names = {
+            re.split(r"[\[<>=!~ @;]", dependency, maxsplit=1)[0]
+            .replace("_", "-")
+            .lower()
+            for dependency in dependencies
+        }
+        selected[name]["sources"] = {
+            dependency: source
+            for dependency, source in {
+                **uv.get("sources", {}),
+                **member_uv.get("sources", {}),
+            }.items()
+            if dependency.replace("_", "-").lower() in dependency_names
+        }
+        pending.update(dependency_names.intersection(members))
+    return json.dumps(
+        {
+            "environment": environment,
+            "members": selected,
+            "managed-project-environment": MANAGED_UV_PROJECT_ENVIRONMENT,
+        },
+        sort_keys=True,
+    ), hooks
+
+
+def _refuse_dynamic_recipe_loaders(tree: ast.Module) -> None:
+    """Dynamic source execution needs an explicit supported recipe entrypoint."""
+    names = {
+        "__import__",
+        "exec",
+        "eval",
+        "import_module",
+        "spec_from_file_location",
+        "SourceFileLoader",
+        "SourcelessFileLoader",
+        "run_path",
+        "run_module",
+    }
+    names.update(
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name in names
+    )
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Name) and node.id in names) or (
+            isinstance(node, ast.Attribute) and node.attr in names
+        ):
+            raise ValueError("runner recipe has an unsupported dynamic source loader")
+
+
+def _recipe_ast(tree: ast.Module) -> str:
+    """Ignore leading documentation strings while retaining executable constants."""
+    for node in ast.walk(tree):
+        if (
+            isinstance(
+                node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+            )
+            and node.body
+        ):
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                del node.body[0]
+    return ast.dump(tree, include_attributes=False)
+
+
+def _recipe_sources(root: Path) -> str:
+    """Hash the build script's local import closure, independent of comments."""
+    pending = {
+        "scripts.build_batch_runner_image": root / "scripts/build_batch_runner_image.py"
+    }
+    configuration, hooks = _recipe_builds(root)
+    pending.update(
+        {".".join(path.relative_to(root).with_suffix("").parts): path for path in hooks}
+    )
+    sources: dict[Path, str] = {}
+    while pending:
+        module, path = pending.popitem()
+        if path in sources:
+            continue
+        tree = ast.parse(path.read_text())
+        _refuse_dynamic_recipe_loaders(tree)
+        sources[path] = _recipe_ast(tree)
+        package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        for imported in _recipe_imports(tree, package):
+            parts = imported.split(".")
+            for index in range(1, len(parts) + 1):
+                name = ".".join(parts[:index])
+                dependency = _recipe_module(root, name)
+                if dependency is None:
+                    sibling = path.parent / Path(*name.split(".")).with_suffix(".py")
+                    dependency = sibling if sibling.is_file() else None
+                if dependency is not None and dependency not in sources:
+                    pending[name] = dependency
+    return (
+        configuration
+        + "\n"
+        + "\n".join(
+            f"{path.relative_to(root)}={sources[path]}" for path in sorted(sources)
+        )
+    )
+
+
 @lru_cache(maxsize=1)
 def recipe_ingredient() -> str:
-    """The image recipe pins the base, Docker plugins and deno."""
+    """Bind runner Docker instructions and executable build source to its epoch."""
     root = repo_root()
     if root is None:
         raise ValueError("runner recipe requires a checkout or hosted metadata")
@@ -96,7 +388,16 @@ def recipe_ingredient() -> str:
                 or re.match(r"\s*#\s*(syntax|escape|check)\s*=", line, re.IGNORECASE)
             )
         ]
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+    backends = []
+    for path in sorted((root / "images/batch-runner/build-backends").glob("*.txt")):
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError("runner build backend input leaves its checkout")
+        backends.append(
+            f"{path.relative_to(root)}={hashlib.sha256(path.read_bytes()).hexdigest()}"
+        )
+    return hashlib.sha256(
+        ("\n".join(lines + backends) + "\n" + _recipe_sources(root)).encode()
+    ).hexdigest()[:16]
 
 
 def hosted_metadata() -> dict[str, str]:
@@ -146,7 +447,8 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
-    # Activate the recipe with automatic preparation to preserve early rollout.
+    # Layer 7 adds the recipe to worker and image formulas together; its new
+    # contract rejects receipts retained under these early rollout formulas.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,

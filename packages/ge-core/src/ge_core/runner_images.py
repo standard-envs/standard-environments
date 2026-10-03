@@ -95,6 +95,8 @@ class RunnerImageRequest:
     contract: str
     source_commit: str
     authority: str = ""
+    admission_expires_at: int = 0
+    admission_signature: str = ""
 
     def __post_init__(self) -> None:
         """Refuse arguments that cannot name an internal committed build."""

@@ -340,6 +340,19 @@ def test_recipe_tracks_only_runner_build_inputs(tmp_path, monkeypatch, change):
     path = tmp_path / "images/batch-runner/Dockerfile"
     path.parent.mkdir(parents=True)
     path.write_text(recipe)
+    build_script = tmp_path / "scripts/build_batch_runner_image.py"
+    build_script.parent.mkdir()
+    build_script.write_text("# Stable executable-source fixture\n")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers=["packages/*"]\n'
+    )
+    project = tmp_path / "packages/ge-core"
+    project.mkdir(parents=True)
+    (project / "pyproject.toml").write_text(
+        '[project]\nname="ge-core"\nversion="0.1"\n'
+        '[build-system]\nrequires=["hatchling==1.32.0"]\n'
+        'build-backend="hatchling.build"\n'
+    )
     monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
     runner_contract.recipe_ingredient.cache_clear()
     try:

@@ -74,6 +74,8 @@ def _payload(publication: RunnerImagePublication) -> bytes:
     """Canonical bytes bind every build fact and immutable digest to this version."""
     value = asdict(publication)
     value.pop("signature")
+    value["request"].pop("admission_expires_at", None)
+    value["request"].pop("admission_signature", None)
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 

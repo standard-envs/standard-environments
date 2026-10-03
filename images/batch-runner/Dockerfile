@@ -63,7 +63,7 @@ RUN set -eux; \
 
 COPY .ge-data/batch-runner-stage/toolchain /stage
 RUN set -eux; \
-    pip install --no-cache-dir --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --require-hashes --only-binary=:all: --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps \
       "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}"; \
     install -D -m 0644 /stage/runner_bootstrap.py /opt/ge/runner_bootstrap.py; \
