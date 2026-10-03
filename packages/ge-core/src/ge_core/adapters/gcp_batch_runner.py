@@ -10,13 +10,11 @@ import asyncio
 import contextlib
 import copy
 import errno
-import fcntl
 import json
 import logging
-import os
 import random
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,7 +24,6 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from ge_core import build_info
-from ge_core.batch_scratch import discard_phase_trees, extract_phase_tree
 from ge_core.bundle import task_reference_digest
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.client import (
@@ -93,6 +90,7 @@ from ge_core.gcp_batch.placement import (
     try_list,
 )
 from ge_core.gcp_batch.registry import ImageNotFound, ImageResolveError, ImageResolver
+from ge_core.harbor.batch_evidence import load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -112,6 +110,7 @@ from ge_core.runner_contract import (
     image_contract_digest,
     worker_runner_contract_digest,
 )
+from ge_core.task_tree import ManifestPath
 
 logger = logging.getLogger(__name__)
 
@@ -287,34 +286,6 @@ QUOTA_HINT = (
 )
 
 
-_MATERIALISE_LOCK_FILE = ".materialise.lock"
-
-
-def _write_atomically(path: Path, text: str) -> None:
-    """Write *text* to *path* owner-only, via a renamed temporary file."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
-
-
-@contextlib.asynccontextmanager
-async def _materialise_lock(job_dir: Path) -> AsyncIterator[None]:
-    """Exclusive per-job file lock; blocks in a thread so the loop keeps polling."""
-    job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(job_dir / _MATERIALISE_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        await asyncio.to_thread(fcntl.flock, fd, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            with contextlib.suppress(OSError):
-                fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
-
-
 class GcpBatchRunner:
     """`Runner` over GCP Batch: agent then grader jobs, outputs in the bucket."""
 
@@ -339,7 +310,6 @@ class GcpBatchRunner:
     ) -> None:
         """A runner keeping per-job handles in *handles*, outputs under *work_dir*."""
         self._work_dir = Path(work_dir).resolve()
-        self._work_dir.mkdir(parents=True, exist_ok=True)
         self._settings = settings
         self._handles = handles
         self._task_cas = task_cas
@@ -757,12 +727,6 @@ class GcpBatchRunner:
     async def _write_named(self, name: str, data: bytes) -> None:
         await self._provider_action(
             "objects.write", lambda clients: clients.named.write(name, data)
-        )
-
-    async def _materialise_digest(self, digest: str, target: Path) -> None:
-        await self._provider_read(
-            "cas.materialise",
-            lambda clients: extract_phase_tree(clients.batch_cas, digest, target),
         )
 
     async def _ensure_secret(
@@ -1786,9 +1750,6 @@ class GcpBatchRunner:
         typed = _with_record(typed, _merge_view(record, view))
         typed = typed.model_copy(update={"advance_pending": None})
         await self._write_handle(typed)
-        # The live-preview watcher opens the output dir every poll; an empty
-        # directory reads as "no trials yet" where a missing one raises.
-        self._output_dir(typed.job_id).mkdir(parents=True, exist_ok=True)
         return self._run_handle(typed, RunStatus.RUNNING)
 
     async def _adopt_intended(
@@ -2021,7 +1982,6 @@ class GcpBatchRunner:
             placement_started_at=self._clock(),
         )
         await self._write_handle(typed)
-        self._output_dir(spec.job_id).mkdir(parents=True, exist_ok=True)
         return self._run_handle(typed, RunStatus.RUNNING)
 
     async def _submit_grading_only(
@@ -2134,7 +2094,6 @@ class GcpBatchRunner:
             placement_started_at=self._clock(),
         )
         await self._write_handle(typed)
-        self._output_dir(spec.job_id).mkdir(parents=True, exist_ok=True)
         return self._run_handle(typed, RunStatus.RUNNING)
 
     # -- status ----------------------------------------------------------
@@ -2508,41 +2467,6 @@ class GcpBatchRunner:
             failure=(typed.phase.value, reason, True),
         )
 
-    async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        """Extract the phase outputs and write the handle receipt beside them."""
-        # Two pollers of one job must not extract into the same tree at once:
-        # the loser reported "output not materialised" on a succeeded job.
-        async with _materialise_lock(self.job_dir(typed.job_id)):
-            phases = (
-                (BatchPhase.AGENT, typed.agent),
-                (BatchPhase.GRADER, typed.grader),
-            )
-            for phase, record in phases:
-                if record is None or record.output_digest is None:
-                    continue
-                target = self.job_dir(typed.job_id) / phase.value
-                # A regrade's agent archive keeps its source job's CAS layout (182).
-                archive_job = (
-                    typed.regrade_source_job_id or typed.job_id
-                    if phase is BatchPhase.AGENT
-                    else typed.job_id
-                )
-                marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
-                if marker.is_file():
-                    continue
-                # 445: no marker means no tree; the bucket is the record, so whatever
-                # is here is replaced, never a refusal.
-                await self._materialise_digest(record.output_digest, target)
-            materialised = typed.model_copy(update={"materialised": True})
-            # The row is the record; this copy is the extracted tree's receipt, which
-            # `batch_evidence.batch_job_dir` recognises a batch job by.
-            await asyncio.to_thread(
-                _write_atomically,
-                self._legacy_handle_path(typed.job_id),
-                materialised.model_dump_json(indent=2),
-            )
-        return materialised
-
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         if typed.secret_deleted or typed.secret_id is None:
             return typed
@@ -2583,11 +2507,6 @@ class GcpBatchRunner:
         """Settle *typed* at *status*, saving the terminal handle row."""
         typed = await self._delete_secret(typed)
         typed = await self._release(typed, BatchPhase.AGENT, BatchPhase.GRADER)
-        try:
-            typed = await self._materialise(typed)
-        except Exception as exc:  # noqa: BLE001 -- report, keep the terminal state
-            logger.exception("materialising batch output for %s failed", typed.job_id)
-            error = f"{error + '; ' if error else ''}output not materialised: {exc}"
         update: dict[str, Any] = {
             "advance_pending": None,
             "terminal_status": status.value,
@@ -2809,34 +2728,38 @@ class GcpBatchRunner:
 
     # -- collect / cleanup ----------------------------------------------
 
+    async def phase_tree(self, handle: RunHandle) -> ManifestPath:
+        """The grader's job output as ingest reads it, from the shipped phase
+        manifests in the lane's bucket; nothing is extracted on this host."""
+        typed = await self._rehydrate(handle)
+        records = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
+        handle_json = typed.model_dump_json(indent=2)
+        tree = await self._provider_read(
+            "cas.read",
+            lambda clients: load_phase_tree(
+                typed.job_id,
+                (
+                    (phase, clients.batch_cas, record.output_digest)
+                    for phase, record in records
+                    if record is not None and record.output_digest is not None
+                ),
+                handle_json,
+            ),
+        )
+        job_dir = tree.root / str(typed.job_id)
+        return job_dir / BatchPhase.GRADER.value / LOCAL_JOBS_SUBDIR / str(typed.job_id)
+
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
-        """The job's `result.json`, re-extracting from the bucket when it is missing."""
-        output_dir = handle.output_dir or self._output_dir(handle.job_id)
-        result_path = Path(output_dir) / "result.json"
-        if not result_path.exists():
-            # 445: the bucket is the record; redo an extraction a poll missed. The
-            # durable handle, so a replica that never held `handle.json` recovers.
-            try:
-                typed = await self._rehydrate(handle)
-            except GcpBatchRefused:
-                typed = None
-            if typed is not None:
-                await self._write_handle(await self._materialise(typed))
-        if not result_path.exists():
+        """Harbor's job result, read from the grader's shipped manifest (445)."""
+        try:
+            result_path = await self.phase_tree(handle) / "result.json"
+        except GcpBatchRefused as exc:  # no handle: Harbor has written no result yet
+            raise FileNotFoundError(f"no Harbor result for {handle.job_id}") from exc
+        if not result_path.is_file():
             raise FileNotFoundError(
                 f"no Harbor result at {result_path}; job may still be running"
             )
-        return json.loads(result_path.read_text())
-
-    def discard_output(self, job_id: UUID) -> list[str]:
-        """445: the phase trees and their handle receipt were scratch for ingest;
-        the bucket and the job's handle row keep the record."""
-        removed = discard_phase_trees(self.job_dir(job_id))
-        receipt = self._legacy_handle_path(job_id)
-        if receipt.is_file() and not receipt.is_symlink():
-            receipt.unlink()
-            removed.append(receipt.name)
-        return removed
+        return json.loads(await asyncio.to_thread(result_path.read_text))
 
     async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
         """The only secret the lane holds is in Secret Manager; it is deleted

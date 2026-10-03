@@ -84,6 +84,7 @@ from ge_api.db.tables.harbor import (
     UNKNOWN_PROVIDER,
     Agent,
     Dataset,
+    HarnessRegistrySnapshot,
     Job,
     Model,
     Trial,
@@ -146,7 +147,11 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
 )
-from ge_api.db.tables.run_purges import RunPurge, RunPurgeJobOutcome
+from ge_api.db.tables.run_purges import (
+    RunPurge,
+    RunPurgeJobOutcome,
+    RunPurgePreviewToken,
+)
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -267,6 +272,7 @@ __all__ = [
     "RunGroupTask",
     "RunPurge",
     "RunPurgeJobOutcome",
+    "RunPurgePreviewToken",
     "Rfq",
     "RfqDomainTag",
     "RfqRequiredApp",
@@ -288,6 +294,7 @@ __all__ = [
     "TrialCriterionResult",
     "TrialReward",
     "TrialTranscriptProjection",
+    "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
     "UserCliModels",

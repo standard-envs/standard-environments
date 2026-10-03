@@ -1051,11 +1051,11 @@ async def test_a_docker_trial_is_served_from_the_bucket_when_the_disk_is_empty(
     assert output.json()["text"] == "from the bucket\n"
 
 
-async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_agent(
+async def test_a_local_lanes_job_output_prefers_its_own_tree_then_the_bucket(
     session, users, tmp_path
 ) -> None:
-    """445: a host with the finished run directory never touches the bucket; one
-    without reads the grader tree, or the agent tree of a job that never graded."""
+    """457: a host with a docker run's finished folder never touches the bucket;
+    one without reads the shipped copy, writing nothing back."""
     from ge_api.db.tables import JobProviderPhase
     from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -1068,13 +1068,13 @@ async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_
     tree = Path(job.output_dir).parent.parent
     lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
     shipped = await lane_bucket.put_dir_layered(tree)
-    job.environment = "gcpbatch"
+    job.environment = "docker"
     session.add(
         JobProviderPhase(
             job_id=job.job_id,
-            phase="agent",
-            provider="gcpbatch",
-            external_job_name="ge-agent",
+            phase="grader",
+            provider="docker",
+            external_job_name="ge-docker",
             output_digest=shipped.digest,
         )
     )
@@ -1095,25 +1095,24 @@ async def test_job_output_lease_prefers_the_local_tree_then_the_grader_then_the_
     stored = await _resolve_job_trial(session, job, trial, lane_output_storage)
     assert stored is not None and stored.tree is not None
     assert stored.reference is not None
-    assert (stored.reference.digest, reads) == (shipped.digest, ["gcpbatch:agent"])
+    assert (stored.reference.digest, reads) == (shipped.digest, ["docker:grader"])
     assert stored.trial_dir.as_posix() == f"jobs/{job.job_id}/{trial.trial_name}"
     assert stored.tree.file(f"{stored.trial_dir}/agent/trajectory.json") is not None
     assert not tree.exists()  # nothing was written back to this host
 
 
 @pytest.mark.parametrize("bucket", ["serves", "cannot be opened"])
-async def test_a_scratch_tree_is_never_the_record_while_the_bucket_can_serve(
+async def test_a_remote_lane_never_reads_this_hosts_tree(
     session, users, tmp_path, bucket
 ) -> None:
-    """449: since D6 the worker's tree is an ingest slice it deletes after the ack
-    (its `.grader.manifest` receipt says so); a read must not start on it."""
+    """SN-U11: a batch job's output is its bucket, never a tree an older worker left
+    here; an ungraded job answers from its agent tree, an unreachable bucket is 503."""
     from ge_api.db.tables import JobProviderPhase
     from ge_api.services.run_outputs import LaneOutputUnavailable
     from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.harbor.batch_evidence import manifest_receipt
 
     task = await _task(
-        session, name=f"scratch-{bucket[:6]}", visibility=TaskVisibility.PRIVATE
+        session, name=f"remote-{bucket[:6]}", visibility=TaskVisibility.PRIVATE
     )
     trial = await _run(session, tmp_path, task=task)
     job = await session.get(JobSubmission, trial.job_id)
@@ -1122,15 +1121,13 @@ async def test_a_scratch_tree_is_never_the_record_while_the_bucket_can_serve(
     tree = Path(job.output_dir).parent.parent
     lane_bucket = LocalFileStorage(tmp_path / "lane-bucket")
     shipped = await lane_bucket.put_dir_layered(tree)
-    # What `extract_phase_tree` leaves beside a slice: the shipped manifest's bytes.
-    manifest_receipt(tree).write_bytes(await lane_bucket.get_bytes(shipped.digest))
     job.environment = "gcpbatch"
     session.add(
         JobProviderPhase(
             job_id=job.job_id,
-            phase="grader",
+            phase="agent",
             provider="gcpbatch",
-            external_job_name="ge-grader",
+            external_job_name="ge-agent",
             output_digest=shipped.digest,
         )
     )
@@ -1141,16 +1138,14 @@ async def test_a_scratch_tree_is_never_the_record_while_the_bucket_can_serve(
             raise LaneOutputUnavailable("the job's bucket is in another estate")
         return lane_bucket
 
+    if bucket == "cannot be opened":
+        with pytest.raises(LaneOutputUnavailable):
+            await _resolve_job_trial(session, job, trial, lane_output_storage)
+        return
     resolved = await _resolve_job_trial(session, job, trial, lane_output_storage)
-    assert resolved is not None
-    if bucket == "serves":
-        assert resolved.reference is not None
-        assert resolved.reference.digest == shipped.digest
-        assert resolved.tree is not None
-    else:
-        # Nothing better exists: the slice still on disk beats a 503.
-        assert resolved.tree is None
-        assert resolved.trial_dir == Path(job.output_dir).resolve() / trial.trial_name
+    assert resolved is not None and resolved.tree is not None
+    assert resolved.reference is not None
+    assert resolved.reference.digest == shipped.digest
 
 
 async def test_job_output_lease_reads_the_digest_from_the_handle_before_any_ingest(

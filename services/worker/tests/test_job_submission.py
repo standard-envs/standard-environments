@@ -82,6 +82,7 @@ from ge_core.ports.gateway_route import GatewayProtocol, GatewayRoute, GatewayRu
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -142,6 +143,10 @@ class FakeRunner:
 
     async def cancel(self, handle: RunHandle) -> RunHandle:  # pragma: no cover
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    async def phase_tree(self, handle: RunHandle) -> ManifestPath:
+        """A remote lane's stored output; these fakes ship no trial files."""
+        return ManifestTree((), {}).root / "grader" / "jobs" / str(handle.job_id)
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         return self.result

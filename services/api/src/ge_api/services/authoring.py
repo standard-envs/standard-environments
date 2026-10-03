@@ -98,7 +98,6 @@ _EDITABLE_ROOTS = frozenset({"instruction.md", "task.toml"})
 _EDITABLE_DIRS = frozenset({"tests", "solution"})
 _PRESERVED_AUTHORING_DIRS = frozenset({"environment", "solution", "tests"})
 _STORAGE_CAPABILITIES = (
-    "get_bytes",
     "get_prefix",
     "put_bytes",
     "put_dir_layered",
