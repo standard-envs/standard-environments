@@ -262,7 +262,18 @@ async def test_mapping_first_login_race_never_reassigns_an_identity(isolated_eng
             assert identity.user_id == "owner"
 
 
-def test_migration_refuses_to_erase_deletion_tombstones(migrated_database):
+@pytest.fixture
+def tombstone_migration_database(database_url):
+    """Keep a refused downgrade's committed DDL out of the shared schema."""
+    from ge_api.testing import temporary_migrated_database
+
+    with temporary_migrated_database(database_url, purpose="tombstone-refusal") as url:
+        yield url
+
+
+def test_migration_refuses_to_erase_deletion_tombstones(tombstone_migration_database):
+    from argparse import Namespace
+
     from alembic import command
     from alembic.config import Config
 
@@ -270,7 +281,8 @@ def test_migration_refuses_to_erase_deletion_tombstones(migrated_database):
 
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    config.cmd_opts = Namespace(x=[f"url={tombstone_migration_database}"])
+    sync_url = tombstone_migration_database.replace("+asyncpg", "+psycopg")
     config.set_main_option("sqlalchemy.url", sync_url)
     engine = sa.create_engine(sync_url)
     try:
