@@ -506,6 +506,8 @@ def test_image_export_retains_locked_hashes_and_markers_without_workspace_member
     assert "--hash=sha256:" in text
     assert ";" in text
     assert not re.search(r"^\s*-e ", text, re.MULTILINE)
+    assert "git+" not in text
+    assert not re.search(r"^harbor(?:-rewardkit)?[= @]", text, re.MULTILINE)
     lock = tomllib.loads(original.decode())
     known = {
         artifact["hash"]

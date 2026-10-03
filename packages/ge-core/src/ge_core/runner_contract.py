@@ -382,7 +382,8 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
-    # Activate the recipe with automatic preparation to preserve early rollout.
+    # Layer 7 adds the recipe to worker and image formulas together; its new
+    # contract rejects receipts retained under these early rollout formulas.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,

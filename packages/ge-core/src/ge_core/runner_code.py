@@ -73,6 +73,8 @@ def workspace_members(export_text: str) -> list[str]:
 
 def export_requirements(root: Path) -> str:
     """The image's `requirements.txt`: every workspace member left out."""
+    # The shared export arguments omit both separately staged Harbor packages;
+    # their VCS requirements cannot reach the hashed dependency install.
     return uv_export(root, "--no-emit-workspace", hashes=True)
 
 
