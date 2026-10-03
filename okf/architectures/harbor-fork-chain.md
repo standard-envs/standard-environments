@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-02T20:00:00Z"
+timestamp: "2026-10-03T03:59:25Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -20,10 +20,10 @@ sources:
   - "images/control-plane/Dockerfile"
   - "images/egress-sidecar/Dockerfile"
 verified:
-  by: "claude/harbor-pin-2b214569"
-  at: "2026-10-02T20:00:00Z"
-  method: "Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
-  details: "Earlier: Pin move 77fed929 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock, images/egress-sidecar/Dockerfile): stage_harbor_wheels built both wheels from 77fed929 with a manifest, uv lock --check passes, and the wheel carries the new bin/dns-snoop; pin.py and proof identity are unchanged. Earlier: Earlier: pyjwt 2.14.0 (2026-10-02) changed only that pin, no harbor lines. Earlier: Pin b881e89d (2026-10-02): the Changing the pin steps now name ge-criteria's rewardkit line; read against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock (uv lock --check passes); pin.py, the wheel staging and proof identity this note describes are unchanged. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_an_unproven_wheel_install_still_admits_the_committed_proofs red before, green after. Earlier: Runner provider guard (2026-09-30): build_batch_runner_image.py gained PROVIDER_REPOSITORIES for the default --repository; stage_harbor_wheels and the manifest this note describes are unchanged; re-read against the script. Earlier: Written against pin.py (write_wheel_manifest, installed_harbor_commit, _archive_sha256, _wheel_manifest_commit), stage_harbor_wheels, both Dockerfiles' toolchain install steps and ge doctor's _harbor_commit_of. Red then green: test_harbor_pin (wheel manifest cases), test_harness_registry_integrity (git and wheel installs admit the same committed proofs; direct-port source capture on a proven wheel), both build-script suites and test_local_gate's probe tests. No image was built or pushed."
+  by: "claude/worker-passwd-entry"
+  at: "2026-10-03T03:59:25Z"
+  method: "Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
+  details: "Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
   status: pass
 stale_after: "2027-03-30"
 related:

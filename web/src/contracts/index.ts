@@ -448,6 +448,8 @@ export interface LaunchOption {
   readonly source: "cli_flag" | "env_var";
   /** Set when the choices come from the picked catalog model (`efforts`). */
   readonly catalogField?: string;
+  /** A tiered model runs only with a value (agy's base takes `--effort`). */
+  readonly required?: boolean;
 }
 
 /** One ordered browser intent. Credential fields are metadata identity only. */

@@ -768,7 +768,9 @@ def test_harness_version_and_judge_change_compatibility() -> None:
         changed_judge_payload,
         judge_env={
             "REWARDKIT_JUDGE": "agy",
+            # A base names its tier (2026-10-02): agy runs it as `--effort`.
             "REWARDKIT_MODEL": "gemini-3.7-flash",
+            "AGY_MODEL_EFFORT": "high",
         },
         judge_credential_source=CredentialSource.BYO_OAUTH,
     )

@@ -3,6 +3,7 @@ filtered by one user-facing policy, and admitted as ``agents[].kwargs`` (2026-09
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -48,6 +49,8 @@ class LaunchOption:
     source: Literal["cli_flag", "env_var"] = "cli_flag"
     #: Set when the provider row binds the option to a catalog field (`efforts`).
     catalog_field: str | None = None
+    #: The row runs a tiered model only with a value (agy's base takes `--effort`).
+    required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,9 +154,17 @@ def declared_launch_options(agent_class: type[Any]) -> tuple[LaunchOption, ...]:
 def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     """Declared options of a pinned agent, with the provider row's catalog
     bindings applied (a bound option becomes an enum over the row's vocabulary)."""
-    declared = declared_launch_options(_agent_class(harness))
+    agent_class = _agent_class(harness)
+    declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
+    names = {option.name for option in declared}
+    accepted = inspect.signature(agent_class.__init__).parameters
+    for name in bindings:
+        if name not in names and name in accepted:
+            # A constructor kwarg Harbor renders as a flag itself (agy's
+            # `reasoning_effort` becomes `--effort`), so CLI_FLAGS never lists it.
+            declared.append(LaunchOption(name=name, kind="enum", source="cli_flag"))
     bound: list[LaunchOption] = []
     for option in declared:
         field = bindings.get(option.name)
@@ -169,6 +180,7 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
                 default=None,
                 source=option.source,
                 catalog_field=field,
+                required=row.effort_required and field == "efforts",
             )
         )
     return tuple(bound)

@@ -41,6 +41,14 @@ agreeing rather than one being copied. ``AGY_EFFORT_SUFFIX_PATTERN``
 (``ge_core.models.model_shapes``) is that rule, applied to whatever slug the
 CLI returns rather than to a list typed here.
 
+**Since 2026-10-02 a base takes the tier through `--effort`.** The measurement above
+only probed suffixed slugs. A probe on agy 1.2.14 ran `--model gemini-3.8-flash
+--effort high` successfully (plans/probes/2026-10-01-cli-model-lists), the shape
+Harbor's adapter passes, so the listing folds each `<base>-<tier>` into one base
+whose efforts are the tiers listed. LiteLLM prices the base name and not the
+suffixed slug, which is how agy runs lost their cost after the suffixed slugs
+shipped. An earlier run's suffixed slug still admits through its base.
+
 **Non-Gemini models are offered on the account owner's explicit decision**
 (principal, 2026-08-26: "for antigravity we also have capability to use these
 models we should add"). They were withheld until then -- driving a third

@@ -4628,6 +4628,35 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.getByText("models listed at codex 0.159.3")).toBeVisible();
   });
 
+  it("sets a tier for a model that lists tiers and no default, offering no model default", async () => {
+    // agy's folded base (2026-10-02): `--effort` is required, so nothing is the default.
+    const effort = {
+      name: "reasoning_effort",
+      kind: "enum" as const,
+      choices: ["high", "low", "medium"],
+      source: "cli_flag" as const,
+      catalogField: "efforts",
+      required: true,
+    };
+    const flash = { ...listed("gemini-3.8-flash"), efforts: ["high", "medium", "low"] };
+    const target = { ...card, providerModelId: "gemini-3.8-flash" };
+    const { onTargetsChange } = renderCard(
+      codex(
+        { freshness: "fresh", models: [flash], choices: ["gemini-3.8-flash"] },
+        { launchOptions: [effort] },
+      ),
+      target,
+    );
+
+    const select = await screen.findByRole("combobox", { name: "codex reasoning effort" });
+    expect(within(select).queryByRole("option", { name: /model default/ })).toBeNull();
+    await waitFor(() =>
+      expect(onTargetsChange).toHaveBeenCalledWith([
+        expect.objectContaining({ options: { reasoning_effort: "high" } }),
+      ]),
+    );
+  });
+
   it("names no release when the list is the pick's own", () => {
     renderCard(
       codex({

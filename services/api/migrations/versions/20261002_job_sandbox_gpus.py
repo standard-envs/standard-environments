@@ -1,5 +1,5 @@
 """A gcpbatch job records the GPUs each phase of its task declares.
-Revision ID: 3b8d5f2a0c6e. Revises: 6e2a8c5d9f4b."""
+Revision ID: 3b8d5f2a0c6e. Revises: 2c7d9e1f3a5b."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
 revision: str = "3b8d5f2a0c6e"
-down_revision: str | None = "6e2a8c5d9f4b"
+down_revision: str | None = "2c7d9e1f3a5b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

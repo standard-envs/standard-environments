@@ -3878,3 +3878,43 @@ def test_submit_without_frozen_images_never_touches_docker(
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
     runner._submit_sync(_spec())
+
+
+def test_harbor_gets_a_per_job_home_when_the_worker_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosted worker's user has no HOME or passwd entry, so Harbor died importing
+    `Path("~/.cache/harbor").expanduser()` (EC2 canary fdcbc305, 2026-10-03)."""
+    from ge_core.harbor.provider_liveness import (
+        _reset_docker_client_environment_for_testing,
+    )
+
+    def no_passwd_entry(uid: int) -> object:
+        """What `pwd.getpwuid` does for the hosted worker's uid 65532."""
+        raise KeyError(f"getpwuid(): uid not found: {uid}")
+
+    # Prod's worker: Docker sets HOME=/ but the child never inherits it (Codex PR 661).
+    monkeypatch.setenv("HOME", "/")
+    monkeypatch.setattr("pwd.getpwuid", no_passwd_entry)
+    _reset_docker_client_environment_for_testing()
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    job_dir = runner.job_dir(spec.job_id)
+
+    env = runner._child_env(spec, job_dir)
+
+    assert env["HOME"] == str(job_dir / ".home")
+    assert (job_dir / ".home").is_dir()
+
+
+def test_a_worker_with_a_home_keeps_harbors_environment_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Review: on a laptop Docker finds its compose plugin through the user's home,
+    so the runner sets HOME only when the worker has none."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+
+    env = runner._child_env(spec, runner.job_dir(spec.job_id))
+
+    assert "HOME" not in env

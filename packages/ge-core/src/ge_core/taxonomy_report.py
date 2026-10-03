@@ -96,7 +96,7 @@ def canonical_taxonomy_report_json(value: object) -> bytes:
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode() + b"\n"
 
 
-def _model_revision_matches(model: str, requested: str) -> bool:
+def model_revision_matches(model: str, requested: str) -> bool:
     """Recognize a configured model alias or its dated provider revision."""
     return (
         model == requested
@@ -161,7 +161,7 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
             or strings["provider"] != OPENROUTER_TAXONOMY_PROVIDER
             or strings["requested_model"] != OPENROUTER_JEV_MODEL
             or not any(
-                _model_revision_matches(strings["resolved_model"], model)
+                model_revision_matches(strings["resolved_model"], model)
                 for model in (OPENROUTER_JEV_MODEL, OPENROUTER_FALLBACK_MODEL)
             )
             and not is_subscription_route(strings["resolved_model"])
@@ -215,7 +215,7 @@ def taxonomy_report_from_document(value: object) -> TaxonomyReport:
             materialized, allow_low_confidence_primary=best_guess
         ):
             raise TaxonomyReportInvalid
-        if not best_guess and _model_revision_matches(
+        if not best_guess and model_revision_matches(
             strings["resolved_model"], OPENROUTER_JEV_MODEL
         ) != (fallback_reason is None):
             raise TaxonomyReportInvalid

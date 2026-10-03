@@ -205,6 +205,78 @@ async def test_shared_budget_survives_stages_and_replays_completed_requests(tmp_
     assert answer.calls == 2
 
 
+@pytest.mark.parametrize(
+    ("routes", "calls"), [("none", 2), ("codex/gpt-6-luna:medium", 1)]
+)
+async def test_a_schema_failure_is_asked_again_only_without_a_fallback(
+    tmp_path, routes, calls
+):
+    """Jev alone gets a fresh attempt; with a fallback its failure is replayed."""
+    path = tmp_path / "budget.jsonl"
+    identity = {"model": "jev", "classifier_version": "v1", "fallback_routes": routes}
+    failed = ClassifierResponse(
+        error=ClassificationError.SCHEMA,
+        usage=ClassifierUsage(cost_usd=Decimal("0.1")),
+    )
+    answer = Answer(failed)
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    await BudgetedTaxonomyClassifier(answer, budget, route="jev", paid=True).classify(
+        evidence()
+    )
+
+    reopened = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    retried = await BudgetedTaxonomyClassifier(
+        answer, reopened, route="jev", paid=True
+    ).classify(evidence())
+
+    assert answer.calls == calls
+    assert retried.replayed is (calls == 1)
+    assert reopened.spent == Decimal("0.1") * calls
+
+
+async def test_dropping_the_fallback_keeps_the_ledger_and_its_spend(tmp_path):
+    """Jev decides: a ledger opened under a fallback route reopens with none."""
+    path = tmp_path / "budget.jsonl"
+    identity = {
+        "model": "jev",
+        "classifier_version": "v1",
+        "fallback_routes": "codex/gpt-6-luna:medium",
+    }
+    jev_only = {**identity, "fallback_routes": "none"}
+    first = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.4"))))
+    await BudgetedTaxonomyClassifier(answer, first, route="jev", paid=True).classify(
+        evidence()
+    )
+
+    reopened = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=jev_only)
+
+    assert reopened.spent == Decimal("0.4")
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+        ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    again = ApplicationTaxonomyBudget(
+        path, limit=Decimal(1), identity={**jev_only, "classifier_version": "v2"}
+    )
+    assert again.spent == Decimal("0.4")
+    kinds = [json.loads(line)["type"] for line in path.read_text().splitlines()]
+    assert kinds.count("fallback_dropped") == 1
+    assert (
+        await BudgetedTaxonomyClassifier(
+            answer, reopened, route="jev", paid=True
+        ).classify(evidence())
+    ).replayed
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+        ApplicationTaxonomyBudget(
+            path,
+            limit=Decimal(1),
+            identity={**identity, "fallback_routes": "agy/gemini-3.8-flash:low"},
+        )
+    without = tmp_path / "jev-only.jsonl"
+    ApplicationTaxonomyBudget(without, limit=Decimal(1), identity=jev_only)
+    with pytest.raises(ControlledTaxonomyAccountingBlocked, match="identity"):
+        ApplicationTaxonomyBudget(without, limit=Decimal(1), identity=identity)
+
+
 async def test_legacy_requests_keep_the_original_revision_and_unknown_charges_block(
     tmp_path,
 ):

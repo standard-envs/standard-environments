@@ -109,16 +109,17 @@ def test_the_recorded_codex_account_listing_parses_to_its_listed_models() -> Non
 
 
 def test_the_recorded_agy_listing_parses_in_cli_order() -> None:
-    """The recorded agy listing parses in cli order."""
+    """The recorded agy listing parses in CLI order, one base per tiered model."""
     body = (FIXTURES / "agy-1.2.14-models.tsv").read_bytes()
     models = parse_tab_separated(body, MODEL_PROVIDERS["agy"])
 
     assert [m.provider_model_id for m in models][:3] == [
-        "gemini-3.8-flash-high",
-        "gemini-3.8-flash-medium",
-        "gemini-3.8-flash-low",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
     ]
-    assert models[0].display_name == "Gemini 3.8 Flash (High)"
+    assert models[0].display_name == "Gemini 3.8 Flash"
+    assert models[0].efforts == ("high", "medium", "low")
 
 
 def test_a_repeated_agy_slug_is_refused() -> None:
@@ -157,7 +158,7 @@ async def test_agy_lists_with_the_sign_in_seeded_at_its_path(tmp_path) -> None:
 
     assert result.reason is None
     assert result.reported_version == "1.2.14"
-    assert result.models[0].provider_model_id == "gemini-3.8-flash-high"
+    assert result.models[0].provider_model_id == "gemini-3.8-flash"
     assert not list((tmp_path / "homes").iterdir()), "the home is removed"
 
 

@@ -28,6 +28,7 @@ from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyJournal,
     ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
+    taxonomy_fallback_route,
 )
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_api.settings import ApiSettings
@@ -357,21 +358,33 @@ def test_controlled_taxonomy_worklist_requires_explicit_unresolved_retry() -> No
 
 
 @pytest.mark.parametrize(
-    ("transport", "route"),
+    ("transport", "route", "identity"),
     [
-        ("openrouter", OpenRouterStructuredTaxonomyClassifier),
-        ("subscription", SubscriptionTaxonomyClassifier),
+        ("none", type(None), "none"),
+        ("openrouter", OpenRouterStructuredTaxonomyClassifier, None),
+        (
+            "subscription",
+            SubscriptionTaxonomyClassifier,
+            "agy/gemini-3.8-flash:low,codex/gpt-6-sol:low",
+        ),
     ],
 )
 async def test_controlled_taxonomy_fallback_follows_the_transport_setting(
-    transport: str, route: type
+    transport: str, route: type, identity: str | None
 ) -> None:
-    settings = ApiSettings(taxonomy_fallback_transport=transport)  # type: ignore[arg-type]
+    settings = ApiSettings(
+        taxonomy_fallback_transport=transport,  # type: ignore[arg-type]
+        taxonomy_subscription_fallback_routes=(
+            "agy/gemini-3.8-flash:low,codex/gpt-6-sol:low"
+        ),
+    )
 
     async with httpx.AsyncClient() as client:
         fallback = cli._taxonomy_fallback(settings, client, "test-key")
 
     assert type(fallback) is route
+    if identity is not None:
+        assert taxonomy_fallback_route(settings) == identity
 
 
 async def test_controlled_taxonomy_batch_requires_provider_cap_within_budget(
@@ -668,6 +681,14 @@ def test_controlled_taxonomy_correction_identity_pins_target_tasks(
     )
 
     assert identity["task_ids"] == sorted([str(first), str(second)])
+    assert "fallback_transport" not in identity
+    for transport in ("openrouter", "subscription"):
+        assert identity == cli._taxonomy_identity(
+            args, metadata=metadata, commit_sha="a" * 40, fallback_transport=transport
+        )
+    assert cli._taxonomy_identity(
+        args, metadata=metadata, commit_sha="a" * 40, fallback_transport="none"
+    ) == {**identity, "fallback_transport": "none"}
 
 
 @pytest.mark.parametrize("duplicate", [False, True])

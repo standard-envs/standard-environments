@@ -228,7 +228,9 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     entry = row.versions["1.2.14"][str(credential_id)]
     assert entry["reason"] is None
     assert entry["reported_version"] == "1.2.14"
-    assert entry["models"][0]["id"] == "gemini-3.8-flash-high"
+    # The listing folds agy's tiers into one base (2026-10-02).
+    assert entry["models"][0]["id"] == "gemini-3.8-flash"
+    assert entry["models"][0]["efforts"] == ["high", "medium", "low"]
     assert row.requested == []
 
 

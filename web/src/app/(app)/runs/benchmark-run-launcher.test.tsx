@@ -1725,6 +1725,42 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText(/shares one account's rate limit/)).toBeInTheDocument();
   });
 
+  it("offers a judge effort only on a backend that sends one (L7 review #3)", async () => {
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
+      ...JUDGE_SOURCES,
+      {
+        ...OPENROUTER_JUDGE_SOURCES[0]!,
+        models: [{ slug: "openai/gpt-5", efforts: ["low", "high"] }],
+      },
+    ]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const user = userEvent.setup();
+    await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "openrouter");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "openai/gpt-5",
+    );
+    expect(screen.queryByRole("combobox", { name: "judge effort" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "codex");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: /^judge model/ }),
+      "gpt-5.6-sol",
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "judge effort" }),
+    ).toBeInTheDocument();
+  });
+
   it("sends a cap typed for an API-key target, so a launch need not start every trial at once", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
