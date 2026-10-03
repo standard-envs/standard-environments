@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -52,7 +53,6 @@ STEP_COMPOSE_FILES: tuple[str, ...] = (
 )
 #: Declared steps whose Compose a view reads; a task past this ships none.
 MAX_STEP_COMPOSE_STEPS = 32
-_STEP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 #: The small files admission, runtime indexing and image publish read; the next
 #: file a check needs is a row here, never another whole-bundle copy.
 ADMISSION_FILES: tuple[str, ...] = (
@@ -199,19 +199,16 @@ def parse_view(
 
 def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
     """The Compose paths of each step `task.toml` declares, by exact name; None
-    when it declares more than `MAX_STEP_COMPOSE_STEPS`, so none is read."""
+    when its step list is malformed or longer than `MAX_STEP_COMPOSE_STEPS`, so
+    none is read."""
     try:
-        steps = tomllib.loads(task_toml.decode("utf-8")).get("steps") or []
+        names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
-    names = [step.get("name") for step in steps if isinstance(step, dict)]
-    if len(names) > MAX_STEP_COMPOSE_STEPS:
+    if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
         return None
     return tuple(
-        pattern.replace("*", name)
-        for name in names
-        if isinstance(name, str) and _STEP_NAME.fullmatch(name)
-        for pattern in STEP_COMPOSE_FILES
+        pattern.replace("*", name) for name in names for pattern in STEP_COMPOSE_FILES
     )
 
 

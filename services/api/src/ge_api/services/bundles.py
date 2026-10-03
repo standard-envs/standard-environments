@@ -413,8 +413,8 @@ def parse_bundle(
     if steps is None:
         if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
             raise TaskComposeRefused(
-                f"a task with more than {MAX_STEP_COMPOSE_STEPS} steps may not "
-                "ship a step Compose file"
+                f"a task with a malformed step list or more than "
+                f"{MAX_STEP_COMPOSE_STEPS} steps may not ship a step Compose file"
             )
         steps = ()
     for compose in (*COMPOSE_FILES, *steps):

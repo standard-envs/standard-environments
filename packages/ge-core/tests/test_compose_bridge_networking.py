@@ -599,3 +599,37 @@ def test_aliased_scalars_that_expand_past_the_file_cap_are_refused(tmp_path):
     path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
     with pytest.raises(ValueError, match="expands past 2097152 characters"):
         validate_compose_networks(path)
+
+
+def test_aliased_binary_scalars_count_toward_the_character_cap(tmp_path):
+    """Review (Codex, PR 659): `!!binary` loads as bytes, which counted as nothing."""
+    import base64
+
+    blob = base64.b64encode(b"h" * 4000).decode()
+    shared = f"  extra_hosts: [!!binary {blob}]\n"
+    services = "".join(f"  s{i}: *shared\n" for i in range(1000))
+    path = tmp_path / "docker-compose.yaml"
+    path.write_text(f"x-shared: &shared\n{shared}services:\n{services}")
+    with pytest.raises(ValueError, match="expands past 2097152 characters"):
+        validate_compose_networks(path)
+
+
+def test_a_malformed_or_oversized_step_list_resolves_no_network_plan(
+    tmp_path, monkeypatch
+):
+    """Review (Codex, PR 659): 60,000 `[[steps]]` took 4 s to resolve on the upload
+    path; past the declared-step limit the parser refuses, so no plan is resolved."""
+    from ge_core.harbor import compose_networks
+
+    calls = []
+    monkeypatch.setattr(
+        compose_networks, "resolve_trial_network_plan", lambda *a, **k: calls.append(a)
+    )
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(257))
+    (tmp_path / "task.toml").write_text('[task]\nname = "a/b"\n' + steps)
+    assert egress_controlled_phases(tmp_path) == set()
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "a/b"\n[[steps]]\nname = ".."\n'
+    )
+    assert egress_controlled_phases(tmp_path) == set()
+    assert calls == []

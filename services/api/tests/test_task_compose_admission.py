@@ -303,5 +303,39 @@ def test_a_task_with_too_many_steps_may_not_ship_step_compose(tmp_path):
     step = tmp_path / "steps" / "s0" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
-    with pytest.raises(TaskComposeRefused, match="more than 32 steps"):
+    with pytest.raises(TaskComposeRefused, match="more than 32 steps may not ship"):
+        parse_bundle(tmp_path)
+
+
+def test_a_step_named_with_a_space_has_its_compose_checked(tmp_path):
+    """Review (Codex, PR 659): a grammar narrower than `is_step_name` skipped it."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname = "fixture/compose"\n[[steps]]\nname = "phase one"\n'
+    )
+    step = tmp_path / "steps" / "phase one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with pytest.raises(
+        TaskComposeRefused, match="steps/phase one/tests/docker-compose"
+    ):
+        parse_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("steps", ["steps = 1\n", "steps = [1]\n", "steps = [{}]\n"])
+def test_a_malformed_step_list_reads_no_step_compose_and_does_not_crash(
+    tmp_path, steps
+):
+    """Review (Codex, PR 659): `steps = 1` raised TypeError inside the view."""
+    from ge_core.bundle import step_compose_files
+
+    toml = steps + '[task]\nname = "fixture/compose"\n'
+    assert step_compose_files(toml.encode()) is None
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    (tmp_path / "task.toml").write_text(toml)
+    assert parse_bundle(tmp_path).schema_valid is False
+    step = tmp_path / "steps" / "one" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    with pytest.raises(TaskComposeRefused, match="may not ship a step Compose file"):
         parse_bundle(tmp_path)

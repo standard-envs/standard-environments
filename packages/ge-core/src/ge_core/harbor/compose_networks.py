@@ -15,6 +15,7 @@ from harbor.models.task.verifier_mode import (
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig
 from harbor.trial.network_policy import resolve_trial_network_plan
 
+from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.task_tree import TaskPath
 
 
@@ -93,7 +94,7 @@ def _expanded_size(document: Any) -> tuple[int, int]:
 
     def size(item: Any) -> tuple[int, int]:
         if not isinstance(item, (dict, list)):
-            return 1, len(item) if isinstance(item, str) else 0
+            return 1, len(item) if isinstance(item, (str, bytes)) else 0
         if id(item) not in sizes:
             keys = item if isinstance(item, dict) else ()
             values = [size(child) for child in _values(item)]
@@ -398,9 +399,10 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
     hands that environment (baseline or phase, every step) is not public; a step
     with its own `steps/<name>/tests` answers for that directory, not `tests`."""
     try:
-        task = TaskConfig.model_validate(
-            tomllib.loads((root / "task.toml").read_text())
-        )
+        raw = tomllib.loads((root / "task.toml").read_text())
+        if not all(map(is_step_name, declared_step_names(raw))):
+            return set()  # a malformed or oversized step list, as below
+        task = TaskConfig.model_validate(raw)
     except (OSError, ValueError):
         return set()  # an unreadable task.toml is the parser's refusal, not this one
     phases: set[str] = set()
