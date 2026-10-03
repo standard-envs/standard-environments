@@ -244,8 +244,9 @@ async def test_storage_failure_retains_successful_sibling(tmp_path, monkeypatch)
     assert "private adapter detail" not in result.model_dump_json()
 
 
+@pytest.mark.parametrize("progress_fails", [False, True])
 def test_generation_decomposes_and_stages_without_quality_authority(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, progress_fails
 ):
     """Decomposition retains candidate successes through creator failure."""
     from types import SimpleNamespace
@@ -297,10 +298,17 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
     monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
     (tmp_path / "candidates" / "inventory.json").unlink(missing_ok=True)
+
+    def progress(attempt):
+        """Simulate an unavailable observer independently of creator results."""
+        if progress_fails:
+            raise RuntimeError("progress store unavailable")
+
     output = engine.generate_candidates(
         request,
         tmp_path / "auth.json",
         tmp_path,
+        progress,
         generator_image="pinned-image",
         container_args=("--cap-drop", "ALL"),
     )
@@ -384,8 +392,11 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         assert joined.is_set()
 
 
+@pytest.mark.parametrize(
+    "fault", [None, "task_digest", "archive_digest", "network", "dockerfile"]
+)
 async def test_exact_revalidation_preserves_archive_and_network_policy(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, fault
 ):
     """Trusted revalidation preserves exact archived bytes and restrictive policy."""
     from ge_core.harbor.image_sources import inspect_image_sources
@@ -413,6 +424,14 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
     assert sources is not None
     assert approved_source_images(root, sources)
     assert "@sha256:" in (root / "environment" / "Dockerfile").read_text()
+    if fault == "network":
+        from harbor.models.task.config import NetworkMode
+
+        config.agent.network_mode = NetworkMode.ALLOWLIST
+        config.agent.allowed_hosts = ["example.com"]
+        (root / "task.toml").write_text(config.model_dump_toml())
+    elif fault == "dockerfile":
+        (root / "environment/Dockerfile").unlink()
     storage = LocalFileStorage(tmp_path / "store")
     archive = await storage.put_dir_layered(root)
     digest = engine.task_digest(root)
@@ -420,20 +439,41 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
         update={
             "job_id": uuid4(),
             "revalidate_task_id": uuid4(),
-            "revalidate_task_digest": digest,
-            "revalidate_archive_digest": archive.digest,
+            "revalidate_task_digest": "sha256:" + "c" * 64
+            if fault == "task_digest"
+            else digest,
+            "revalidate_archive_digest": "sha256:" + "d" * 64
+            if fault == "archive_digest"
+            else archive.digest,
         }
     )
     inventory = json.loads((candidates / "inventory.json").read_text())
     inventory["job_id"] = str(pinned.job_id)
     (candidates / "inventory.json").write_text(json.dumps(inventory))
+    calls = []
+
+    class ObservedAuditor(Auditor):
+        """Record whether invalid revalidation reaches a Harbor trial."""
+
+        def audit(self, task_dir, *, audit_dir):
+            """Record the trial boundary before supplying its controlled rewards."""
+            calls.append(task_dir)
+            return super().audit(task_dir, audit_dir=audit_dir)
+
     result = await engine.validate_candidates(
-        pinned, tmp_path, candidates, storage, auditor=Auditor()
+        pinned, tmp_path, candidates, storage, auditor=ObservedAuditor()
     )
     retained = result.candidates[0]
-    assert retained.status == "retained"
-    assert retained.task_digest == digest
-    assert retained.archive_digest == archive.digest
+    if fault is None:
+        assert retained.status == "retained"
+        assert retained.task_digest == digest
+        assert retained.archive_digest == archive.digest
+    else:
+        assert (
+            retained.status == "failed" and retained.reason_code == "validation_failed"
+        )
+        assert retained.archive_digest is None and retained.evidence_digest is None
+    assert bool(calls) == (fault in {None, "archive_digest"})
 
 
 def test_revalidation_requires_all_exact_references(tmp_path):

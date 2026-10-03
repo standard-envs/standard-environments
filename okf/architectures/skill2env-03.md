@@ -25,3 +25,5 @@ covers:
 The creator emits bounded task variants. Trusted validation checks the exact candidate bytes, approves immutable base images, and runs Harbor Oracle and NOP. An accepted runtime receipt does not approve publication or establish verifier tamper resistance.
 
 Generation cancels active creators before waiting after an unexpected failure and disposes private CLI state on every exit. Candidate roots cannot supply a `.gitignore` that hides verifier bytes from Harbor identity. A storage adapter outage marks only the affected variant as infrastructure-failed and preserves validated sibling receipts. The generation phase alone receives native authentication; the separately launched validator checks request identity, source digest, immutable image policy and offline runtime settings.
+
+Progress notifications are advisory: an unavailable observer logs a bounded warning without cancelling completed creator work. Revalidation refusal tests cover changed task and archive digests, enabled runtime networking and a missing Dockerfile; no rejected case receives a retained archive or evidence receipt.

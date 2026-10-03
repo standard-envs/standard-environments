@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import shutil
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +44,8 @@ from ge_core.plugins.skill2env.contracts import (
 )
 from ge_core.plugins.skill2env.sources import safe_path
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 
 def task_digest(root: Path) -> str:
@@ -134,7 +137,10 @@ def generate_candidates(
                 attempt.update(status="failed", reason_code="creation_failed")
             finally:
                 if progress:
-                    progress(attempt)
+                    try:
+                        progress(attempt)
+                    except Exception:
+                        logger.warning("Skill2Env progress publication failed")
             return attempt
 
         with ThreadPoolExecutor(max_workers=max_parallel_workers) as pool:
