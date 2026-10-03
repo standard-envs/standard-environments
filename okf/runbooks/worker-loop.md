@@ -78,9 +78,10 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) plus `HOME` set to the job's own `.home`
-directory, since the hosted worker's user has none and Harbor expands
-`~/.cache/harbor` on import. The GCP Batch VM runner
+settings, the reviewed selectors) plus, only when the worker's user has no home
+(the hosted container), `HOME` set to the job's own `.home` directory, since
+Harbor expands `~/.cache/harbor` on import. A laptop keeps its real home, where
+Docker finds its compose plugin. The GCP Batch VM runner
 materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
