@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-10-02T11:00:00Z"
+timestamp: "2026-10-03T09:31:01Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,10 +22,9 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:15Z"
-  details: "OKF sweep (2026-10-02): The deploy snippet sources the repo .env before exporting the OpenRouter key and its comment names the repo .env; the Cloud SQL protections are described as checked in rather than proposed."
-  method: "OKF sweep (2026-10-02): read the deploy snippet, tear-down bullet and hardening table against infra/litellm/gcp/main.tf (connector_enforcement, ssl_mode, both deletion protections, runtime invoker IAM). Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
+  by: "claude/gcp-batch-into-cas"
+  at: "2026-10-03T09:31:01Z"
+  method: "U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the deploy snippet, tear-down bullet and hardening table against infra/litellm/gcp/main.tf (connector_enforcement, ssl_mode, both deletion protections, runtime invoker IAM). Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"

@@ -545,3 +545,32 @@ async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
         private.digest not in report.deleted and retained.digest not in report.deleted
     )
     assert purged.digest in report.deleted
+
+
+@pytest.mark.parametrize(("migrated", "stores"), [(False, 2), (True, 2)])
+async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
+    monkeypatch: pytest.MonkeyPatch, migrated: bool, stores: int
+) -> None:
+    """Codex PR 620: the migration copies pre-U9 trees without deleting them, so a
+    purged legacy run still has its batch-bucket copy, and the sweep keeps visiting."""
+    from unittest.mock import Mock
+
+    from ge_api.services.content_store_sweep import configured_content_stores
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=Mock()))
+    settings = Settings(
+        gcpbatch={
+            "project": "project",
+            "bucket": "project-batch",
+            "worker_service_account": "ge-batch-worker@project.iam.gserviceaccount.com",
+            "legacy_trees_migrated": migrated,
+        }
+    )
+
+    names = [name async for name, _ in configured_content_stores(settings, Mock())]
+
+    assert len(names) == stores and names[0] == "default"
