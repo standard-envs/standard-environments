@@ -629,6 +629,10 @@ class LocalHarborRunner:
             }
         ):
             # The daemon is shared: builds and services read the digest, never the tag.
+            # Review (Codex, PR 666) asked that admission also find aliases in files
+            # with `!reset`/`!override`. Not here: that parser freezes images for
+            # every lane and predates this; an alias it never froze has no digest
+            # to pin, and no published compose file carries a tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
             environment["kwargs"] = {"frozen_images": aliases}
         config["environment"] = environment

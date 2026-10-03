@@ -30,39 +30,72 @@ def effective_services(output: str) -> dict[str, Any]:
     )
 
 
+_IMAGE_CONTEXT = "docker-image://"
+
+
+def _build_contexts(
+    build: Any, aliases: Mapping[str, str], tags: Mapping[str, str]
+) -> dict[str, str]:
+    """The named contexts one build needs pinned: each alias the task gives no
+    context of its own, and any context of its own that is itself an alias's tag."""
+    declared = build.get("additional_contexts") if isinstance(build, dict) else None
+    own: dict[Any, Any] = declared if isinstance(declared, dict) else {}
+    found = {
+        alias: _IMAGE_CONTEXT + ref
+        for alias, ref in sorted(aliases.items())
+        if alias not in own
+    }
+    for name, value in own.items():
+        if isinstance(value, str) and value.startswith(_IMAGE_CONTEXT):
+            tag = value.removeprefix(_IMAGE_CONTEXT)
+            if tag in tags:
+                found[name] = _IMAGE_CONTEXT + tags[tag]
+    return found
+
+
+def _image_mounts(service: Mapping[str, Any], tags: Mapping[str, str]) -> list[Any]:
+    """The service's `type: image` mounts of an alias, repeated with the digest;
+    Compose merges volumes by target, so each replaces the task's entry."""
+    volumes = service.get("volumes")
+    return [
+        entry | {"source": tags[entry["source"]]}
+        for entry in (volumes if isinstance(volumes, list) else [])
+        if isinstance(entry, dict)
+        and entry.get("type") == "image"
+        and isinstance(entry.get("source"), str)
+        and entry["source"] in tags
+    ]
+
+
 def pin_overlay(
     aliases: Mapping[str, str], services: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """A Compose overlay over Compose's own resolved *services*: each alias as a
-    named build context wherever a service builds, and as the image elsewhere."""
-    contexts = {
-        alias: f"docker-image://{ref}" for alias, ref in sorted(aliases.items())
+    """A Compose overlay over Compose's own resolved *services*: each alias becomes
+    its digest as a build context, a service image and an image mount."""
+    declared = {
+        name: service for name, service in services.items() if isinstance(service, dict)
     }
-    declared = [service for service in services.values() if isinstance(service, dict)]
     # With `build`, `image` is the tag Compose writes: a digest is refused there,
-    # and a service that only names that tag is running this job's own build.
+    # and whatever else names that tag is using this job's own build.
     built = {
-        service["image"]
-        for service in declared
+        service.get("image")
+        for service in declared.values()
         if service.get("build") is not None and isinstance(service.get("image"), str)
     }
+    tags = {alias: ref for alias, ref in aliases.items() if alias not in built}
     pinned: dict[str, dict[str, Any]] = {}
-    for name, service in services.items():
-        if not isinstance(service, dict) or not aliases:
-            continue
+    for name, service in declared.items():
+        pin: dict[str, Any] = {}
         image = service.get("image")
         if (build := service.get("build")) is not None:
-            # A name the task gives a context of its own never reads the daemon's tag.
-            own = build.get("additional_contexts") if isinstance(build, dict) else None
-            open_names = {
-                alias: context
-                for alias, context in contexts.items()
-                if not isinstance(own, dict) or alias not in own
-            }
-            if open_names:
-                pinned[name] = {"build": {"additional_contexts": open_names}}
-        elif isinstance(image, str) and image in aliases and image not in built:
-            pinned[name] = {"image": aliases[image]}
+            if contexts := _build_contexts(build, aliases, tags):
+                pin["build"] = {"additional_contexts": contexts}
+        elif isinstance(image, str) and image in tags:
+            pin["image"] = tags[image]
+        if mounts := _image_mounts(service, tags):
+            pin["volumes"] = mounts
+        if pin:
+            pinned[name] = pin
     return {"services": pinned} if pinned else {}
 
 

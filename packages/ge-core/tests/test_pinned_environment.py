@@ -100,6 +100,30 @@ def test_a_context_the_task_names_itself_is_kept() -> None:
     }
 
 
+def test_an_image_mount_of_an_alias_is_pinned() -> None:
+    """Review (Codex, PR 666): `type: image` mounts read the tag at `up`. Compose
+    merges volumes by target, so the overlay repeats the entry with the digest."""
+    mount = {"type": "image", "source": "x-env:1", "target": "/img", "read_only": True}
+    data = {"type": "volume", "source": "x-env:1", "target": "/data"}
+    other = {"type": "image", "source": "redis:7", "target": "/redis"}
+    services = {"main": {"image": ENV, "volumes": [mount, data, other]}}
+    assert pin_overlay(PINS, services) == {
+        "services": {"main": {"volumes": [mount | {"source": ENV}]}}
+    }
+
+
+def test_a_tasks_own_image_context_of_an_alias_is_pinned() -> None:
+    """`docker-image://<alias>` is a tag read like any other; it becomes the digest."""
+    own = BUILD | {"additional_contexts": PINS | {"x-env:1": "docker-image://x-env:1"}}
+    assert pin_overlay(PINS, {"child": {"build": own}}) == {
+        "services": {
+            "child": {
+                "build": {"additional_contexts": {"x-env:1": f"docker-image://{ENV}"}}
+            }
+        }
+    }
+
+
 def test_a_malformed_service_image_is_left_for_compose_to_report() -> None:
     """Review (Sonnet): a list-valued `image` is unhashable; it pins nothing here."""
     services = {"db": {"image": ["x-env:1"]}, "ok": {"image": "x-env:1"}}
@@ -278,8 +302,8 @@ def _resolved(directory: Path, *files: str) -> dict[str, Any]:
 
 @pytest.mark.docker
 def test_pins_follow_what_compose_resolves(tmp_path, monkeypatch) -> None:
-    """Review (Codex, PR 666): `!reset`, a later file's image, `build: {}` and an
-    interpolated image are Compose's to resolve; the pins follow its answer."""
+    """Review (Codex, PR 666): `!reset`, a later file's image, `build: {}`, an image
+    mount and an interpolated image are Compose's to resolve; the pins follow it."""
     (tmp_path / "Dockerfile").write_text("FROM x-env:1\n")
     (tmp_path / "a.yaml").write_text(
         'version: "3"\n'
@@ -288,6 +312,8 @@ def test_pins_follow_what_compose_resolves(tmp_path, monkeypatch) -> None:
         "  replaced:\n    image: x-env:1\n"
         "  unbuilt:\n    image: x-env:1\n    build: .\n"
         "  interpolated:\n    image: ${GE_PIN_TEST_IMAGE}\n"
+        "  mounted:\n    image: redis:7\n    volumes:\n"
+        "      - {type: image, source: x-env:1, target: /img}\n"
     )
     (tmp_path / "b.yaml").write_text(
         "services:\n"
@@ -298,6 +324,8 @@ def test_pins_follow_what_compose_resolves(tmp_path, monkeypatch) -> None:
 
     overlay = pin_overlay(PINS, _resolved(tmp_path, "a.yaml", "b.yaml"))
 
+    (mount,) = overlay["services"].pop("mounted")["volumes"]
+    assert (mount["type"], mount["source"], mount["target"]) == ("image", ENV, "/img")
     assert overlay == {
         "services": {
             "empty": {"build": {"additional_contexts": CONTEXTS}},
