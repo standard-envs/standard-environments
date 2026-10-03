@@ -561,6 +561,7 @@ _UNSEEN_WRITE = re.compile(
     rf"|\b(?:tee|truncate|rm|shred|unlink|install|ln|mv)\b[^\n;&|]*{_ANALYSIS_PATH}"
     rf"|\bsed\s+-\S*i\b[^\n]*{_ANALYSIS_PATH}"
     rf"|\bcp\b[^\n;&|]*\s{_ANALYSIS_PATH}(?:\s+\d?>[^\n;&|]*)?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
+    r"|\bcp\b[^\n;&|]*\s/app/?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
     rf"|\bof={_ANALYSIS_PATH}"
     r"|open\(\s*[\"'][^\"']*analysis\.json[\"']\s*,\s*[\"'][wax]"
     r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes|unlink|touch)"
@@ -570,10 +571,10 @@ _UNSEEN_WRITE = re.compile(
 
 
 _READ_ONLY_COMMAND = re.compile(
-    r"\A\s*(?:cat|cp|head|tail|wc|ls|stat|jq|grep|python3?|less|test)\b"
+    r"\A\s*(?:cat|cp|head|tail|wc|ls|stat|jq|grep|less|test|python3?\s+(?:-c|-\s*<<))"
 )
 _OTHER_MUTATORS = re.compile(
-    r"\b(?:sed|perl|awk|mv|rm|tee|truncate|install|ln|dd|shred)\b"
+    r"\b(?:sed|perl|awk|mv|rm|tee|sponge|truncate|install|ln|dd|shred)\b"
     r"|\.write\(|\.write_(?:text|bytes)\(|json\.dump\(|\bshutil\b"
     r"|open\([^)]*,\s*[\"'](?:[wax]|r\+)|mode\s*=\s*[\"'][wax+]"
 )
@@ -586,11 +587,7 @@ _EDIT_TOOLS = {
 
 
 def _may_rewrite_analysis(name: object, arguments: Mapping[str, Any]) -> bool:
-    """Whether a call may have changed the file, whatever its exit status.
-
-    Conservative: a command that names the file and is not plainly a read of it counts
-    as a possible rewrite, so a missed writer form costs a trial, never a wrong report.
-    """
+    """Whether a call may have changed the file; conservative, whatever its exit."""
     if name in _EDIT_TOOLS:
         return arguments.get(_EDIT_TOOLS[str(name)]) == "/app/analysis.json"
     command = arguments.get("CommandLine" if name == "run_command" else "command")

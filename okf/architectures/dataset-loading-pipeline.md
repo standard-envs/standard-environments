@@ -585,8 +585,8 @@ its content is not a valid report, so only the last binds. Any executed command 
 the file clears every earlier proof: a redirect or `tee`, `sed -i`, `perl -pi`, `truncate`, `rm`,
 `install`, `mv`, `cp` with the file as destination, `open(..., 'w')`, an `Edit` of the path, or any
 command naming the file that does not plainly start as a read (`cat`, `head`, `tail`, `jq`,
-`grep`, a `python` read with no write, dump, copy or non-read `open`, a source-side `cp`). The rule is conservative on purpose: a missed writer
-form costs a trial, never a wrong report. An unquoted delimiter,
+`grep`, a `python` read with no write, dump, copy or non-read `open`, a source-side `cp`). The rule is a conservative heuristic: it leans toward dropping a proof, but an
+unusual writer form it does not recognize can still slip through. An unquoted delimiter,
 a trailing command, another or appended target, a command that did not exit 0, a
 partial, misnumbered or wrong-size read-back, and generated writes such as
 `python -c` without a complete read-back prove nothing, so those trials stay

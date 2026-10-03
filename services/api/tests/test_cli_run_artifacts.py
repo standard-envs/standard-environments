@@ -692,6 +692,9 @@ _LATER_COMMANDS = {
         "python3 - <<'PY'\np = '/app/analysis.json'\nopen(p, 'w').write('x')\n"
         "PY # {body}"
     ),
+    "cp_into_directory": "cp /tmp/analysis.json /app/ # {body}",
+    "sponge": "jq . /tmp/x | sponge /app/analysis.json # {body}",
+    "python_script": "python3 fix.py /app/analysis.json # {body}",
     "python_shutil": (
         "python3 -c \"import shutil; shutil.copy('/tmp/x', '/app/analysis.json')\""
         " # {body}"
