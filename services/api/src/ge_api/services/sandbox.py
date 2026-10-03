@@ -611,6 +611,10 @@ async def _docker_images_from(
         # The local lane has no source builder (build_job_runner): Harbor builds
         # the Dockerfile itself, so its approved bases are staged like any image;
         # approval already requires a digest, which the worker pulls and verifies.
+        # Review (PR 652): aliases share one daemon, as central approvals already did;
+        # only an operator's own docker stack runs this lane (the hosted VM allows
+        # gcpbatch and ec2), so a reviewed task retagging another's base mid-build
+        # needs both on one local daemon at once; not given job-unique names here.
         approved = _approved_sources(root, sources, task, lane)
         for base, target in sorted(approved.items()):
             _require_stageable(target, lane, f"approved source for {base!r}")
