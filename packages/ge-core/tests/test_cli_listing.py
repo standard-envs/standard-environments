@@ -4,13 +4,13 @@ Fake CLIs replay the bodies recorded live on the main VM on 2026-10-01 (U1)."""
 from __future__ import annotations
 
 import json
-import os
 import shlex
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 import pytest
+from process_support import pid_dead
 
 from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -185,9 +185,7 @@ async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
     result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=0.5)
 
     assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
-    pid = int(pidfile.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert await pid_dead(int(pidfile.read_text()))
 
 
 async def test_output_past_the_cap_is_response_too_large(tmp_path) -> None:
@@ -677,8 +675,7 @@ async def test_a_cancelled_listing_kills_its_group_and_removes_its_home(
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pidfile.read_text()), 0)
+    assert await pid_dead(int(pidfile.read_text()))
     assert not list((tmp_path / "homes").iterdir())
 
 
