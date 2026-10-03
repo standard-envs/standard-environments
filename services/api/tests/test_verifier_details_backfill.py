@@ -288,6 +288,38 @@ async def test_a_host_attested_stored_tree_is_trusted_by_its_digest(
     assert len(await _criteria(session, trial)) == 1
 
 
+async def test_a_protected_projection_never_backfills_from_its_private_original(
+    session, users, tmp_path, attested
+) -> None:
+    """Review (#654): a numeric-grading-v1 import resolves to its private original,
+    so its judge reasoning must never reach the public criterion rows."""
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+
+    trial = await _stored_trial(session, authority="host_attested")
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.harbor_job_config = {
+        PROJECTION_KEY: {
+            "policy": "numeric-grading-v1",
+            "role": "real_agent",
+            "private_snapshot_digest": "sha256:" + "a" * 64,
+            "private_storage_scope": "local:private",
+            "public_snapshot_digest": "sha256:" + "b" * 64,
+        }
+    }
+    await session.flush()
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, stored=True),
+        task_bundle_root=tmp_path / "bundles",
+        job_id=trial.job_id,
+    )
+
+    assert report.skipped_trial_ids == [trial.trial_id]
+    assert await _criteria(session, trial) == []
+
+
 def _resolve_each(
     tmp_path: Path, trials: list[Trial], *, broken: set[UUID] = frozenset()
 ):

@@ -204,7 +204,7 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
         """Record the close."""
         closed.append(True)
 
-    async def resolve(session, principal, trial_id):
+    async def resolve(trial_id):
         """A trial whose evidence is a stored tree."""
         return SimpleNamespace(tree=object(), aclose=aclose)
 
@@ -220,7 +220,6 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
             """Any job: the stored branch never inspects it."""
             return SimpleNamespace(harbor_job_id="h")
 
-    monkeypatch.setattr(attempt_outcome_backfill, "resolve_trial_artifacts", resolve)
     monkeypatch.setattr(attempt_outcome_backfill, "read_retained_reward_details", read)
     monkeypatch.setattr(
         attempt_outcome_backfill, "classify_score_reason", lambda _d: "no_answer"
@@ -232,8 +231,62 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
         harbor_payload={"_ge_evidence_authority": "host_attested"},
     )
 
-    reasons = await attempt_outcome_backfill._retained_no_answer(Session(), trial)
+    reasons = await attempt_outcome_backfill._retained_no_answer(
+        Session(), trial, resolve
+    )
 
     assert validated == [True]
     assert reasons == {"reward"}
     assert closed == [True]
+
+
+async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> None:
+    """Review (#654): the command resolved artifacts with no object store, so a stored
+    tree never opened; it now resolves them with the stores the API serves them from."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    stores: dict = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: the resolver is the subject."""
+        yield None
+
+    async def resolve_trial_artifacts(session, principal, trial_id, **kwargs):
+        """Record which stores the command hands the resolver."""
+        stores.update(kwargs)
+        return None
+
+    async def backfill(session, *, resolve, **_kwargs):
+        """Resolve one trial the way the backfill does."""
+        await resolve(uuid4())
+        return AttemptOutcomeBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "build_services", lambda: SimpleNamespace(settings=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(
+        cli, "build_private_evidence_storage", lambda *_args: "original"
+    )
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda *_args: "lanes")
+    monkeypatch.setattr(cli, "resolve_trial_artifacts", resolve_trial_artifacts)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=True
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert stores == {
+        "storage": "storage",
+        "original_storage": "original",
+        "lane_output_storage": "lanes",
+    }

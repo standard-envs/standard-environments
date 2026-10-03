@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
 from ge_api.services.trial_artifacts import (
+    Resolve,
     ResolvedTrialArtifacts,
     read_retained_reward_details,
     resolve_trial_artifacts,
@@ -29,6 +30,9 @@ from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
+
+#: The ingest authorities whose retained evidence a backfill may read.
+ATTESTED_AUTHORITIES = frozenset({"host_attested", "batch_attested"})
 
 GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 
@@ -67,8 +71,20 @@ async def backfill_attempt_outcomes(
     dry_run: bool = False,
     after: UUID | None = None,
     include_score_reasons: bool = False,
+    resolve: Resolve | None = None,
 ) -> AttemptOutcomeBackfillReport:
-    """Classify stored trials that predate the attempt outcome (review I11)."""
+    """Classify stored trials that predate the attempt outcome (review I11); *resolve*
+    reads retained evidence, default this host's trees only."""
+    if resolve is None:
+
+        async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+            """A trial's retained tree on this host; no object store is wired."""
+            return await resolve_trial_artifacts(
+                session,
+                Principal(user_id="attempt-outcome-backfill", role=Role.ADMIN),
+                trial_id,
+            )
+
     query = (
         sa.select(Trial)
         .where(~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY))
@@ -91,7 +107,7 @@ async def backfill_attempt_outcomes(
         )
         if failure is None:
             dimensions = (
-                await _retained_no_answer(session, trial)
+                await _retained_no_answer(session, trial, resolve)
                 if include_score_reasons
                 else None
             )
@@ -190,7 +206,11 @@ def retained_evidence_validator(
     job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
     authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
     if resolved.tree is not None:
-        stored_attests = authority in {"host_attested", "batch_attested"}
+        # Not bound to `Trial.artifacts_digest` (#654 review, declined): the principal's
+        # rule is that a finished run with results is valid, attested or not, and
+        # legacy rows carry no digest. The tree is read by the digest its row names,
+        # and protected projections are excluded by the caller.
+        stored_attests = authority in ATTESTED_AUTHORITIES
         return lambda: stored_attests
 
     def revalidate() -> bool:
@@ -212,19 +232,18 @@ def retained_evidence_validator(
     return revalidate
 
 
-async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] | None:
+async def _retained_no_answer(
+    session: AsyncSession, trial: Trial, resolve: Resolve
+) -> set[str] | None:
     """Classify unlabelled legacy rows only from retained attested verifier
     evidence, read from this host's tree or the stored one its digest names."""
     payload = trial.harbor_payload or {}
-    if payload.get(SCORE_REASON_KEY) is not None or payload.get(
-        "_ge_evidence_authority"
-    ) not in {"host_attested", "batch_attested"}:
+    if (
+        payload.get(SCORE_REASON_KEY) is not None
+        or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
+    ):
         return None
-    resolved = await resolve_trial_artifacts(
-        session,
-        Principal(user_id="attempt-outcome-backfill", role=Role.ADMIN),
-        trial.trial_id,
-    )
+    resolved = await resolve(trial.trial_id)
     if resolved is None:
         return None
     try:
