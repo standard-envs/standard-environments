@@ -283,5 +283,15 @@ Post-review browser revalidation ran the retained exact task locally with one
 attempt and no credential binding. Oracle passed all five dimensions, NOP scored
 zero, both had no exception, and task/archive digests stayed unchanged. Owned
 Docker resources and the credential directory were absent after terminalization;
-the foreign result read returned 404. A fresh creator conversion on this head
-still requires a usable saved native login.
+the foreign result read returned 404.
+
+A fresh browser creator conversion then completed without manual task edits;
+Oracle scored one and NOP zero in all four dimensions, without exceptions.
+The production web build launched a real Codex trial on that new private task.
+Its project suite recorded 228 passed, 1 skipped; three dimensions scored one and
+review traceability scored 5/6 because the generated attribution regex missed
+accurate wording. The original score and task bytes remain. A fabricated-observation
+control scored zero in every dimension without an exception. The browser opened
+the retained outputs and appended the exact version to the private benchmark.
+Owner reads passed, foreign reads returned 404, and Docker resources and job
+credential material were removed. The README identifies the retained proof files.

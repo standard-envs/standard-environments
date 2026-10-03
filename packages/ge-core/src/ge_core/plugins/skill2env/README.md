@@ -491,5 +491,29 @@ binding. Oracle passed all five dimensions, NOP scored zero, and neither trial
 raised an exception. The task and archive digests stayed unchanged; the worker
 removed its Docker resources and retained no credential directory. The owner
 read the result and another contributor received 404. Evidence is in
-`delivery-fresh-revalidation-proof.json` in the directory above. Fresh creator
-conversion on this reviewed head remains pending a usable saved native login.
+`delivery-fresh-revalidation-proof.json` in the directory above.
+
+After the owner reconnected the saved login, a fresh browser conversion completed
+with no manual task edits. Job `b7f9c3a3-4d55-43ea-b3a1-517cdd82b3d8` retained private
+task `7b8b1e21-16ed-4498-b48a-438a381115b2`, with digest
+`sha256:99d9287075a4e929fb7f72fb7083baaf677d385aa16284ea91116b0c0332dc1a`.
+Oracle scored one and NOP zero in all four dimensions, without exceptions. Creation
+used one job attempt; its credential directory was removed before validation.
+
+The production web build launched standalone Codex trial
+`4bbe4f71-8b15-431a-bc7f-303f0730e21e` with `gpt-5.6-sol` and `high` reasoning.
+Its public-API probes reproduced the defect, and its project suite recorded
+228 passed, 1 skipped. Probe equivalence, round-trip evidence and repository
+preservation scored one; review traceability scored 5/6. The generated attribution
+regex missed the report's accurate statement that the defect already existed.
+The original report, task bytes and partial score remain unchanged; this wording
+check is a grading limitation, not evidence that the review's attribution was wrong.
+
+A fabricated-observation control used Oracle's report and case manifest but made
+no public-API calls. It scored zero in every dimension without an exception.
+The browser opened the real solver's three outputs and appended the exact task
+version to the private benchmark. Owner reads passed and foreign reads returned
+404. Owned Docker resources and job credential material were removed; the solver's
+run folder was retained in local CAS before removal. Evidence is in
+`delivery-fresh-creator-proof.json`, `delivery-fresh-solver-proof.json` and
+`delivery-fresh-false-evidence-proof.json` in the directory above.
