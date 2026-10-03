@@ -177,4 +177,5 @@ uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/ma
 The strict repository gate declares `.notes` as an external companion root because
 that tracked symlink points to a separately managed local knowledge repository that
 is intentionally absent from a portable checkout. References under that exact root
-are excluded; missing repository-owned links continue to fail validation.
+are excluded, but should be included separately if it is pertinant; missing repository-owned links 
+continue to fail validation.
