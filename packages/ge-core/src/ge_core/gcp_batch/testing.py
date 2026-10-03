@@ -273,7 +273,7 @@ def batch_settings(**overrides: object) -> GcpBatchSettings:
         runner_service_account="runner@proj.iam.gserviceaccount.com",
         runner_image="us-east1-docker.pkg.dev/proj/ge/runner@sha256:" + "b" * 64,
         registry_host="us-east1-docker.pkg.dev",
-        worker_credential_ref="ref-1",
+        worker_service_account="ge-batch-worker@proj.iam.gserviceaccount.com",
         network="ge-batch-vpc",
         subnetwork="ge-batch-subnet",
         job_retention_seconds=3600,

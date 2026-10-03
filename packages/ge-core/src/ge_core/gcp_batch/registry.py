@@ -17,8 +17,6 @@ from typing import Any, Protocol
 import httpx
 from google.auth.exceptions import GoogleAuthError
 
-from .credentials import service_account_credentials
-
 #: Largest OCI manifest/config we will buffer; real configs are a few KB.
 MAX_METADATA_BYTES = 1_048_576
 
@@ -99,15 +97,15 @@ class RegistryImageResolver:
     def __init__(
         self,
         *,
-        credentials_info: dict[str, Any] | None = None,
+        credentials: Any | None = None,
         token: Callable[[], Awaitable[str]] | None = None,
         http: httpx.AsyncClient | None = None,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        if token is None and credentials_info is None:
-            raise ValueError("a token provider or service-account info is required")
-        self._token = token or self._service_account_token(credentials_info or {})
+        if token is None and credentials is None:
+            raise ValueError("a token provider or worker credentials are required")
+        self._token = token or self._credentials_token(credentials)
         self._http = http
         self._ttl = ttl_seconds
         self._clock = clock
@@ -123,10 +121,8 @@ class RegistryImageResolver:
         self._lock = asyncio.Lock()
 
     @staticmethod
-    def _service_account_token(
-        info: dict[str, Any],
-    ) -> Callable[[], Awaitable[str]]:
-        credentials = service_account_credentials(info)
+    def _credentials_token(credentials: Any) -> Callable[[], Awaitable[str]]:
+        """An access-token reader over `credentials`, refreshed when they lapse."""
 
         def refresh() -> str:
             from google.auth.transport.requests import Request

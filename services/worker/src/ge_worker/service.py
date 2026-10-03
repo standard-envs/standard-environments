@@ -2155,7 +2155,7 @@ class JobService:
     ) -> ObjectStorage | None:
         """445: read side of a batch phase's output bucket (the API's own opener)."""
         return await lane_output_storage_for(
-            self._services.settings, self._services.secrets, self._services.storage
+            self._services.settings, self._services.storage
         )(job, phase)
 
     async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:

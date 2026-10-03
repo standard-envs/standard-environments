@@ -22,10 +22,3 @@ output "dataset_boot_images" {
   }
 }
 output "registry" { value = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.ge.repository_id}" }
-
-# Platform compute credential. Import into the vault as `platform/gcp/<project>`;
-# never into a job environment. WIF replaces this key later (debt recorded in 121).
-output "worker_service_account_key_json" {
-  value     = base64decode(google_service_account_key.worker.private_key)
-  sensitive = true
-}

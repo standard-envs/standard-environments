@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-02T04:37:20Z"
+timestamp: "2026-10-02T05:50:33Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -32,10 +32,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-02T04:37:20Z"
-  details: "EC2 lane layer 2 (2026-10-02): the submit-time gateway refusal names the refusing lane instead of always saying GCP Batch VMs."
-  method: "EC2 lane layer 2 (2026-10-02): read against sandbox.gateway_reach_reasons and MeterSettings.cloud_unreachable_host; the worker's claim check already applied to every non-docker lane. Earlier: AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-02T05:50:34Z"
+  details: "U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against sandbox.gateway_reach_reasons and MeterSettings.cloud_unreachable_host; the worker's claim check already applied to every non-docker lane. Earlier: AWS Batch retired (2026-10-02): re-read the two sandbox-attestation paragraphs against sandbox.py (no AWS admission) and the source-build registry paragraph against source_client.py; no gateway code changed. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: Attestation only (agy release pins, 2026-10-02): config.py is byte-identical to origin/main on this branch (git diff empty); one commit moved harness_version_window and a later one reverted it, so no claim here moved."
   status: pass
 stale_after: "2027-09-03"
 related:

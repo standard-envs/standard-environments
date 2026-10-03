@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-03T00:54:08Z"
+timestamp: "2026-10-03T00:57:05Z"
 status: stable
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-03T00:54:08Z"
-  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #624/#631/#643 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; Codex round 3 on #618 (2026-10-02): POST /jobs now refuses on a non-Docker lane's live readiness, as run groups do."
-  method: "Codex round 3 (2026-10-02): read the allowlist paragraph against routers/jobs.py and routers/run_groups._preflight_lane (both call remote_lane_reasons); test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against run_group_lanes.py (ec2 row, _ec2_reasons), sandbox.py (_ec2_sandbox, _docker_images_from lane label), deployment_switches.py; test_sandbox_ec2.py green. Earlier: Store nothing, layer 5 (SN-U11/U14, Q-SN4, 2026-10-02): collect reads result.json from the shipped manifest; purge previews are run_purge_previews rows (token sha256, DB-clock expiry, newest 256, one-shot DELETE RETURNING); the local purge step is local-lane only; get_bytes is off the port with a static guard. Read against run_purge.py, db/tables/run_purges.py, gcp_batch_runner.py and ports/storage.py; test_run_purge_api.py and test_control_plane_stores_nothing.py green."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  details: "Restacked on main after #643 and store-nothing #647-#651 (2026-10-02): both sides kept; Restacked on main after #615/#616 (2026-10-02): both sides kept; U11 keyless Batch worker (2026-10-02): GE_GCPBATCH__WORKER_SERVICE_ACCOUNT replaces WORKER_CREDENTIAL_REF; every GCP client takes impersonated worker credentials, so job-log, sweep and lane-output readers no longer take a secret store."
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: Codex round 3 (2026-10-02): read the allowlist paragraph against routers/jobs.py and routers/run_groups._preflight_lane (both call remote_lane_reasons); test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready red then green. Earlier: EC2 lane layer 2 (2026-10-02): read against run_group_lanes.py (ec2 row, _ec2_reasons), sandbox.py (_ec2_sandbox, _docker_images_from lane label), deployment_switches.py; test_sandbox_ec2.py green. Earlier: Store nothing, layer 5 (SN-U11/U14, Q-SN4, 2026-10-02): collect reads result.json from the shipped manifest; purge previews are run_purge_previews rows (token sha256, DB-clock expiry, newest 256, one-shot DELETE RETURNING); the local purge step is local-lane only; get_bytes is off the port with a static guard. Read against run_purge.py, db/tables/run_purges.py, gcp_batch_runner.py and ports/storage.py; test_run_purge_api.py and test_control_plane_stores_nothing.py green."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -910,8 +910,8 @@ storage identity and credential fingerprint; credential availability is checked
 before reuse. Mutable local logs are read afresh. Cancellation does not release
 an admission slot while its background read or scrubbing work is still active.
 
-GCP reads honor the configured worker credential through the shared factory
-loader.
+GCP reads act as the configured worker account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`),
+impersonated through `factory.gcp_worker_credentials`; no key or vault read is involved.
 Completed agent/grader digests can be read from the current durable handle while
 the job is still running, without waiting for terminal phase-table projection.
 This is retained output, not live cloud stdout streaming. Reading logs neither

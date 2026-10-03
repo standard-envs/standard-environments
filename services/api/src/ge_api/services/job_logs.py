@@ -32,7 +32,7 @@ from ge_api.services.run_outputs import (
     phase_output_digests,
 )
 from ge_api.services.task_workspace import _await_without_cancelling
-from ge_core.adapters.factory import build_object_storage, load_gcp_worker_credentials
+from ge_core.adapters.factory import build_object_storage, gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.config import Settings
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectStore
@@ -268,7 +268,7 @@ class _PhaseBucket:
 
 
 async def _phase_bucket(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+    settings: Settings, job: JobSubmission, phase: str
 ) -> _PhaseBucket:
     """The estate check every bucket read shares: the handle must name this
     deployment's bucket, so no caller can select an arbitrary one."""
@@ -284,7 +284,7 @@ async def _phase_bucket(
             raise ValueError("GCP storage is not configured")
         from google.cloud import storage as gcs
 
-        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
             gcs.Client, project=estate.project, credentials=credentials
         )
@@ -293,10 +293,10 @@ async def _phase_bucket(
 
 
 async def phase_storage(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+    settings: Settings, job: JobSubmission, phase: str
 ) -> GcsStorage:
     """The GCP Batch phase bucket as object storage, checked against this estate."""
-    located = await _phase_bucket(settings, secrets, job, phase)
+    located = await _phase_bucket(settings, job, phase)
     return GcsStorage(
         located.bucket,
         project=located.project,
@@ -306,10 +306,10 @@ async def phase_storage(
 
 
 async def phase_named_store(
-    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+    settings: Settings, job: JobSubmission, phase: str
 ) -> NamedObjectStore:
     """445: the store a phase's VM pushes its live stream to (`live_prefix`)."""
-    located = await _phase_bucket(settings, secrets, job, phase)
+    located = await _phase_bucket(settings, job, phase)
     return GcsNamedObjectStore(
         located.bucket, project=located.project, client=located.client
     )
@@ -340,7 +340,6 @@ def _local_lane_storage(
 
 def lane_output_storage_for(
     settings: Settings,
-    secrets: SecretStore,
     default_storage: ObjectStorage | None = None,
 ) -> LaneOutputStorage:
     """445: `phase_storage` as the locator's opener; None only for a lane with
@@ -353,7 +352,7 @@ def lane_output_storage_for(
         if job.environment not in REMOTE_PHASE_LANES:
             return None
         try:
-            return await phase_storage(settings, secrets, job, phase)
+            return await phase_storage(settings, job, phase)
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
                 "Cannot open lane output storage job=%s phase=%s: %s",
@@ -368,7 +367,7 @@ def lane_output_storage_for(
     return open_phase
 
 
-def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayStore:
+def live_relay_store_for(settings: Settings) -> LiveRelayStore:
     """445: `phase_named_store` as the trial stream's opener; same rule as
     `lane_output_storage_for`: None for a lane with no relay, loud for a foreign one."""
 
@@ -377,7 +376,7 @@ def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayS
         if job.environment not in REMOTE_PHASE_LANES or not job.external_ref:
             return None
         try:
-            return await phase_named_store(settings, secrets, job, phase)
+            return await phase_named_store(settings, job, phase)
         except (ValueError, TypeError, AttributeError) as exc:
             logger.warning(
                 "Cannot open live relay store job=%s phase=%s: %s",
@@ -393,7 +392,6 @@ def live_relay_store_for(settings: Settings, secrets: SecretStore) -> LiveRelayS
 async def relayed_log_tail(
     job: JobSubmission,
     settings: Settings,
-    secrets: SecretStore,
     scrub_log: Callable[[str], str] = scrub,
 ) -> JobLogRead:
     """445: the agent VM's `harbor.log` tail, read from the bucket the VM pushes
@@ -402,7 +400,7 @@ async def relayed_log_tail(
         return JobLogRead(phase="agent", status="pending")
     store = None
     try:
-        store = await phase_named_store(settings, secrets, job, LIVE_RELAY_PHASE)
+        store = await phase_named_store(settings, job, LIVE_RELAY_PHASE)
         reader = LiveRelayReader(store, job_id=job.job_id, phase=LIVE_RELAY_PHASE)
         data = await reader.log_tail()
     except Exception:  # noqa: BLE001 -- one phase's read cannot sink the log page
@@ -548,7 +546,7 @@ async def read_job_logs(
     result = []
     streaming_agent = running and not digests.get("agent")
     if streaming_agent:
-        result.append(await relayed_log_tail(job, settings, secrets, scrub_log))
+        result.append(await relayed_log_tail(job, settings, scrub_log))
     for phase, digest in sorted(digests.items()):
         if not digest:
             if phase == "agent" and streaming_agent:
@@ -557,7 +555,7 @@ async def read_job_logs(
             continue
         storage = None
         try:
-            storage = await phase_storage(settings, secrets, job, phase)
+            storage = await phase_storage(settings, job, phase)
             result.append(await retained_log(storage, digest, phase, scrub_log))
         except Exception:
             logger.exception(

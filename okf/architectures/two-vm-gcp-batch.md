@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-03T00:54:08Z"
+timestamp: "2026-10-03T00:57:05Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -26,9 +26,9 @@ sources:
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
-  by: "claude/aws-ec2-lane"
-  at: "2026-10-03T00:54:08Z"
-  method: "EC2 lane layer 2 (2026-10-02): read the allowed-lanes paragraph against deployment_switches.py and env.example; sandbox.py's gcpbatch path is unchanged apart from the gateway refusal naming the lane. Earlier: Store-nothing layer 5 review (2026-10-02): LazyFiles.stream now refuses over INGEST_READ_MAX_BYTES as a whole read does (read against task_tree._capped and collect_verifier_stdout); the runner-handle paragraph says load_phase_tree serves the row's handle at <job_id>/handle.json instead of the deleted _materialise receipt."
+  by: "claude/gcp-keyless-batch-worker"
+  at: "2026-10-03T00:57:05Z"
+  method: "U11 (2026-10-02): searched this note for the worker key, worker credential, vault, phase_storage and lane_output_storage_for and read each hit against factory.gcp_worker_credentials, gcp_batch/credentials.worker_credentials, the five clients and job_logs/content_store_sweep signatures; rewrote the passages that named the vault key; test_factory_bundle_close_invokes_all_six_gcp_clients (impersonated, no vault read) and test_gcp_log_client_uses_the_impersonated_worker red then green. Earlier: EC2 lane layer 2 (2026-10-02): read the allowed-lanes paragraph against deployment_switches.py and env.example; sandbox.py's gcpbatch path is unchanged apart from the gateway refusal naming the lane. Earlier: Store-nothing layer 5 review (2026-10-02): LazyFiles.stream now refuses over INGEST_READ_MAX_BYTES as a whole read does (read against task_tree._capped and collect_verifier_stdout); the runner-handle paragraph says load_phase_tree serves the row's handle at <job_id>/handle.json instead of the deleted _materialise receipt."
   status: pass
 stale_after: "2027-08-29"
 covers:

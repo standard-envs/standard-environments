@@ -171,7 +171,7 @@ def test_the_runner_image_names_a_tag_or_a_digest_never_a_bare_repository() -> N
         runner_service_account="x@y",
         network="n",
         subnetwork="s",
-        worker_credential_ref="file:abc",
+        worker_service_account="ge-batch-worker@p.iam.gserviceaccount.com",
     )
     repo = "us-east1-docker.pkg.dev/p/ge/batch-runner"
     assert GcpBatchSettings(**base, runner_image=f"{repo}:main").runner_image
@@ -190,7 +190,7 @@ def test_the_egress_sidecar_image_follows_the_same_tag_or_digest_rule() -> None:
         runner_service_account="x@y",
         network="n",
         subnetwork="s",
-        worker_credential_ref="file:abc",
+        worker_service_account="ge-batch-worker@p.iam.gserviceaccount.com",
     )
     repo = "us-east1-docker.pkg.dev/p/ge/harbor-egress-sidecar"
     assert GcpBatchSettings(**base).egress_sidecar_image is None
