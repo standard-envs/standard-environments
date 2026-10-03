@@ -76,7 +76,7 @@
 </main>
 <script type="application/x-ndjson" id="okf-graph-data">
 {"type": "view", "data": {"hidden_domains": [".env.local.example", ".github", "CLAUDE.md", "codebase", "diagrams", "external", "legacy", "mise.toml", "pyproject.toml", "uv.lock"]}}
-{"type": "graph_header", "data": {"name": "general-environments-okf-graph", "version": "0.2.0", "extracted_at": "2026-10-03T19:13:57.950396+00:00", "root_path": ".", "node_count": 510, "edge_count": 1153, "density": 0.004442, "is_dag": true, "connected_components_count": 1, "domains": [".env.local.example", ".github", "CLAUDE.md", "adrs", "agents", "architectures", "codebase", "datasets", "diagrams", "legacy", "mise.toml", "pyproject.toml", "research", "root", "runbooks", "schemas", "uv.lock"]}}
+{"type": "graph_header", "data": {"name": "general-environments-okf-graph", "version": "0.2.0", "extracted_at": "2026-10-03T19:17:04.683652+00:00", "root_path": ".", "node_count": 510, "edge_count": 1153, "density": 0.004442, "is_dag": true, "connected_components_count": 1, "domains": [".env.local.example", ".github", "CLAUDE.md", "adrs", "agents", "architectures", "codebase", "datasets", "diagrams", "legacy", "mise.toml", "pyproject.toml", "research", "root", "runbooks", "schemas", "uv.lock"]}}
 {"type": "node", "data": {"id": "okf/README.md", "label": "Open Knowledge Format (OKF v0.2) Knowledge Base", "concept_type": "index", "file_type": "okf_index", "domain": "root", "source_file": "okf/README.md", "status": "stable", "tags": ["okf", "knowledge-base", "index", "architecture", "documentation"], "description": "Graph-validated OKF foundation for selected general-environments architecture, operations, dataset, and research knowledge.", "resource": null, "timestamp": "2026-09-03T18:47:09-04:00", "stale_after": "2027-08-29T00:00:00Z", "is_stale": false, "trust_tier": "machine_confirmed", "metadata": {"sha256": "ea8ad5a51e4f26411c08655ae6b9051ff0b44225f6733922befb7ee84ae8d112", "word_count": 863, "verified_count": 1, "generated": {"by": "process:security-threat-model-index-sync", "at": "2026-09-03T18:47:09-04:00", "tool": null, "metadata": {}}}}}
 {"type": "node", "data": {"id": "okf/adrs/adr-0001-conversion-import-boundary.md", "label": "ADR-0001: Separate Dataset Conversion from Harbor Import", "concept_type": "adr", "file_type": "okf_concept", "domain": "adrs", "source_file": "okf/adrs/adr-0001-conversion-import-boundary.md", "status": "stable", "tags": ["adr", "dataset-conversion", "dataset-import", "boundary-seam", "content-addressed"], "description": "Architectural Decision Record establishing the strict boundary between asynchronous dataset conversion and deterministic Postgres dataset import.", "resource": "docs/adr/0001-dataset-conversion-import-boundary.md", "timestamp": "2026-08-29T12:00:00Z", "stale_after": "2027-08-29T00:00:00", "is_stale": false, "trust_tier": "machine_confirmed", "metadata": {"sha256": "b6da7acae04b0ac268b5d2bfc2b12f9292e1d0cd4810590f27a92e5e9aa60f83", "word_count": 404, "verified_count": 1}}}
 {"type": "node", "data": {"id": "okf/adrs/adr-0002-content-addressed-task-store.md", "label": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles", "concept_type": "adr", "file_type": "okf_concept", "domain": "adrs", "source_file": "okf/adrs/adr-0002-content-addressed-task-store.md", "status": "stable", "tags": ["adr", "cas", "immutability", "storage-architecture", "gcs"], "description": "Architectural Decision Record mandating SHA-256 content addressing for task bundles, layered manifests, and execution evidence across all storage layers.", "resource": "packages/ge-core/src/ge_core/adapters/gcs_storage.py", "timestamp": "2026-08-29T12:00:00Z", "stale_after": "2027-08-29T00:00:00", "is_stale": false, "trust_tier": "machine_confirmed", "metadata": {"sha256": "b627a29c9a98c977d74b803ae95c5b48b9286dde667f9fd7121c24ac2f4fa397", "word_count": 346, "verified_count": 1}}}
@@ -1801,16 +1801,20 @@ function countBy(list, key) {
   return counts;
 }
 
-// One hue per distinct value, spread by the golden angle over the sorted names.
-function palette(names, saturation, lightness) {
-  const sorted = [...names].sort();
-  return new Map(sorted.map((name, i) => [name, `hsl(${Math.round((i * 137.508) % 360)} ${saturation}% ${lightness}%)`]));
+// Distinct values, most frequent first, ties by name.
+function ranked(counts) {
+  return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+}
+
+// One hue per distinct value, golden-angle steps in frequency order, so the common ones differ most.
+function palette(counts, saturation, lightness) {
+  return new Map(ranked(counts).map((name, i) => [name, `hsl(${Math.round((i * 137.508) % 360)} ${saturation}% ${lightness}%)`]));
 }
 
 const domainCounts = countBy(nodes, (node) => node.data.domain);
 const relationCounts = countBy(links, (link) => link.data.relation);
-const domainColor = palette(domainCounts.keys(), 65, 45);
-const relationColor = palette(relationCounts.keys(), 50, 50);
+const domainColor = palette(domainCounts, 65, 45);
+const relationColor = palette(relationCounts, 50, 50);
 const hiddenDomains = new Set(view.hidden_domains.filter((name) => domainCounts.has(name)));
 const hiddenRelations = new Set();
 
@@ -2178,8 +2182,7 @@ function applyFilters() {
 // Draw one checkbox row per distinct value, most frequent first.
 function buildFilter(container, counts, hidden, colours) {
   container.replaceChildren();
-  const names = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
-  for (const name of names) {
+  for (const name of ranked(counts)) {
     const box = el("input");
     box.type = "checkbox";
     box.checked = !hidden.has(name);
