@@ -78,6 +78,9 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
     enabled: false,
+    default_model: "gpt-5.6-sol",
+    default_effort: "xhigh",
+    max_upload_bytes: 32 * 1024 * 1024,
     reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
   });
   // Every render mounts the drafts strip's query; default it to empty so

@@ -78,6 +78,9 @@ function renderSection() {
 function defaultMocks() {
   vi.spyOn(skillApi, "fetchSkill2EnvConfig").mockResolvedValue({
     enabled: true,
+    default_model: "gpt-5.6-sol",
+    default_effort: "xhigh",
+    max_upload_bytes: 32 * 1024 * 1024,
     reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
   });
   vi.spyOn(skillApi, "fetchSkillHub").mockResolvedValue({
@@ -121,6 +124,46 @@ afterEach(() => {
 });
 
 describe("Skill2Env portfolio conversion", () => {
+  it("uses server defaults and the server upload limit", async () => {
+    vi.mocked(skillApi.fetchSkill2EnvConfig).mockResolvedValue({
+      enabled: true,
+      default_model: "gpt-5-custom",
+      default_effort: "high",
+      max_upload_bytes: 1024 * 1024,
+      reasoning_efforts: ["high", "xhigh"],
+    });
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
+      { id: "codex", state: "live", models: [{ slug: "gpt-5-custom", efforts: ["high"] }], label: "Codex", credentialProvider: "openai", judgeSelector: "cli_name", credentialRequired: true },
+    ]);
+    renderSection();
+    await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
+    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("gpt-5-custom"));
+    expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
+    await userEvent.selectOptions(screen.getByLabelText("Skill source"), "upload");
+    const input = screen.getByLabelText("Skill ZIP (up to 1 MiB)");
+    await userEvent.upload(input, new File([new Uint8Array(1024 * 1024 + 1)], "oversized.zip", { type: "application/zip" }));
+    expect(screen.getByRole("button", { name: "Preview skill" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("ZIP files must be at most 1 MiB.");
+    expect(skillApi.previewSkillSource).not.toHaveBeenCalled();
+  });
+
+  it("cannot reuse history while a source preview is pending", async () => {
+    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([
+      { ...generation, status: "succeeded", stage: "complete" },
+    ]);
+    let resolvePreview!: (sources: skillApi.SkillSource[]) => void;
+    vi.mocked(skillApi.previewSkillSource).mockImplementation(() => new Promise((resolve) => { resolvePreview = resolve; }));
+    renderSection();
+    await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
+    await screen.findByRole("button", { name: "Use this skill again" });
+    await userEvent.click(await screen.findByRole("button", { name: /Game developer/ }));
+    await waitFor(() => expect(skillApi.previewSkillSource).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Use this skill again" })).not.toBeInTheDocument();
+    resolvePreview([source]);
+    await screen.findByRole("button", { name: "Use this skill again" });
+    expect(screen.getByLabelText("Skill to convert")).toHaveValue(source.source_id);
+  });
+
   it("reuses a retained source snapshot without uploading it again", async () => {
     vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([
       { ...generation, status: "succeeded", stage: "complete" },
@@ -186,6 +229,9 @@ describe("Skill2Env portfolio conversion", () => {
     const user = userEvent.setup();
     vi.mocked(skillApi.fetchSkill2EnvConfig).mockResolvedValue({
       enabled: false,
+      default_model: "gpt-5.6-sol",
+      default_effort: "xhigh",
+      max_upload_bytes: 32 * 1024 * 1024,
       reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
     });
     renderSection();

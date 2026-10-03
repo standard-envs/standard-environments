@@ -24,9 +24,6 @@ import {
 
 import { Skill2EnvTaskActions } from "./skill2env-task-actions";
 
-const DEFAULT_MODEL = "gpt-5.6-sol";
-const DEFAULT_EFFORT = "xhigh";
-
 
 /** Persists only a secret-free retry envelope so navigation cannot create a duplicate request. */
 function storedSubmission(userId: string): GenerationSubmission | null {
@@ -163,8 +160,14 @@ function Skill2EnvWorkflow({
     enabled: enabled && !!credential?.usable,
   });
   const codexCatalog = models.data?.find((source) => source.id === "codex");
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const [effort, setEffort] = useState(DEFAULT_EFFORT);
+  const defaultModel = config.data?.default_model ?? "";
+  const defaultEffort = config.data?.default_effort ?? "";
+  const uploadLimit = config.data?.max_upload_bytes ?? 0;
+  const uploadLimitMiB = uploadLimit / (1024 * 1024);
+  const [modelChoice, setModel] = useState("");
+  const [effortChoice, setEffort] = useState("");
+  const model = modelChoice || defaultModel;
+  const effort = effortChoice || defaultEffort;
   const modelEntry = codexCatalog?.models.find((item) => item.slug === model);
   const acceptedEfforts =
     modelEntry?.efforts.filter((item) =>
@@ -434,7 +437,7 @@ function Skill2EnvWorkflow({
                 </label>
               ) : (
                 <label className="grid gap-1 text-[12px]">
-                  Skill ZIP (up to 32 MiB)
+                  Skill ZIP (up to {uploadLimitMiB} MiB)
                   <input
                     className="input"
                     type="file"
@@ -445,8 +448,8 @@ function Skill2EnvWorkflow({
                       setSources([]);
                       setSourceId("");
                       setError(
-                        selected && selected.size > 32 * 1024 * 1024
-                          ? "ZIP files must be at most 32 MiB."
+                        selected && selected.size > uploadLimit
+                          ? `ZIP files must be at most ${uploadLimitMiB} MiB.`
                           : null,
                       );
                     }}
@@ -460,7 +463,7 @@ function Skill2EnvWorkflow({
                   disabled={
                     sourceKind === "github"
                       ? !url.trim()
-                      : !file || file.size > 32 * 1024 * 1024
+                      : !file || file.size > uploadLimit
                   }
                   onClick={() => void preview()}
                 >
@@ -517,8 +520,8 @@ function Skill2EnvWorkflow({
                     value={credentialId}
                     onChange={(event) => {
                       setCredentialChoice(event.target.value);
-                      setModel(DEFAULT_MODEL);
-                      setEffort(DEFAULT_EFFORT);
+                      setModel("");
+                      setEffort("");
                     }}
                   >
                     <option value="">Select credential</option>
@@ -546,14 +549,14 @@ function Skill2EnvWorkflow({
                       !credential?.usable || models.isPending || !!models.error
                     }
                   >
-                    <option value={DEFAULT_MODEL}>
-                      {DEFAULT_MODEL}
-                      {modelEntry || model !== DEFAULT_MODEL
+                    <option value={defaultModel}>
+                      {defaultModel}
+                      {modelEntry || model !== defaultModel
                         ? ""
                         : " — unavailable"}
                     </option>
                     {codexCatalog?.models
-                      .filter((item) => item.slug !== DEFAULT_MODEL)
+                      .filter((item) => item.slug !== defaultModel)
                       .map((item) => (
                         <option key={item.slug} value={item.slug}>
                           {item.slug}
@@ -568,9 +571,9 @@ function Skill2EnvWorkflow({
                     value={effort}
                     onChange={(event) => setEffort(event.target.value)}
                   >
-                    <option value={DEFAULT_EFFORT}>{DEFAULT_EFFORT}</option>
+                    <option value={defaultEffort}>{defaultEffort}</option>
                     {acceptedEfforts
-                      .filter((item) => item !== DEFAULT_EFFORT)
+                      .filter((item) => item !== defaultEffort)
                       .map((item) => (
                         <option key={item} value={item}>
                           {item}
@@ -691,7 +694,7 @@ function Skill2EnvWorkflow({
             userId={userId}
             canWrite={canWrite}
             onRefresh={refresh}
-            onReuse={canWrite && !locked && !active ? () => {
+            onReuse={canWrite && !locked && !active && !previewing ? () => {
               setSources([generation.source]);
               setSourceId(generation.source.source_id);
               setSourceKind(generation.source.source_kind);

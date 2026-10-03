@@ -270,3 +270,8 @@ that review.
 Local API instrumentation shares process state with submitted probes and has not
 been proven tamper-resistant. Prefer trusted replay of data-only cases; executable
 probes require isolation from private grader files and writable audit state.
+
+The task tool derives its default model, effort and ZIP limit from the API.
+A pending source preview disables history reuse so its late response cannot
+replace a reused selection. UI regressions exercise configured defaults, an
+oversized upload and preview completion before reuse.
