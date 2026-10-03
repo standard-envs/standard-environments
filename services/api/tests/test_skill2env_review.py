@@ -87,11 +87,10 @@ async def test_sharing_refuses_trial_of_purged_owned_run(client, session, users)
     assert not await session.scalar(sa.select(Skill2EnvShareRequest.request_id))
 
 
-async def test_preview_pressure_is_isolated_per_owner(session, users, monkeypatch):
+async def test_preview_pressure_is_isolated_per_owner(session, users):
     """One owner's previews cannot exhaust another owner's capacity."""
-    import ge_api.services.owned_run_deletion as deletion
+    from ge_api.db.tables import RunPurgePreviewToken
 
-    monkeypatch.setattr(deletion, "_PREVIEWS", {})
     own = JobSubmission(
         submitted_by="dev-contributor",
         kind="harbor_run",
@@ -108,7 +107,14 @@ async def test_preview_pressure_is_isolated_per_owner(session, users, monkeypatc
     await session.flush()
     for _ in range(257):
         await preview_owned_deletion(session, "dev-contributor", [own.job_id])
-    assert len(deletion._PREVIEWS) <= 5
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunPurgePreviewToken)
+            .where(RunPurgePreviewToken.owner_id == "dev-contributor")
+        )
+        <= 5
+    )
     preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
     assert preview["job_ids"] == [other.job_id]
 
@@ -237,7 +243,9 @@ async def test_import_refuses_untrusted_candidates_without_portfolio_rows(
     assert not await session.scalar(sa.select(Skill2EnvTaskOrigin.task_id))
 
 
-@pytest.mark.parametrize("fault", [None, "task", "digest", "archive", "frozen"])
+@pytest.mark.parametrize(
+    "fault", [None, "task", "digest", "archive", "frozen", "failed", "infra_failed"]
+)
 async def test_revalidation_updates_only_the_frozen_owned_version(
     session, users, bundle_dir, bundle_storage, fault
 ):
@@ -290,7 +298,20 @@ async def test_revalidation_updates_only_the_frozen_owned_version(
         "skill2env": request.model_dump(mode="json"),
         "skill2env_revalidate": pinned,
     }
-    if fault:
+    if fault in {"failed", "infra_failed"}:
+        candidate.status = fault
+        candidate.reason_code = (
+            "harbor_quality_failed" if fault == "failed" else "storage_unavailable"
+        )
+        candidate.archive_digest = candidate.task_digest = candidate.evidence_digest = (
+            None
+        )
+        completed = await complete_generation(session, bundle_storage, job, result)
+        assert completed.candidates[0].status == fault
+        assert generation.candidates[0]["reason_code"] == candidate.reason_code
+        assert generation.completed_at is not None and generation.stage == "completed"
+        assert origin.validated_at is None and origin.evidence_digest is None
+    elif fault:
         with pytest.raises(Skill2EnvRefused):
             await complete_generation(session, bundle_storage, job, result)
         assert origin.validated_at is None
@@ -688,6 +709,7 @@ async def test_pending_trial_share_serializes_against_owner_purge(
         preview = await deletion.preview_owned_deletion(
             setup, "dev-contributor", [job_id]
         )
+        await setup.commit()
     touched = []
 
     async def should_not_delete(*args):
@@ -763,3 +785,78 @@ async def test_later_import_failure_rolls_back_all_candidate_writes(
     for model in (Task, Skill2EnvTaskOrigin, TaskDraft, DraftRevision):
         assert await session.scalar(sa.select(sa.func.count()).select_from(model)) == 0
     assert all(candidate.task_id is None for candidate in result.candidates)
+
+
+async def test_owner_preview_is_scoped_and_consumed_once_across_sessions(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """An owner token survives a new session and allows one concurrent confirm."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import ge_api.services.owned_run_deletion as deletion
+    from ge_api.db.tables import User
+    from ge_api.services.run_purge import PreviewExpired, _consume_preview
+    from ge_core.ports.identity import Role
+
+    async def no_files(*args):
+        """Model asynchronous local deletion without accessing real run files."""
+        await asyncio.sleep(0.05)
+        return 0
+
+    monkeypatch.setattr(deletion, "_purge_bucket", no_files)
+    monkeypatch.setattr(deletion, "_purge_local", no_files)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        setup.add(
+            User(user_id="dev-contributor", role=Role.CONTRIBUTOR, display_name="Owner")
+        )
+        await setup.flush()
+        job = JobSubmission(
+            submitted_by="dev-contributor",
+            kind="harbor_run",
+            harbor_job_config={},
+            status=RunStatus.SUCCEEDED,
+        )
+        setup.add(job)
+        await setup.flush()
+        setup.add(Job(job_id=job.job_id, harbor_payload={}))
+        await setup.flush()
+        job_id = job.job_id
+        preview = await deletion.preview_owned_deletion(
+            setup, "dev-contributor", [job_id]
+        )
+        await setup.commit()
+    async with factory() as foreign:
+        with pytest.raises(ValueError, match="expired"):
+            await deletion.delete_owned_runs(
+                foreign,
+                "dev-reviewer",
+                preview["preview_token"],
+                live_relay_store=None,
+                data_root=tmp_path,
+            )
+    async with factory() as admin:
+        with pytest.raises(PreviewExpired):
+            await _consume_preview(admin, preview["preview_token"])
+
+    async def confirm():
+        """Use an independent connection, as another API replica would."""
+        async with factory() as session:
+            try:
+                return await deletion.delete_owned_runs(
+                    session,
+                    "dev-contributor",
+                    preview["preview_token"],
+                    live_relay_store=None,
+                    data_root=tmp_path,
+                )
+            except ValueError as exc:
+                return str(exc)
+
+    results = await asyncio.gather(confirm(), confirm())
+    assert sum(isinstance(result, dict) for result in results) == 1
+    assert "deletion preview expired" in results
+    async with factory() as verify:
+        assert (await verify.get(JobSubmission, job_id)).purged_at is not None

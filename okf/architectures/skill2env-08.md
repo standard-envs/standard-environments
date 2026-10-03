@@ -20,3 +20,5 @@ covers:
 ---
 
 Focused API tests exercise foreign-owner refusals, receipt/version mismatch, private lineage, sharing/purge races and credential handling. Passing runtime or security tests grants no publication approval. Executable solver probes sharing grader process state remain a limitation requiring a later independent publication review.
+
+Persisted-preview tests exercise owner quotas, foreign/admin token refusal, concurrent confirms and sharing/purge serialization. Failed revalidation tests preserve diagnostic outcomes and leave runtime authority unchanged.
