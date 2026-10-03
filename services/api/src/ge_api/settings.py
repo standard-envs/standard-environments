@@ -138,8 +138,7 @@ class ApiSettings(BaseSettings):
     taxonomy_primary_confidence_bar: float = Field(
         default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True
     )
-    #: Hidden. `none` (default) commits Jev's own low-confidence answer as its best
-    #: guess; `subscription` asks the worker's CLIs; `openrouter` makes a paid call.
+    #: Hidden. `none` (default) keeps Jev's own best guess; else CLIs or paid calls.
     taxonomy_fallback_transport: Literal["none", "openrouter", "subscription"] = Field(
         default="none", exclude=True
     )
