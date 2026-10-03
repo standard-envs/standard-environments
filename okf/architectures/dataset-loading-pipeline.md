@@ -52,9 +52,9 @@ generated:
   by: "claude/cli-model-lists"
   at: "2026-10-02T13:00:00Z"
 verified:
-  by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:31:01Z"
-  method: "U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
+  by: "claude/cli-run-heredoc-proof"
+  at: "2026-10-03T17:39:57Z"
+  method: "Legacy analyzer proofs (2026-10-03, review fixes): rewrote the legacy-analyzer paragraph after the selected-trials rules, read against cli_run_artifacts._embedded_analysis_cores, _heredoc_analysis_content and _viewed_analysis_content and their tests (a heredoc proof needs a successful execution result, a read-back must match Total Bytes, and every recognized write replaces earlier proofs). Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves. Earlier (claude/okf-sweep): OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier (claude/gcp-batch-into-cas): U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -570,6 +570,26 @@ directories with symlink-free retained evidence so inventory cannot accept paths
 that artifact preservation will later reject. Without explicit selection, a
 misbound source result is omitted with an advisory issue while other valid trials
 remain importable.
+
+A legacy analyzer trial with no `analysis.json` artifact is bound to the retained
+aggregate only by what its trajectory proves `/app/analysis.json` held: a
+`write_to_file` or `Write` call; a `run_command` whose entire command is one
+`cat` with a quoted heredoc delimiter (`'EOF'`, `"EOF"` or `\EOF`) redirected to that path (either operand
+order, no delimiter line inside the body) and whose observation reports
+`The command exited with code 0.`; or a `view_file` of that path whose
+observation shows every line (`Showing lines 1 to N` of `Total Lines: N`, lines
+numbered 1 to N in order with no numbered line after N, `Total Bytes` equal to the reconstructed size). Each
+recognized write or whole read-back replaces what earlier ones proved, even when
+its content is not a valid report, so only the last binds. Any executed command or edit-tool call, whatever its exit status, that may have changed
+the file clears every earlier proof: a redirect or `tee`, `sed -i`, `perl -pi`, `truncate`, `rm`,
+`install`, `mv`, `cp` with the file as destination, `open(..., 'w')`, an `Edit` of the path, or any
+command naming the file that does not plainly start as a read (`cat`, `head`, `tail`, `jq`,
+`grep`, a `python` read with no write, dump, copy or non-read `open`, a source-side `cp`). The rule is a conservative heuristic: it leans toward dropping a proof, but an
+unusual writer form it does not recognize can still slip through. An unquoted delimiter,
+a trailing command, another or appended target, a command that did not exit 0, a
+partial, misnumbered or wrong-size read-back, and generated writes such as
+`python -c` without a complete read-back prove nothing, so those trials stay
+quarantined as `analysis_invalid`.
 
 ## Configuration Reference
 

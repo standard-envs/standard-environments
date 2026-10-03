@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -464,6 +465,145 @@ def _selected_analysis_directories(
     return frozenset(included)
 
 
+# Quoting that suppresses expansion: 'EOF', "EOF" or \EOF.
+_HEREDOC_OPEN = (
+    r"""<<[ \t]*(?:(?P<sq>')|(?P<dq>")|\\)(?P<delimiter>\w+)(?(sq)'|(?(dq)"))"""
+)
+_WRITE_TARGET = r">[ \t]*/app/analysis\.json"
+_ANALYSIS_HEREDOCS = tuple(
+    re.compile(
+        rf"\A[ \t\n]*cat[ \t]*{head}[ \t]*\n(?P<body>.*)\n(?P=delimiter)\n*\Z",
+        re.DOTALL,
+    )
+    for head in (
+        f"{_HEREDOC_OPEN}[ \\t]*{_WRITE_TARGET}",
+        f"{_WRITE_TARGET}[ \\t]*{_HEREDOC_OPEN}",
+    )
+)
+
+
+def _heredoc_analysis_content(command: object) -> str | None:
+    """The exact body a lone quoted-heredoc `cat` writes to the analysis path."""
+    if not isinstance(command, str):
+        return None
+    for pattern in _ANALYSIS_HEREDOCS:
+        match = pattern.match(command)
+        # The shell ends the heredoc at the first delimiter line, so a greedy body that
+        # spans one proves nothing, whatever it parses as.
+        if match and match["delimiter"] not in match["body"].split("\n"):
+            return match["body"]
+    return None
+
+
+_VIEWED_HEADER = re.compile(
+    r"Total Lines: (?P<total>\d{1,9})\nTotal Bytes: (?P<size>\d{1,12})\n"
+    r"Showing lines 1 to (?P=total)\n(?:[^\n]*\n)??(?=1: )"
+)
+
+
+def _viewed_analysis_content(
+    call: Mapping[str, Any], step: Mapping[str, Any]
+) -> str | None:
+    """The whole file a `view_file` call of the analysis path returned, if shown."""
+    observation = step.get("observation")
+    results = observation.get("results") if isinstance(observation, Mapping) else None
+    call_id = call.get("tool_call_id")
+    if not isinstance(results, list) or not isinstance(call_id, str):
+        return None
+    for result in results:
+        if not isinstance(result, Mapping) or result.get("source_call_id") != call_id:
+            continue
+        text = result.get("content")
+        header = _VIEWED_HEADER.search(text) if isinstance(text, str) else None
+        if header is None or not isinstance(text, str):
+            return None
+        lines = text[header.end() :].split("\n")
+        total = int(header["total"])
+        if total < 1 or len(lines) < total:
+            return None
+        body = []
+        for number, line in enumerate(lines[:total], start=1):
+            prefix = f"{number}: "
+            if not line.startswith(prefix):
+                return None
+            body.append(line[len(prefix) :])
+        if any(re.match(r"\d+: ", extra) for extra in lines[total:]):
+            return None  # numbered output past line N: not the file it claims to be
+        content = "\n".join(body)
+        try:
+            # A line cut short is not the whole file, so the size must match.
+            whole = len(content.encode()) == int(header["size"])
+        except (UnicodeEncodeError, ValueError):
+            return None
+        return content if whole else None
+    return None
+
+
+def _call_exited_zero(call: Mapping[str, Any], step: Mapping[str, Any]) -> bool:
+    """Whether the step's observation for this call reports the command exited 0."""
+    observation = step.get("observation")
+    results = observation.get("results") if isinstance(observation, Mapping) else None
+    call_id = call.get("tool_call_id")
+    if not isinstance(results, list) or not isinstance(call_id, str):
+        return False
+    return any(
+        isinstance(result, Mapping)
+        and result.get("source_call_id") == call_id
+        and isinstance(result.get("content"), str)
+        and "The command exited with code 0." in result["content"]
+        for result in results
+    )
+
+
+_ANALYSIS_PATH = r"[\"']?(?:/app/)?analysis\.json[\"']?"
+_UNSEEN_WRITE = re.compile(
+    rf"\d?>>?\|?\s*{_ANALYSIS_PATH}"
+    rf"|\b(?:tee|truncate|rm|shred|unlink|install|ln|mv)\b[^\n;&|]*{_ANALYSIS_PATH}"
+    rf"|\bsed\s+-\S*i\b[^\n]*{_ANALYSIS_PATH}"
+    rf"|\bcp\b(?![^\n;&|]*(?:\s-t|--target-directory))[^\n;&|]*\s{_ANALYSIS_PATH}(?:\s+\d?>[^\n;&|]*)?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
+    r"|\bcp\b[^\n;&|]*\s/app/?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
+    rf"|\bof={_ANALYSIS_PATH}"
+    r"|open\(\s*[\"'][^\"']*analysis\.json[\"']\s*,\s*[\"'][wax]"
+    r"|\.open\(\s*[\"'](?:[wax]|r\+)"
+    r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes|unlink|touch)"
+    r"|\bos\.(?:remove|unlink|rename|replace|truncate)\(",
+    re.MULTILINE,
+)
+
+
+_READ_ONLY_COMMAND = re.compile(
+    r"\A\s*(?:cat|cp|head|tail|wc|ls|stat|jq|grep|less|test|python3?\s+(?:-c|-\s*<<))"
+)
+_OTHER_MUTATORS = re.compile(
+    r"\b(?:sed|perl|awk|mv|rm|tee|sponge|truncate|install|ln|dd|shred)\b"
+    r"|\.write\(|\.write_(?:text|bytes)\(|json\.dump\(|\bshutil\b"
+    r"|open\((?:[^)]*,)?\s*[\"'](?:[wax]|r\+)|mode\s*=\s*[\"'][wax+]"
+)
+_EDIT_TOOLS = {
+    "Edit": "file_path",
+    "MultiEdit": "file_path",
+    "replace_file_content": "TargetFile",
+    "multi_replace_file_content": "TargetFile",
+}
+
+
+def _may_rewrite_analysis(name: object, arguments: Mapping[str, Any]) -> bool:
+    """Whether a call may have changed the file; conservative, whatever its exit."""
+    if name in _EDIT_TOOLS:
+        return arguments.get(_EDIT_TOOLS[str(name)]) == "/app/analysis.json"
+    command = arguments.get("CommandLine" if name == "run_command" else "command")
+    if name not in {"run_command", "Bash"} or not isinstance(command, str):
+        return False
+    if "analysis.json" not in command:
+        return False
+    if _UNSEEN_WRITE.search(command) is not None:
+        return True
+    return (
+        _READ_ONLY_COMMAND.match(command) is None
+        or _OTHER_MUTATORS.search(command) is not None
+    )
+
+
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
     """Find exact reports the analyzer wrote to its declared output path."""
     try:
@@ -486,25 +626,41 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
             arguments = call.get("arguments")
             if not isinstance(arguments, Mapping):
                 continue
+            if _may_rewrite_analysis(call.get("function_name"), arguments):
+                cores = set()
             if call.get("function_name") == "write_to_file":
                 target = arguments.get("TargetFile")
                 content = arguments.get("CodeContent")
             elif call.get("function_name") == "Write":
                 target = arguments.get("file_path")
                 content = arguments.get("content")
+            elif call.get("function_name") == "run_command":
+                # A write that did not run to a zero exit proves nothing.
+                content = (
+                    _heredoc_analysis_content(arguments.get("CommandLine"))
+                    if _call_exited_zero(call, step)
+                    else None
+                )
+                target = "/app/analysis.json"
+            elif call.get("function_name") == "view_file":
+                content = _viewed_analysis_content(call, step)
+                target = arguments.get("AbsolutePath")
             else:
                 continue
             if target != "/app/analysis.json":
                 continue
             if not isinstance(content, str):
                 continue
+            # Each proven write or read-back replaces the file; so does a command that
+            # may write it unseen, which keeps no earlier proof.
+            cores = set()
             try:
                 decoded = json.loads(content)
             except (json.JSONDecodeError, RecursionError):
                 continue
             core = _analysis_report_core(decoded)
             if core is not None:
-                cores.add(core)
+                cores = {core}
     return frozenset(cores)
 
 
