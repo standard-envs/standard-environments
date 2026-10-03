@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-03T03:22:25Z"
+timestamp: "2026-10-03T03:32:34Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -78,8 +78,8 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) plus, only when the worker's user has no home
-(the hosted container), `HOME` set to the job's own `.home` directory, since
+settings, the reviewed selectors) plus, only when the worker's uid has no passwd entry
+(the hosted container runs uid 65532 with `HOME=/`, which Harbor never inherits), `HOME` set to the job's own `.home` directory, since
 Harbor expands `~/.cache/harbor` on import. A laptop keeps its real home, where
 Docker finds its compose plugin. The GCP Batch VM runner
 materializes the phase manifest and task inputs, builds the credential/model

@@ -33,6 +33,7 @@ import hashlib
 import json
 import logging
 import os
+import pwd
 import shutil
 import signal
 import stat
@@ -331,16 +332,12 @@ class EnvironmentBinding(Protocol):
         ...
 
 
-def _process_home() -> Path:
-    """The worker user's home as Harbor will resolve it (HOME, then passwd)."""
-    return Path.home()
-
-
 def _has_home() -> bool:
-    """Whether Harbor, running as this user, can expand `~` at all."""
+    """Whether Harbor can expand `~` without HOME, which it never inherits: only this
+    uid's passwd entry counts (the hosted worker has HOME=/ and no entry)."""
     try:
-        _process_home()
-    except RuntimeError:
+        pwd.getpwuid(os.getuid())
+    except KeyError:
         return False
     return True
 

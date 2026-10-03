@@ -3885,17 +3885,17 @@ def test_harbor_gets_a_per_job_home_when_the_worker_has_none(
 ) -> None:
     """The hosted worker's user has no HOME or passwd entry, so Harbor died importing
     `Path("~/.cache/harbor").expanduser()` (EC2 canary fdcbc305, 2026-10-03)."""
-    import ge_core.adapters.local_runner as local_runner
     from ge_core.harbor.provider_liveness import (
         _reset_docker_client_environment_for_testing,
     )
 
-    def no_home() -> Path:
-        """What `Path.home()` does for a uid with no HOME and no passwd entry."""
-        raise RuntimeError("Could not determine home directory.")
+    def no_passwd_entry(uid: int) -> object:
+        """What `pwd.getpwuid` does for the hosted worker's uid 65532."""
+        raise KeyError(f"getpwuid(): uid not found: {uid}")
 
-    monkeypatch.delenv("HOME", raising=False)
-    monkeypatch.setattr(local_runner, "_process_home", no_home)
+    # Prod's worker: Docker sets HOME=/ but the child never inherits it (Codex PR 661).
+    monkeypatch.setenv("HOME", "/")
+    monkeypatch.setattr("pwd.getpwuid", no_passwd_entry)
     _reset_docker_client_environment_for_testing()
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     spec = _spec()
