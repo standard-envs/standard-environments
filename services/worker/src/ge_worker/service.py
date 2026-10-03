@@ -2163,7 +2163,10 @@ class JobService:
 
         try:
             if not job.runner_image_run_id:
-                started = await client.start_runner_image(request)
+                from ge_core.runner_build_admission import issue_build_admission
+
+                authorized = await asyncio.to_thread(issue_build_admission, request)
+                started = await client.start_runner_image(authorized)
                 if not started.run_id:
                     raise ConnectionError(
                         "runner preparation has no exact run identity"

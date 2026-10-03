@@ -21,6 +21,9 @@ from temporalio.exceptions import (
 from ge_api.services.temporal_control import StartedImages
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.ports.runner import RunStatus
+from ge_core.runner_build_admission import (
+    issue_build_admission as real_issue_build_admission,
+)
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
 from ge_worker.service import JobService
 
@@ -30,6 +33,17 @@ def preparation(monkeypatch):
     """Use the real worker preparation routine with controlled external probes."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core.runner_build_admission import authorize_request
+
+    key = Ed25519PrivateKey.generate()
+    expiry = int(datetime.now(UTC).timestamp()) + 3600
+    request = authorize_request(request, key, expires_at=expiry)
+    monkeypatch.setattr(
+        "ge_core.runner_build_admission.issue_build_admission",
+        lambda r: authorize_request(r, key, expires_at=expiry),
     )
     digest = request.repository + "@sha256:" + "c" * 64
     job = SimpleNamespace(
@@ -472,6 +486,9 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
         image_request.contract,
         image_request.source_commit,
     )
+    from ge_core.runner_build_admission import issue_build_admission
+
+    image_request = issue_build_admission(image_request)
     monkeypatch.setattr("ge_worker.service.build_request", lambda *_: image_request)
     job.environment = provider
     job.runner_image_workflow_id = image_request.workflow_id
@@ -909,3 +926,50 @@ async def test_coalesced_success_returns_the_probe_tasks_digest(preparation):
     assert first_job.runner_image_run_id is second_job.runner_image_run_id is None
     assert runner._probe_mock.await_count == 1
     client.start_runner_image.assert_not_awaited()
+
+
+async def test_worker_build_start_carries_real_admission_of_current_contract(
+    preparation, monkeypatch, tmp_path
+):
+    """The actual worker issuer signs current facts before starting Temporal work."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core import runner_build_admission
+
+    service, job, runner, client, session, request = preparation
+    key = Ed25519PrivateKey.generate()
+    path = tmp_path / "worker-admission.pem"
+    path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    path.chmod(0o600)
+    monkeypatch.setattr(
+        runner_build_admission,
+        "get_settings",
+        lambda: SimpleNamespace(
+            runner_publication=SimpleNamespace(admission_signing_key_file=path)
+        ),
+    )
+    monkeypatch.setattr(
+        runner_build_admission, "issue_build_admission", real_issue_build_admission
+    )
+    monkeypatch.setattr(
+        runner_build_admission, "admission_public_key", lambda: key.public_key()
+    )
+    job.runner_image_run_id = None
+    client.runner_image_result.return_value = None
+    assert await service._prepare_runner_image(session, job) == 10
+    sent = client.start_runner_image.await_args.args[0]
+    runner_build_admission.verify_build_admission(sent)
+    assert sent.workflow_id == request.workflow_id
+    assert (
+        sent.contract == request.contract
+        and sent.source_commit == request.source_commit
+    )
+    assert sent.repository == request.repository and sent.authority == request.authority
+    assert job.runner_image_run_id == "new-run"

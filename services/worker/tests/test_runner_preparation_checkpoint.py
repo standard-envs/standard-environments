@@ -30,6 +30,31 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
     engine, tmp_path, monkeypatch, during_probe
 ):
     """The next host retains the pause and commits its credited clock before create."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core import runner_build_admission
+
+    key = Ed25519PrivateKey.generate()
+    key_path = tmp_path / "worker-admission.pem"
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    key_path.chmod(0o600)
+    monkeypatch.setattr(
+        runner_build_admission,
+        "get_settings",
+        lambda: SimpleNamespace(
+            runner_publication=SimpleNamespace(admission_signing_key_file=key_path)
+        ),
+    )
+    monkeypatch.setattr(
+        runner_build_admission, "admission_public_key", lambda: key.public_key()
+    )
     factory = async_sessionmaker(engine, expire_on_commit=False)
     first = Harness(tmp_path / "first")
 
@@ -52,10 +77,14 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
     )
     monkeypatch.setattr(GcpBatchRunner, "runner_image_request", lambda *_: request)
     first.images.labels = {**current_labels(), REQUIREMENTS_LABEL: "old"}
+
+    async def start_authorized(sent):
+        """Require the real worker signature before exposing the crash seam."""
+        runner_build_admission.verify_build_admission(sent)
+        return StartedImages(request.workflow_id, "run")
+
     client = SimpleNamespace(
-        start_runner_image=AsyncMock(
-            return_value=StartedImages(request.workflow_id, "run")
-        ),
+        start_runner_image=AsyncMock(side_effect=start_authorized),
         runner_image_result=AsyncMock(return_value=None),
     )
     async with factory() as session:
