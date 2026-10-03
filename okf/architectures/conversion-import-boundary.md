@@ -18,9 +18,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:10Z"
-  details: "OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed."
-  method: "OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Earlier: automated-schema-check"
+  at: "2026-10-03T04:40:30Z"
+  details: "OKF sweep (2026-10-02): import module now names HarborDatasetImporter and PostgresDatasetPublisher called by the publish activity; signature and signed-manifest claims removed; example manifest replaced by the top-level shape; 304 claim replaced by the duplicate import report; worker database claims narrowed. Review fix (2026-10-03, round 3): the sole-writer claim is scoped to canonical v1 publications, and the older ge-ingest dataset directory ingest is named as a second writer of Dataset and Task rows."
+  method: "OKF sweep (2026-10-02): read the module, seam, invariants and diagram passages against harbor_dataset_import.py (HarborDatasetManifestV1, ImportReport), harbor_dataset_publish.py (precheck duplicate path, record_terminal) and dataset_activities.py (session_scope uses, publish activity). Review fix (2026-10-03, round 3): read it against ingest_dataset, _ingest_one_task and _upsert_dataset in ge_api/services/ingest.py and the dataset command in ge_api/cli.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -77,11 +77,11 @@ The Conversion Module operates out-of-band as an asynchronous pipeline orchestra
 - **Transformation & Normalization**: Transforms heterogeneous source representations into standardized Harbor task directories containing `task.toml`, `instruction.md`, `environment/`, `solution/`, and `tests/`.
 - **Content Addressing & Blob Emission**: Writes every generated file into Content-Addressed Storage (CAS) keyed by SHA-256 digests (`blobs/sha256/..`).
 - **Seam Artifact Generation**: Synthesizes the canonical artifact: `harbor-dataset-manifest.v1.json`.
-- **Isolation Guarantee**: The conversion stages run in isolated worker sandboxes and write no dataset or task rows; they update only the pipeline run's own state row. Catalog rows are written only by the publish stage described below.
+- **Isolation Guarantee**: The conversion stages run in isolated worker sandboxes and write no dataset or task rows; they update only the pipeline run's own state row. In this pipeline, catalog rows are written only by the publish stage described below.
 
 ### 2. Import Module (Lightweight, Synchronous, Fail-Closed)
 
-The Import Module is `HarborDatasetImporter` (`services/api/src/ge_api/services/harbor_dataset_import.py`, which validates the manifest) and `PostgresDatasetPublisher` (`services/api/src/ge_api/services/harbor_dataset_publish.py`, which writes the rows). The `publish` activity in `services/orchestrator/src/ge_orchestrator/dataset_activities.py` calls them, and they are the only path that writes catalog rows:
+The Import Module is `HarborDatasetImporter` (`services/api/src/ge_api/services/harbor_dataset_import.py`, which validates the manifest) and `PostgresDatasetPublisher` (`services/api/src/ge_api/services/harbor_dataset_publish.py`, which writes the rows). The `publish` activity in `services/orchestrator/src/ge_orchestrator/dataset_activities.py` calls them. For a canonical v1 publication they are the only path that writes catalog rows. The older directory ingest, `ge-ingest dataset` on a `dataset.toml` tree (`ingest_dataset` in `services/api/src/ge_api/services/ingest.py`), still inserts `Dataset` and `Task` rows without this publisher. The canonical path:
 
 - **Manifest Ingestion**: Consumes exclusively valid, content-addressed `harbor-dataset-manifest.v1.json` payloads.
 - **Fast Integrity Verification**: Verifies the manifest schema, rejects unknown fields (every model is closed), snapshots each declared object and checks its SHA-256 digest, and checks storage's receipt for every uploaded digest. Manifests carry digests, not signatures.

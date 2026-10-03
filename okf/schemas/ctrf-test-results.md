@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_reward_details.py"
 verified:
   by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
-  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed."
-  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Earlier: automated-schema-check"
+  at: "2026-10-03T04:40:30Z"
+  details: "OKF sweep (2026-10-02): rewrote the whole body to the three files ge-rewardkit writes and state that no CTRF report exists; title and description corrected. Review fix (2026-10-03): the reward-details scored example no longer carries a criterion error, an errored example is added, and attempts is listed. Review fix (2026-10-03, round 3): a reward-details value is one detail object or a list when rewards share a dimension name; a list example is added."
+  method: "OKF sweep (2026-10-02): read against ge_criteria/verifier.py, rewardkit runner.py, reward.py and models.py, images/verifier/README.md and services/api/tests/test_reward_details.py. Review fix (2026-10-03): read both examples against _score_error, run_reward_resilient and _detail in ge_criteria/verifier.py and rewardkit Reward.to_detail_dict and Score.to_dict. Review fix (2026-10-03, round 3): read it against _output_state and _group_scores in ge_criteria/verifier.py and _detail_items in ge_core/harbor/reward_details.py. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -50,7 +50,7 @@ A flat object from reward name to a float. Harbor requires every value to be num
 
 ## `reward-details.json`
 
-An object keyed by reward name. Each value has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
+An object keyed by reward name. A value is one detail object, or a list of them when several discovered rewards share a dimension name (`_output_state`); ingest accepts both (`_detail_items` in `packages/ge-core/src/ge_core/harbor/reward_details.py`). Each detail object has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
 
 ```json
 {
@@ -88,6 +88,19 @@ A criterion that carries an `error` fails its whole dimension (`_score_error`): 
     ],
     "attempts": 3
   }
+}
+```
+
+Two rewards named `correctness` produce a list under that key, while `reward.json` holds one collapsed number for it:
+
+```json
+{
+  "correctness": [
+    { "score": 1.0, "kind": "programmatic", "status": "scored", "attempts": 1,
+      "criteria": [{ "name": "file_exists", "value": 1, "raw": true, "weight": 1 }] },
+    { "score": 0.0, "kind": "programmatic", "status": "scored", "attempts": 1,
+      "criteria": [{ "name": "row_count", "value": 0, "raw": false, "weight": 1 }] }
+  ]
 }
 ```
 
