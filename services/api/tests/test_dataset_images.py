@@ -716,6 +716,95 @@ async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
     assert await di.dataset_dir_for(session, "unknown-org") == "unknown-org"
 
 
+async def _definition(session, catalog_dataset_id: str, root: str) -> None:
+    """One active pipeline definition whose catalog directory is *root*."""
+    from uuid import uuid4
+
+    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+
+    session.add(
+        DatasetPipelineDefinition(
+            definition_id=uuid4(),
+            catalog_dataset_id=catalog_dataset_id,
+            dataset_root=root,
+            tasks_path=f"{root}/tasks",
+            manifest_path=f"{root}/tasks/dataset.toml",
+            task_index_path=f"{root}/task-index.json",
+            source_id="example/source",
+            source_revision="r1",
+            family="example",
+            readiness="runnable",
+            task_count=1,
+            adapter_name="catalog-adoption",
+            adapter_version="1",
+            mapping_digest="sha256:" + "a" * 64,
+            catalog_digest="sha256:" + "b" * 64,
+            blocked_reasons=[],
+        )
+    )
+    await session.flush()
+
+
+async def _imported(session, catalog_dataset_id: str, org: str, seed: str) -> None:
+    """One stored task of *org*, imported through *catalog_dataset_id*'s publication."""
+    from test_dataset_reads_api import _member, _publication
+
+    dataset_id = await _publication(
+        session, name=catalog_dataset_id, seed=seed, task_count=1
+    )
+    task = await _member(session, dataset_id, ordinal=0, seed=seed)
+    task.org = org
+    await session.flush()
+
+
+async def test_an_org_named_unlike_its_catalog_dir_resolves_through_its_import(
+    session, users
+) -> None:
+    """`tinycomputerai/bun-server-bench` lives in `bun-server-bench/`; the org's
+    stored tasks name the catalog id they were imported from, whatever it is called."""
+    await _definition(session, "tinycomputerai/bun-server-bench", "bun-server-bench")
+    await _imported(session, "tinycomputerai/bun-server-bench", "tinycomputerai", "t")
+    await _definition(session, "nvidia/cvdp_benchmark", "cvdp-benchmark")
+    await _imported(session, "nvidia/cvdp_benchmark", "cvdp_agentic", "c")
+
+    assert await di.dataset_dir_for(session, "tinycomputerai") == "bun-server-bench"
+    assert await di.dataset_dir_for(session, "cvdp_agentic") == "cvdp-benchmark"
+
+
+async def test_an_org_imported_from_two_catalog_dirs_is_refused(session, users) -> None:
+    """One directory per publish: an org spread over two is named, not guessed."""
+    for name in ("swe-gen-cpp", "swe-gen-go"):
+        await _definition(session, f"abundant/{name}", name)
+        await _imported(session, f"abundant/{name}", "abundant", name)
+
+    with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous") as exc:
+        await di.dataset_dir_for(session, "abundant")
+    assert exc.value.detail == "abundant: swe-gen-cpp, swe-gen-go"
+
+
+async def test_a_catalog_id_that_names_the_org_still_decides_its_dir(
+    session, users
+) -> None:
+    """The name match comes first, so an org it already resolves keeps its directory
+    even when some of its tasks were imported from a second one."""
+    await _definition(session, "metro/metro", "metro")
+    await _definition(session, "metro/metro-heldout", "metro-heldout")
+    await _imported(session, "metro/metro-heldout", "metro", "h")
+
+    assert await di.dataset_dir_for(session, "metro") == "metro"
+
+
+async def test_an_inactive_definition_resolves_nothing(session, users) -> None:
+    """A retired definition's directory is not where the org publishes from."""
+    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+
+    await _definition(session, "old-org/retired", "retired")
+    await _imported(session, "old-org/retired", "old-org", "r")
+    await session.execute(sa.update(DatasetPipelineDefinition).values(active=False))
+
+    assert await di.dataset_dir_for(session, "old-org") == "old-org"
+
+
 # --- Devin pass 2 on #133 -----------------------------------------------------
 
 

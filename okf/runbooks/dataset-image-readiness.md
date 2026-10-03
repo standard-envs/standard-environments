@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-10-03T17:40:46Z"
+timestamp: "2026-10-03T18:46:10Z"
 status: stable
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
@@ -25,10 +25,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "claude/local-docker-public-digests"
-  at: "2026-10-03T17:40:46Z"
-  method: "Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
-  details: "Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
+  by: "claude/dataset-images-catalog-dir"
+  at: "2026-10-03T18:46:10Z"
+  method: "Catalog directory lookup (2026-10-03): new paragraph under Commands read against dataset_images.dataset_dir_for and checked on this box's database: 206 of 209 task orgs resolve to an existing catalog directory (177 before), three are ambiguous. Earlier: Local Docker public digests (2026-10-02): extended the 2026-09-28 principal decision paragraph to the local Docker lane; read against sandbox._docker_images_from and local_image_staging. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose-after-readiness section says publish and import refuse an unrunnable task as task_compose_refused and names the allowed bridge forms; read against bundles.parse_bundle and harbor_dataset_import.py. Re-read after merging the PR 662 sweep."
+  details: "Catalog directory lookup (2026-10-03): the Commands section says how a task org's catalog directory is found and which orgs are refused as ambiguous. Earlier: OKF sweep (2026-10-02): read the image-publish hold paragraphs and the smoke-run step against services/worker/src/ge_worker/service.py (_check_image_publish, PREPARE_STEPS), phases.py, services/api/src/ge_api/services/jobs.py (pending_publish_hold), temporal_control.py (poll_images, start_images) and packages/ge-core/src/ge_core/runner_contract.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; readiness is unchanged. OKF sweep (2026-10-02): the held-job restart text now names _check_image_publish and start_images with no stored run id; the replacement-job hold copies only wait_reason and last_error; the cloud smoke step says readiness reports runner_image_behind_contract instead of deploying runner images. The prepare-step claim was traced and kept."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -75,6 +75,16 @@ refusing an image the registry had.
 
 Run these from a checkout with the catalog + registry reachable (the same
 environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`.
+
+The org's catalog directory (`portfolio.toml`, Dockerfiles) is resolved by
+`dataset_images.dataset_dir_for`: the active pipeline definition whose catalog
+id is the org or ends in `/<org>`; failing that, the definition whose catalog id
+the org's stored tasks were imported from (`canonical_dataset_publications.name`),
+which covers ids like `tinycomputerai/bun-server-bench` and
+`nvidia/cvdp_benchmark`; failing that, a directory named after the org. An org
+that resolves to more than one directory is refused with
+`catalog_dataset_ambiguous` (three today: `abundant`, `blobfishai`, `scaleai`);
+one publish reads one directory.
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,

@@ -18,7 +18,10 @@ from urllib.parse import urlsplit
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
+from ge_api.db.tables.canonical_datasets import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+)
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
 from ge_api.services import dataset_queue
@@ -441,22 +444,43 @@ def _tail(text: str, lines: int = 15) -> str:
 
 
 async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
-    """The active pipeline definition's catalog dir for a task org, else the org."""
+    """A task org's catalog dir: the active definition its name matches, else the
+    one its stored tasks were imported from, else the org itself."""
+    active = sa.select(DatasetPipelineDefinition.dataset_root).where(
+        DatasetPipelineDefinition.active.is_(True)
+    )
     roots = list(
         await session.scalars(
-            sa.select(DatasetPipelineDefinition.dataset_root)
-            .where(
-                DatasetPipelineDefinition.active.is_(True),
+            active.where(
                 sa.or_(
                     DatasetPipelineDefinition.catalog_dataset_id == dataset,
                     DatasetPipelineDefinition.catalog_dataset_id.like(
                         _dataset_suffix_pattern(dataset), escape="\\"
                     ),
                 ),
-            )
-            .distinct()
+            ).distinct()
         )
     )
+    if not roots:
+        # An org need not appear in its catalog id (`<org>/<name>`, or neither
+        # part): the import recorded which id each stored task came from.
+        roots = list(
+            await session.scalars(
+                active.join(
+                    CanonicalDatasetPublication,
+                    CanonicalDatasetPublication.name
+                    == DatasetPipelineDefinition.catalog_dataset_id,
+                )
+                .join(
+                    CanonicalDatasetTask,
+                    CanonicalDatasetTask.dataset_id
+                    == CanonicalDatasetPublication.dataset_id,
+                )
+                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+                .where(Task.org == dataset)
+                .distinct()
+            )
+        )
     if len(roots) > 1:
         raise ImagePublishError(
             "catalog_dataset_ambiguous", f"{dataset}: {', '.join(sorted(roots))}"
