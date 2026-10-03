@@ -35,6 +35,7 @@ class _ComposeLoader(yaml.SafeLoader):
     """SafeLoader that stops at `_MAX_PARSED_NODES`."""
 
     parsed_nodes = 0
+    merged_pairs = 0
 
     def compose_node(self, parent: Any, index: Any) -> Any:
         """Count each node as it is composed, and stop past the limit."""
@@ -46,22 +47,14 @@ class _ComposeLoader(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
-        """Charge the pairs a `<<` merge copies to the same limit, before it copies."""
-        for key, value in node.value:
-            if key.tag == "tag:yaml.org,2002:merge":
-                merged = (
-                    value.value if isinstance(value, yaml.SequenceNode) else [value]
-                )
-                self.parsed_nodes += sum(
-                    len(item.value)
-                    for item in merged
-                    if isinstance(item, yaml.MappingNode)
-                )
-        if self.parsed_nodes > _MAX_PARSED_NODES:
-            raise ValueError(
-                f"task Compose holds more than {_MAX_PARSED_NODES} YAML nodes"
-            )
+        """Charge each map at its size once flattened. PyYAML flattens a `<<` source
+        through this method just before it copies it, so every copy is paid for."""
         super().flatten_mapping(node)
+        self.merged_pairs += len(node.value)
+        if self.merged_pairs > _MAX_PARSED_NODES:
+            raise ValueError(
+                f"task Compose merges more than {_MAX_PARSED_NODES} YAML pairs"
+            )
 
 
 def _compose_tag(loader: yaml.SafeLoader, node: yaml.Node) -> _ComposeTag:

@@ -27,8 +27,8 @@ sources:
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
   by: "claude-opus-5-5"
-  at: "2026-10-03T10:01:39Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the shared-runtime section's allowed and refused Compose forms, the egress-sidecar rule, the namespace-join rules, the node, character and type caps and the plain-hostname rule read against compose_networks.py and source_environment.start; a local reproduction of METADATA_GUARD blocked each allowed network form and docker run --add-host with a newline wrote a second /etc/hosts line; test_compose_bridge_networking.py green. Re-read after merging the PR 662 sweep. Round 13: the reserved sidecar name and the merge-key budget read against compose_networks.validate_compose_networks and _ComposeLoader.flatten_mapping."
+  at: "2026-10-03T10:30:51Z"
+  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the shared-runtime section's allowed and refused Compose forms, the egress-sidecar rule, the namespace-join rules, the node, character and type caps and the plain-hostname rule read against compose_networks.py and source_environment.start; a local reproduction of METADATA_GUARD blocked each allowed network form and docker run --add-host with a newline wrote a second /etc/hosts line; test_compose_bridge_networking.py green. Re-read after merging the PR 662 sweep. Round 13: the reserved sidecar name and the merge-key budget read against compose_networks.validate_compose_networks and _ComposeLoader.flatten_mapping. Round 14: the merge budget sentence re-read against _ComposeLoader.flatten_mapping."
   details: "Earlier: OKF sweep (2026-10-02): read the boot image, purge delete, shared Compose validation and source token passages against ports/storage.py, adapters/gcs_storage.py, services/api run_purge.py, Makefile, scripts/bake_batch_boot_image.py, infra/gcpbatch/main.tf, gcp_batch/runner.py, source_token_channel.py and adapters/local_runner.py. Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. OKF sweep (2026-10-02): boot image baking now names the bake script and Terraform image-family lookup instead of Packer and a timing claim; ObjectStorage.delete exists but purge never calls it; SourceDockerEnvironment is named for the GCP phase runner; the source token channel is described as opened only when a token source is passed, which the phase entry point does not do."
   status: pass
 stale_after: "2027-08-29"
@@ -283,7 +283,7 @@ sibling may not set `ports`, `expose`, `hostname` or `extra_hosts`; a `service:`
 that loops refuses, and the chain walk reads each service once. A file whose aliases expand
 past 20,000 nodes, or past 2 MiB of string characters, refuses before any per-service scan
 (the largest published file holds 260 nodes and 6.7 KB). Only Compose's own value types load:
-`!!binary`, `!!set`, `!!omap` and `!!pairs` values refuse, so the caps count everything the checks read. Parsing itself stops at 50,000 YAML nodes, and the pairs a `<<` merge copies count toward that limit before they copy.
+`!!binary`, `!!set`, `!!omap` and `!!pairs` values refuse, so the caps count everything the checks read. Parsing itself stops at 50,000 YAML nodes, and `<<` merges stop at 50,000 pairs: each merged map is charged at its flattened size before it is copied.
 A task may not define a service named `harbor-docker-egress-control-sidecar`: Compose would merge it into Harbor's sidecar, which holds `NET_ADMIN`.
 An `extra_hosts` host must be a plain hostname (letters, digits, `.`, `_`, `-`), because Docker
 writes it into `/etc/hosts` as given, line breaks included.

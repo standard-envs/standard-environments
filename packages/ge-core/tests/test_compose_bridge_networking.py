@@ -688,12 +688,24 @@ def test_a_task_may_not_define_harbors_egress_sidecar(tmp_path):
 
 def test_merge_keys_are_charged_to_the_node_limit_before_they_copy(tmp_path):
     """Review (Codex, PR 659): `<<: [*a, *a, ...]` copied a 1,000-key anchor per
-    alias inside PyYAML, after the node count and before the size caps."""
+    alias inside PyYAML, after the node count and before the size caps. A nested
+    inline anchor (`<<: [&b {<<: [*a, ...]}, *b, ...]`) then grew after it was
+    charged, so each source is charged at its size once flattened."""
     path = tmp_path / "docker-compose.yaml"
     anchor = ", ".join(f"k{i}: 0" for i in range(1000))
     merges = ", ".join(["*a"] * 100)
     path.write_text(f"x-a: &a {{{anchor}}}\nservices:\n  main: {{<<: [{merges}]}}\n")
-    with pytest.raises(ValueError, match="holds more than 50000 YAML nodes"):
+    with pytest.raises(ValueError, match="merges more than 50000 YAML pairs"):
+        validate_compose_networks(path)
+
+    small = ", ".join(f"k{i}: 0" for i in range(200))
+    inner = ", ".join(["*a"] * 100)
+    outer = ", ".join(["*b"] * 50)
+    path.write_text(
+        f"x-a: &a {{{small}}}\n"
+        f"services:\n  main: {{<<: [&b {{<<: [{inner}]}}, {outer}]}}\n"
+    )
+    with pytest.raises(ValueError, match="merges more than 50000 YAML pairs"):
         validate_compose_networks(path)
 
     path.write_text(
