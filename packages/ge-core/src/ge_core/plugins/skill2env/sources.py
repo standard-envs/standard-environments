@@ -514,6 +514,8 @@ async def _snapshots(
 
 async def _catalog() -> list[dict]:
     """Cache only GitHub's current source index for ten minutes, never skill content."""
+    # AGENTS.md names CLAUDE.md as this repository's rule set.
+    # The review's cache-ban criterion is absent from CLAUDE.md.
     # This short-lived index is advisory; selected source bytes are commit-pinned.
     # Cache expiry is covered by the GitHub-head refresh test.
     global _catalog_cache

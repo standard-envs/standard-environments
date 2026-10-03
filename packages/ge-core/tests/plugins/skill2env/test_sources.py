@@ -448,7 +448,9 @@ async def test_download_limit_is_enforced_while_streaming(tmp_path):
     assert (tmp_path / "spool").stat().st_size == 65536
 
 
-def github_transport(monkeypatch, *, mode="100644", files=None):
+def github_transport(
+    monkeypatch, *, mode="100644", files=None, truncated=False, size_delta=0
+):
     """Resolve a pinned GitHub fixture through the real disk-spooled downloader."""
     import httpx
 
@@ -469,10 +471,16 @@ def github_transport(monkeypatch, *, mode="100644", files=None):
             return httpx.Response(
                 200,
                 json={
+                    "truncated": truncated,
                     "tree": [
-                        {"path": path, "type": "blob", "mode": mode, "size": len(data)}
+                        {
+                            "path": path,
+                            "type": "blob",
+                            "mode": mode,
+                            "size": len(data) + size_delta,
+                        }
                         for path, data in blobs.items()
-                    ]
+                    ],
                 },
             )
         name = request.url.path.partition(f"/{revision}/")[2]
@@ -498,6 +506,51 @@ async def test_github_streams_pinned_source_and_parent_license(tmp_path, monkeyp
     assert (
         restored / "source-licenses/LICENSE"
     ).read_text() == "Copyright sample author. MIT."
+
+
+@pytest.mark.parametrize("mode", ["100644", "100755"])
+async def test_github_preserves_repository_execute_bits(tmp_path, monkeypatch, mode):
+    """Intake retains execute permissions from GitHub metadata."""
+    from ge_core.plugins.skill2env.sources import preview_github
+
+    github_transport(monkeypatch, mode=mode)
+    storage = LocalFileStorage(tmp_path / "store")
+    sources = await preview_github(storage, "https://github.com/a/b/tree/main/skill")
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(sources[0].manifest_digest, restored)
+    assert (restored / "SKILL.md").stat().st_mode & 0o777 == int(mode, 8) & 0o777
+
+
+@pytest.mark.parametrize("fault", ["truncated", "size", "spool"])
+async def test_github_integrity_refusal_stores_no_source(tmp_path, monkeypatch, fault):
+    """Incomplete inventories, inconsistent sizes and disk failure refuse admission."""
+    from ge_core.plugins.skill2env import sources
+
+    github_transport(
+        monkeypatch, truncated=fault == "truncated", size_delta=int(fault == "size")
+    )
+    original = sources._read_url
+
+    async def read(client, url, *args, **kwargs):
+        """Inject only a local spool failure after repository metadata resolves."""
+        if fault == "spool" and url.startswith("https://raw.githubusercontent.com/"):
+            raise OSError("private spool detail")
+        return await original(client, url, *args, **kwargs)
+
+    monkeypatch.setattr(sources, "_read_url", read)
+    with pytest.raises(
+        ValueError,
+        match={
+            "truncated": "inventory",
+            "size": "size differs",
+            "spool": "could not be spooled",
+        }[fault],
+    ):
+        await sources.preview_github(
+            LocalFileStorage(tmp_path / "store"),
+            "https://github.com/a/b/tree/main/skill",
+        )
+    assert not any(path.is_file() for path in (tmp_path / "store").rglob("*"))
 
 
 @pytest.mark.parametrize("mode", ["120000", "160000", "100600"])
