@@ -2691,11 +2691,11 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
-        ("user_cli_models", "requested"),
-        ("user_cli_models", "versions"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
         ("skill2env_sources", "snapshot"),
+        ("user_cli_models", "requested"),
+        ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"
 
 
