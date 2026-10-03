@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import time
 from argparse import Namespace
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from queue import Queue
@@ -4671,13 +4672,24 @@ def test_benchmark_import_acceptance_migration_round_trip(
         engine.dispose()
 
 
+@pytest.fixture
+def custom_benchmark_downgrade_database(database_url: str) -> Iterator[str]:
+    """A refused downgrade can commit earlier DDL, so it owns a disposable schema."""
+    with temporary_migrated_database(
+        database_url, purpose="custom-benchmark-downgrade"
+    ) as url:
+        yield url
+
+
 def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
-    migrated_database: str,
+    custom_benchmark_downgrade_database: str,
 ) -> None:
     """Code review, PR 575: with no run group over one, the downgrade dropped the
     tables and every user's benchmarks with them; it refuses while any exist."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(custom_benchmark_downgrade_database)
+    engine = sa.create_engine(
+        custom_benchmark_downgrade_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     try:
         with engine.begin() as connection:
@@ -4719,11 +4731,13 @@ def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
 
 
 def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
-    migrated_database: str,
+    custom_benchmark_downgrade_database: str,
 ) -> None:
     """The downgrade refuses while any run group names a custom benchmark."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(custom_benchmark_downgrade_database)
+    engine = sa.create_engine(
+        custom_benchmark_downgrade_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     benchmark_id = uuid4()
     digest = "sha256:" + "e" * 64
