@@ -496,7 +496,7 @@ def _heredoc_analysis_content(command: object) -> str | None:
 
 
 _VIEWED_HEADER = re.compile(
-    r"Total Lines: (?P<total>\d+)\nTotal Bytes: (?P<size>\d+)\n"
+    r"Total Lines: (?P<total>\d{1,9})\nTotal Bytes: (?P<size>\d{1,12})\n"
     r"Showing lines 1 to (?P=total)\n(?:[^\n]*\n)??(?=1: )"
 )
 
@@ -560,10 +560,11 @@ _UNSEEN_WRITE = re.compile(
     rf"\d?>>?\|?\s*{_ANALYSIS_PATH}"
     rf"|\b(?:tee|truncate|rm|shred|unlink|install|ln|mv)\b[^\n;&|]*{_ANALYSIS_PATH}"
     rf"|\bsed\s+-\S*i\b[^\n]*{_ANALYSIS_PATH}"
-    rf"|\bcp\b[^\n;&|]*\s{_ANALYSIS_PATH}(?:\s+\d?>[^\n;&|]*)?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
+    rf"|\bcp\b(?![^\n;&|]*(?:\s-t|--target-directory))[^\n;&|]*\s{_ANALYSIS_PATH}(?:\s+\d?>[^\n;&|]*)?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
     r"|\bcp\b[^\n;&|]*\s/app/?\s*(?:#[^\n]*)?(?:$|[;&|\n])"
     rf"|\bof={_ANALYSIS_PATH}"
     r"|open\(\s*[\"'][^\"']*analysis\.json[\"']\s*,\s*[\"'][wax]"
+    r"|\.open\(\s*[\"'](?:[wax]|r\+)"
     r"|analysis\.json[\"']?\)?\.(?:write_text|write_bytes|unlink|touch)"
     r"|\bos\.(?:remove|unlink|rename|replace|truncate)\(",
     re.MULTILINE,
@@ -576,7 +577,7 @@ _READ_ONLY_COMMAND = re.compile(
 _OTHER_MUTATORS = re.compile(
     r"\b(?:sed|perl|awk|mv|rm|tee|sponge|truncate|install|ln|dd|shred)\b"
     r"|\.write\(|\.write_(?:text|bytes)\(|json\.dump\(|\bshutil\b"
-    r"|open\([^)]*,\s*[\"'](?:[wax]|r\+)|mode\s*=\s*[\"'][wax+]"
+    r"|open\((?:[^)]*,)?\s*[\"'](?:[wax]|r\+)|mode\s*=\s*[\"'][wax+]"
 )
 _EDIT_TOOLS = {
     "Edit": "file_path",

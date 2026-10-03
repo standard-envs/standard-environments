@@ -695,6 +695,10 @@ _LATER_COMMANDS = {
     "cp_into_directory": "cp /tmp/analysis.json /app/ # {body}",
     "sponge": "jq . /tmp/x | sponge /app/analysis.json # {body}",
     "python_script": "python3 fix.py /app/analysis.json # {body}",
+    "pathlib_open": (
+        "python3 -c \"from pathlib import Path; Path('/app/analysis.json').open('w')\""
+        " # {body}"
+    ),
     "python_shutil": (
         "python3 -c \"import shutil; shutil.copy('/tmp/x', '/app/analysis.json')\""
         " # {body}"
@@ -2913,6 +2917,52 @@ def test_a_later_edit_tool_call_on_the_analysis_file_drops_the_proof(
     (candidate_dir / "artifacts/analysis.json").unlink()
     (candidate_dir / "agent").mkdir()
     (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
+def test_copying_out_with_a_target_directory_keeps_the_proof(tmp_path: Path) -> None:
+    """`cp -t DIR file` reads the file as a source, so the proven report stands."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    steps = [
+        _legacy_analysis_write(kept)["steps"][0],
+        _legacy_heredoc_analysis_write("cp -t /tmp /app/analysis.json # {body}", kept)[
+            "steps"
+        ][0],
+    ]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert not inventory.issues
+
+
+def test_view_file_readback_with_an_oversized_line_count_is_quarantined(
+    tmp_path: Path,
+) -> None:
+    """A thousand-digit Total Lines is quarantined for that trial, never raised."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    kept = {key: value for key, value in report.items() if key != "trial_name"}
+    trajectory = _legacy_view_file_read(kept)
+    result = trajectory["steps"][0]["observation"]["results"][0]
+    result["content"] = result["content"].replace(
+        "Total Lines: ", "Total Lines: " + "9" * 5000 + "0", 1
+    )
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(json.dumps(trajectory))
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)
 
