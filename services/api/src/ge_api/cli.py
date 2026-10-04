@@ -3363,40 +3363,40 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
     reports: list[CliRunImportReport] = []
     if not args.apply:
-        async with session_scope() as session:
-            for dataset in inventory.datasets:
-                dataset_issues = tuple(
-                    issues_by_dataset.get(dataset.catalog_dataset_id, ())
+        for dataset in inventory.datasets:
+            dataset_issues = tuple(
+                issues_by_dataset.get(dataset.catalog_dataset_id, ())
+            )
+            if dataset_issues:
+                reports.append(
+                    _failed_cli_run_report(dataset, dataset_issues, dry_run=True)
                 )
-                if dataset_issues:
-                    reports.append(
-                        _failed_cli_run_report(dataset, dataset_issues, dry_run=True)
-                    )
-                    continue
-                try:
+                continue
+            try:
+                async with session_scope() as session:
                     reports.append(
                         await plan_cli_run_import(
                             session, dataset, principal, **policy_kwargs
                         )
                     )
-                except CliRunImportConflict as exc:
-                    conflict_issue = CliRunImportIssue("import_conflict", str(exc))
-                    issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
-                        conflict_issue
-                    )
-                    reports.append(
-                        _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
-                    )
-                except Exception as exc:  # noqa: BLE001 - a plan failure is a coded issue
-                    error_issue = CliRunImportIssue(
-                        "import_error", f"{type(exc).__name__}: {exc}"
-                    )
-                    issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
-                        error_issue
-                    )
-                    reports.append(
-                        _failed_cli_run_report(dataset, (error_issue,), dry_run=True)
-                    )
+            except CliRunImportConflict as exc:
+                conflict_issue = CliRunImportIssue("import_conflict", str(exc))
+                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                    conflict_issue
+                )
+                reports.append(
+                    _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
+                )
+            except Exception as exc:  # noqa: BLE001 - a plan failure is a coded issue
+                error_issue = CliRunImportIssue(
+                    "import_error", f"{type(exc).__name__}: {exc}"
+                )
+                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                    error_issue
+                )
+                reports.append(
+                    _failed_cli_run_report(dataset, (error_issue,), dry_run=True)
+                )
     else:
         settings = get_settings()
         api_settings = get_api_settings()
