@@ -2008,18 +2008,34 @@ class JobService:
         key = (id(runner), reference)
         now = asyncio.get_running_loop().time()
         cached = self._runner_probe_verdicts.get(key)
-        if cached is not None and cached[0] > now:
-            return list(cached[1]), cached[2]
         task = tasks.get(key)
+        if cached is not None and cached[0] > now:
+            if task is not None and task.done():
+                tasks.pop(key, None)
+                self._runner_probe_verdicts[key] = (now + 1.0, cached[1], cached[2])
+            return list(cached[1]), cached[2]
+        if cached is not None:
+            self._runner_probe_verdicts.pop(key, None)
+            if task is not None and task.done():
+                tasks.pop(key, None)
+                task = None
         if task is None:
             task = tasks[key] = asyncio.create_task(probe())
 
-            def retrieve_exception(completed: asyncio.Task[Any]) -> None:
-                """Retrieve background failures even when no queued caller returns."""
-                if not completed.cancelled():
-                    completed.exception()
+            def record_completion(completed: asyncio.Task[Any]) -> None:
+                """Retrieve failures and bound freshness before the next queued look."""
+                if completed.cancelled() or completed.exception() is not None:
+                    return
+                if tasks.get(key) is completed:
+                    reasons, digest = completed.result()
+                    self._runner_probe_verdicts[key] = (
+                        asyncio.get_running_loop().time()
+                        + 2 * IMAGE_PUBLISH_LOOK_SECONDS,
+                        list(reasons),
+                        digest,
+                    )
 
-            task.add_done_callback(retrieve_exception)
+            task.add_done_callback(record_completion)
             await asyncio.sleep(0)
         if not task.done():
             return ["gcpbatch_probe_failed: runner image inspection pending"], None
