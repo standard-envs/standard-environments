@@ -28,10 +28,10 @@ run "the_billing_export_has_a_kept_dataset_to_land_in" {
   assert {
     condition = (
       length([for a in google_bigquery_dataset.billing_export.access : a if contains(["projectReaders", "projectWriters"], a.special_group)]) == 0
-      && length([for a in google_bigquery_dataset.billing_export.access : a if a.user_by_email == "billing-export-bigquery@system.gserviceaccount.com" && a.role == "WRITER"]) == 1
+      && length([for a in google_bigquery_dataset.billing_export.access : a if a.user_by_email == "billing-export-bigquery@system.gserviceaccount.com" && a.role == "OWNER"]) == 1
       && length([for a in google_bigquery_dataset.billing_export.access : a if a.special_group == "projectOwners" && a.role == "OWNER"]) == 1
     )
-    error_message = "Only project owners and the Cloud Billing export writer can reach the dataset, never basic Viewer or Editor."
+    error_message = "Only project owners and the Cloud Billing export account (an owner, as Google grants it) can reach the dataset, never basic Viewer or Editor."
   }
 
   assert {

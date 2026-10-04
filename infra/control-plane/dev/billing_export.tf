@@ -14,9 +14,10 @@ resource "google_bigquery_dataset" "billing_export" {
     special_group = "projectOwners"
     role          = "OWNER"
   }
+  # Google adds the export account as an owner when the export is enabled; match it.
   access {
     user_by_email = "billing-export-bigquery@system.gserviceaccount.com"
-    role          = "WRITER"
+    role          = "OWNER"
   }
 
   lifecycle {
