@@ -185,11 +185,13 @@ async def github_source(
 ) -> dict:
     """Resolve a public GitHub skill folder without executing supplied content."""
     _require_local_source_intake(services.settings)
-    from ge_core.plugins.skill2env.sources import preview_github
+    from ge_core.plugins.skill2env.sources import SkillSourceUnavailable, preview_github
 
     try:
         sources = await preview_github(storage, body.url, body.skill_path)
         rows = await store_sources(session, principal.user_id, sources)
+    except SkillSourceUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"items": [source_read(row) for row in rows]}
@@ -250,11 +252,16 @@ async def skillhub_source(
 ) -> dict:
     """Snapshot a selected pinned SkillHub skill for this owner."""
     _require_local_source_intake(services.settings)
-    from ge_core.plugins.skill2env.sources import preview_skillhub
+    from ge_core.plugins.skill2env.sources import (
+        SkillSourceUnavailable,
+        preview_skillhub,
+    )
 
     try:
         sources = await preview_skillhub(storage, body.path)
         rows = await store_sources(session, principal.user_id, sources)
+    except SkillSourceUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"items": [source_read(row) for row in rows]}
@@ -343,7 +350,12 @@ async def cancel_generation(
 ) -> SkillGenerationRead:
     """Record cancellation intent; the worker owns sandbox cleanup."""
     row = await owned_generation(session, generation_id, principal.user_id)
-    job = await session.get(JobSubmission, row.job_id)
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == row.job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     assert job is not None
     await request_job_cancellation(session, job)
     return await generation_read(session, row)
@@ -439,7 +451,10 @@ async def withdraw_sharing(
 async def configuration(principal: CurrentUser, services: CoreServices) -> dict:
     """Expose enablement and accepted efforts without private configuration."""
     return {
-        "enabled": services.settings.skill2env.enabled,
+        "enabled": services.settings.skill2env.enabled
+        and not services.settings.skill2env.missing(
+            egress_sidecar_image=services.settings.gcpbatch.egress_sidecar_image
+        ),
         "default_model": DEFAULT_MODEL,
         "default_effort": DEFAULT_EFFORT,
         "max_upload_bytes": MAX_UPLOAD_BYTES,
@@ -456,7 +471,9 @@ async def revalidate_task(
     task_id: UUID, principal: Contributor, session: DbSession, services: CoreServices
 ) -> SkillGenerationRead:
     """Queue isolated, credential-free validation of an exact edited owned version."""
-    if not services.settings.skill2env.enabled or services.settings.skill2env.missing():
+    if not services.settings.skill2env.enabled or services.settings.skill2env.missing(
+        egress_sidecar_image=services.settings.gcpbatch.egress_sidecar_image
+    ):
         raise HTTPException(409, "Skill2Env validation is not enabled or ready")
     task = await session.scalar(
         sa.select(Task)

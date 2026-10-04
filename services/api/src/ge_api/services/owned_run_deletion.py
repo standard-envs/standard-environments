@@ -12,8 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
+    CanonicalDatasetTask,
     JobProviderPhase,
     JobSubmission,
+    RunGroupAttemptCurrentExecution,
     RunPurge,
     Trial,
     TrialAnalysis,
@@ -21,6 +23,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
+from ge_api.services.run_group_retries import _recoverable_result_clause
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import (
     PreviewExpired,
@@ -35,6 +38,8 @@ from ge_api.services.run_purge import (
     _record_outcome,
     _store_preview,
 )
+from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.runner import RunStatus
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
@@ -67,6 +72,30 @@ async def _eligible(
         )
         .correlate(JobSubmission)
     )
+    recoverable_child = sa.and_(
+        _recoverable_result_clause(),
+        sa.exists()
+        .where(RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission),
+    )
+    public_score = sa.and_(
+        completed_graded_run(),
+        sa.exists()
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            authoritative_trial(Trial),
+            public_task_trial_clause().correlate(Trial),
+            sa.exists()
+            .where(
+                CanonicalDatasetTask.task_id == Trial.task_id,
+                CanonicalDatasetTask.task_digest == Trial.task_digest,
+            )
+            .correlate(Trial),
+        )
+        .correlate(JobSubmission),
+    )
+    # Owner confirmation selects exact terminal IDs without an age cutoff.
+    # The admin bulk sweep applies its separate older_than_days retention filter.
     query = (
         sa.select(JobSubmission)
         .where(
@@ -78,6 +107,8 @@ async def _eligible(
             ~_feeds_an_active_regrade_clause(),
             ~active_analysis,
             ~shared_trial,
+            ~recoverable_child,
+            ~public_score,
         )
         .order_by(JobSubmission.job_id)
     )
@@ -95,7 +126,7 @@ async def preview_owned_deletion(
     if {job.job_id for job in jobs} != set(ids):
         raise ValueError(
             "select only your terminal runs without active regrades, analyses, "
-            "or sharing requests"
+            "sharing requests, recoverable group results, or public canonical scores"
         )
     token, expires = await _store_preview(
         session,

@@ -107,10 +107,12 @@ async def _source_job(session: AsyncSession, trial: Trial) -> JobSubmission | No
 
 
 def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
+    """Require retained source outputs before advertising analysis availability."""
     return (
         trial.finished_at is not None
         and source_job is not None
         and source_job.output_dir is not None
+        and source_job.purged_at is None
     )
 
 

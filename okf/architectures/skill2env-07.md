@@ -8,14 +8,18 @@ sources:
   - resource: "services/api/src/ge_api/main.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T06:46:01Z"
-  method: "Read the intake gate, ZIP schema, retained-source locks and artifact-root release against the changed code; 466 related API, CAS and migration tests passed. Hosted acceptance is deferred."
+  at: "2026-10-04T18:19:40Z"
+  method: "Read retained authority, public canonical score protection, recovery and cancellation locks, upstream exception propagation, and sidecar admission against changed code; 27 targeted cases passed and failed 20 cases against original production, with 302 related cases passing before the final two admission cases. Exact lower config was temporarily overlaid and restored; no Docker, provider or cloud acceptance was run."
   status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "services/api/tests/test_api_second_wave.py"
+  - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/src/ge_api/services/trial_policy.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/main.py"
@@ -42,3 +46,11 @@ Deletion previews persist across API replicas and restart; atomic owner-scoped c
 Regrade and trial-analysis admission hold the retained source job before accepting dependent work. Confirmed deletion holds that job through cleanup and its outcome commit, and refuses sources feeding pending or running analyses. Waiting admissions recheck purged state before using evidence. Successful deletion clears only the selected trials' artifact CAS roots so the sweep can exclude them, while retaining task roots, adjacent runs and audit tombstones; a failed cleanup retains those trial roots.
 
 Revalidation uses the shared admission service and preserves its credential-free exact bundle request. Configuration returns the server model, effort and upload limit. Import fixtures retain the complete Harbor audit report written by the validator.
+
+Purged regrade jobs do not supersede a retained grade or outrank a surviving replacement. Analysis readiness also requires an unpurged source job, matching admission. Exact owner deletion has no age cutoff; the admin bulk sweep retains its separate minimum age. Owner deletion refuses completed graded public canonical runs, using exact task/digest membership and the shared public-task predicate; private and ungraded controls remain eligible. A public leaderboard regression checks the surviving score and round after refusal.
+
+Current group children awaiting result recovery cannot be selected for deletion. Recovery excludes tombstones and refreshes its admission under the job row lock. Generation cancellation similarly locks and refreshes the job before writing intent. Independent PostgreSQL observers establish the exact waiting/backend relationship before the racing writer commits; both tests cancel pending tasks in finally blocks.
+
+GitHub and SkillHub intake return retryable HTTP 503 for rate limits, upstream server failures and transport failures, including concurrent selected-file downloads. Malformed input remains HTTP 422. Source tests retain the actual streaming downloader with an in-process HTTP transport.
+
+Generation, revalidation and the Tasks tool configuration use the existing immutable sidecar readiness setting introduced in the local-runtime layer. Missing or mutable references make the tool unavailable before admission. These checks were exercised with a temporary overlay of that lower layer's exact config and restored afterward; the parent stack must restack and rerun on a fresh migrated test database. No registry pulls, sandbox execution, cloud mutation or external credential access was part of this offline review batch.

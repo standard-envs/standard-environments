@@ -133,6 +133,7 @@ def _recoverable_result_clause() -> sa.ColumnElement[bool]:
     return sa.and_(
         JobSubmission.status == RunStatus.FAILED,
         JobSubmission.terminal_status == RunStatus.SUCCEEDED,
+        JobSubmission.purged_at.is_(None),
         JobSubmission.cancel_requested_at.is_(None),
         sa.not_(sa.exists().where(Job.job_id == JobSubmission.job_id)),
     )
@@ -616,6 +617,7 @@ async def recover_run_group_results(
             )
             .order_by(JobSubmission.job_id)
             .with_for_update(of=JobSubmission)
+            .execution_options(populate_existing=True)
         )
     )
     recovered: list[UUID] = []

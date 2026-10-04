@@ -46,6 +46,10 @@ _GITHUB_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
 _LICENSE_NAMES = ("LICENSE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES")
 
 
+class SkillSourceUnavailable(ValueError):
+    """An upstream failure retryable without changing the supplied skill input."""
+
+
 class _GitHubNotFound(ValueError):
     """Distinguish absent public refs from rate limits and transport failures."""
 
@@ -168,9 +172,11 @@ async def _read_url(
             message = "GitHub rate limit reached; upload the skill ZIP instead"
         else:
             message = "GitHub source download failed; upload the skill ZIP instead"
+        if status in {403, 429} or status >= 500:
+            raise SkillSourceUnavailable(message) from None
         raise ValueError(message) from None
     except httpx.HTTPError:
-        raise ValueError(
+        raise SkillSourceUnavailable(
             "GitHub did not respond; upload the skill ZIP instead"
         ) from None
     return count
@@ -427,6 +433,9 @@ async def preview_github(
                     for entry in entries:
                         tasks.create_task(download(entry))
             except* ValueError as errors:
+                unavailable = errors.subgroup(SkillSourceUnavailable)
+                if unavailable is not None:
+                    raise unavailable.exceptions[0] from None
                 raise ValueError(str(errors.exceptions[0])) from None
             except* OSError:
                 raise ValueError("GitHub source could not be spooled") from None
