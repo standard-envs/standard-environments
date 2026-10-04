@@ -54,7 +54,7 @@ The same task format later extends from text and code to robotics, video and aud
 
 ## What General Environments is
 
-A task has three parts: an environment, a goal, and verifiers that check what the agent did. A harness, the program the agent runs in, is picked when the task is run. The platform makes all of it visible and editable in a browser.
+A task has three parts: an environment, a goal, and verifiers that check what the agent did. A harness, the program the agent runs in, is picked when the task is run. The platform makes the task visible and editable in a browser, and shows the harness each run used.
 
 - **Learn.** Every published benchmark is split into its tasks. Each task opens to show its instruction, environment, grading criteria and every run recorded against it.
 - **Run.** Pick tasks, harnesses and models, and run them on isolated machines. Model calls use the user's own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from their own hardware.
