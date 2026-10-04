@@ -43,9 +43,6 @@ supersedes: []
 
 # Architecture: GCP Control Plane
 
-Deployment observations below refer to their recorded dates; they are not a
-complete audit of current cloud or database state.
-
 ## Decision
 
 GE development uses a dedicated Cloud SQL PostgreSQL 18 instance named

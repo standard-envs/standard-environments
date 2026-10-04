@@ -38,9 +38,6 @@ supersedes: []
 
 # Runbook: GE Development Database Cloud SQL Cutover
 
-Deployment observations below refer to their recorded dates; they are not a
-complete audit of current cloud or database state.
-
 ## Deployment status and agent handoff — 2026-09-05
 
 PR #228 is merged. Terraform created all 15 planned resources and the
