@@ -57,6 +57,17 @@ run "main_vm_exists_only_while_its_switch_is_on" {
   }
 
   assert {
+    condition = toset(keys(google_secret_manager_secret.runner_trust)) == toset([
+      "ge-main-runner-publication-public", "ge-main-runner-admission-private",
+      "ge-runner-publication-private", "ge-runner-admission-public",
+      ]) && alltrue([
+      for name in keys(google_secret_manager_secret_iam_member.main_vm_reads) :
+      !startswith(name, "runner-")
+    ])
+    error_message = "Disabling the VM must retain all runner secrets while revoking its trust reads."
+  }
+
+  assert {
     condition     = length(google_compute_instance.main_vm) == 0 && length(google_service_account.deployer) == 0
     error_message = "With main_vm_enabled off, a plan must not create the main VM or its deployer."
   }

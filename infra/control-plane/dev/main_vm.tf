@@ -45,10 +45,10 @@ resource "google_secret_manager_secret" "temporal_client" {
 
 # Versions are uploaded outside Terraform so private PEMs never enter state.
 resource "google_secret_manager_secret" "runner_trust" {
-  for_each = var.main_vm_enabled ? toset([
+  for_each = toset([
     "ge-main-runner-publication-public", "ge-main-runner-admission-private",
     "ge-runner-publication-private", "ge-runner-admission-public",
-  ]) : toset([])
+  ])
   secret_id = each.value
   replication {
     auto {}

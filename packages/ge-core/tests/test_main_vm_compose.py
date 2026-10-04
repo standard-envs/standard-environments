@@ -154,8 +154,8 @@ def test_publication_trust_mount_is_public_only_and_read_only() -> None:
         )
         assert {
             "type": "bind",
-            "source": public,
-            "target": public,
+            "source": str(Path(public).parent),
+            "target": str(Path(public).parent),
             "read_only": True,
             "bind": {"create_host_path": False},
         } in service["volumes"]
@@ -167,7 +167,7 @@ def test_publication_trust_mount_is_public_only_and_read_only() -> None:
 
 
 def test_build_admission_private_key_is_worker_only_and_read_only() -> None:
-    """API receives no build authority; evaluator key never replaces receipt trust."""
+    """Only worker mounts the private directory; VM cloud credentials are shared."""
     services = _services()
     private = "/etc/ge/runner-admission/runner-admission-private.pem"
     assert (
@@ -178,8 +178,8 @@ def test_build_admission_private_key_is_worker_only_and_read_only() -> None:
     )
     assert {
         "type": "bind",
-        "source": private,
-        "target": private,
+        "source": str(Path(private).parent),
+        "target": str(Path(private).parent),
         "read_only": True,
         "bind": {"create_host_path": False},
     } in services["worker"]["volumes"]

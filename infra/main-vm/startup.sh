@@ -15,6 +15,7 @@ metadata() {
 secret() { gcloud secrets versions access latest --secret="$1"; }
 
 install_runner_trust() {
+  # Validate both runner halves before replacing the installed trust files.
   local public=/etc/ge/runner-publications/runner-publication-public.pem
   local private=/etc/ge/runner-admission/runner-admission-private.pem
   install -d -o root -g root -m 0755 "${public%/*}"
@@ -23,7 +24,8 @@ install_runner_trust() {
   if ! secret ge-main-runner-publication-public >"${public}.new" \
     || ! secret ge-main-runner-admission-private >"${private}.new" \
     || ! openssl pkey -pubin -in "${public}.new" -text -noout | grep -q ED25519 \
-    || ! openssl pkey -in "${private}.new" -text -noout | grep -q ED25519; then
+    || ! openssl pkey -in "${private}.new" -pubout \
+      | openssl pkey -pubin -text -noout | grep -q ED25519; then
     rm -f "${public}.new" "${private}.new"
     echo "startup: runner trust unavailable; Compose and release service left unchanged" >&2
     return 1
