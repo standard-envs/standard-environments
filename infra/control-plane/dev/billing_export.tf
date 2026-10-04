@@ -8,6 +8,17 @@ resource "google_bigquery_dataset" "billing_export" {
   # Kept in state, so the guard survives this block being removed (Codex PR 690).
   deletion_policy = "PREVENT"
 
+  # Authoritative: billing records are owner-only, so the default projectReaders and
+  # projectWriters grants (the compute SA holds basic Editor) never apply here.
+  access {
+    special_group = "projectOwners"
+    role          = "OWNER"
+  }
+  access {
+    user_by_email = "billing-export-bigquery@system.gserviceaccount.com"
+    role          = "WRITER"
+  }
+
   lifecycle {
     prevent_destroy = true
   }
