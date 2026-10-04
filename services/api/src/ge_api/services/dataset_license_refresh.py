@@ -87,6 +87,30 @@ def _action(current: str, bundle: BundleLicense) -> RefreshAction:
     return "unchanged" if current == bundle.expression else "relicense_refused"
 
 
+async def _lock_rows_to_write(
+    session: AsyncSession,
+    publications: Sequence[CanonicalDatasetPublication],
+    bundles: dict[str, BundleLicense | RefreshAction],
+) -> None:
+    """Lock and re-read only the rows about to change, once the bundles are read, so
+    a licence a publish filled meanwhile is judged and no other row is held."""
+    stale = []
+    for publication in publications:
+        bundle = bundles.get(publication.name)
+        if isinstance(bundle, BundleLicense) and (
+            _action(publication.license_expression, bundle) == "update"
+        ):
+            stale.append(publication.dataset_id)
+    if stale:
+        locked = await session.scalars(
+            sa.select(CanonicalDatasetPublication)
+            .where(CanonicalDatasetPublication.dataset_id.in_(stale))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        locked.all()
+
+
 async def refresh_licenses(
     session: AsyncSession,
     catalog_root: Path,
@@ -98,18 +122,16 @@ async def refresh_licenses(
     """Report each publication's licence against its bundle README and, with `apply`,
     write `license_expression` and `license_source` on the rows marked `update`."""
     limits = limits or ImportLimits()
-    wanted = (
-        sa.select(CanonicalDatasetPublication)
-        .where(CanonicalDatasetPublication.name.in_(names) if names else sa.true())
-        .order_by(
-            CanonicalDatasetPublication.name,
-            CanonicalDatasetPublication.created_at,
-            CanonicalDatasetPublication.version,
-        )
-    )
-    # Locked under `apply`, so a publish that fills a licence first is read, not lost.
     publications = (
-        await session.scalars(wanted.with_for_update() if apply else wanted)
+        await session.scalars(
+            sa.select(CanonicalDatasetPublication)
+            .where(CanonicalDatasetPublication.name.in_(names) if names else sa.true())
+            .order_by(
+                CanonicalDatasetPublication.name,
+                CanonicalDatasetPublication.created_at,
+                CanonicalDatasetPublication.version,
+            )
+        )
     ).all()
     missing = sorted(set(names) - {publication.name for publication in publications})
     if missing:
@@ -139,6 +161,8 @@ async def refresh_licenses(
             bundles[name] = "ambiguous"
         else:
             bundles[name] = next(item for item in read if item is not None)
+    if apply:
+        await _lock_rows_to_write(session, publications, bundles)
     rows: list[LicenseRefreshRow] = []
     for publication in publications:
         bundle = bundles.get(publication.name, "unregistered")

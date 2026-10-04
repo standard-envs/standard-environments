@@ -24,7 +24,10 @@ from ge_api import cli
 from ge_api.db.base import Base
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
-from ge_api.services.dataset_license_refresh import refresh_licenses
+from ge_api.services.dataset_license_refresh import (
+    LicenseRefreshRow,
+    refresh_licenses,
+)
 from ge_api.services.harbor_dataset_import import ImportLimits, ValidatedDatasetImport
 from ge_core.ports.storage import ObjectStorage
 
@@ -520,33 +523,87 @@ async def test_command_writes_nothing_when_a_requested_dataset_is_unknown(
     assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
 
 
-async def test_apply_locks_the_rows_it_judges_and_a_dry_run_does_not(
+async def _publication_reads(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    catalog_root: Path,
+    *,
+    apply: bool,
+    before_lock: str | None = None,
+) -> tuple[list[str], list[LicenseRefreshRow]]:
+    """Run one refresh and return the publication reads it issued, with its report.
+    `before_lock` is SQL another writer commits just before the rows are locked."""
+    reads: list[str] = []
+    scalars = session.scalars
+
+    async def recording_scalars(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        """Record each read's SQL, then run it unchanged."""
+        sql = str(statement)
+        if "FOR UPDATE" in sql and before_lock is not None:
+            await session.execute(sa.text(before_lock))
+        reads.append(sql)
+        return await scalars(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", recording_scalars)
+    rows = await refresh_licenses(session, catalog_root, apply=apply)
+    monkeypatch.setattr(session, "scalars", scalars)
+    return [sql for sql in reads if "canonical_dataset_publications" in sql], rows
+
+
+async def test_apply_locks_only_the_rows_it_will_write(
     publisher_factory: PublisherFactory,
     canonical_import: ValidatedDatasetImport,
     session: AsyncSession,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Under --apply the rows are read FOR UPDATE, so a publish that fills a licence
-    first is seen, not overwritten; a read-only dry run takes no lock."""
+    """Bundles are read with no lock held; only a row about to change is locked, so
+    a publish on any other row never waits on the refresh. A dry run locks nothing."""
     catalog_root = await _published(
         publisher_factory, canonical_import, session, tmp_path
     )
-    reads: list[str] = []
-    scalars = session.scalars
 
-    async def recording_scalars(statement: Any, *args: Any, **kwargs: Any) -> Any:
-        """Record each read's SQL, then run it unchanged."""
-        reads.append(str(statement))
-        return await scalars(statement, *args, **kwargs)
+    dry_run, _ = await _publication_reads(
+        session, monkeypatch, catalog_root, apply=False
+    )
+    applied, _ = await _publication_reads(
+        session, monkeypatch, catalog_root, apply=True
+    )
+    settled, rows = await _publication_reads(
+        session, monkeypatch, catalog_root, apply=True
+    )
 
-    monkeypatch.setattr(session, "scalars", recording_scalars)
+    assert dry_run and not any("FOR UPDATE" in sql for sql in dry_run)
+    assert "FOR UPDATE" not in applied[0]
+    assert ["FOR UPDATE" in sql for sql in applied[1:]] == [True]
+    assert [row.action for row in rows] == ["unchanged"]
+    assert settled and not any("FOR UPDATE" in sql for sql in settled)
 
-    await refresh_licenses(session, catalog_root)
-    dry_run_reads = [sql for sql in reads if "canonical_dataset_publications" in sql]
-    reads.clear()
-    await refresh_licenses(session, catalog_root, apply=True)
-    apply_reads = [sql for sql in reads if "canonical_dataset_publications" in sql]
 
-    assert dry_run_reads and not any("FOR UPDATE" in sql for sql in dry_run_reads)
-    assert apply_reads and all("FOR UPDATE" in sql for sql in apply_reads)
+async def test_apply_judges_the_locked_row_not_the_earlier_read(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A licence another writer fills between the read and the lock is kept."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+
+    _, rows = await _publication_reads(
+        session,
+        monkeypatch,
+        catalog_root,
+        apply=True,
+        before_lock=(
+            "UPDATE canonical_dataset_publications SET"
+            " license_expression = 'Apache-2.0', license_source = 'urn:other:writer'"
+        ),
+    )
+
+    assert [(row.action, row.current) for row in rows] == [
+        ("relicense_refused", "Apache-2.0")
+    ]
+    assert await _licenses(session) == [("1.0.0", "Apache-2.0", "urn:other:writer")]
