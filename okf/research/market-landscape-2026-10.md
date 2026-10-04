@@ -143,6 +143,8 @@ Summing the run rates of Mercor, Handshake, Surge, micro1, Snorkel, AfterQuery a
 | [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms), effective 2026-03-23 | "You may not use the Services to develop models that compete with the Services" |
 | [Google Terms of Service](https://policies.google.com/terms), effective 2026-07-30 | Not allowed: "using AI-generated content from our services to develop machine learning models or related AI technology" |
 
+The same Anthropic commercial terms say the customer "owns its Outputs" and that "Anthropic may not train models on Customer Content", so these clauses limit what an account holder may do with the service and give Anthropic no claim on the outputs. Whether a court would enforce them was not researched. The terms themselves provide for suspension and for termination on material breach (section I).
+
 The Anthropic usage policy clause has no "competing" qualifier, so as written it covers both training on Claude trajectories and training on Claude-generated tasks. None of the documents defines "compete". No public process for Anthropic's prior authorization was found. Evaluating a model with these services is not restricted by these clauses. An open-weight teacher model avoids them, subject to that model's own licence.
 
 ### Subscription sign-in inside a hosted platform
