@@ -4,6 +4,11 @@
 table inet ge_tailnet
 delete table inet ge_tailnet
 table inet ge_tailnet {
+  chain output {
+    type filter hook output priority filter - 10; policy accept;
+    meta skuid "temporal" ip daddr 169.254.169.254 tcp dport != 53 reject with tcp reset
+    meta skuid "temporal" ip6 daddr fd20:ce::254 tcp dport != 53 reject with tcp reset
+  }
   chain input {
     type filter hook input priority filter - 10; policy accept;
     iifname != "tailscale0" accept

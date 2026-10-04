@@ -191,7 +191,9 @@ stopped. Successful boot restarts it only after all files are installed.
 After repairing a failed secret fetch, rerun metadata startup to resume releases.
 Main-VM key installation does not start the signer. The existing Temporal VM's
 signer service fetches its private publication and public admission halves
-before startup; its release timer and runtime credentials stay on that VM.
+before startup from explicit matching secret versions; runtime credentials stay on that VM.
+Image contract changes fetch reviewed source for managed builds automatically.
+Rare signer application updates use the attended existing-host provisioner.
 
 Create the service account and its key directory on the runner host, then run
 the helper as that account from the release checkout:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -19,16 +20,38 @@ from ge_core.config import get_settings
 from ge_orchestrator.runner_cloud_build import controller_credentials
 
 
-def install_trust(session: AuthorizedSession, project: str, directory: Path) -> None:
+def install_trust(
+    session: AuthorizedSession,
+    project: str,
+    directory: Path,
+    *,
+    publication_version: str | None,
+    admission_version: str | None,
+) -> None:
     """Publish both validated halves together; a failed fetch preserves prior trust."""
-    values = {}
-    for filename, secret in (
-        ("runner-publication-private.pem", "ge-runner-publication-private"),
-        ("runner-admission-public.pem", "ge-runner-admission-public"),
+    secrets = (
+        (
+            "runner-publication-private.pem",
+            "ge-runner-publication-private",
+            publication_version,
+        ),
+        (
+            "runner-admission-public.pem",
+            "ge-runner-admission-public",
+            admission_version,
+        ),
+    )
+    if any(
+        re.fullmatch(r"[1-9][0-9]*", version or "") is None for _, _, version in secrets
     ):
+        raise ValueError(
+            "signer trust requires explicit positive numeric secret versions"
+        )
+    values = {}
+    for filename, secret, version in secrets:
         response = session.get(
             f"https://secretmanager.googleapis.com/v1/projects/{project}/secrets/"
-            f"{secret}/versions/latest:access",
+            f"{secret}/versions/{version}:access",
             timeout=20,
             allow_redirects=False,
         )
@@ -79,7 +102,17 @@ def main() -> None:
     if config is None:
         raise RuntimeError("signer Cloud Build settings are required")
     with AuthorizedSession(controller_credentials(config)) as session:
-        install_trust(session, config.project, Path("/var/lib/ge-runner-builder/trust"))
+        install_trust(
+            session,
+            config.project,
+            Path("/var/lib/ge-runner-builder/trust"),
+            publication_version=os.environ.get(
+                "GE_RUNNER_PUBLICATION_PRIVATE_SECRET_VERSION"
+            ),
+            admission_version=os.environ.get(
+                "GE_RUNNER_ADMISSION_PUBLIC_SECRET_VERSION"
+            ),
+        )
 
 
 if __name__ == "__main__":

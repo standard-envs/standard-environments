@@ -2,6 +2,7 @@
 
 import base64
 import importlib.util
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,7 +47,13 @@ def secret_session(*, failed=False, invalid=False):
 def test_boot_fetches_and_validates_the_existing_signer_halves(tmp_path):
     """Both signed protocols receive their correct halves with private permissions."""
     session, publication, admission, calls = secret_session()
-    module.install_trust(session, "project-test", tmp_path / "trust")
+    module.install_trust(
+        session,
+        "project-test",
+        tmp_path / "trust",
+        publication_version="1",
+        admission_version="1",
+    )
     current = tmp_path / "trust/current"
     assert current.is_symlink()
     for filename, expected in (
@@ -62,17 +69,33 @@ def test_boot_fetches_and_validates_the_existing_signer_halves(tmp_path):
     assert all(
         kwargs == {"timeout": 20, "allow_redirects": False} for _, kwargs in calls
     )
-    assert all("/versions/latest:access" in url for url, _ in calls)
+    assert [url for url, _ in calls] == [
+        "https://secretmanager.googleapis.com/v1/projects/project-test/secrets/"
+        f"{secret}/versions/1:access"
+        for secret in ("ge-runner-publication-private", "ge-runner-admission-public")
+    ]
 
 
 def test_successful_key_rotation_removes_the_replaced_private_key(tmp_path):
     """Repeated starts retain only the complete active generation."""
     directory = tmp_path / "trust"
     session, _, _, _ = secret_session()
-    module.install_trust(session, "project-test", directory)
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
     previous = (directory / "current").resolve()
     session, _, _, _ = secret_session()
-    module.install_trust(session, "project-test", directory)
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
     assert (directory / "current").resolve() != previous
     assert not previous.exists()
     assert len(list(directory.glob("keys-*"))) == 1
@@ -83,13 +106,25 @@ def test_failed_boot_fetch_preserves_the_previous_pair(tmp_path, failure):
     """An inaccessible or malformed second half cannot advance the active pair."""
     directory = tmp_path / "trust"
     session, _, _, _ = secret_session()
-    module.install_trust(session, "project-test", directory)
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
     previous = (directory / "current").readlink()
     session, _, _, _ = secret_session(
         failed=failure == "denied", invalid=failure == "invalid"
     )
     with pytest.raises((RuntimeError, ValueError)):
-        module.install_trust(session, "project-test", directory)
+        module.install_trust(
+            session,
+            "project-test",
+            directory,
+            publication_version="1",
+            admission_version="1",
+        )
     assert (directory / "current").readlink() == previous
     assert len(list(directory.glob("keys-*"))) == 1
 
@@ -101,7 +136,13 @@ def test_interrupted_pointer_commit_preserves_complete_trust(
     """Interrupted pointer replacement preserves active trust and cleans candidates."""
     directory = tmp_path / "trust"
     session, previous_publication, previous_admission, _ = secret_session()
-    module.install_trust(session, "project-test", directory)
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
     previous = (directory / "current").resolve()
     session, publication, admission, _ = secret_session()
     replace = Path.replace
@@ -116,7 +157,13 @@ def test_interrupted_pointer_commit_preserves_complete_trust(
 
     monkeypatch.setattr(Path, "replace", interrupted_replace)
     with pytest.raises(KeyboardInterrupt, match="trust pointer commit interrupted"):
-        module.install_trust(session, "project-test", directory)
+        module.install_trust(
+            session,
+            "project-test",
+            directory,
+            publication_version="1",
+            admission_version="1",
+        )
     current = directory / "current"
     assert current.is_dir()
     if committed:
@@ -145,3 +192,86 @@ def test_interrupted_pointer_commit_preserves_complete_trust(
     ):
         actual = serialization.load_pem_public_key((current / filename).read_bytes())
         assert actual.public_bytes_raw() == expected.public_bytes_raw()
+
+
+@pytest.mark.parametrize("half", ["publication", "admission"])
+@pytest.mark.parametrize("version", [None, "", "latest", "0", "-1", "1/2", "１２"])
+def test_unpinned_secret_versions_preserve_prior_trust_without_fetching(
+    tmp_path, half, version
+):
+    """Validate both version pins before HTTP or changing the active generation."""
+    directory = tmp_path / "trust"
+    session, _, _, _ = secret_session()
+    module.install_trust(
+        session,
+        "project-test",
+        directory,
+        publication_version="1",
+        admission_version="1",
+    )
+    previous = (directory / "current").resolve()
+    session, _, _, calls = secret_session()
+    with pytest.raises(ValueError, match="explicit positive numeric secret versions"):
+        module.install_trust(
+            session,
+            "project-test",
+            directory,
+            publication_version=version if half == "publication" else "1",
+            admission_version=version if half == "admission" else "1",
+        )
+    assert calls == []
+    assert (directory / "current").resolve() == previous
+    assert previous.is_dir()
+    assert list(directory.glob("keys-*")) == [previous]
+    assert not (directory / "current.new").is_symlink()
+
+
+def test_signer_secret_versions_can_differ(tmp_path):
+    """Independent immutable IDs select the operator-coordinated key pair."""
+    session, _, _, calls = secret_session()
+    module.install_trust(
+        session,
+        "project-test",
+        tmp_path / "trust",
+        publication_version="2",
+        admission_version="7",
+    )
+    assert [url for url, _ in calls] == [
+        "https://secretmanager.googleapis.com/v1/projects/project-test/secrets/"
+        f"{secret}/versions/{version}:access"
+        for secret, version in (
+            ("ge-runner-publication-private", "2"),
+            ("ge-runner-admission-public", "7"),
+        )
+    ]
+
+
+def test_boot_passes_explicit_environment_secret_versions(monkeypatch):
+    """Systemd's environment pins reach the loader without reading key data."""
+    session = object()
+    config = SimpleNamespace(project="project-test")
+    monkeypatch.setenv("GE_RUNNER_PUBLICATION_PRIVATE_SECRET_VERSION", "2")
+    monkeypatch.setenv("GE_RUNNER_ADMISSION_PUBLIC_SECRET_VERSION", "7")
+    monkeypatch.setattr(
+        module,
+        "get_settings",
+        lambda: SimpleNamespace(runner_publication=SimpleNamespace(cloud_build=config)),
+    )
+    monkeypatch.setattr(module, "controller_credentials", lambda _: object())
+    monkeypatch.setattr(module, "AuthorizedSession", lambda _: nullcontext(session))
+    calls = []
+
+    def install(actual_session, project, directory, **versions):
+        """Record boot arguments without touching the host's production trust path."""
+        calls.append((actual_session, project, directory, versions))
+
+    monkeypatch.setattr(module, "install_trust", install)
+    module.main()
+    assert calls == [
+        (
+            session,
+            "project-test",
+            Path("/var/lib/ge-runner-builder/trust"),
+            {"publication_version": "2", "admission_version": "7"},
+        )
+    ]

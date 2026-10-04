@@ -54,6 +54,13 @@ if [[ ${1:-} == prepare ]]; then
   echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
   exit 0
 fi
+for unit in ge-runner-release.timer ge-runner-release.service; do
+  if systemctl cat "${unit}" >/dev/null 2>&1; then
+    systemctl disable --now "${unit}"
+  fi
+  rm -f "/etc/systemd/system/${unit}"
+done
+systemctl daemon-reload
 : "${RELEASE:?set RELEASE to the reviewed Git checkout on this VM}"
 test -f /etc/ge/runner-builder.env
 test -f "${config}/tls/runner-builder-key.pem"
@@ -79,7 +86,7 @@ echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}
 tar -xzf "${cache}/uv.tgz" -C "${cache}" uv-x86_64-unknown-linux-gnu/uv
 install -m 0755 "${cache}/uv-x86_64-unknown-linux-gnu/uv" /opt/ge-runner/bin/uv
 /opt/ge-runner/bin/uv sync --project "${RELEASE}" --package ge-orchestrator \
-  --frozen --no-dev --python 3.13.12 --quiet
+  --frozen --no-dev --python "$(cat "${RELEASE}/.python-version")" --quiet
 # Reuse the reviewed runner recipe pins, installing only the client and registry inspector.
 eval "$(sed -n 's/^ARG \(DOCKER_CLI_.*\|BUILDX_.*\)=/\1=/p' "${RELEASE}/images/batch-runner/Dockerfile")"
 curl -fsSL --max-time 120 -o "${cache}/docker.tgz" \
@@ -93,13 +100,41 @@ curl -fsSL --max-time 120 -o "${cache}/buildx" \
 echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
 install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
 git config --system --add safe.directory "${RELEASE}"
+previous_release=
+if [[ -L /srv/ge-runner-release ]]; then
+  previous_release=$(readlink -f /srv/ge-runner-release)
+fi
+unit=/etc/systemd/system/ge-runner-image-builder.service
+backup=$(mktemp "${cache}/signer-unit.XXXXXX")
+trap 'rm -f "${backup}"' EXIT
+had_unit=0
+if [[ -f "${unit}" ]]; then
+  cp -p "${unit}" "${backup}"
+  had_unit=1
+fi
 ln -sfn "${RELEASE}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-for unit in ge-runner-image-builder.service ge-runner-release.service ge-runner-release.timer; do
-  install -m 0644 "${here}/${unit}" "/etc/systemd/system/${unit}"
-done
+install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
 systemctl daemon-reload
 systemctl enable ge-runner-image-builder
-systemctl restart ge-runner-image-builder
-systemctl enable --now ge-runner-release.timer
+if ! systemctl restart ge-runner-image-builder; then
+  if [[ -n "${previous_release}" ]]; then
+    ln -sfn "${previous_release}" /srv/ge-runner-release.new
+    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+  else
+    rm -f /srv/ge-runner-release
+  fi
+  if [[ "${had_unit}" == 1 ]]; then
+    cp -p "${backup}" "${unit}"
+  else
+    rm -f "${unit}"
+  fi
+  systemctl daemon-reload
+  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
+    echo "runner signer rollback restart failed" >&2
+  fi
+  echo "runner signer provision failed; restored previous configuration" >&2
+  exit 1
+fi
+/opt/ge-runner/bin/uv cache prune
 echo 'runner signer installed on the existing Temporal VM'

@@ -2,9 +2,9 @@
 
 Production runs `ge-runner-image-builder.service` on the existing
 `ge-dev-temporal` VM, separately from the catalog and evaluation workers.
-Macs are for local development and recovery files only. No production process,
-credential refresh or release check depends on a Mac staying online.
-This install adds no VM, network, bucket, registry or Secret Manager container.
+Macs are for local development and recovery files only. No production process
+or credential refresh depends on a Mac staying online. This install adds no
+VM, network, bucket, registry or Secret Manager container.
 
 The signer checks requests, prepares Git bundles, submits the existing Cloud Build
 job and signs the verified digest. It runs no selected-source code and has no
@@ -18,93 +18,113 @@ Never copy a laptop ADC file or a service-account key onto the VM.
 controller and gives the controller access to the two existing signer secrets.
 It does not grant signer-secret access to API, evaluator or managed-build accounts.
 
+The existing Temporal provisioner gives Cloud SQL proxy its own
+`ge-cloud-sql-proxy` Unix user. The existing nft firewall rejects Temporal's
+metadata TCP requests except DNS on port 53, for both IPv4 and IPv6.
+Temporal and its UI cannot acquire VM tokens; the proxy and signer keep metadata
+access. Their units prevent gaining privileges through setuid programs.
+Root, the proxy user and the signer user remain trusted: they can mint controller
+tokens. This does not isolate the signer from root or Cloud SQL proxy compromise.
+
 ## Install on the existing VM
 
-1. Run `grant-controller.sh` as an operator with `PROJECT`,
+1. Apply the existing `infra/temporal/provision.sh` before granting controller
+   impersonation. It creates the separate proxy user and installs the metadata
+   firewall. Check that Temporal token requests fail, proxy token requests work,
+   and Temporal remains healthy, as described below.
+2. Run `grant-controller.sh` as an operator with `PROJECT`,
    `HOST_SERVICE_ACCOUNT` and `CONTROLLER_SERVICE_ACCOUNT` set to those existing
    identities. This changes only their IAM bindings; it runs no Terraform apply.
-2. Copy this provisioner to `ge-dev-temporal` and run `sudo bash provision.sh prepare`.
+3. Copy this provisioner to `ge-dev-temporal` and run `sudo bash provision.sh prepare`.
    Register `/etc/ge/runner-builder/ge-read-only.pub` and `harbor-read-only.pub` as
    read-only deploy keys on `davidbzyk/general-environments` and
    `davidbzyk/harbor-patches`, respectively. Private Git keys stay on the VM.
-3. Mint a dedicated client with `infra/temporal/tls.sh client runner-builder DIR`
+4. Mint a dedicated client with `infra/temporal/tls.sh client runner-builder DIR`
    against the existing Temporal CA. Install its three files under
    `/etc/ge/runner-builder/tls`, directory mode 0750 and files mode 0640,
    root-owned with group `ge-runner-builder`. The existing CA can replace them
    during certificate renewal; local recovery copies are optional.
-4. Install `env.example` as `/etc/ge/runner-builder.env`, root-owned mode 0600.
+5. Install `env.example` as `/etc/ge/runner-builder.env`, root-owned mode 0600.
    Set the existing project, source bucket, build/controller accounts, immutable
-   toolchain digest and runner destination. The current destination is
+   toolchain digest and runner destination. Pin both signer secret versions to
+   the versions matching main's publication public and admission private keys.
+   The current destination is
    `us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner:main`;
    the main worker uses the same path from `ge-main-control-plane-env`.
-5. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
-   `sudo RELEASE=/srv/ge-runner-seed bash provision.sh` there.
+6. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
+   `sudo RELEASE=/srv/ge-runner-seed bash infra/runner-builder/provision.sh` there.
    The provisioner installs the frozen Python environment and pinned registry
-clients, then enables the signer and release timer. It leaves Temporal's
-   server services unchanged.
+   clients, using the reviewed checkout's `.python-version`, then switches the
+   release link and restarts the signer. Systemd waits
+   for its Temporal worker to start, with a 120-second deadline. Startup failure
+   restores the prior release link and service unit, then attempts to restart it.
+   The operator must repair a failed rollback restart; setup reports failure.
+   Successful activation prunes the configured uv cache.
 
-Boot fetches `ge-runner-publication-private` and `ge-runner-admission-public`
-from Secret Manager. It validates both Ed25519 PEMs, derives publication public
-trust and replaces `/var/lib/ge-runner-builder/trust/current` only after the
-complete set is written. Failure prevents signer startup and preserves prior
-trust. No PEM value appears in an environment variable or log.
+Boot fetches the configured numeric versions of `ge-runner-publication-private`
+and `ge-runner-admission-public` from Secret Manager. Missing, `latest` or malformed
+version pins refuse startup before any fetch. Boot validates both Ed25519 PEMs,
+derives publication public trust and replaces
+`/var/lib/ge-runner-builder/trust/current` only after the complete set is written.
+Fetch failure preserves prior trust. An interruption after the atomic switch
+preserves the new active generation. Boot removes replaced private generations.
+No PEM value appears in an environment variable or log.
 
-`ge-runner-release.timer` checks reviewed `main` every five minutes. It installs
-each changed revision with `uv sync --frozen` in a separate checkout, switches the
-release link and restarts the signer. Setup failure leaves the serving checkout;
-failed startup restores it and skips that failed revision until `main` moves.
-A rejection-marker write error is reported but cannot prevent rollback; repair
-its state storage before the timer retries that revision. A candidate installed before this provisioner merges
-stays pinned until `main` contains the provisioner. Only the serving and previous managed checkouts remain after a successful release.
-Boot removes replaced private-key generations. Unit or host-tool changes
-require rerunning `provision.sh`; routine Python releases use the timer.
-Setup restarts the signer after installing its units. Systemd waits for the
-Temporal worker to start before declaring it ready, with a 120-second deadline.
-Failed rollback records the rejected revision even when the old service cannot start.
+For key rotation, pause runner admission and signing, install both matching main
+halves and update the signer's explicit version pins, then restart and verify
+both sides before resuming launches. Publication and admission secret version
+numbers may differ. Do not expect independently created `latest` versions to
+coordinate a rollout. Keep recovery copies of the prior pairs until verification.
+
+Image building is automatic and need-driven. The build activity fetches a
+requested revision from reviewed `main` into scratch; the managed build worker
+executes it. A contract change does not require updating the signer's checkout.
+Rare signer application or host-tool updates use the attended provisioner above.
+It stops and removes the earlier `ge-runner-release` timer and service before
+changing Git state. There is no background signer application updater.
 
 Reviewed `main` is trusted host deployment code. Its frozen installer runs as
 root; a malicious merged dependency or build backend can compromise this host,
-Temporal and signer trust. The updater does not claim to sandbox that compromise.
-Caller-selected runner source executes only in the managed Cloud Build worker.
+Temporal and signer trust. Caller-selected runner source executes only in the
+managed Cloud Build worker. Installer rollback covers the release link and unit;
+it does not undo host-tool, IAM or configuration changes.
 
 ## Activation record (2026-10-04)
 
-Initial release `0dab736ba` activated on `ge-dev-temporal`. Its workflow and activity pollers
-identified `35777@ge-dev-temporal`; receipt storage stays on Beast's dataset queue.
-The service fetched the existing matching signer keys, renewed credentials from
-VM metadata, listed Cloud Build and inspected the private runner registry.
-The signer and release timer are enabled. The main API readiness check passed,
-and its worker was running with zero restarts. The Mac LaunchAgent is disabled.
-These checks started no trial or build; the earlier isolated GCP acceptance ran
-both agent and grader successfully with reward 1.0.
-
-Review update `b1e3c2fdb` activated on the same VM as `37512@ge-dev-temporal`.
-The notify service waited 41 seconds for Temporal worker startup. Both poller
-types, matching trust, metadata credential renewal, Cloud Build access and
-private registry inspection passed again, with zero service restarts.
-Nine isolated Linux release/provision checks passed, including an actual
-`/dev/full` rejection-marker write failure after its regression failed on prior code.
-No build or trial was submitted.
+Initial release `0dab736ba` activated on `ge-dev-temporal`, with both poller types
+identifying `35777@ge-dev-temporal`. Review update `b1e3c2fdb` activated as
+`37512@ge-dev-temporal`; systemd waited 41 seconds for Temporal worker startup.
+Matching signer trust, metadata credential renewal, Cloud Build list access and
+private registry inspection passed, with zero service restarts. The main API
+was ready and its worker was running with zero restarts. The Mac LaunchAgent
+was disabled. These checks started no trial or build; the earlier isolated GCP
+acceptance ran both agent and grader successfully with reward 1.0.
+The release timer from that initial rollout has since been disabled.
 
 ## Check or recover
 
 ```sh
-sudo systemctl status ge-runner-image-builder ge-runner-release.timer
+sudo systemctl status ge-runner-image-builder temporal-server cloud-sql-proxy
 sudo journalctl -u ge-runner-image-builder -n 30 --no-pager
-sudo systemctl start ge-runner-release
 ```
 
 Confirm both workflow and activity pollers on namespace `ge-dev`, queue
 `ge-runner-images`, identify `ge-dev-temporal`. Check the main VM's
 `/health/ready` and Compose worker state/restart count. Registry inspection and
-Cloud Build list access must work with the VM/controller identity. These checks
-do not launch a trial; completed GCP agent/grader acceptance remains separate.
+Cloud Build list access must work with the VM/controller identity.
+
+On the Temporal host, make a metadata token request with `curl --noproxy '*'`,
+header `Metadata-Flavor: Google`, and `--output /dev/null` to avoid logging tokens.
+`http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token`
+must fail as `temporal` and return HTTP 200 as `ge-cloud-sql-proxy` and
+`ge-runner-builder`. DNS must still resolve as `temporal`. Check the installed
+nft rules and `NoNewPrivileges=yes` on Temporal and UI units. These checks do not
+launch a trial; completed GCP agent/grader acceptance remains separate.
 
 For rollback, restore `/srv/ge-runner-release` to the preceding reviewed checkout
-and restart the signer. Stop the release timer while investigating. After repairing a rejected release,
-remove `/var/lib/ge-runner-release/failed-revision` to allow an explicit retry. IAM, Git keys,
-mTLS files, environment and trust live on the VM or existing cloud services;
-shutting down the operator's Mac affects none of them.
+and restart the signer. Keep the restored unit and checkout together.
+IAM, Git keys, mTLS files, environment and trust live on the VM or existing cloud
+services; shutting down the operator's Mac affects none of them.
 
 For local development, run `mise run runner-builder` explicitly against the local
 Temporal namespace and development keys. Do not enable a Mac LaunchAgent for
