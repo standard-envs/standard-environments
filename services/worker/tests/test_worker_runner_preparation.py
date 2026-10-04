@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -64,7 +65,7 @@ def preparation(monkeypatch):
         status=RunStatus.PENDING,
         workflow_run_id="owning-job-workflow",
     )
-    runner = GcpBatchRunner.__new__(GcpBatchRunner)
+    runner: Any = GcpBatchRunner.__new__(GcpBatchRunner)
     runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
     runner._probe_mock = AsyncMock(
         side_effect=["runner_image_behind_contract: old", None]
@@ -88,7 +89,7 @@ def preparation(monkeypatch):
         ),
         runner_image_result=AsyncMock(return_value=digest),
     )
-    service = JobService.__new__(JobService)
+    service: Any = JobService.__new__(JobService)
     service._preview_outputs = {}
     service._control_lease = None
     service._services = SimpleNamespace(
@@ -288,6 +289,7 @@ async def test_permanent_phase_configuration_failure_cancels_and_terminalizes(
     outcome = await service.poll(session, job)
     assert outcome.status is RunStatus.FAILED
     cancel.assert_awaited_once()
+    assert finish.await_args is not None
     terminal = finish.await_args.args[3]
     assert terminal.failure_reason == "runner_image_preparation_failed"
     assert terminal.failure_retryable is False
@@ -313,6 +315,7 @@ async def test_completed_preparation_starts_a_fresh_boundary_deadline(
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
     service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) == 10
+    assert job.runner_image_started_at is not None
     assert job.runner_image_started_at > datetime.now(UTC) - timedelta(seconds=5)
 
 
@@ -360,6 +363,7 @@ async def test_preparation_failure_survives_asynchronous_provider_cancellation(
         ),
     )
     await service.poll(session, job)
+    assert finish.await_args is not None
     stopped = finish.await_args.args[-1]
     assert stopped.status is RunStatus.FAILED
     assert stopped.failure_reason == "runner_image_preparation_failed"
@@ -368,10 +372,10 @@ async def test_preparation_failure_survives_asynchronous_provider_cancellation(
 
 
 @pytest.mark.parametrize("path", ["public_key", "probe_configuration"])
-async def test_missing_publication_keys_terminalize_before_admission(
+async def test_publication_key_faults_wait_but_probe_refusals_fail(
     preparation, monkeypatch, path
 ):
-    """Missing external trust cannot consume an evaluation attempt or start a build."""
+    """Typed local key faults wait; permanent probe refusals still fail."""
     from ge_core.runner_publications import RunnerPublicationConfigurationError
 
     service, job, runner, client, session, _ = preparation
@@ -397,10 +401,24 @@ async def test_missing_publication_keys_terminalize_before_admission(
         assert failure["failure_reason"] == "runner_image_preparation_failed"
         assert failure["failure_retryable"] is False
 
-    monkeypatch.setattr("ge_worker.service.store.fail_pending", fail_pending)
-    assert await service._check_runner_image(session, job) is None
-    assert job.status is RunStatus.FAILED
-    assert "PUBLIC_KEY_FILE" in job.last_error
+    failure = AsyncMock(side_effect=fail_pending)
+    monkeypatch.setattr("ge_worker.service.store.fail_pending", failure)
+    if path == "public_key":
+        started = job.runner_image_started_at
+        assert await service._check_runner_image(session, job) == 10
+        assert job.status is RunStatus.PENDING
+        assert job.runner_image_run_id == "exact"
+        assert job.runner_image_started_at == started
+        assert (
+            job.last_error
+            == "Preparing runner image: waiting for selected worker policy"
+        )
+        failure.assert_not_awaited()
+    else:
+        assert await service._check_runner_image(session, job) is None
+        assert job.status is RunStatus.FAILED
+        assert "PUBLIC_KEY_FILE" in job.last_error
+        failure.assert_awaited_once()
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
 
@@ -631,7 +649,9 @@ async def test_non_execution_failures_cannot_restart_a_shared_build(
     service, job, client, session, _, _, set_reasons = publication_visibility
     held_at = preparation_clock[0] - timedelta(minutes=5)
     job.runner_image_started_at = held_at
-    cause = ApplicationError("build refused", non_retryable=True)
+    cause: ApplicationError | ActivityError = ApplicationError(
+        "build refused", non_retryable=True
+    )
     if failure == "activity_timeout":
         cause = ActivityError(
             "Activity timed out",

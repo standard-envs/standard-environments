@@ -13,8 +13,7 @@ from test_durability import FakeRunner, make_service
 
 from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
-from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
-from ge_core.runner_publications import RunnerPublicationConfigurationError
+from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import JobService
@@ -118,27 +117,20 @@ async def test_formatted_digest_absence_uses_original_deadline(preparation, age)
 
 
 @pytest.mark.parametrize("attempt", [1, 3])
-@pytest.mark.parametrize("refusal", ["image", "configuration"])
 async def test_permanent_launch_image_refusal_restores_charged_attempt(
-    session, monkeypatch, attempt, refusal
+    session, monkeypatch, attempt
 ):
-    """Permanent image or publication configuration refusal refunds launch attempts."""
+    """A final immutable image refusal fails without charging first or last launch."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
     digest = request.repository + "@sha256:" + "c" * 64
 
-    configuration_error = RunnerPublicationConfigurationError(
-        "runner publication configuration: public key must be Ed25519 PEM"
-    )
-
     class RefusingRunner(FakeRunner):
-        """Expose permanent refusal before request construction or image launch."""
+        """Expose the real image capability with a permanent exact-image refusal."""
 
         def runner_image_request(self, provider):
-            """Refuse broken publication trust or return the retained image identity."""
-            if refusal == "configuration":
-                raise configuration_error
+            """Return the durable preparation identity already stored by the job."""
             return request
 
         async def inspect_runner_image(self, reference=None):
@@ -174,12 +166,6 @@ async def test_permanent_launch_image_refusal_restores_charged_attempt(
     assert row.failure_reason == "runner_image_preparation_failed"
     assert row.failure_retryable is False
     assert row.external_ref is None and not runner.submissions
-    if refusal == "configuration":
-        assert row.last_error == str(configuration_error)
-        with pytest.raises(RunnerPreparationFailed) as failure:
-            await service._prepared_launch_runner(row, session)
-        assert str(failure.value) == str(configuration_error)
-        assert failure.value.__cause__ is configuration_error
 
 
 @pytest.mark.parametrize("lose_owner", [False, True])
@@ -349,7 +335,7 @@ async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
 
 
 async def test_unrelated_launch_request_error_keeps_its_type(preparation):
-    """Only publication configuration errors become permanent preparation failures."""
+    """Unrelated request metadata errors retain their original launch classification."""
     service, job, runner, _, session, _ = preparation
 
     def invalid_source(provider):

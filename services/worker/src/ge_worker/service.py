@@ -2062,7 +2062,10 @@ class JobService:
                 runner.runner_image_request, job.environment
             )
         except RunnerPublicationConfigurationError as exc:
-            raise RunnerPreparationFailed(str(exc)) from exc
+            self._wait_for_selected_runner_policy(job)
+            raise RunnerPreparationPending(
+                "waiting for selected runner policy before launch"
+            ) from exc
         identity = await self._runner_policy_identity(
             session, runner, job.environment, request.workflow_id
         )
@@ -2245,7 +2248,14 @@ class JobService:
         runner = self._runner_for(job)
         if not isinstance(runner, RunnerImagePreparation):
             raise RunnerPreparationFailed("VM runner lacks preparation capability")
-        request = await asyncio.to_thread(runner.runner_image_request, job.environment)
+        try:
+            request = await asyncio.to_thread(
+                runner.runner_image_request, job.environment
+            )
+        except RunnerPublicationConfigurationError:
+            delay = self._wait_for_selected_runner_policy(job)
+            await session.flush()
+            return delay
         identity = await self._runner_policy_identity(
             session, runner, job.environment, request.workflow_id
         )
