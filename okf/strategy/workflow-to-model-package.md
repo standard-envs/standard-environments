@@ -1,0 +1,86 @@
+---
+type: concept
+title: "Workflow-to-Model Package"
+description: "A proposed package for a business that wants an open model to do one internal workflow: describe the workflow, assemble a benchmark, take a baseline, train on internal data, measure again, and keep the benchmark as the release check."
+tags:
+  - concept
+  - strategy
+  - package
+  - enterprise
+  - training
+  - search
+timestamp: "2026-10-04T16:40:00Z"
+status: draft
+sources: []
+verified:
+  by: "claude-opus-5-5"
+  at: "2026-10-04T16:40:00Z"
+  method: "This note is a proposal written from the owner's description on 2026-10-04; the steps are a plan, not built behaviour. The 'exists today' rows were checked the same day: the taxonomy counts and the Jev classifier against okf/datasets/dataset-taxonomy-publication.md, task search and forking on the development deployment's benchmark pages, custom benchmarks against okf/datasets/custom-benchmarks.md, self-hosted models on the Settings page, and the ge CLI's run and grade commands against cli/src/ge_cli/main.py. No workflow search, benchmark split, training recipe or deploy check was found in the code, so each is listed as to build. The held-out split and the notes on provider terms are the writer's additions to the owner's description."
+  status: pass
+stale_after: "2027-01-04T00:00:00Z"
+related:
+  - "okf/strategy/vision-plan.md"
+  - "okf/research/market-landscape-2026-10.md"
+  - "okf/datasets/custom-benchmarks.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
+  - "okf/architectures/self-hosted-model-relay.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Workflow-to-Model Package
+
+Status: proposal, 4 October 2026. Nothing in the Steps section is built unless the table below says so. It belongs to Stage 2 of the [vision and plan](vision-plan.md).
+
+## What it is
+
+A package for a business that wants an open model, run on its own machines, to do one internal workflow. The business describes the workflow. The platform assembles a benchmark for it, measures candidate models, guides training on the business's own documents and data, and measures again. The benchmark then stays with the business as the test every later version of the model must pass.
+
+## Who it is for
+
+A small or medium-sized business that has a repeatable workflow, internal documents that describe how the work is done, and a reason to keep the model in-house: cost, privacy, or control over changes.
+
+## Steps
+
+1. **Describe.** The user writes what they want automated in plain language, for example "match supplier invoices to purchase orders and flag the exceptions".
+2. **Assemble.** Search turns the description into a task set. A language model scores library tasks against the description, the user reviews the shortlist, and the chosen tasks are forked into a private custom benchmark.
+3. **Split.** The benchmark is divided once into a training set and a held-out evaluation set. The held-out set never enters training.
+4. **Baseline.** Candidate open models run on the held-out set. A frontier model can run beside them as a reference for what is achievable.
+5. **Teach the domain.** The chosen model continues pretraining on the business's internal documents and data, on the business's hardware or a hosted trainer.
+6. **Measure.** The held-out set runs again. The change from the baseline shows what the documents alone added, and the training is adjusted if it added little.
+7. **Add practice tasks.** A task-generation package turns internal documents into new tasks. They join the training set, and reviewed ones can join the held-out set.
+8. **Post-train.** The model trains on its graded attempts at the training tasks.
+9. **Measure again.** The held-out set gives the final score against the baseline and the step 6 score.
+10. **Keep it.** The held-out benchmark becomes the business's evaluation set. It runs after each new batch of training data and from the command line as a check before each deploy.
+
+The package documents more than one training route (continued pretraining, supervised fine-tuning, training on graded runs) and says which fits which case.
+
+## What exists and what must be built
+
+| Piece | State | Status |
+|---|---|---|
+| Task library with labels | Every published task is labelled by domain, capability and environment (12, 16 and 9 values) by the Jev classifier | Built |
+| Keyword search | Search across benchmarks and inside task titles, summaries and tags | Built |
+| Workflow search | Rank library tasks against a plain-language description | To build |
+| Private benchmark from chosen tasks | Fork up to a whole benchmark into a private custom benchmark | Built |
+| Training and held-out split | A fixed split of a custom benchmark | To build |
+| Baseline and repeat runs | Runs against several models, including self-hosted models through the relay | Built |
+| Task generation from documents | A plugin package | To build |
+| Training recipes | Package content; training runs on the business's hardware or a partner's | To build |
+| Deploy check | The `ge` CLI runs and grades tasks on the user's machine; a pass or fail check for a deploy pipeline is not built | To build |
+
+## Design notes
+
+- **The split comes first.** A model trained on the tasks it is scored on reports an inflated score. Fixing the held-out set at step 3 keeps every later score comparable.
+- **Search can reuse the classifier.** Jev already reads each task to label it. The same task record and labels can narrow the library before a model scores the remaining tasks against the description.
+- **Where the data lives.** Internal documents stay on the business's machines for pretraining, and a self-hosted model reaches the platform through the relay. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
+- **Provider terms.** Using a closed frontier model to generate training tasks or training runs falls under that provider's terms on training with outputs. An open-weight generator, or the model's own graded attempts, avoids them. Closed models remain usable for the baseline. The clauses are in the [market landscape note](../research/market-landscape-2026-10.md).
+- **Library licences.** Forked benchmark tasks keep their source licences. Which licences allow training use has to be checked before step 8 uses library tasks.
+
+## Open questions
+
+1. Price and form: a fixed-price package, a subscription, or a service delivered with community builders.
+2. Who runs the training: the business with a local recipe, or a hosted partner.
+3. How many tasks a benchmark needs before a baseline is meaningful for one workflow.
+4. Whether the platform offers an on-premises or private-cloud deployment for businesses that cannot store tasks outside.
