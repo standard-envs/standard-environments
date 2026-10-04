@@ -1,7 +1,7 @@
 ---
 type: concept
 title: "General Environments: Vision and Plan"
-description: "What General Environments is for, what is built, how it sits beside Harbor, Prime Intellect and HUD, and the staged plan from a community platform to a market for agent tasks."
+description: "What General Environments is for, what is built, how it sits beside Harbor and Prime Intellect, and the staged plan from a community platform to a market for agent tasks."
 tags:
   - concept
   - strategy
@@ -14,7 +14,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:30:00Z"
-  method: "Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on general-environments.ai that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04."
+  method: "Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on general-environments.ai that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; HUD DataVendor was taken out of this note at the owner's request and stays in the market landscape note; Unsloth's own docs page was read on 2026-10-04 for 'run and train AI models on your own local hardware'; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -146,7 +146,7 @@ A hobbyist wants a local model that is good at home repair. An accounting firm w
 | Post-train and measure | Train on recorded runs, then run the private benchmark again | Train on graded runs, then run the held-out set again | Runs are recorded; export and training handoff planned |
 | Keep using it | Run the benchmark after each change to the model | The held-out set becomes the release check, run from the CLI before each deploy | Deploy check planned |
 
-The business column is the [workflow-to-model package](workflow-to-model-package.md). No product found today joins these steps. Unsloth Studio covers local training without code, and Prime Intellect covers most of the loop for researchers from a CLI.
+The business column is the [workflow-to-model package](workflow-to-model-package.md). No product found today joins these steps. Unsloth trains and runs models on the user's own hardware and is the planned route for on-device training. Prime Intellect covers most of the loop for researchers from a CLI.
 
 Generating practice tasks or training runs with a closed frontier model depends on that provider's terms. Anthropic's usage policy bars training a model on its inputs and outputs without prior authorization, and OpenAI and Google bar it for models that compete with theirs. Evaluation is not restricted, and an open-weight model avoids those terms. See Risks.
 
@@ -166,26 +166,24 @@ Harbor's September 2026 docs expose an MCP server for coding agents, so its own 
 
 ## Where it sits
 
-| | Harbor and Harbor Hub | Prime Intellect | HUD DataVendor | General Environments |
-|---|---|---|---|---|
-| Write a task in the browser | No | No | No | Yes |
-| Open, fork and edit single tasks from published benchmarks | No fork control found | No fork control found | No | Yes |
-| Run in the browser | Yes; hosted runs need an access request | Yes, for environments the user can write to | Not offered | Yes |
-| Subscriptions and local models | One subscription token documented; local models not documented | Any OpenAI-compatible endpoint; no subscription route documented | Not offered | Yes, both |
-| Build and compare harnesses | Custom agents written in code | Five built-in harnesses | Not offered | Comparison built; agentic building planned |
-| Training | Hands rollouts to other trainers | Full loop on its own compute | Not offered | Planned handoff |
-| Paid tasks and buyer requests | None | Bounties from Prime Intellect | Yes: listings and buyer briefs, vendors reviewed and under NDA | Planned |
-| Audience | Benchmark authors, agent builders, labs | Researchers, startups, enterprises training models | Vendor organisations and lab buyers | Newcomers first, then builders, labs and enterprises |
+| | Harbor and Harbor Hub | Prime Intellect | General Environments |
+|---|---|---|---|
+| Write a task in the browser | No | No | Yes |
+| Open, fork and edit single tasks from published benchmarks | No fork control found | No fork control found | Yes |
+| Run in the browser | Yes; hosted runs need an access request | Yes, for environments the user can write to | Yes |
+| Subscriptions and local models | One subscription token documented; local models not documented | Any OpenAI-compatible endpoint; no subscription route documented | Yes, both |
+| Build and compare harnesses | Custom agents written in code | Five built-in harnesses | Comparison built; agentic building planned |
+| Training | Hands rollouts to other trainers | Full loop on its own compute | Planned: on-device training with Unsloth, which also runs the model locally |
+| Paid tasks and buyer requests | None | Bounties from Prime Intellect | Planned: labs post requests for quotes and builders bid, as on a freelance marketplace |
+| Audience | Benchmark authors, agent builders, labs | Researchers, startups, enterprises training models | Anyone building or running evaluations: newcomers, builders, labs and enterprises |
 
 **Harbor** owns the format and runtime General Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own. General Environments treats Harbor as its base and aims at a broader group than Harbor's benchmark authors and labs, with more built around the task: learning, forking, model access, comparison and training.
 
 **Prime Intellect** owns the training side. Its `verifiers` library loads Harbor datasets by registry name, so a task written in General Environments can already be used on its training stack.
 
-**HUD DataVendor** is a different business. It is a gated marketplace where reviewed vendor organisations sell environments and tasksets to buyers, and buyers post briefs for priced offers. General Environments is where users build tasks for their own use with their own methods. The plan involves neither selling through DataVendor nor competing with it.
-
 **Kaggle Community Benchmarks** is the nearest community: tasks are written in a Python notebook in the browser, with free model quota, and they test a model with tools instead of an agent harness in a container. OpenAI's no-code Evals platform shuts down on 30 November 2026.
 
-None of them is the place where a person who has never written a task learns to write one, builds it in a browser, proves it with real runs, and keeps it for their own use or shares it. That is the position General Environments takes.
+None of them makes it easy for anyone, from a person who has never written a task to a lab team, to build a task in a browser, prove it with real runs, and keep it or share it. That is the position General Environments takes.
 
 ## Openness
 
@@ -206,9 +204,9 @@ The research note gives the source and date for each figure and the full Kotler 
 
 **Stage 1: community.** Open access beyond invites. Public sharing of forks and custom benchmarks, with an option to publish a task the user has run to Harbor Hub. Shared-cost runs. Result export. Bring-your-own sandbox keys. The first plugin packages: trace-to-skill, then harness building. The measure is how many people run, fork and author, and how many authored tasks pass the validity gate.
 
-**Stage 2: build and train.** The workflow-to-model package: workflow search, a benchmark with a held-out set, task-generation packages, trajectory export in training formats, a handoff to training on the user's own hardware or a hosted trainer, a second evaluation, and a deploy check. This closes the loop in both examples above.
+**Stage 2: build and train.** The workflow-to-model package: workflow search, a benchmark with a held-out set, task-generation packages, trajectory export in training formats, a handoff to training on the user's own hardware with Unsloth or on a hosted trainer, a second evaluation, and a deploy check. This closes the loop in both examples above.
 
-**Stage 3: market, if the opportunity is there.** This stage starts only after the platform is established. Builders list tasks with a teaser and keep the full task private. Labs post requests for tasks of a stated type and volume. Enterprises commission evaluations from community builders. Run evidence from the platform (which tasks separate models, which graders agree with human grading) backs each listing. The platform keeps a share of each sale.
+**Stage 3: market, if the opportunity is there.** This stage starts only after the platform is established. Builders list tasks with a teaser and keep the full task private. Labs post requests for quotes for tasks of a stated type and volume, and builders respond with offers, as on a freelance marketplace such as Upwork. Enterprises commission evaluations from community builders. Run evidence from the platform (which tasks separate models, which graders agree with human grading) backs each listing. The platform keeps a share of each sale.
 
 **Stage 4: more modalities.** Robotics, video and audio tasks in the same format.
 
@@ -228,7 +226,7 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 | Harbor adds a task editor or prices hosted runs for individuals | Stay a clean layer over Harbor tasks, let users publish their tasks to Harbor Hub, and compete on learning and authoring |
 | Labs pay most for tasks nobody has seen, and an open community makes tasks public | Authored tasks are private by default today. Stage 3 keeps a private track with teasers beside the open library |
 | Review capacity limits supply. Terminal-Bench 2.0 kept 89 of 229 submitted tasks | The validity gate and the calibration views do part of a reviewer's work before a human looks |
-| A gated marketplace already serves labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established |
+| Gated marketplaces already serve labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established |
 | Provider terms restrict training a model on frontier-model outputs. Anthropic's commercial terms say the customer "owns its Outputs", and its usage policy bars using outputs to train a model without its authorization | The platform exports a user's own runs to that user and restricts nothing. How a user trains on their own outputs is the user's decision |
 | Subscription terms differ by provider. Anthropic allows a hosted, unmodified Claude Code with each user's own plan, says products built on its Agent SDK should use API keys, and says developers may not store Claude.ai session tokens. Google's Gemini CLI terms bar reaching its service with other software through the CLI's sign-in, and do not address an individual running the real CLI on a hosted platform | Run subscriptions only through the vendor's own unmodified CLI, never through another client. Before adding Claude subscriptions, ask Anthropic how a sign-in token held in the vault is treated |
 | Training on purchased books is unsettled law: district rulings were narrow and a September 2026 appeals ruling went against fair use | The platform hosts tasks and runs evaluations. A user's training data stays with the user, and the platform does not ingest books |
@@ -239,7 +237,6 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 
 Made on 4 October 2026:
 
-- **HUD DataVendor:** no involvement, as a channel or as a rival.
 - **Harbor Hub:** publishing is an option per task, for tasks the user has run, and is off by default.
 - **Compute:** billed at cloud cost plus a margin, with bring-your-own sandbox keys as an alternative. Cloud runs stay on standard machines, not Spot. Hugging Face is the first sandbox provider to onboard.
 - **Package order:** trace-to-skill follows skill2env, then harness building.

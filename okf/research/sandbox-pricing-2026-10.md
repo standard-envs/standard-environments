@@ -34,7 +34,7 @@ This note supports the compute section of the [vision and plan](../strategy/visi
 
 ## Findings
 
-1. **Hosted sandboxes cost more than plain cloud machines.** Of 19 hosted Linux sandbox products with public prices, 18 list above a Google e2 machine for the same reserved CPU and memory.
+1. **Hosted sandboxes cost more than plain cloud machines.** Of the 18 hosted Linux sandbox products priced in this note, 17 list above a Google e2 machine for the same reserved CPU and memory.
 2. **The gap is 2 to 7 times on demand.** Sandboxes that bill for reserved resources run from 2.09 times (Prime Intellect) to 6.86 times (Islo) the Google e2 on-demand price, and 3.5 to 11.4 times the Spot price. E2B, Daytona and Runta publish identical rates at 3.44 times.
 3. **One exception.** Hugging Face sandboxes bill as Jobs, and its smallest flavor (2 vCPU, 16 GB) lists at $0.01 an hour, below any machine here. The feature is marked experimental, and Harbor's adapter for it runs single-container tasks from a prebuilt public image only.
 4. **A run on the platform costs cents.** List price for the machine time of a median run is about $0.06 on the machine the deployment uses. Counting failed and cancelled runs, it comes to about $0.09 per successful run.
