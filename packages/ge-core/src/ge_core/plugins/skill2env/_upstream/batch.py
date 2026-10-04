@@ -360,6 +360,8 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
             return None
         if data.get("schema_version") != "1.2":
             return None
+        # Changed sources rerun the pipeline with fresh random task names.
+        # Earlier accepted versions retain their exact digests in the corpus.
         try:
             if data.get("bundle_digest") != load_skill_bundle(spec.source).digest:
                 return None

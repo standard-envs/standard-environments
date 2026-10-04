@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T17:40:31Z"
-  method: "Read changed upstream receipt, privacy, bounded-read and cleanup boundaries. All 135 affected tests passed with fake credentials and controlled execution; the new assertions produced 27 failures against original HEAD. No real model, Docker, database or cloud execution was performed by this follow-up."
+  at: "2026-10-04T18:44:50Z"
+  method: "Reviewed ADD refusal, changed-source regeneration and runbook revision declarations. The affected upstream suites passed 130 tests; variable-ADD assertions failed in three cases on the original implementation, while regeneration and local-ADD controls passed. No model, Docker, database or cloud actions ran in this review follow-up."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -25,6 +25,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_lifecycle.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_second_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_third_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_fourth_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
@@ -81,3 +82,5 @@ Resume requires the existing marker to bind accepted task bytes to the pipeline'
 Public-task privacy scans include invalid UTF-8 and binary assets, preserve case-insensitive provenance matching and keep overlap for the complete token length. Unreadable assets fail the privacy check. Source metadata uses bounded descriptor reads with a 64 KiB byte cap; complete large skill bodies and assets remain supported. Axis classification reads only its 20,000-character prefix.
 
 Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 139 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
+
+The standalone audit refuses variable-expanded ADD declarations as well as literal remote sources before registry resolution. Local ADD and heredoc text remain supported. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.

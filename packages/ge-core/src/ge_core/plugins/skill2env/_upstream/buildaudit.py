@@ -101,10 +101,10 @@ def external_base_images(dockerfile: str) -> list[str]:
     try:
         if any(
             instruction.split(None, 1)[0].upper() == "ADD"
-            and re.search(r"(?:https?://|git://|git@)", instruction)
+            and ("$" in instruction or re.search(r"(?:https?://|git://|git@)", instruction))
             for instruction in source_instructions(dockerfile)
         ):
-            raise BuildAuditError("remote ADD sources are not supported")
+            raise BuildAuditError("remote or variable-expanded ADD sources are not supported")
         if dockerfile_frontend(dockerfile) is not None:
             raise BuildAuditError("external Dockerfile frontends are not supported")
     except ImageSourceError as exc:
