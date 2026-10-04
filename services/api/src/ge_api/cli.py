@@ -3468,7 +3468,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             )
                     except Exception as verification_error:
                         raise integrity_error from verification_error
-                    expected = len(dataset.trials)
+                    expected = len(dataset.trials) - len(converged.skipped)
                     if (
                         expected > 0
                         and converged.candidate_runs == expected
@@ -3525,6 +3525,10 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
     print(f"mode               {'apply' if args.apply else 'dry-run'}")
     print(f"datasets           {len(reports)}")
     print(f"inventory issues   {len(inventory.issues)}")
+    print(
+        f"attached by name   {sum(report.attached_by_name for report in reports)} runs"
+    )
+    print(f"skipped tasks      {sum(len(report.skipped) for report in reports)}")
     print(f"report             {args.report}")
     failed = bool(inventory.issues) or any(
         report.conflicts or report.quarantined for report in reports
