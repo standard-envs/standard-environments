@@ -243,6 +243,40 @@ def test_cli_freshness_failure(temp_okf_workspace: Path):
     assert result.exit_code == 1
 
 
+def test_cli_non_strict_freshness_passes_but_does_not_call_an_expired_note_fresh(
+    temp_okf_workspace: Path,
+):
+    """A passed date does not fail a non-strict run, and the verdict says stale."""
+    expired = temp_okf_workspace / "architectures" / "expired_cli.md"
+    expired.write_text(
+        textwrap.dedent("""
+        ---
+        type: architecture
+        title: Expired CLI
+        description: Expired test.
+        timestamp: 2026-01-01T00:00:00Z
+        stale_after: 2026-06-01T00:00:00Z
+        ---
+        # Expired CLI
+    """).strip(),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "freshness",
+            str(temp_okf_workspace),
+            "--as-of",
+            "2026-08-29T16:00:00Z",
+            "--no-strict",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "ALL CONCEPTS FRESH" not in result.stdout
+    assert "PASSING WITH STALE CONCEPTS" in result.stdout
+
+
 def test_cli_report_command(sample_populated_kb: Path, tmp_path: Path):
     report_file = tmp_path / "custom_report.md"
     result = runner.invoke(
