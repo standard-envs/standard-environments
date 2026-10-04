@@ -49,8 +49,8 @@ cat >"${config}/gitconfig" <<'EOF'
 [url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
     insteadOf = https://github.com/davidbzyk/harbor-patches
 EOF
-chmod 0640 "${config}/sshconfig" "${config}/gitconfig"
-chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig"
+chmod 0640 "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
+chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
 if [[ ${1:-} == prepare ]]; then
   echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
   exit 0
@@ -71,6 +71,8 @@ export UV_CACHE_DIR="${cache}/uv" UV_PYTHON_INSTALL_DIR=/opt/ge-runner-python
 export UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
 revision=$(git -C "${RELEASE}" rev-parse HEAD)
 source=/srv/ge-runner-source.git
+# Non-secret root-owned checkout and environment remain readable by the service.
+umask 022
 if [[ ! -d "${source}" ]]; then
   git clone --bare --quiet "${RELEASE}" "${source}"
 fi

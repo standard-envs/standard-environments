@@ -60,11 +60,12 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
    for its Temporal worker to start, with a 120-second deadline. Startup failure
    restores the prior release link and service unit, then attempts to restart it.
    The operator must repair a failed rollback restart; setup reports failure.
-   Successful activation retains the current and preceding managed checkouts,
-   removes older registered revision worktrees, then prunes the configured uv
-   cache. External, custom, symlinked and unregistered paths stay untouched.
-   Reinstalling the active revision keeps existing rollback checkouts. Cleanup
-   failure warns without changing activation success.
+   Activating a different revision retains the current and preceding managed
+   checkouts and removes older registered revision worktrees. Reinstalling the
+   active revision skips worktree removal, so older registered checkouts remain.
+   Both cases prune the configured uv cache. External, custom, symlinked and
+   unregistered paths stay untouched. Cleanup failure warns without changing
+   activation success.
 
 Boot fetches the configured numeric versions of `ge-runner-publication-private`
 and `ge-runner-admission-public` from Secret Manager. Missing, `latest` or malformed
@@ -134,3 +135,7 @@ services; shutting down the operator's Mac affects none of them.
 For local development, run `mise run runner-builder` explicitly against the local
 Temporal namespace and development keys. Do not enable a Mac LaunchAgent for
 production queues. See [publication protocol and trust](../beast/runner-publications.md).
+
+The non-secret Git checkout and installed environment use umask 022 so the signer
+can read and execute them without write access. known_hosts is root-owned mode
+0640 with the signer group; private keys retain mode 0600.
