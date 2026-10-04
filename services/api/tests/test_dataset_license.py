@@ -698,3 +698,15 @@ def test_a_marker_inside_a_fenced_block_is_an_example_not_a_declaration() -> Non
     assert extract_license({"README.md": beside}, {}) == LicenseCandidate(
         "MIT", "readme.heading.license:README.md"
     )
+
+
+def test_a_fence_closes_only_on_a_bare_run_at_least_as_long() -> None:
+    """A shorter run, or one carrying an info string, is still inside the block."""
+    for readme in (
+        "````markdown\n```yaml\n- License: MIT\n```\n- License: MIT\n````\n",
+        "~~~~\n~~~\n- License: MIT\n~~~~\n",
+        "```\n```python\n- License: MIT\n```\n",
+    ):
+        assert extract_license({"README.md": readme}, {}) is None, readme
+    longer = "```\n- License: GPL-3.0\n`````\n- License: MIT\n"
+    assert extract_license({"README.md": longer}, {}) is not None

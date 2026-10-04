@@ -18,6 +18,7 @@ _MARKER_START = re.compile(
     r"\s{0,3}(?:(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]|\|?\s*license\s*\|)",
     re.IGNORECASE,
 )
+_FENCE_RUN = re.compile(r" {0,3}(`{3,}|~{3,})")
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
 _CODE_SPAN = re.compile(r"`([^`]+)`")
 #: A marker is one short line; a longer one is skipped, which also bounds the
@@ -258,10 +259,15 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
     for path in sorted(readmes):
         fence = ""
         for line in readmes[path].splitlines():
-            # A fenced block is an example, so no line inside one is a marker.
-            opener = line[:6].lstrip()[:3]
-            if fence or opener in ("```", "~~~"):
-                fence = "" if opener == fence else fence or opener
+            # A fenced block is an example, so no line inside one is a marker. Only
+            # a bare run of the opener's character, at least as long, closes it.
+            opened = _FENCE_RUN.match(line[:64])
+            run = opened.group(1) if opened else ""
+            if fence:
+                fence = "" if run.startswith(fence) and line.strip() == run else fence
+                continue
+            if run:
+                fence = run
                 continue
             if len(line) > _MAX_MARKER_LINE_CHARS:
                 # Too long to read, but a licence line all the same.
