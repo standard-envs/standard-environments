@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.db.tables.identity import (
     Identity,
     IdentityDeletion,
@@ -21,7 +22,6 @@ from ge_api.services.identity_lifecycle import (
     OwnerMapping,
     WorkOSDeletionFeed,
 )
-from ge_api.testing import refusal_left_revision_at_or_above
 from ge_core.ports.identity import Role
 
 PROVIDER = "oidc:https://api.workos.com/:client_test"
@@ -297,9 +297,9 @@ def test_migration_refuses_to_erase_deletion_tombstones(tombstone_migration_data
         with pytest.raises(sa.exc.DBAPIError, match="deletion tombstones exist"):
             command.downgrade(config, "164a1b2c3d4e")
         with engine.connect() as connection:
-            assert refusal_left_revision_at_or_above(
-                connection.scalar(sa.text("SELECT version_num FROM alembic_version")),
-                "a04d1e7e9100",
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == ALEMBIC_HEAD
             )
             assert (
                 connection.scalar(
