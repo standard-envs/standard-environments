@@ -831,6 +831,15 @@ class RunnerCloudBuildSettings(BaseModel):
     )
 
     @model_validator(mode="after")
+    def _identities_are_distinct(self) -> RunnerCloudBuildSettings:
+        """Explicit build and controller identities must remain separate."""
+        if self.controller_service_account == self.service_account:
+            raise ValueError(
+                "controller service account must differ from build service account"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _runtime_allows_one_build(self) -> RunnerCloudBuildSettings:
         """Every enabled daily allowance must admit at least one full build."""
         if (

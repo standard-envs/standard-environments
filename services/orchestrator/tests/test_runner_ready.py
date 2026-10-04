@@ -10,6 +10,7 @@ from ge_orchestrator import runner_main
 def test_systemd_receives_ready_datagram(monkeypatch):
     """A filesystem socket receives the readiness message without a subprocess."""
     cache = Path.home() / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ge-ready-", dir=cache) as directory:
         address = str(Path(directory) / "notify")
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver:

@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,41 @@ import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from ge_orchestrator.runner_cloud_build import GoogleCloudBuild
+
+
+@pytest.mark.parametrize(
+    "controller,accepted",
+    [
+        ("builder@project-test.iam.gserviceaccount.com", False),
+        ("controller@project-test.iam.gserviceaccount.com", True),
+        (None, True),
+    ],
+    ids=["equal-rejected", "distinct-accepted", "unset-accepted"],
+)
+def test_build_and_controller_explicit_identities_are_distinct(controller, accepted):
+    """Build source cannot receive an explicitly selected controller identity."""
+    from pydantic import ValidationError
+
+    from ge_core.config import RunnerCloudBuildSettings
+
+    with (
+        nullcontext()
+        if accepted
+        else pytest.raises(
+            ValidationError,
+            match="controller service account must differ from build service account",
+        )
+    ):
+        config = RunnerCloudBuildSettings(
+            project="project-test",
+            location="us-east1",
+            source_bucket="source-test",
+            toolchain_image="registry.test/toolchain@sha256:" + "a" * 64,
+            service_account="builder@project-test.iam.gserviceaccount.com",
+            controller_service_account=controller,
+        )
+        assert config.controller_service_account == controller
+        assert config.service_account == "builder@project-test.iam.gserviceaccount.com"
 
 
 @pytest.fixture
@@ -20,6 +56,7 @@ def bootstrap():
         / "infra/runner-builder/bootstrap_registry_auth.py"
     )
     spec = importlib.util.spec_from_file_location("trusted_bootstrap", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -45,8 +45,9 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
    root-owned with group `ge-runner-builder`. The existing CA can replace them
    during certificate renewal; local recovery copies are optional.
 5. Install `env.example` as `/etc/ge/runner-builder.env`, root-owned mode 0600.
-   Set the existing project, source bucket, build/controller accounts, immutable
-   toolchain digest and runner destination. Pin both signer secret versions to
+   Set the existing project, source bucket, distinct build/controller accounts,
+   immutable toolchain digest and runner destination. Explicitly configuring the
+   same account for both roles refuses startup. Pin both signer secret versions to
    the versions matching main's publication public and admission private keys.
    The current destination is
    `us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner:main`;
