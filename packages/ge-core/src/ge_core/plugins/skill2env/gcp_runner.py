@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -11,7 +12,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ge_core.adapters.gcp_batch_runner import GcpBatchClients, ReconcileReport
+from ge_core.adapters.gcp_batch_runner import (
+    GcpBatchClients,
+    ReconcileReport,
+    _network_path,
+    _subnetwork_path,
+)
 from ge_core.config import Settings, StorageBackend
 from ge_core.gcp_batch.client import (
     TERMINAL_STATES,
@@ -73,14 +79,20 @@ class Skill2EnvGcpRunner:
         settings: Settings,
         clients: Callable[[], Awaitable[GcpBatchClients]],
         code: RunnerCode | None = None,
+        *,
+        admit_phase: Callable[[BatchJobRequest], Awaitable[None]] | None = None,
     ) -> None:
         """Reuse the estate's authenticated clients without exposing them to agents."""
         self.settings = settings
         self._clients = clients
         self._code = code or RunnerCode()
+        self._admit_phase = admit_phase
+        self._egress_sidecar_image: str | None = None
 
     async def ensure_ready(self) -> None:
         """Refuse unconfigured images or isolation before consuming capacity."""
+        if self._admit_phase is None:
+            raise ValueError("Skill2Env unavailable: shared Batch phase admission")
         reasons = self.settings.skill2env.missing() + self.settings.gcpbatch.missing()
         if self.settings.storage.backend is not StorageBackend.GCS:
             reasons.append("GCS task storage")
@@ -93,6 +105,15 @@ class Skill2EnvGcpRunner:
         c = await self._clients()
         if c.images is None:
             raise ValueError("Skill2Env image inspection unavailable")
+        sidecar = self.settings.gcpbatch.egress_sidecar_image
+        assert sidecar is not None
+        if "@sha256:" in sidecar:
+            await c.images.confirm(sidecar)
+        else:
+            sidecar = await c.images.digest_for(sidecar)
+        if re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", sidecar) is None:
+            raise ValueError("Skill2Env egress sidecar requires an immutable digest")
+        self._egress_sidecar_image = sidecar
         for image in {
             self.settings.skill2env.generator_image,
             self.settings.skill2env.validation_image,
@@ -229,6 +250,7 @@ class Skill2EnvGcpRunner:
 
     async def _launch(self, state: ConversionHandle) -> None:
         """Create or adopt one fresh phase VM, with no credential in validation."""
+        await self.ensure_ready()
         c = await self._clients()
         s, g = self.settings.skill2env, self.settings.gcpbatch
         generation = state.phase == "generation"
@@ -253,7 +275,8 @@ class Skill2EnvGcpRunner:
                         "memory_mb": s.memory_mb,
                         "codex_image": s.codex_image,
                         "build_allowed_hosts": s.build_allowed_hosts,
-                        "egress_sidecar_image": g.egress_sidecar_image,
+                        "egress_sidecar_image": self._egress_sidecar_image,
+                        "registry_host": g.registry_host,
                     }
                 ),
             }
@@ -287,9 +310,11 @@ class Skill2EnvGcpRunner:
                 "ge-phase": state.phase,
             },
             region=g.region,
-            network=g.network,
-            subnetwork=g.subnetwork,
+            network=_network_path(g.network),
+            subnetwork=_subnetwork_path(g.subnetwork, g.region),
         )
+        assert self._admit_phase is not None
+        await self._admit_phase(request)
         try:
             await c.batch.create_job(request)
         except BatchJobExists:
@@ -405,6 +430,8 @@ class Skill2EnvGcpRunner:
                 ):
                     raise ValueError("Skill2Env completion receipt identity mismatch")
                 if state.phase == "generation":
+                    if not state.auth_reconciled or state.secret_version is not None:
+                        return await self._save(state)
                     state.phase, state.batch_name = (
                         "validation",
                         self._batch_name(state.job_id, "validation"),
@@ -479,6 +506,9 @@ class Skill2EnvGcpRunner:
                 continue
             if job_id in active:
                 continue
+            if view.state not in TERMINAL_STATES:
+                await c.batch.cancel_job(view.name)
+                continue
             age = (
                 (datetime.now(UTC) - view.create_time).total_seconds()
                 if view.create_time
@@ -486,11 +516,8 @@ class Skill2EnvGcpRunner:
             )
             if job_id in known and age < self.settings.gcpbatch.job_retention_seconds:
                 continue
-            if view.state not in TERMINAL_STATES:
-                await c.batch.cancel_job(view.name)
-            else:
-                await c.batch.delete_job(view.name)
-                report.deleted_jobs.append(view.name)
+            await c.batch.delete_job(view.name)
+            report.deleted_jobs.append(view.name)
         for secret_id in await c.secrets.list_secret_ids("ge-skill2env-"):
             try:
                 job_id = UUID(secret_id.removeprefix("ge-skill2env-"))

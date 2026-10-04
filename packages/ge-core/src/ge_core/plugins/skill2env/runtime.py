@@ -16,7 +16,7 @@ from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.bundle import materialise_bundle
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.objects import GcsNamedObjectStore
-from ge_core.harbor.source_network import BuildNetwork, BuildNetworkPolicy
+from ge_core.harbor.source_network import BuildNetwork, build_network_policy
 from ge_core.plugins.skill2env.contracts import (
     MAX_AUTH_BYTES,
     MAX_CANDIDATE_BYTES,
@@ -28,6 +28,17 @@ from ge_core.plugins.skill2env.contracts import (
 )
 from ge_core.plugins.skill2env.gcp_runner import SECRET_ENV, object_name
 
+# Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
+MAX_CANDIDATE_ARCHIVE_BYTES = (
+    MAX_CANDIDATE_BYTES + MAX_CANDIDATE_FILES * 8192 + tarfile.RECORDSIZE
+) * 101 // 100 + 64
+
+
+def _check_archive_size(data: bytes) -> None:
+    """Apply the shared compressed handoff cap before extraction or publication."""
+    if len(data) > MAX_CANDIDATE_ARCHIVE_BYTES:
+        raise ValueError("candidate archive is too large")
+
 
 def archive_candidates(root: Path) -> bytes:
     """Export bounded regular files after authoring containers stop."""
@@ -37,13 +48,14 @@ def archive_candidates(root: Path) -> bytes:
             archive.add(
                 path, arcname=path.relative_to(root).as_posix(), recursive=False
             )
-    return stream.getvalue()
+    data = stream.getvalue()
+    _check_archive_size(data)
+    return data
 
 
 def extract_candidates(data: bytes, root: Path) -> None:
     """Reject escaping links and archive bombs before validating a generated bundle."""
-    if len(data) > MAX_CANDIDATE_BYTES:
-        raise ValueError("candidate archive is too large")
+    _check_archive_size(data)
     count, expanded = 0, 0
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r|gz") as archive:
@@ -178,6 +190,7 @@ class SecuredHarborTrialRunner:
 
 async def run_phase(job_id: UUID, phase: str) -> None:
     """Read a frozen request, run one isolated phase, and publish its bound receipt."""
+    from ge_core.gcp_batch.runner import _docker_login_artifact_registry
     from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditor
     from ge_core.plugins.skill2env.engine import (
         generate_candidates,
@@ -206,11 +219,25 @@ async def run_phase(job_id: UUID, phase: str) -> None:
         if request.job_id != job_id:
             raise ValueError("Skill2Env request identity mismatch")
         policy = json.loads(os.environ["GE_SKILL2ENV_POLICY"])
+        creator_network_policy = (
+            build_network_policy(
+                {
+                    "mode": "allowlist" if policy["allowed_hosts"] else "none",
+                    "allowed_hosts": policy["allowed_hosts"],
+                }
+            )
+            if phase == "generation"
+            else None
+        )
         work.mkdir(parents=True, mode=0o700, exist_ok=True)
         source = await materialise_bundle(
             storage, request.source.manifest_digest, work / "source-cache"
         )
         shutil.copytree(source, work / "source", dirs_exist_ok=True)
+        if policy.get("registry_host"):
+            await asyncio.to_thread(
+                _docker_login_artifact_registry, policy["registry_host"]
+            )
         sidecar = policy["egress_sidecar_image"]
         await docker_command("pull", sidecar, timeout=900)
         await docker_command("tag", sidecar, sidecar_local_name())
@@ -223,10 +250,11 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             secret = None
             network_root = work.parent / "network"
             network_root.mkdir(mode=0o700, exist_ok=True)
+            assert creator_network_policy is not None
             network = BuildNetwork(
                 "ge-s2e-" + job_id.hex,
                 network_root,
-                BuildNetworkPolicy("allowlist", tuple(policy["allowed_hosts"])),
+                creator_network_policy,
             )
             await network.start(docker_command)
             flags = [
@@ -313,12 +341,12 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 }
                 (candidate_root / "inventory.json").write_text(json.dumps(inventory))
             else:
-                extract_candidates(
-                    await named.read(
-                        object_name(job_id, "generation", "candidates.tar.gz")
-                    ),
-                    candidate_root,
+                data = await named.read_prefix(
+                    object_name(job_id, "generation", "candidates.tar.gz"),
+                    MAX_CANDIDATE_ARCHIVE_BYTES + 1,
                 )
+                _check_archive_size(data)
+                extract_candidates(data, candidate_root)
 
             result = await validate_candidates(
                 request,

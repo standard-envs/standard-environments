@@ -18,6 +18,12 @@ def test_unenforced_command_policy_stops_prepare(tmp_path, monkeypatch):
 
     def host_command(command, **kwargs):
         """Model a working CLI whose sandbox allows the fake credential read."""
+        if command[:3] == ["docker", "image", "inspect"]:
+            identity = "sha256:" + "a" * 64
+            output = (
+                identity if "--format" in command else json.dumps([{"Id": identity}])
+            )
+            return subprocess.CompletedProcess(command, 0, output, "")
         if "sandbox" in command:
             probes.append(command)
             return subprocess.CompletedProcess(command, 3, "", "")

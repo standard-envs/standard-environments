@@ -96,8 +96,15 @@ def harness(tmp_path):
             size_bytes=5,
         ),
     )
+
+    async def admit_phase(request):
+        """Admit this fake Batch request without accessing shared capacity."""
+
     runner = Skill2EnvGcpRunner(
-        settings, clients, code=RunnerCode(lambda: (code_wheel(tmp_path / "code"),))
+        settings,
+        clients,
+        code=RunnerCode(lambda: (code_wheel(tmp_path / "code"),)),
+        admit_phase=admit_phase,
     )
     spec = JobSpec(
         job_id=request.job_id,
@@ -127,7 +134,16 @@ async def test_phase_transition_recovers_remote_state_without_validation_credent
         object_name(request.job_id, "generation", "done.json"),
         json.dumps({"job_id": str(request.job_id), "phase": "generation"}).encode(),
     )
-    resumed = Skill2EnvGcpRunner(runner.settings, runner._clients, code=runner._code)
+    resumed = Skill2EnvGcpRunner(
+        runner.settings,
+        runner._clients,
+        code=runner._code,
+        admit_phase=runner._admit_phase,
+    )
+    waiting = await resumed.status(handle)
+    assert waiting.status is RunStatus.RUNNING
+    assert len(batch.requests) == 1
+    await resumed.release_auth_rotation(request.job_id)
     current = await resumed.status(handle)
     assert len(batch.requests) == 2
     assert batch.requests[1].secret_env == {}
@@ -449,6 +465,10 @@ async def _generation_rotation_probe(
                 )
                 return runtime.archive_candidates(candidates)
             return request.model_dump_json().encode()
+
+        async def read_prefix(self, name, max_bytes):
+            """Read a bounded prefix of the fake object."""
+            return (await self.read(name))[:max_bytes]
 
         async def write(self, name, data):
             """Capture only trusted progress and completion objects."""
