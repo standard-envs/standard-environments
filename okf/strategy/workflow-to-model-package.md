@@ -45,14 +45,14 @@ A small or medium-sized business that has a repeatable workflow, internal docume
 
 1. **Describe.** The user writes what they want automated in plain language, for example "match supplier invoices to purchase orders and flag the exceptions".
 2. **Assemble.** Search turns the description into a task set. A language model scores library tasks against the description, the user reviews the shortlist, and the chosen tasks are forked into a private custom benchmark.
-3. **Split.** The benchmark is divided once into a training set and a held-out evaluation set. The held-out set never enters training.
+3. **Fix the evaluation set.** The forked library tasks become the held-out evaluation set. They are never trained on, because a model trained on its own test overfits it and the score stops meaning anything.
 4. **Baseline.** Candidate open models run on the held-out set. A frontier model can run beside them as a reference for what is achievable.
 5. **Teach the domain.** The chosen model continues pretraining on the business's internal documents and data, on the business's hardware or a hosted trainer.
 6. **Measure.** The held-out set runs again. The change from the baseline shows what the documents alone added, and the training is adjusted if it added little.
-7. **Add practice tasks.** New tasks come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. The new tasks are split before any training. Most join the training set. Reviewed ones that are set aside form a second evaluation set, which never enters training and is scored separately. The original held-out set stays fixed.
+7. **Build the training tasks.** The business's own tasks are its custom benchmark, and the model is meant to fit them closely. They come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. These tasks are split before any training. Most form the training set. Reviewed ones that are set aside form a second evaluation set, which never enters training and is scored separately.
 8. **Post-train.** The model trains on its graded attempts at the training tasks.
-9. **Measure again.** The held-out set gives the final score against the baseline and the step 6 score.
-10. **Keep it.** The held-out benchmark becomes the business's evaluation set. It runs after each new batch of training data and from the command line as a check before each deploy.
+9. **Measure again.** The held-out library set gives the final score against the baseline and the step 6 score. The set-aside own tasks show how well the model does the business's own work.
+10. **Keep it.** The two evaluation sets become the business's release check. They run after each new batch of training data and from the command line as a check before each deploy.
 
 The package documents more than one training route (continued pretraining, supervised fine-tuning, training on graded runs) and says which fits which case.
 
@@ -64,7 +64,7 @@ The package documents more than one training route (continued pretraining, super
 | Keyword search | Search across benchmarks and inside task titles, summaries and tags | Built |
 | Workflow search | Rank library tasks against a plain-language description | To build |
 | Private benchmark from chosen tasks | Fork up to a whole benchmark into a private custom benchmark | Built |
-| Training and held-out split | A fixed split of a custom benchmark | To build |
+| Evaluation and training sets | Marking a custom benchmark's tasks as evaluation-only or as training tasks | To build |
 | Baseline and repeat runs | Runs against several models, including self-hosted models through the relay | Built |
 | Tasks from agent traces | trace-to-skill works as a plugin; skill2env is in review | Partly built |
 | Task generation from documents | A plugin package | To build |
@@ -73,11 +73,11 @@ The package documents more than one training route (continued pretraining, super
 
 ## Design notes
 
-- **The split comes first.** A model trained on the tasks it is scored on reports an inflated score. Fixing the held-out set at step 3 keeps every later score comparable.
+- **Evaluate on library tasks, train on your own.** A model trained on the tasks it is scored on reports an inflated score, so the library tasks stay an evaluation set. Fixing that set at step 3 keeps every later score comparable. The business's own tasks are the ones to train on.
 - **Search can reuse the classifier.** Jev already reads each task to label it. The same task record and labels can narrow the library before a model scores the remaining tasks against the description.
 - **Where the data lives.** When training runs on the business's own hardware, internal documents stay on its machines, and a self-hosted model reaches the platform through the relay. A hosted trainer would receive those documents, so that route needs its own data terms. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
 - **Provider terms.** Training a model on its own graded attempts is how reinforcement learning works. Permission to train an open model and to use the result comes from that model's own licence. A provider's terms on training with outputs come into play only when a closed frontier model generates the training tasks or the training runs. Closed models remain usable for the baseline. The clauses are in the [market landscape note](../research/market-landscape-2026-10.md).
-- **Library licences.** The platform's benchmark listing shows the licence of all 222 library benchmarks as unknown today. The owner says the licences are held in the catalogue and are not reaching that listing, and the fault is being traced. The one source checked, Mercor's APEX-Agents, is published under CC-BY 4.0, which allows anyone to "remix, transform, and build upon the material for any purpose, even commercially" with attribution. Its card also says "Any use of this dataset for training, fine-tuning, or parameter fitting is forbidden." The two statements pull in different directions, and which one governs is a legal question this note does not settle. The owner's reading is that the licence governs. The platform leaves the choice to the user and should show each benchmark's licence so the user can see it. Attribution is required either way.
+- **Library licences.** Library tasks are used for evaluation only in this package, so the question of training on them does not arise. That is also what a publisher such as Mercor asks for: its APEX-Agents card says the set is "intended exclusively for model evaluation". The owner says most library sources are Apache-licensed, with Creative Commons the strictest. The platform's benchmark listing shows every licence as unknown today, and that fault is being traced.
 
 ## Open questions
 
