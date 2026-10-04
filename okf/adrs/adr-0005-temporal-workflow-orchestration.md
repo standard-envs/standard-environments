@@ -4,6 +4,7 @@ title: "ADR-0005: Temporal Workflow Engine for Long-Running Operations"
 description: "Architectural Decision Record establishing Temporal as the primary workflow orchestration engine for asynchronous dataset conversion and distributed evaluation."
 resource: "services/worker/src/ge_worker/workflows/job_workflow.py"
 covers:
+  - "services/worker/src/ge_worker/activities.py"
   - "services/orchestrator/src/ge_orchestrator/*.py"
   - "services/worker/src/ge_worker/workflows/*.py"
 tags:
@@ -12,16 +13,16 @@ tags:
   - workflows
   - orchestration
   - reliability
-timestamp: "2026-09-25T20:00:00Z"
+timestamp: "2026-10-02T19:36:02Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "grpc-log-noise"
-  at: "2026-09-30T22:26:38Z"
-  method: "gRPC log noise (2026-09-30): ge_orchestrator/__init__.py gained the GRPC_VERBOSITY default only; the decision and its consequences are unchanged; re-read against __init__.py. Earlier: Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
+  by: "runner-preparation-timers"
+  at: "2026-10-02T19:36:02Z"
+  method: "Preparation timers (2026-10-02): read the patched PREPARE branch and activity registration against this note. New histories use one-look activities plus workflow timers, while the recorded pre-patch history replays with job_prepare. Earlier: gRPC log noise (2026-09-30): ge_orchestrator/__init__.py gained the GRPC_VERBOSITY default only; the decision and its consequences are unchanged; re-read against __init__.py. Earlier: Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -67,6 +68,10 @@ We adopt **Temporal** (`services/orchestrator/`) as the central durable workflow
 ### Negative
 - Requires operating a Temporal cluster or local Temporal development server (`mise run temporal-dev`).
 - Developers must adhere to Temporal determinism constraints within workflow code.
+
+## Runner preparation waits — 2026-10-02
+
+New job histories execute one `job_prepare_once` look and wait on a durable workflow timer when it returns a delay, releasing the activity slot between looks. The replay-safe `runner-preparation-single-look-v1` patch retains `job_prepare` for histories recorded before this change; both paths preserve row ownership and the preparation deadline.
 
 ## Implementation status — 2026-09-25
 

@@ -257,7 +257,11 @@ in the same PR, and `make contracts` enforces this with `ge-okf impact` and
 `ge-okf freshness`. The graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
 `GRAPH_REPORT.md`) are git-ignored and never committed; the shared git hooks rebuild
 them after every pull, merge, checkout, commit and rebase, and
-`uv run ge-okf graph okf/ -o okf/ --format all` rebuilds them by hand.
+`uv run ge-okf graph okf/ -o okf/ --format all` rebuilds them by hand. `--format html`
+writes an interactive page that opens from disk. That file, `graph.html`, is ignored in
+`okf/` and is not part of `all`. A dated copy is committed at
+[`okf/diagrams/graph.html`](okf/diagrams/graph.html) and refreshed by hand with
+`uv run ge-okf graph okf/ -o okf/diagrams --format html`.
 
 Good starting points:
 

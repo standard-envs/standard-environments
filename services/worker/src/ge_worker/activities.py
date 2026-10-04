@@ -149,6 +149,12 @@ class JobActivities:
         while (delay := await self._service.prepare(job_id, step.run_id)) is not None:
             await asyncio.sleep(delay)
 
+    @activity.defn(name="job_prepare_once")
+    @boundary
+    async def prepare_once(self, step: JobStep) -> float | None:
+        """Release the activity slot after one durable preparation look."""
+        return await self._service.prepare(UUID(step.job_id), step.run_id)
+
     @activity.defn(name="job_launch")
     @boundary
     async def launch(self, step: JobStep) -> None:
@@ -340,6 +346,7 @@ class JobActivities:
             self.state,
             self.mark_waiting,
             self.prepare,
+            self.prepare_once,
             self.launch,
             self.recover_launch,
             self.poll,
