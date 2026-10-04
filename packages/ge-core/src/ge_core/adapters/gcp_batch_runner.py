@@ -896,8 +896,8 @@ class GcpBatchRunner:
     async def _tree_store(
         self, clients: GcpBatchClients, typed: GcpBatchHandle, digest: str
     ) -> ObjectStorage:
-        """The handle's tree store, or the batch bucket for a digest it lacks: a
-        regrade's source may be a pre-U9 tree that never left the batch bucket."""
+        """The handle's tree store, or (before the legacy copy is recorded) the batch
+        bucket for a pre-U9 regrade source that never left it."""
         location = tree_location(
             typed.bucket,
             typed.project,
@@ -918,9 +918,11 @@ class GcpBatchRunner:
                 f"job {typed.job_id} keeps its trees in {location.bucket}, not this "
                 f"worker's CAS ({self._task_cas.bucket if self._task_cas else None})"
             )
-        # The batch bucket first: a legacy tree there is whole, while a mid-copy CAS
-        # can hold its root before its leaves; U9 trees are never in the batch bucket.
-        if await clients.batch_cas.exists(digest):
+        # Until the copy is recorded complete, the batch bucket first: a legacy tree
+        # there is whole, while a mid-copy CAS can hold its root before its leaves.
+        if not self._settings.legacy_trees_migrated and await clients.batch_cas.exists(
+            digest
+        ):
             return clients.batch_cas
         return clients.tree_cas
 
