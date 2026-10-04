@@ -105,6 +105,26 @@ class FakeRunner:
         self.collect_error: Exception | None = None
         self.submit_error: Exception | None = None
 
+    runner_image_reference = "registry.test/ge/runner:main"
+
+    def runner_image_request(self, provider):
+        """Expose the request identity stamped by the synthetic workflow driver."""
+        from ge_worker.testing import synthetic_runner_request
+
+        return synthetic_runner_request(provider)
+
+    async def inspect_runner_image(self, reference=None):
+        """Return immutable fresh evidence in the production capability shape."""
+        return [], reference or "registry.test/ge/runner@sha256:" + "a" * 64
+
+    def for_runner_image(self, reference):
+        """The synthetic adapter has no mutable image configuration to replace."""
+        return self
+
+    def select_runner_image(self, reference):
+        """Record the immutable selection made for this fake phase launch."""
+        self.selected_runner_image = reference
+
     def discard_secrets(self, job_id: UUID) -> None:
         self.discarded.append(job_id)
 
@@ -5328,3 +5348,167 @@ async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     assert running.status is RunStatus.RUNNING
     assert finished.status is RunStatus.SUCCEEDED
     assert watcher.calls == [] and watcher.reconciliations == []
+
+
+async def test_a_running_trial_is_polled_without_runner_preparation(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A worker upgrade must keep observing an already-running VM."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.environment = "gcpbatch"
+
+    async def prepare(*args):
+        """A moved toolchain would need preparation only before another launch."""
+        raise AssertionError("running trial requested a build")
+
+    async def status(*args):
+        """The existing VM keeps reporting its current execution state."""
+        return RunHandle(job_id=job.job_id, status=RunStatus.RUNNING)
+
+    monkeypatch.setattr(service, "_prepare_runner_image", prepare)
+    monkeypatch.setattr(service, "_runner_status", status)
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert outcome.error is None
+    assert job.last_error is None
+
+
+@pytest.mark.parametrize(
+    "case", ["pending", "failed_live", "failed_stopped", "failed_async"]
+)
+async def test_runner_preparation_at_a_phase_boundary_preserves_observation(
+    session, users, runner, worker_settings, monkeypatch, case
+) -> None:
+    """A phase waits or fails only after cancellation confirms its runtime stopped."""
+    from unittest.mock import AsyncMock
+
+    from ge_core.runner_images import RunnerPreparationFailed, prepare_before_launch
+
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    job.environment = "gcpbatch"
+
+    async def status(*args):
+        """The finished predecessor reaches an adapter's new-phase boundary."""
+        await prepare_before_launch()
+        raise AssertionError("unprepared phase was launched")
+
+    preparation = AsyncMock(return_value=10)
+    if case != "pending":
+        preparation.side_effect = RunnerPreparationFailed("build failed")
+    monkeypatch.setattr(service, "_prepare_runner_image", preparation)
+    monkeypatch.setattr(service, "_runner_status", status)
+    cancel = AsyncMock(
+        return_value=RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.CANCELLED
+            if case == "failed_stopped"
+            else RunStatus.RUNNING,
+        )
+    )
+    finish = AsyncMock(
+        return_value=PollOutcome(job_id=job.job_id, status=RunStatus.FAILED)
+    )
+    monkeypatch.setattr(service, "_runner_cancel", cancel)
+    monkeypatch.setattr(service, "_claim_and_finish_observed_terminal", finish)
+    outcome = await service.poll(session, job)
+    if case == "failed_stopped":
+        assert outcome.status is RunStatus.FAILED
+        stopped = finish.await_args.args[-1]
+        assert stopped.failure_reason == "runner_image_preparation_failed"
+        assert stopped.failure_retryable is False
+    else:
+        assert outcome.status is RunStatus.RUNNING
+        finish.assert_not_awaited()
+    if case == "pending":
+        cancel.assert_not_awaited()
+    else:
+        cancel.assert_awaited_once()
+    if case == "failed_async":
+        await session.commit()
+        await session.refresh(job)
+        assert job.runner_image_error == "build failed"
+        monkeypatch.setattr(
+            service,
+            "_runner_status",
+            AsyncMock(
+                return_value=RunHandle(job_id=job.job_id, status=RunStatus.CANCELLED)
+            ),
+        )
+        await service.poll(session, job)
+        stopped = finish.await_args.args[-1]
+        assert stopped.status is RunStatus.FAILED
+        assert stopped.failure_reason == "runner_image_preparation_failed"
+        assert stopped.failure_retryable is False
+        assert stopped.error == "build failed"
+
+
+async def test_gcp_preparation_pause_is_committed_in_the_job_handle(
+    session, engine, users, runner, worker_settings, monkeypatch, tmp_path
+):
+    """A host replacement recovers the preparation clock from durable handle rows."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import RunnerHandle
+    from ge_api.services.runner_handles import PostgresHandleStore
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.testing import Harness
+
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await launch_next(service, session)
+    assert job is not None
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    h = Harness(tmp_path)
+    h.runner._handles = PostgresHandleStore(factory)
+    try:
+        handle = await h.runner.submit(h.spec(job.job_id))
+        job.environment = "gcpbatch"
+        job.external_ref = handle.external_ref
+        monkeypatch.setattr(
+            service, "_prepare_runner_image", AsyncMock(return_value=10)
+        )
+        monkeypatch.setattr(service, "_schedule_live_preview", lambda _: None)
+
+        async def status(_, handle):
+            """Use the real GCP phase boundary beneath the worker callback."""
+            return await h.runner.status(handle)
+
+        monkeypatch.setattr(service, "_runner_status", status)
+        assert (await service.poll(session, job)).status is RunStatus.RUNNING
+        await session.commit()
+        await session.refresh(job)
+        persisted = GcpBatchHandle.model_validate_json(job.external_ref)
+        assert persisted.live().runner_preparation_held_at == h.now
+        assert persisted.live().job_name is None
+        assert h.batch.requests == []
+        saved = await PostgresHandleStore(factory).load(job.job_id)
+        assert saved is not None
+        assert GcpBatchHandle.model_validate_json(saved) == persisted
+        replacement = GcpBatchRunner(
+            tmp_path / "replacement-host" / "runs",
+            settings=h.settings,
+            task_cas=h.runner._task_cas,
+            clients=h._clients,
+            handles=PostgresHandleStore(factory),
+            clock=lambda: h.now,
+        )
+        assert not replacement.job_dir(job.job_id).exists()
+        recovered = await replacement._rehydrate(RunHandle(job_id=job.job_id))
+        assert recovered.live().runner_preparation_held_at == h.now
+        assert recovered.live().job_name is None
+        assert h.batch.requests == []
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(RunnerHandle).where(RunnerHandle.job_id == job.job_id)
+            )
+            await cleanup.commit()

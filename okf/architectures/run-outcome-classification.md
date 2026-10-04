@@ -870,3 +870,7 @@ comparable configurations and the leaderboard prints the label. Any other
 unchanged. `RunRead.continuation` projects the job config's record (`applied`,
 `unsupported`; null for a single-turn run), and the completed-runs table adds
 "continuation" or "continuation unsupported: <harness>" under Configuration.
+
+## Durable runner preparation (stack layer 6)
+
+Durable runner preparation holds precede new remote phase allocation. A permanently failed or expired hold is classified as runner_image_preparation_failed with failure_retryable=false; provider shutdown must be confirmed before terminalizing a running job. API/UI preparing_runner display is activated by the later launch layer.
