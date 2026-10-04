@@ -269,15 +269,18 @@ async def _verify_stage(
     recorded: dict[str, object] = {}
 
     async def load_context(request: DatasetWorkflowInput) -> SimpleNamespace:
+        """The run row verify reads, without a pipeline registry behind it."""
         del request
         return SimpleNamespace(run=run)
 
     async def record_update(run_id: str, **values: object) -> None:
+        """Keep what verify would have written to the run row."""
         del run_id
         recorded.update(values)
 
     @asynccontextmanager
     async def test_session_scope(settings: object) -> AsyncIterator[AsyncSession]:
+        """Hand verify the suite's own rolled-back session."""
         del settings
         yield session
 

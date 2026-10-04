@@ -323,14 +323,17 @@ def _cli_over(monkeypatch: pytest.MonkeyPatch, session: AsyncSession) -> list[st
 
     @asynccontextmanager
     async def test_session_scope() -> AsyncIterator[AsyncSession]:
+        """Hand the command the suite's own rolled-back session."""
         yield session
 
     def forbidden(*args: object, **kwargs: object) -> Any:
+        """Fail the test the moment a classifier is built or a request is sent."""
         raise AssertionError("the licence refresh reached a classifier or the network")
 
     execute = session.execute
 
     async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        """Record each statement's text, then run it unchanged."""
         statements.append(str(statement))
         return await execute(statement, *args, **kwargs)
 
@@ -431,6 +434,7 @@ async def test_command_refuses_a_non_admin_before_the_database(
     """The licence columns are the operator's to write, like every pipeline command."""
 
     def forbidden(*args: object, **kwargs: object) -> object:
+        """Fail the test if the refused command opens a session."""
         raise AssertionError("unauthorized command reached the database")
 
     monkeypatch.setattr(cli, "session_scope", forbidden)
