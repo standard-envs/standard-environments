@@ -83,6 +83,8 @@ RELEASE="${releases}/${revision}"
 if [[ ! -d "${RELEASE}" ]]; then
   git -C "${source}" worktree add --quiet --detach "${RELEASE}" "${revision}"
 fi
+# Repair earlier restrictive installs without following links out of these trees.
+chmod -R a+rX,go-w "${source}" "${RELEASE}" "${UV_PYTHON_INSTALL_DIR}"
 curl -fsSL --max-time 120 -o "${cache}/uv.tgz" \
   https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz
 echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}/uv.tgz" | sha256sum -c --quiet -

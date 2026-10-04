@@ -112,6 +112,8 @@ def test_existing_source_imports_new_reviewed_seed_revision(tmp_path):
         + setup.split("curl -fsSL", 1)[0]
     )
     pool = tmp_path / "releases"
+    python_install = tmp_path / "python-install"
+    python_install.mkdir()
     setup = setup.replace("/srv/ge-runner-source.git", str(source))
     setup = setup.replace("/srv/ge-runner-releases", str(pool))
     result = subprocess.run(
@@ -121,6 +123,7 @@ def test_existing_source_imports_new_reviewed_seed_revision(tmp_path):
             "RELEASE": str(seed),
             "GIT_CONFIG_NOSYSTEM": "1",
             "releases": str(pool),
+            "UV_PYTHON_INSTALL_DIR": str(python_install),
         },
         capture_output=True,
         text=True,

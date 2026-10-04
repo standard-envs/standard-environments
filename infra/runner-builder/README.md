@@ -137,5 +137,5 @@ Temporal namespace and development keys. Do not enable a Mac LaunchAgent for
 production queues. See [publication protocol and trust](../beast/runner-publications.md).
 
 The non-secret Git checkout and installed environment use umask 022 so the signer
-can read and execute them without write access. known_hosts is root-owned mode
+can read and execute them without write access. Setup also repairs earlier restrictive installs within the bare repository, active checkout and managed Python tree, without following nested links outside those trees. known_hosts is root-owned mode
 0640 with the signer group; private keys retain mode 0600.

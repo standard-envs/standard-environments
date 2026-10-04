@@ -5,6 +5,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
 
 
@@ -40,7 +42,10 @@ def test_known_hosts_is_readable_without_relaxing_private_keys(tmp_path):
     assert stat.S_IMODE(private.stat().st_mode) == 0o600
 
 
-def test_checkout_and_installed_environment_are_readable_under_root_umask(tmp_path):
+@pytest.mark.parametrize("retry", [False, True])
+def test_checkout_and_installed_environment_are_readable_under_root_umask(
+    tmp_path, retry
+):
     """Git setup and inherited venv writes permit service reads without writes."""
     seed = tmp_path / "seed"
     seed.mkdir()
@@ -66,16 +71,49 @@ def test_checkout_and_installed_environment_are_readable_under_root_umask(tmp_pa
     marker = 'revision=$(git -C "${RELEASE}" rev-parse HEAD)'
     setup = marker + content.split(marker, 1)[1].split("curl -fsSL", 1)[0]
     source, releases = tmp_path / "source.git", tmp_path / "releases"
+    python_install = tmp_path / "python-install"
+    python_install.mkdir()
+    (python_install / "interpreter").write_text("installed interpreter")
+    outside = tmp_path / "private-canary"
+    outside.write_text("private canary")
+    outside.chmod(0o600)
+    (python_install / "outside-link").symlink_to(outside)
     setup = setup.replace("/srv/ge-runner-source.git", str(source))
+    directories = next(
+        line
+        for line in content.splitlines()
+        if line.startswith("install -d -m 0755 /opt/ge-runner/bin")
+    )
+    directories = directories.replace("/opt/ge-runner/bin", str(tmp_path / "tools"))
+    directories = directories.replace("/opt/ge-runner-python", str(python_install))
+    setup = directories + "\n" + setup
     setup += '\nmkdir -p "${RELEASE}/.venv/bin"\n'
     setup += 'printf "#!/bin/sh\\nexit 0\\n" > "${RELEASE}/.venv/bin/python"\n'
     setup += 'chmod +x "${RELEASE}/.venv/bin/python"\n'
+    if retry:
+        subprocess.run(
+            ["bash", "-c", "set -euo pipefail\numask 077\n" + setup],
+            env={
+                **os.environ,
+                "RELEASE": str(seed),
+                "releases": str(releases),
+                "UV_PYTHON_INSTALL_DIR": str(python_install),
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
+            check=True,
+            capture_output=True,
+        )
+        for tree in [source, releases, python_install]:
+            for path in [tree, *tree.rglob("*")]:
+                if not path.is_symlink():
+                    path.chmod(stat.S_IMODE(path.stat().st_mode) & 0o700)
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\numask 077\n" + setup],
         env={
             **os.environ,
             "RELEASE": str(seed),
             "releases": str(releases),
+            "UV_PYTHON_INSTALL_DIR": str(python_install),
             "GIT_CONFIG_NOSYSTEM": "1",
         },
         capture_output=True,
@@ -83,7 +121,15 @@ def test_checkout_and_installed_environment_are_readable_under_root_umask(tmp_pa
     )
     assert result.returncode == 0, result.stderr
     checkout = next(releases.iterdir())
-    for path in [source, *source.rglob("*"), releases, checkout, *checkout.rglob("*")]:
+    for path in [
+        source,
+        *source.rglob("*"),
+        releases,
+        checkout,
+        *checkout.rglob("*"),
+        python_install,
+        *python_install.rglob("*"),
+    ]:
         if path.is_symlink():
             continue
         mode = stat.S_IMODE(path.stat().st_mode)
@@ -91,6 +137,8 @@ def test_checkout_and_installed_environment_are_readable_under_root_umask(tmp_pa
         assert not mode & 0o022, f"non-root principal can write {path}: {mode:o}"
         if path.is_dir():
             assert mode & 0o001, f"service cannot traverse {path}: {mode:o}"
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o600
+    assert outside.read_text() == "private canary"
     assert subprocess.check_output(
         ["git", "-C", str(checkout), "rev-parse", "--show-toplevel"], text=True
     ).strip() == str(checkout)
