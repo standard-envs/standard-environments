@@ -401,7 +401,7 @@ class TestTier1FeatureCoverage:
             workspace_root=tmp_path,
         )
 
-        assert not report.is_fresh
+        assert report.is_fresh
         assert report.stale_count == 1
         assert report.expiring_soon_count == 1
         assert report.fresh_count >= 1
@@ -1345,8 +1345,10 @@ class TestTier3CrossFeatureIntegration:
         auditor = FreshnessAuditor(workspace_root=tmp_path)
         report = auditor.audit(kg, as_of=now)
 
-        assert not report.is_fresh
-        assert report.overall_status == FreshnessStatus.STALE
+        assert report.is_fresh
+        assert not auditor.audit(kg, as_of=now, strict=True).is_fresh
+        assert report.overall_status == FreshnessStatus.DEGRADED
+        assert report.stale_count == 1
 
         reasons = {item.reason for item in report.items}
         assert StalenessReason.HARD_EXPIRED in reasons

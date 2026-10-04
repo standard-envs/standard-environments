@@ -201,7 +201,7 @@ def test_regression_freshness_auditor_with_datetime_and_date_instances(tmp_path:
     auditor = FreshnessAuditor(workspace_root=tmp_path, warn_days=14)
     report = auditor.audit(kg, as_of=now)
 
-    assert not report.is_fresh
+    assert report.is_fresh
     assert report.stale_count == 1
     assert report.expiring_soon_count == 1
 

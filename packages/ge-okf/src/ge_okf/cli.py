@@ -453,7 +453,10 @@ def freshness_cmd(
         bool,
         typer.Option(
             "--strict/--no-strict",
-            help="Fail on impending expirations (<14d) or source code drift.",
+            help=(
+                "Fail on passed stale_after dates, impending expirations (<14d) "
+                "or source code drift."
+            ),
         ),
     ] = True,
     check_git: Annotated[
@@ -610,7 +613,8 @@ def freshness_cmd(
     console.print(table)
     console.print()
 
-    summary_color = "green" if report.is_fresh else "red"
+    passing_stale = report.is_fresh and bool(report.stale_count)
+    summary_color = "yellow" if passing_stale else "green" if report.is_fresh else "red"
     stale_color = "bold red" if report.stale_count else "bold green"
     exp_color = "bold yellow" if report.expiring_soon_count else "bold green"
     drift_color = "bold yellow" if report.drift_count else "bold green"
@@ -620,11 +624,13 @@ def freshness_cmd(
         f"Expiring Soon: [{exp_color}]{report.expiring_soon_count}[/{exp_color}] | "
         f"Drifted: [{drift_color}]{report.drift_count}[/{drift_color}]"
     )
-    verdict = (
-        "[bold green]ALL CONCEPTS FRESH[/bold green]"
-        if report.is_fresh
-        else "[bold red]STALENESS DETECTED[/bold red]"
-    )
+    # A passed date does not fail a non-strict run, and is never reported as fresh.
+    if passing_stale:
+        verdict = "[bold yellow]PASSING WITH STALE CONCEPTS[/bold yellow]"
+    elif report.is_fresh:
+        verdict = "[bold green]ALL CONCEPTS FRESH[/bold green]"
+    else:
+        verdict = "[bold red]STALENESS DETECTED[/bold red]"
     console.print(
         Panel(
             f"{summary_text}\n\nVerdict: {verdict}",
