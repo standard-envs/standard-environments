@@ -1165,6 +1165,7 @@ async def test_unpublished_task_name_is_skipped_and_reported_per_task(
                 inventory.trials[2],
                 task_name="example/missing",
                 source_task_id_hint="missing",
+                executed_task_digest=_digest("unknown-task"),
             ),
         ),
     )
@@ -1262,6 +1263,7 @@ async def test_mixed_dataset_imports_exact_by_name_and_skips_unknown(
                 inventory.trials[2],
                 task_name="example/missing",
                 source_task_id_hint="missing",
+                executed_task_digest=_digest("unknown-task"),
             ),
         ),
     )
@@ -2078,6 +2080,7 @@ async def test_imported_trial_whose_task_name_changed_is_a_conflict_not_a_skip(
                 inventory.trials[0],
                 task_name="example/renamed",
                 source_task_id_hint=None,
+                executed_task_digest=_digest("unknown-task"),
             ),
             *inventory.trials[1:],
         ),
@@ -2217,3 +2220,25 @@ async def test_changed_source_hint_for_a_run_imported_elsewhere_is_a_conflict(
 
     with pytest.raises(CliRunImportConflict, match="disagrees with canonical"):
         await _apply(session, changed, tmp_path)
+
+
+async def test_name_fallback_refuses_a_digest_that_belongs_to_another_task(
+    session, users, tmp_path: Path
+) -> None:
+    """Task A's name with task B's executed digest is never attached to A."""
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    mismatched = replace(
+        inventory,
+        trials=(
+            replace(
+                inventory.trials[0],
+                source_task_id_hint=None,
+                executed_task_digest=inventory.trials[1].executed_task_digest,
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="belongs to another published task"):
+        await _apply(session, mismatched, tmp_path)

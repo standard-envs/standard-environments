@@ -259,6 +259,15 @@ async def _published_task_by_name(
     artifact: CliTrialArtifact,
 ) -> list[sa.Row[tuple[CanonicalDatasetTask, Task]]]:
     """The published task of this exact name, whatever its digest; none is guessed."""
+    if await session.scalar(
+        sa.select(CanonicalDatasetTask.harbor_name).where(
+            CanonicalDatasetTask.dataset_id == publication.dataset_id,
+            CanonicalDatasetTask.task_digest == artifact.executed_task_digest,
+        )
+    ):
+        raise CliRunImportConflict(
+            "executed task digest belongs to another published task"
+        )
     rows = list(
         (
             await session.execute(
