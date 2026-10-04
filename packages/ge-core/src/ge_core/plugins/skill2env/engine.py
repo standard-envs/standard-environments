@@ -8,7 +8,7 @@ import json
 import logging
 import shutil
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from harbor.models.task.config import NetworkMode, TaskConfig
@@ -17,6 +17,7 @@ from harbor.publisher.packager import Packager
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images, normalized_image
 from ge_core.harbor.source_network import read_build_network_policy
+from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
 from ge_core.plugins.skill2env._upstream.axes import sample_axes
 from ge_core.plugins.skill2env._upstream.buildaudit import (
     BuildAuditor,
@@ -25,7 +26,10 @@ from ge_core.plugins.skill2env._upstream.buildaudit import (
     pin_dockerfile_digests,
 )
 from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
-from ge_core.plugins.skill2env._upstream.generator import ContainerizedCodexRunner
+from ge_core.plugins.skill2env._upstream.generator import (
+    ContainerizedCodexRunner,
+    GeneratorError,
+)
 from ge_core.plugins.skill2env._upstream.models import CreatorResult
 from ge_core.plugins.skill2env._upstream.task_config import (
     validate_harbor_task_toml,
@@ -55,6 +59,11 @@ def task_digest(root: Path) -> str:
     if (root / ".gitignore").exists():
         raise ValueError("candidate root cannot override Harbor's content inventory")
     return "sha256:" + Packager.compute_content_hash(root)[0]
+
+
+def archive_digest(root: Path) -> str:
+    """Match canonical storage identity, including executable file modes."""
+    return digest_bytes(encode_layer_manifest(tree_entries(root)))
 
 
 def generate_candidates(
@@ -101,6 +110,7 @@ def generate_candidates(
             """Hand off checked tasks and keep creator diagnostics private."""
             name = f"generation-{request.job_id.hex}-v{variant}"
             attempt: dict = {"variant": variant, "task_name": name, "path": None}
+            workspace = None
             try:
                 workflow = workflows[variant] if variant < len(workflows) else None
                 axes = sample_axes(bundle, variant, workflow)
@@ -112,6 +122,7 @@ def generate_candidates(
                     axes=axes,
                     workflow=workflow,
                 )
+                workspace = run.workspace
                 if run.result.status != "created" or run.task_dir is None:
                     attempt.update(status="skipped", reason_code="creator_skipped")
                     return attempt
@@ -135,9 +146,14 @@ def generate_candidates(
                     return attempt
                 shutil.copytree(run.task_dir, output / name)
                 attempt.update(status="candidate", path=name)
+            except GeneratorError as exc:
+                workspace = getattr(exc, "workspace", None)
+                attempt.update(status="failed", reason_code="creation_failed")
             except (RuntimeError, ValueError, OSError):
                 attempt.update(status="failed", reason_code="creation_failed")
             finally:
+                if workspace is not None:
+                    shutil.rmtree(workspace, ignore_errors=True)
                 if progress:
                     try:
                         progress(attempt)
@@ -147,7 +163,13 @@ def generate_candidates(
 
         with ThreadPoolExecutor(max_workers=max_parallel_workers) as pool:
             try:
-                attempts = list(pool.map(create, range(count)))
+                futures = {
+                    pool.submit(create, variant): variant for variant in range(count)
+                }
+                results = {}
+                for future in as_completed(futures):
+                    results[futures[future]] = future.result()
+                attempts = [results[variant] for variant in range(count)]
             except BaseException:
                 runner.cancel_all()
                 pool.shutdown(wait=True, cancel_futures=True)
@@ -293,6 +315,11 @@ async def validate_candidates(
                     raise ValueError(
                         "revalidation candidate differs from the pinned version"
                     )
+                if (
+                    await asyncio.to_thread(archive_digest, root)
+                    != request.revalidate_archive_digest
+                ):
+                    raise ValueError("revalidation archive differs from admitted bytes")
                 sources = inspect_image_sources(root)
                 if sources is None:
                     raise ValueError("revalidation requires an approved source build")

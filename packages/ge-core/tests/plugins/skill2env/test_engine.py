@@ -254,6 +254,12 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     from ge_core.plugins.skill2env._upstream.generator import CreationRun
 
     request, _, template = handoff(tmp_path)
+    import shutil
+
+    workspace = tmp_path / "private-state/workspaces/created"
+    workspace.mkdir(parents=True)
+    creator_task = workspace / "task"
+    shutil.copytree(template, creator_task)
     cancelled = []
     closed = []
 
@@ -278,8 +284,8 @@ def test_generation_decomposes_and_stages_without_quality_authority(
             if kwargs["variant_index"] == 1:
                 raise RuntimeError("private diagnostic must not reach portfolio")
             return CreationRun(
-                workspace=template.parent,
-                task_dir=template,
+                workspace=workspace,
+                task_dir=creator_task,
                 result=CreatorResult(
                     "created", None, None, "sample", [], [], "no-network", []
                 ),
@@ -321,9 +327,10 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     assert "retained" not in (output / "inventory.json").read_text()
 
 
+@pytest.mark.parametrize("failing_variant", [0, 1])
 @pytest.mark.parametrize("stage", ["prepare", "analyze", "create"])
 def test_generation_failure_cancels_before_join_and_closes_state(
-    tmp_path, monkeypatch, stage
+    tmp_path, monkeypatch, stage, failing_variant
 ):
     """Unexpected failures cancel active creators before waiting and dispose state."""
     from threading import Barrier, Event
@@ -355,12 +362,12 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         def create(self, *args, **kwargs):
             """Wait for a live sibling before failing or observing cancellation."""
             creators.wait(timeout=2)
-            if kwargs["variant_index"] == 0:
+            if kwargs["variant_index"] == failing_variant:
                 raise LookupError(stage)
             if cancelled.wait(timeout=0.5):
                 joined.set()
             return CreationRun(
-                workspace=tmp_path,
+                workspace=tmp_path / "private-state/workspaces/skipped",
                 task_dir=None,
                 result=CreatorResult(
                     "skipped", None, None, "", [], [], "no-network", []
@@ -398,6 +405,7 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         None,
         "task_digest",
         "archive_digest",
+        "executable_mode",
         "network",
         "dockerfile",
         "build_network_widened",
@@ -453,6 +461,10 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
     storage = LocalFileStorage(tmp_path / "store")
     archive = await storage.put_dir_layered(root)
     digest = engine.task_digest(root)
+    if fault == "executable_mode":
+        (root / "solution/solve.sh").chmod(0o755)
+        assert engine.task_digest(root) == digest
+        assert (await storage.put_dir_layered(root)).digest != archive.digest
     pinned = request.model_copy(
         update={
             "job_id": uuid4(),
@@ -496,7 +508,7 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             retained.status == "failed" and retained.reason_code == "validation_failed"
         )
         assert retained.archive_digest is None and retained.evidence_digest is None
-    assert bool(calls) == (fault in {None, "archive_digest", "build_network_allowed"})
+    assert bool(calls) == (fault in {None, "build_network_allowed"})
 
 
 def test_revalidation_requires_all_exact_references(tmp_path):
@@ -508,3 +520,89 @@ def test_revalidation_requires_all_exact_references(tmp_path):
         GenerationInput.model_validate(
             {**request.model_dump(), "revalidate_task_id": uuid4()}
         )
+
+
+@pytest.mark.parametrize("outcome", ["created", "skipped", "postcheck", "error"])
+def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, outcome):
+    """Discard private creator files after staging or any terminal result."""
+    import shutil
+    from types import SimpleNamespace
+
+    from ge_core.plugins.skill2env._upstream.generator import (
+        CreationRun,
+        GeneratorError,
+    )
+
+    request, _, template = handoff(tmp_path)
+    workspace = tmp_path / "private-state/workspaces/creator"
+    workspace.mkdir(parents=True)
+    task = workspace / "task"
+    shutil.copytree(template, task)
+    (workspace / "creator-transcript.jsonl").write_text("private diagnostics")
+
+    class Runner:
+        """Produce one terminal creator result with production-shaped private state."""
+
+        def __init__(self, **kwargs):
+            """Accept isolated runner options."""
+
+        def prepare(self):
+            """The controlled creator needs no external runtime."""
+
+        def analyze(self, *args, **kwargs):
+            """Plan one task variant."""
+            return [None]
+
+        def create(self, *args, **kwargs):
+            """Expose the returned workspace or terminal error's attached workspace."""
+            if outcome == "error":
+                error = GeneratorError("creator_failed", "private error")
+                error.workspace = workspace
+                raise error
+            return CreationRun(
+                workspace=workspace,
+                task_dir=task,
+                result=CreatorResult(
+                    "skipped" if outcome == "skipped" else "created",
+                    None,
+                    None,
+                    "sample",
+                    [],
+                    [],
+                    "no-network",
+                    [],
+                ),
+                transcript="private transcript",
+                prompt="private prompt",
+            )
+
+        def cancel_all(self):
+            """No real creator process exists in this regression."""
+
+        def close(self):
+            """Leave workspace disposal to the conversion engine."""
+
+    monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
+    if outcome == "postcheck":
+        monkeypatch.setattr(
+            engine.TaskPostChecker,
+            "check",
+            lambda *args, **kwargs: SimpleNamespace(ok=False),
+        )
+    output = engine.generate_candidates(
+        request, tmp_path / "auth.json", tmp_path, generator_image="pinned-image"
+    )
+    inventory = json.loads((output / "inventory.json").read_text())
+    assert (
+        inventory["attempts"][0]["status"]
+        == {
+            "created": "candidate",
+            "skipped": "skipped",
+            "postcheck": "failed",
+            "error": "failed",
+        }[outcome]
+    )
+    assert not workspace.exists()
+    if outcome == "created":
+        assert (output / inventory["attempts"][0]["path"] / "task.toml").is_file()
