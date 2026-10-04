@@ -44,6 +44,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
+from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
@@ -77,6 +78,7 @@ from ge_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.sampling import SamplingValues
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -131,6 +133,7 @@ class RunRow:
     replaced_by_job_status: str | None
     model_quantization: str | None = None
     model_reasoning: SelfHostedReasoningRead | None = None
+    model_sampling: SamplingValues | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,6 +385,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         reasoning_efforts=list(row.reasoning_efforts),
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
+        model_sampling=row.model_sampling,
         continuation=_continuation_read(job.harbor_job_config),
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
@@ -805,17 +809,22 @@ async def _hydrate_run_rows(
                 if row.job.job_id in replacements
                 else None
             ),
-            model_quantization=self_hosted.get(row.job.job_id, (None, None))[0],
-            model_reasoning=self_hosted.get(row.job.job_id, (None, None))[1],
+            model_quantization=self_hosted.get(row.job.job_id, _NO_ROUTE)[0],
+            model_reasoning=self_hosted.get(row.job.job_id, _NO_ROUTE)[1],
+            model_sampling=self_hosted.get(row.job.job_id, _NO_ROUTE)[2],
         )
         for row in fetched
     ]
 
 
+#: What a job with no self-hosted route reads as: no quant, reasoning or sampling.
+_NO_ROUTE: tuple[None, None, None] = (None, None, None)
+
+
 async def _self_hosted_models_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, tuple[str | None, SelfHostedReasoningRead]]:
-    """The quant and reasoning each self-hosted job froze on its gateway route."""
+) -> dict[UUID, tuple[str | None, SelfHostedReasoningRead, SamplingValues | None]]:
+    """The quant, reasoning and sampling each self-hosted job froze on its route."""
     if not job_ids:
         return {}
     rows = await session.execute(
@@ -825,14 +834,16 @@ async def _self_hosted_models_by_job(
             JobGatewayRoute.model_quantization,
             JobGatewayRoute.model_supports_reasoning,
             JobGatewayRoute.model_default_reasoning_effort,
+            *sampling_columns(JobGatewayRoute, "model_sampling_"),
         ).where(JobGatewayRoute.job_id.in_(job_ids))
     )
     return {
         job_id: (
             quantization,
             SelfHostedReasoningRead(supports=supports, default_effort=default),
+            sampling_from(sampling),
         )
-        for job_id, model, quantization, supports, default in rows.all()
+        for job_id, model, quantization, supports, default, *sampling in rows.all()
         if is_self_hosted_alias(model)
     }
 

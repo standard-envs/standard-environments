@@ -954,6 +954,50 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
     )
 
 
+async def test_a_route_whose_sampling_no_longer_matches_the_model_fails_the_job(
+    session, users
+) -> None:
+    """The deployment sends the model's sampling as it stands now, so a run that
+    froze other values must not launch and record what it did not use."""
+    alias = "sh-00000143-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-t",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.sampling = {"temperature": 1.0}
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_sampling = {"temperature": 0.6, "top_p": 0.95}
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    first = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    assert first.blocked_job_ids == [job_id]
+    await load_jobs[endpoint.endpoint_id].task
+    session.expire_all()
+
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    assert job_id not in second.reservations
+    assert second.load_failures[job_id] == (
+        f"self-hosted model {alias} sampling changed from temperature 0.6, "
+        "top_p 0.95 to temperature 1; submit a new run",
+        False,
+    )
+
+
 async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drifted(
     session, users
 ) -> None:

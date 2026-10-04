@@ -21,7 +21,12 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import EndpointModel, JobGatewayRoute, ModelEndpoint
+from ge_api.db.tables import (
+    EndpointModel,
+    JobGatewayRoute,
+    JobSubmission,
+    ModelEndpoint,
+)
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.relay_slots import (
     RELAY_LIVE,
@@ -49,6 +54,7 @@ from ge_core.adapters.self_hosted_probe import (
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.sampling import SamplingValues, describe_sampling
 from ge_core.models.self_hosted import (
     EndpointAccess,
     EndpointStatus,
@@ -66,6 +72,7 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelCatalog,
 )
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.relay.connector_config import (
     CONNECTOR_CA_FILE_NAME,
@@ -98,6 +105,7 @@ __all__ = [
     "revoke_endpoint",
     "routing_snapshot",
     "self_hosted_route_refusal",
+    "set_model_sampling",
     "sweep_pending_gateway_detaches",
     "update_endpoint",
 ]
@@ -1246,6 +1254,7 @@ async def _register_models(
                             api_key=SecretStr(upstream_key) if upstream_key else None,
                             user_id=endpoint.user_id,
                             endpoint_id=endpoint.endpoint_id,
+                            sampling=row.sampling or {},
                         )
                     ),
                 )
@@ -1338,6 +1347,8 @@ class SelfHostedAliasFacts:
     #: The model's stated reasoning, frozen on the job route beside its quant.
     supports_reasoning: bool | None = None
     default_reasoning_effort: str | None = None
+    #: The owner's sampling, frozen on the job route; None is the server's default.
+    sampling: SamplingValues | None = None
 
     @property
     def has_lanes(self) -> bool:
@@ -1419,6 +1430,98 @@ async def declare_model_quantization(
     return row
 
 
+async def set_model_sampling(
+    session: AsyncSession,
+    store: SecretStore,
+    settings: Settings,
+    proxy: LiteLlmProxyClient | None,
+    endpoint: ModelEndpoint,
+    *,
+    gateway_alias: str,
+    sampling: SamplingValues,
+    resolver: Resolver | None = None,
+) -> EndpointModel:
+    """Store the owner's validated sampling and register it on the deployment;
+    nothing is kept when the gateway does not confirm it."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("endpoint is revoked")
+    row = next(
+        (
+            model
+            for model in endpoint.models
+            if model.gateway_alias == gateway_alias and model.disappeared_at is None
+        ),
+        None,
+    )
+    if row is None:
+        raise EndpointNotFound(gateway_alias)
+    before = row.sampling
+    if (sampling or None) != before:
+        running = await _unfinished_runs_on(session, row)
+        if running:
+            raise EndpointRefused(
+                f"{running} unfinished run(s) on {row.display_name} froze its current "
+                "sampling; wait for them to finish or cancel them first"
+            )
+    row.sampling = sampling or None
+    if proxy is not None:
+        try:
+            await _register_sampling(
+                proxy, store, settings, endpoint, row, resolver or Resolver()
+            )
+        except EndpointRefused:
+            # A later refresh registers the row's values again, so the gateway
+            # converges on what is stored even if this call half-applied.
+            row.sampling = before
+            raise
+    if row.judge_certified_at is not None and row.sampling != before:
+        row.judge_certified_at = None
+        row.judge_certification_reason = "the served model changed; certify again"
+    await session.flush()
+    return row
+
+
+async def _unfinished_runs_on(session: AsyncSession, row: EndpointModel) -> int:
+    """How many jobs still queued or running froze a route on this model."""
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobGatewayRoute)
+            .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
+            .where(
+                JobGatewayRoute.model.in_(_deployment_names(row)),
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+        )
+        or 0
+    )
+
+
+async def _register_sampling(
+    proxy: LiteLlmProxyClient,
+    store: SecretStore,
+    settings: Settings,
+    endpoint: ModelEndpoint,
+    row: EndpointModel,
+    resolver: Resolver,
+) -> None:
+    """Re-register one row's deployment, or EndpointRefused when unconfirmed."""
+    target = await _probe_target(endpoint, store, settings, resolver)
+    if not isinstance(target, ProbeTarget):
+        raise EndpointRefused(
+            f"{endpoint.label} cannot be reached to register sampling; "
+            "refresh the endpoint"
+        )
+    refused, unconfirmed = await _register_models(
+        proxy, endpoint, target, target.api_key, [row]
+    )
+    if refused or unconfirmed:
+        raise EndpointRefused(
+            f"the gateway did not confirm sampling for {row.gateway_alias}; try again"
+        )
+
+
 async def owned_alias_facts(
     session: AsyncSession,
     *,
@@ -1460,6 +1563,7 @@ async def owned_alias_facts(
             requires_quantization=model_reproducibility_refusal(model) is not None,
             supports_reasoning=model.supports_reasoning,
             default_reasoning_effort=model.default_reasoning_effort,
+            sampling=model.sampling,
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
             lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
@@ -1480,6 +1584,7 @@ async def self_hosted_route_refusal(
     judge_model: str | None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
+    model_sampling: SamplingValues | None = None,
     require_snapshot_match: bool = False,
     require_live: bool = True,
 ) -> str | None:
@@ -1541,6 +1646,16 @@ async def self_hosted_route_refusal(
                     f"self-hosted model {alias} quantization changed from "
                     f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
+        # The deployment sends the model's sampling as it stands now, so a run
+        # that froze other values (or none) would record what it did not use.
+        if is_self_hosted_alias(model) and (facts[model].sampling or {}) != (
+            model_sampling or {}
+        ):
+            return (
+                f"self-hosted model {model} sampling changed from "
+                f"{describe_sampling(model_sampling)} to "
+                f"{describe_sampling(facts[model].sampling)}; submit a new run"
+            )
     return None
 
 

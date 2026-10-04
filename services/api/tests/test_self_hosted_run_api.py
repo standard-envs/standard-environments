@@ -1163,3 +1163,125 @@ async def test_submission_freezes_the_models_reasoning_facts_on_the_route(
     clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
     assert clone is not None and clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
+
+
+# -- Sampling frozen on the run ----------------------------------------------
+
+
+async def _set_sampling(
+    client: httpx.AsyncClient, endpoint: dict[str, Any], alias: str, sampling: dict
+) -> httpx.Response:
+    return await client.put(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/models/{alias}/sampling",
+        json={"sampling": sampling},
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_submission_freezes_the_models_sampling_and_a_retry_keeps_it(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    saved = await _set_sampling(
+        client, endpoint, alias, {"temperature": 0.6, "top_p": 0.95}
+    )
+    assert saved.status_code == 200, saved.text
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_sampling == {"temperature": 0.6, "top_p": 0.95}
+    read = await client.get(
+        f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
+    )
+    assert read.json()["model_sampling"] == {"temperature": 0.6, "top_p": 0.95}
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert clone is not None
+    assert clone.model_sampling == {"temperature": 0.6, "top_p": 0.95}
+
+
+async def test_a_model_without_sampling_freezes_none_which_reads_as_the_default(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_sampling is None
+    read = await client.get(
+        f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
+    )
+    assert read.json()["model_sampling"] is None
+
+
+async def test_retry_refuses_when_the_models_sampling_changed_since_the_run(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await _set_sampling(client, endpoint, alias, {"temperature": 0.6})
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    changed = await _set_sampling(client, endpoint, alias, {"temperature": 1.0})
+    assert changed.status_code == 200, changed.text
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "sampling changed" in refused.text
+    assert "temperature 0.6" in refused.text
+    assert "temperature 1" in refused.text
+
+
+async def test_a_run_frozen_before_sampling_existed_refuses_a_retry_once_it_is_set(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    await _set_sampling(client, endpoint, alias, {"top_k": 20})
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "from the server default to top_k 20" in refused.text
+
+
+async def test_sampling_cannot_change_while_a_run_on_the_model_is_unfinished(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await _set_sampling(client, endpoint, alias, {"temperature": 0.6})
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+
+    refused = await _set_sampling(client, endpoint, alias, {"temperature": 1.0})
+    assert refused.status_code == 409, refused.text
+    assert "unfinished run" in refused.text
+    same = await _set_sampling(client, endpoint, alias, {"temperature": 0.6})
+    assert same.status_code == 200, same.text
+
+    job = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert job is not None
+    job.status = RunStatus.CANCELLED
+    job.finished_at = datetime.now(UTC)
+    await session.commit()
+    allowed = await _set_sampling(client, endpoint, alias, {"temperature": 1.0})
+    assert allowed.status_code == 200, allowed.text
