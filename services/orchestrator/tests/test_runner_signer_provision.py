@@ -374,13 +374,14 @@ def test_provision_quiesces_legacy_release_timer_before_git_setup(tmp_path):
         ),
         "cleanup",
         "registry",
+        "repeat",
     ],
 )
 def test_provision_retains_only_current_and_previous_managed_worktrees(
     provision_activation_host, tmp_path, failure
 ):
     """Registered generations prune after readiness while protecting other paths."""
-    executable, env, current, _, installed, active, _, _ = provision_activation_host
+    executable, env, current, _, installed, active, _, cache = provision_activation_host
     seed = tmp_path / "seed"
     seed.mkdir()
     _git(seed, "init", "-q", "-b", "main")
@@ -417,6 +418,7 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
     unmanaged.mkdir()
     (unmanaged / "marker").write_text("unregistered")
     oldest, previous, candidate = generations
+    previous_release = candidate if failure == "repeat" else previous
     current.unlink()
     current.symlink_to(candidate)
     env["RELEASE"] = str(candidate)
@@ -434,7 +436,8 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
             "bash",
             "-c",
             "set -euo pipefail\nhad_unit=1\n"
-            f'previous_release="{previous}"\nunit="{installed}/ge-runner-image-builder.service"\n'
+            f'previous_release="{previous_release}"\n'
+            f'unit="{installed}/ge-runner-image-builder.service"\n'
             f'backup="{backup}"\n' + tail,
         ],
         env=env,
@@ -454,10 +457,15 @@ def test_provision_retains_only_current_and_previous_managed_worktrees(
         assert result.stderr == ""
     else:
         assert (oldest / ".venv/marker").read_text() == oldest.name
-        if failure != "readiness":
+        if failure in ("cleanup", "registry"):
             assert "runner signer activated; worktree cleanup failed" in result.stderr
+        elif failure == "repeat":
+            assert result.stderr == ""
     if failure != "readiness":
         assert "runner signer installed on the existing Temporal VM" in result.stdout
+        assert (
+            cache / "uv-calls"
+        ).read_text() == f"{env['UV_CACHE_DIR']}|cache prune\n"
         assert (
             active.read_text()
             == (installed / "ge-runner-image-builder.service").read_text()

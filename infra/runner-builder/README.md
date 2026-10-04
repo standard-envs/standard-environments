@@ -63,7 +63,8 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
    Successful activation retains the current and preceding managed checkouts,
    removes older registered revision worktrees, then prunes the configured uv
    cache. External, custom, symlinked and unregistered paths stay untouched.
-   Cleanup failure warns without changing activation success.
+   Reinstalling the active revision keeps existing rollback checkouts. Cleanup
+   failure warns without changing activation success.
 
 Boot fetches the configured numeric versions of `ge-runner-publication-private`
 and `ge-runner-admission-public` from Secret Manager. Missing, `latest` or malformed

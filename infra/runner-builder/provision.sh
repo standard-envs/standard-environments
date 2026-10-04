@@ -141,7 +141,8 @@ if worktrees=$(git -C "${source}" worktree list --porcelain); then
   while IFS= read -r entry; do
     [[ "${entry}" == "worktree "* ]] || continue
     checkout="${entry#worktree }"
-    [[ "${checkout}" =~ ^"${releases}"/[0-9a-f]{40}$ &&
+    [[ "${previous_release}" != "${RELEASE}" &&
+       "${checkout}" =~ ^"${releases}"/[0-9a-f]{40}$ &&
        "${checkout}" != "${RELEASE}" && "${checkout}" != "${previous_release}" &&
        "${checkout}" != "${source}" && ! -L "${checkout}" && ! -L "${releases}" ]] || continue
     if ! git -C "${source}" worktree remove --force -- "${checkout}"; then
