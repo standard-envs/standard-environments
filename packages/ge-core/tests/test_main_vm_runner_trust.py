@@ -1,0 +1,141 @@
+"""Boot installs real runner PEMs before replacing the VM's Compose definition."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+ROOT = Path(__file__).resolve().parents[3]
+STARTUP = ROOT / "infra/main-vm/startup.sh"
+
+
+def _boot_trust(
+    tmp_path: Path, missing: str = "", malformed: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Run boot installation with real PEMs and an isolated secret reader."""
+    text = STARTUP.read_text()
+    assert "install_runner_trust() {" in text
+    function = text.split("install_runner_trust() {", 1)[1].split("\n}\n", 1)[0]
+    function = "install_runner_trust() {" + function + "\n}\n"
+    function = function.replace("/etc/ge/", f"{tmp_path}/ge/")
+    function = function.replace("-o root -g root", "")
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    public = (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    private = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    for name, value in [
+        ("ge-main-runner-publication-public", public),
+        ("ge-main-runner-admission-private", private),
+    ]:
+        if name != missing:
+            (secrets / name).write_bytes(b"not a PEM" if name == malformed else value)
+    for directory, name in [
+        ("runner-publications", "runner-publication-public.pem"),
+        ("runner-admission", "runner-admission-private.pem"),
+    ]:
+        path = tmp_path / "ge" / directory / name
+        path.parent.mkdir(parents=True)
+        path.write_text("previous key")
+    script = (
+        "set -euo pipefail\numask 077\n"
+        f"RUNTIME_UID={os.getuid()}\n"
+        f"secret() {{ cat '{secrets}/'$1; }}\n"
+        f"chown() {{ printf '%s\\n' \"$*\" >>'{tmp_path}/ownership'; }}\n"
+        + function
+        + f"install_runner_trust\ntouch '{tmp_path}/release-started'\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={
+            **os.environ,
+            "PATH": "/opt/homebrew/opt/openssl@3/bin:" + os.environ["PATH"],
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_boot_installs_both_runner_halves_with_runtime_ownership(
+    tmp_path: Path,
+) -> None:
+    """The admission PEM stays private while publication trust is container-readable."""
+    done = _boot_trust(tmp_path)
+    assert done.returncode == 0, done.stderr
+    public = tmp_path / "ge/runner-publications/runner-publication-public.pem"
+    private = tmp_path / "ge/runner-admission/runner-admission-private.pem"
+    assert (
+        public.read_bytes()
+        == (tmp_path / "secrets/ge-main-runner-publication-public").read_bytes()
+    )
+    assert (
+        private.read_bytes()
+        == (tmp_path / "secrets/ge-main-runner-admission-private").read_bytes()
+    )
+    assert public.stat().st_mode & 0o777 == 0o444
+    assert private.stat().st_mode & 0o777 == 0o600
+    assert private.parent.stat().st_mode & 0o777 == 0o700
+    assert (
+        f"{os.getuid()}:{os.getuid()} {private}.new"
+        in (tmp_path / "ownership").read_text()
+    )
+    assert done.stdout == ""
+    assert (tmp_path / "release-started").exists()
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["ge-main-runner-publication-public", "ge-main-runner-admission-private"],
+)
+def test_a_missing_secret_preserves_existing_keys_and_blocks_release(
+    tmp_path: Path, missing: str
+) -> None:
+    """A missing secret cannot replace either key or activate Compose."""
+    done = _boot_trust(tmp_path, missing)
+    assert done.returncode != 0
+    assert not (tmp_path / "release-started").exists()
+    for directory, name in [
+        ("runner-publications", "runner-publication-public.pem"),
+        ("runner-admission", "runner-admission-private.pem"),
+    ]:
+        path = tmp_path / "ge" / directory / name
+        assert path.read_text() == "previous key"
+        assert not path.with_suffix(path.suffix + ".new").exists()
+
+
+def test_boot_installs_trust_before_compose_and_release_activation() -> None:
+    """Failing key fetch must precede publishing the pending Compose mounts."""
+    text = STARTUP.read_text()
+    assert (
+        text.index("\ninstall_runner_trust\n")
+        < text.index("metadata ge-compose >/opt/ge/compose.yaml.new")
+        < text.index("systemctl restart ge-release")
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["ge-main-runner-publication-public", "ge-main-runner-admission-private"]
+)
+def test_a_malformed_secret_preserves_both_existing_keys(
+    tmp_path: Path, name: str
+) -> None:
+    """Parsing errors must stop boot without replacing either existing trust file."""
+    done = _boot_trust(tmp_path, malformed=name)
+    assert done.returncode != 0
+    assert not (tmp_path / "release-started").exists()
+    for path in (tmp_path / "ge").glob("*/*.pem"):
+        assert path.read_text() == "previous key"

@@ -43,11 +43,27 @@ resource "google_secret_manager_secret" "temporal_client" {
   depends_on = [google_project_service.required]
 }
 
+# Versions are uploaded outside Terraform so private PEMs never enter state.
+resource "google_secret_manager_secret" "runner_trust" {
+  for_each = var.main_vm_enabled ? toset([
+    "ge-main-runner-publication-public", "ge-main-runner-admission-private",
+    "ge-runner-publication-private", "ge-runner-admission-public",
+  ]) : toset([])
+  secret_id = each.value
+  replication {
+    auto {}
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_secret_manager_secret_iam_member" "main_vm_reads" {
   for_each = merge(
     { for name, secret in google_secret_manager_secret.main_vm_env : "env-${name}" => secret.id },
     { for name, secret in google_secret_manager_secret.main_vm_tunnel_token : "tunnel" => secret.id },
     { for name, secret in google_secret_manager_secret.temporal_client : "temporal-${name}" => secret.id },
+    { for name in ["ge-main-runner-publication-public", "ge-main-runner-admission-private"] :
+      "runner-${name}" => google_secret_manager_secret.runner_trust[name].id if var.main_vm_enabled
+    },
     var.main_vm_enabled ? { temporal-ca = "projects/${var.project_id}/secrets/${module.temporal_server.tls_secret_prefix}-ca-cert" } : {},
   )
   secret_id = each.value

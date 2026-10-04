@@ -14,7 +14,30 @@ metadata() {
 }
 secret() { gcloud secrets versions access latest --secret="$1"; }
 
-if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
+install_runner_trust() {
+  local public=/etc/ge/runner-publications/runner-publication-public.pem
+  local private=/etc/ge/runner-admission/runner-admission-private.pem
+  install -d -o root -g root -m 0755 "${public%/*}"
+  install -d -m 0700 "${private%/*}"
+  chown "${RUNTIME_UID}:${RUNTIME_UID}" "${private%/*}"
+  if ! secret ge-main-runner-publication-public >"${public}.new" \
+    || ! secret ge-main-runner-admission-private >"${private}.new" \
+    || ! openssl pkey -pubin -in "${public}.new" -text -noout | grep -q ED25519 \
+    || ! openssl pkey -in "${private}.new" -text -noout | grep -q ED25519; then
+    rm -f "${public}.new" "${private}.new"
+    echo "startup: runner trust unavailable; Compose and release service left unchanged" >&2
+    return 1
+  fi
+  chown root:root "${public}.new"
+  chmod 0444 "${public}.new"
+  chown "${RUNTIME_UID}:${RUNTIME_UID}" "${private}.new"
+  chmod 0600 "${private}.new"
+  mv "${public}.new" "${public}"
+  mv "${private}.new" "${private}"
+}
+
+if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null \
+  || ! command -v openssl >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
     -o /etc/apt/keyrings/docker.asc
@@ -27,7 +50,7 @@ if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v 
   # stable changes them for security fixes only, as for nftables on the Temporal server.
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
-    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables openssl
 fi
 
 # web (uid 1000) shares the host network: it gets DNS from the metadata server but
@@ -86,6 +109,8 @@ for name in control-plane web; do
   secret "ge-main-${name}-env" >"/etc/ge/${name}.env.new"
   mv "/etc/ge/${name}.env.new" "/etc/ge/${name}.env"
 done
+
+install_runner_trust
 
 # One client pair per process, readable only by the containers' uid (KTD3).
 tls_prefix="$(metadata ge-temporal-tls-prefix)"

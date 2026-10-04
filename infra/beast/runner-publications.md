@@ -152,6 +152,34 @@ usable.
 
 ## Generate and distribute trust
 
+The main VM installs its keys from Secret Manager at boot. Terraform owns four
+secret containers, not their PEM versions; key material stays outside state:
+
+| Secret | Recipient |
+| --- | --- |
+| `ge-main-runner-publication-public` | Main VM API/worker and signer verification |
+| `ge-main-runner-admission-private` | Main VM evaluator worker only |
+| `ge-runner-publication-private` | Trusted signer only |
+| `ge-runner-admission-public` | Trusted signer only |
+
+For an existing VM whose pending Compose mounts require these files, first apply
+only `google_secret_manager_secret.runner_trust`. Generate each pair once with
+the helper into protected local directories, retain those files for recovery,
+and upload each half with `gcloud secrets versions add SECRET --data-file=FILE`.
+Never print the PEMs or put their values in shell arguments or environment
+variables. Reuse existing matching pairs instead of rotating them during deploy.
+The signer secrets receive no main-VM runtime grant.
+
+After all four versions exist, inspect the control-plane plan, apply it and run
+`sudo google_metadata_script_runner startup` in the same rollout operation.
+Check `http://127.0.0.1:8001/health/ready`, the Compose worker's running state and
+its restart count before declaring the VM healthy. Boot installs publication
+trust root-owned mode 0444 and admission trust UID/GID 65532 mode 0600 in a
+mode-0700 directory. It fetches and validates both PEMs before replacing either;
+missing or malformed secrets stop before Compose or the release watcher changes.
+This key installation does not start the dedicated signer; its service and
+managed-build configuration remain prerequisites for automatic preparation.
+
 Create the service account and its key directory on the runner host, then run
 the helper as that account from the release checkout:
 
@@ -174,7 +202,8 @@ GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-publication
 GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE=/etc/ge/runner-builder/runner-publication-private.pem
 ```
 
-Copy only the public PEM to the main VM and catalog host. On the main VM:
+Upload only the public PEM as `ge-main-runner-publication-public` for the VM and
+install the same public PEM on the catalog host. VM boot performs this installation:
 
 ```sh
 sudo install -d -o root -g root -m 0755 /etc/ge/runner-publications
@@ -187,7 +216,9 @@ file. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
 set their public path in each runtime environment and use a separate runner role.
 
-Generate the separate admission pair once on the evaluation host. The hosted
+Generate the separate admission pair once and upload its private PEM as
+`ge-main-runner-admission-private`. Retain its public PEM in
+`ge-runner-admission-public` for the signer. The hosted
 worker runs as UID/GID 65532:65532, so its private file and directory must belong
 to that identity:
 

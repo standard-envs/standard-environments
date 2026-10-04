@@ -79,7 +79,7 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 
 | Piece | Where |
 |---|---|
-| `startup.sh` | every boot: Docker, jq and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, `/etc/ge/*.env` and the Temporal pairs from Secret Manager, then `ge-release.service` |
+| `startup.sh` | every boot: Docker, jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port, so it can never fetch the runtime account's token |
@@ -425,16 +425,16 @@ would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM r
 
 `uv run python infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
 generates an Ed25519 pair once and refuses to replace either existing key file.
-The private PEM has mode 0600 and stays on the trusted builder host; distribute
-only the public PEM and its printed authority fingerprint to API and worker hosts.
+The private PEM has mode 0600; its Secret Manager backup is reserved for the
+trusted signer. API and worker hosts receive only publication public trust.
 Runtime `runner_publication.public_key_file` reads that external public key;
 `runner_publication.signing_key_file` belongs only to the builder. The helper
-contains no key installation or deployment step.
+generates keys only; `startup.sh` installs the VM's halves from Secret Manager.
 
 Generate the evaluator's separate admission pair with the same helper and
 `--purpose admission`. Its private PEM stays on the evaluation host at
-`/etc/ge/runner-admission/runner-admission-private.pem`; copy only its public PEM
-to `/etc/ge/runner-builder/runner-admission-public.pem` on the signer. Configure
+`/etc/ge/runner-admission/runner-admission-private.pem`; the signer receives only
+its public PEM at `/etc/ge/runner-builder/runner-admission-public.pem`. Configure
 `GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE` on the evaluator and
 `GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE` on the signer before startup.
 Beast's catalog template configures public verification only and keeps the
@@ -465,15 +465,20 @@ requires that host file to exist and sets the runtime verification path.
 The file and directory belong to root; container writes cannot replace trust.
 The builder's private key stays on the dedicated trusted runner host and never
 reaches this VM.
-Install the public key before release using the
-[signing setup](../../infra/beast/runner-publications.md). This source change
-contains no live key provisioning or deployment.
+Terraform creates four runner Secret Manager containers and grants the VM access
+only to `ge-main-runner-publication-public` and `ge-main-runner-admission-private`.
+Their versions are uploaded outside Terraform so private PEMs never enter state.
+Before applying the pending Compose metadata, populate these versions using the
+[signing setup](../../infra/beast/runner-publications.md#generate-and-distribute-trust).
+`startup.sh` fetches and parses both Ed25519 PEMs before installing either or
+updating Compose and restarting the release watcher. A failed fetch or malformed
+PEM preserves the existing files and stops boot before release activation.
 
 The evaluator worker also mounts
 `/etc/ge/runner-admission/runner-admission-private.pem` read-only, mode 0600.
 Its private file and mode-0700 host directory belong to the worker's UID/GID
 65532:65532; a root-owned mode-0600 file remains unreadable through the mount.
 Follow the single [admission-key procedure](../../infra/beast/runner-publications.md#generate-and-distribute-trust)
-to generate that pair once or repair ownership of an existing pair; send only
-its public PEM to the signer. API and catalog containers receive neither
+to generate that pair once and upload its halves; boot repairs the VM file and
+directory ownership. API and catalog containers receive neither
 admission key. The worker uses it to authorize a needed image build.
