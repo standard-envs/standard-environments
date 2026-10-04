@@ -2847,6 +2847,37 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
 
 
+def test_no_downgrade_commits_part_way() -> None:
+    """A downgrade stays in one transaction, so a later refusal rolls it all back."""
+    import ast
+
+    committing = []
+    for path in sorted((API_ROOT / "migrations" / "versions").glob("*.py")):
+        functions = {
+            node.name: node
+            for node in ast.parse(path.read_text()).body
+            if isinstance(node, ast.FunctionDef)
+        }
+        reached: set[str] = set()
+        pending = ["downgrade"]
+        while pending:
+            name = pending.pop()
+            if name in reached or name not in functions:
+                continue
+            reached.add(name)
+            for node in ast.walk(functions[name]):
+                if isinstance(node, ast.Name):
+                    pending.append(node.id)
+                elif (
+                    isinstance(node, ast.Attribute) and node.attr == "autocommit_block"
+                ):
+                    committing.append(path.name)
+    assert not committing, (
+        f"{sorted(set(committing))} commit inside downgrade(): a refusal further "
+        "down the chain then leaves the schema below head with no way back up."
+    )
+
+
 def test_automatic_retry_authority_migration_is_fail_closed(
     migrated_database: str,
 ) -> None:
@@ -4940,7 +4971,7 @@ def test_retire_aws_batch_refuses_while_an_awsbatch_job_or_host_is_live(
 def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
     database_url: str,
 ) -> None:
-    """Both directions validate the check after writers can resume."""
+    """The upgrade validates after writers can resume; the downgrade stays atomic."""
     name = "ck_job_submissions_wait_reason_known"
     with temporary_migrated_database(
         database_url, purpose="runner-preparation-lock"
@@ -5035,9 +5066,11 @@ def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
                         engine.begin() as connection,
                     ):
                         connection.execute(runner_hold, {"id": job_id})
-            assert len(added) == 2
-            assert all("NOT VALID" in statement for statement in added)
-            assert validated == [True, True]
+            upgraded, downgraded = added
+            assert "NOT VALID" in upgraded
+            # A downgrade may not commit part-way, so it validates under its own lock.
+            assert "NOT VALID" not in downgraded
+            assert validated == [True]
         finally:
             sa.event.remove(
                 sa.engine.Engine, "before_cursor_execute", observe_validation

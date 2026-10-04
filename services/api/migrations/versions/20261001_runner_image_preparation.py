@@ -18,8 +18,8 @@ _WAIT_REASONS = (
 )
 
 
-def _replace_wait_reason_constraint(*reasons: str) -> None:
-    """Release the DDL lock before scanning existing job rows."""
+def _replace_wait_reason_constraint(*reasons: str, not_valid: bool = False) -> str:
+    """Swap the wait-reason check for one admitting `reasons` and return its name."""
     name = op.f("ck_job_submissions_wait_reason_known")
     op.drop_constraint(name, "job_submissions", type_="check")
     allowed = ", ".join(repr(reason) for reason in reasons)
@@ -27,10 +27,9 @@ def _replace_wait_reason_constraint(*reasons: str) -> None:
         name,
         "job_submissions",
         f"wait_reason IS NULL OR wait_reason IN ({allowed})",
-        postgresql_not_valid=True,
+        postgresql_not_valid=not_valid,
     )
-    with op.get_context().autocommit_block():
-        op.execute(f"ALTER TABLE job_submissions VALIDATE CONSTRAINT {name}")
+    return name
 
 
 def upgrade() -> None:
@@ -41,7 +40,12 @@ def upgrade() -> None:
         "job_submissions",
         sa.Column("runner_image_started_at", sa.DateTime(timezone=True)),
     )
-    _replace_wait_reason_constraint(*_WAIT_REASONS, "runner_image")
+    name = _replace_wait_reason_constraint(
+        *_WAIT_REASONS, "runner_image", not_valid=True
+    )
+    # Release the DDL lock before scanning existing job rows.
+    with op.get_context().autocommit_block():
+        op.execute(f"ALTER TABLE job_submissions VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
@@ -60,6 +64,8 @@ def downgrade() -> None:
         )
     ):
         raise RuntimeError("drain runner image preparation holds before downgrade")
+    # Validated in this transaction: a commit here would survive a refusal
+    # further down the chain and strand the schema below head.
     _replace_wait_reason_constraint(*_WAIT_REASONS)
     for name in ("workflow_id", "run_id", "digest", "error", "started_at"):
         op.drop_column("job_submissions", "runner_image_" + name)
