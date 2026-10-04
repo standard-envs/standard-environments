@@ -3387,6 +3387,16 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     reports.append(
                         _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
                     )
+                except Exception as exc:  # noqa: BLE001 - a plan failure is a coded issue
+                    error_issue = CliRunImportIssue(
+                        "import_error", f"{type(exc).__name__}: {exc}"
+                    )
+                    issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                        error_issue
+                    )
+                    reports.append(
+                        _failed_cli_run_report(dataset, (error_issue,), dry_run=True)
+                    )
     else:
         settings = get_settings()
         api_settings = get_api_settings()
@@ -3405,6 +3415,19 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         snapshot_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
+            dataset: DatasetRunInventory,
+            semaphore: asyncio.Semaphore,
+        ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
+            """Import one dataset; any failure is a coded issue, never a lost report."""
+            try:
+                return await apply_dataset(dataset, semaphore)
+            except Exception as exc:  # noqa: BLE001 - one dataset must not end the batch
+                issue = CliRunImportIssue(
+                    "import_error", f"{type(exc).__name__}: {exc}"
+                )
+                return _failed_cli_run_report(dataset, (issue,), dry_run=False), issue
+
+        async def apply_dataset(
             dataset: DatasetRunInventory,
             semaphore: asyncio.Semaphore,
         ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
