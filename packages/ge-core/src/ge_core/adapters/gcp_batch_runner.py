@@ -121,11 +121,15 @@ from ge_core.runner_contract import (
 )
 from ge_core.runner_images import (
     PublicationVerifier,
+    RunnerImageRequest,
     RunnerPreparationPending,
+    RunnerPreparationSlot,
+    build_request,
     checkpoint_runner_preparation,
     compatible_publication,
     prepare_before_launch,
     provider_reason,
+    repository_of,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_tree import ManifestPath
@@ -346,6 +350,7 @@ class GcpBatchRunner:
         self._handles = handles
         self._task_cas = task_cas
         self._clients_factory = clients
+        self._clients_owner = self
         self._clients: GcpBatchClients | None = None
         self._clients_lock = asyncio.Lock()
         self._closed = False
@@ -387,6 +392,46 @@ class GcpBatchRunner:
         """The configured repository remains the authority for preparation."""
         return self._settings.runner_image or ""
 
+    def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        """Freeze this deployment's configured image authority before admission."""
+        return build_request(provider, self.runner_image_reference)
+
+    def for_runner_image(self, reference: str) -> GcpBatchRunner:
+        """Pin a job-local adapter without changing the shared configured image."""
+        candidate = copy.copy(self)
+        candidate._launch_runner_image = ContextVar(
+            "gcp_job_runner_image", default=None
+        )
+        candidate.adopt_runner_image(reference)
+        candidate._contract_reason_cache = None
+        return candidate
+
+    def select_runner_image(self, reference: str) -> None:
+        """Carry verified phase selection through this task's placement awaits."""
+        self._launch_runner_image.set(reference)
+
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
+        """Probe privately so fresh inspection cannot replace a sibling image."""
+        candidate = self.for_runner_image(reference) if reference else copy.copy(self)
+        candidate._launch_runner_image = ContextVar(
+            "gcp_inspected_runner_image", default=None
+        )
+        if reference and (verifier := self.publication_verifier) is not None:
+
+            async def verify_exact(
+                provider: str, repository: str, contract: str, digest: str
+            ) -> bool:
+                """Keep signed inspection bound to its requested immutable digest."""
+                return digest == reference and await verifier(
+                    provider, repository, contract, digest
+                )
+
+            candidate.publication_verifier = verify_exact
+        reason = await candidate.contract_reason(refresh=True)
+        return ([reason] if reason else [], candidate._launch_runner_image.get())
+
     def adopt_runner_image(self, reference: str) -> None:
         """Select a verified publication for this worker without editing settings."""
         self._prepared_runner_image = reference
@@ -397,6 +442,9 @@ class GcpBatchRunner:
     # -- plumbing --------------------------------------------------------
 
     async def _c(self) -> GcpBatchClients:
+        """Job-local copies lazily acquire the registered owner's client bundle."""
+        if self._clients_owner is not self:
+            return await self._clients_owner._c()
         async with self._clients_lock:
             if self._closed:
                 raise RuntimeError("GCP Batch runner is closed")
@@ -469,6 +517,19 @@ class GcpBatchRunner:
             mismatch = await self._check_source_commit(
                 reference, digest, refresh=refresh, generation=generation
             )
+            if (
+                mismatch is None
+                and self.publication_verifier is not None
+                and digest != self._settings.runner_image
+            ):
+                contract = await asyncio.to_thread(worker_runner_contract_digest)
+                if not contract or not await self.publication_verifier(
+                    "gcpbatch", repository_of(reference), contract, digest
+                ):
+                    mismatch = (
+                        f"runner_image_unverified: {digest} "
+                        "has no trusted signed publication"
+                    )
         except ImageMissingError as exc:
             candidate = await compatible_publication(
                 (await self._c()).images,
@@ -689,6 +750,39 @@ class GcpBatchRunner:
             self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
+    @staticmethod
+    def inspect_preparation_slot(external_ref: str) -> RunnerPreparationSlot:
+        """Describe the active GCP phase's allocation and durable slot claim."""
+        typed = _parse_handle(external_ref, "external_ref")
+        live = typed.live()
+        return RunnerPreparationSlot(
+            idle=(
+                live.job_name is None
+                and live.reservation is None
+                and live.reservation_state in (None, "released")
+                and (
+                    live.runner_preparation_held_at is not None
+                    or live.quota_held_at is not None
+                )
+            ),
+            acquired_at=live.runner_preparation_slot_acquired_at,
+        )
+
+    @staticmethod
+    def claim_preparation_slot(external_ref: str, acquired_at: datetime) -> str:
+        """Serialize only the active phase's worker slot without resetting clocks."""
+        typed = _parse_handle(external_ref, "external_ref")
+        return _with_record(
+            typed,
+            typed.live().model_copy(
+                update={"runner_preparation_slot_acquired_at": acquired_at}
+            ),
+        ).model_dump_json()
+
+    async def restore_preparation_slot(self, external_ref: str) -> None:
+        """Commit the worker's slot claim into the shared durable handle row."""
+        await self._write_handle(_parse_handle(external_ref, "external_ref"))
+
     async def _prepare_launch_image(self) -> str | None:
         """Capture the fresh immutable image for this task's placement pass."""
         token = self._launch_runner_image.set(None)
@@ -730,6 +824,9 @@ class GcpBatchRunner:
         return {sidecar_local_name(): resolved}
 
     async def close(self) -> None:
+        """Only the registered owner shuts down the shared client bundle."""
+        if self._clients_owner is not self:
+            return
         async with self._clients_lock:
             self._closed = True
             clients = self._clients
@@ -747,6 +844,10 @@ class GcpBatchRunner:
             logger.warning("closing GCP client bundle failed", exc_info=True)
 
     async def _discard_clients(self, failed: GcpBatchClients) -> None:
+        """Transport recovery replaces the owner's bundle for every copy."""
+        if self._clients_owner is not self:
+            await self._clients_owner._discard_clients(failed)
+            return
         async with self._clients_lock:
             if self._clients is not failed:
                 return
@@ -1212,9 +1313,26 @@ class GcpBatchRunner:
         )
         return self._apply_quota_hold(typed, held)
 
+    def _clear_idle_preparation_slot(self, typed: GcpBatchHandle) -> GcpBatchHandle:
+        """Clear a shared slot only when this phase retains no cloud allocation."""
+        record = typed.live()
+        if (
+            record.job_name is None
+            and record.reservation is None
+            and record.reservation_state in (None, "released")
+            and record.runner_preparation_slot_acquired_at is not None
+        ):
+            record = record.model_copy(
+                update={"runner_preparation_slot_acquired_at": None}
+            )
+            return _with_record(typed, record)
+        return typed
+
     def _apply_quota_hold(self, typed: GcpBatchHandle, held: bool) -> GcpBatchHandle:
         """The quota-held transition itself, so a caller that already knows
         `held` (fobS0's no-Batch-job wait) need not fake a stall/observer."""
+        if held:
+            typed = self._clear_idle_preparation_slot(typed)
         record = typed.live()
         if held and record.quota_held_at is None:
             logger.warning(
@@ -1437,7 +1555,11 @@ class GcpBatchRunner:
             value = _with_record(
                 value,
                 value.live().model_copy(
-                    update={"skip_quota_check": False, "capacity_acquired_at": None}
+                    update={
+                        "skip_quota_check": False,
+                        "capacity_acquired_at": None,
+                        "runner_preparation_slot_acquired_at": None,
+                    }
                 ),
             )
             if value.advance_pending is not None:
@@ -1487,6 +1609,7 @@ class GcpBatchRunner:
             if had_reservation:
                 typed = clear_released_capacity(typed)
             await self._release_left_behind(typed)
+            typed = self._clear_idle_preparation_slot(typed)
             typed = self._apply_preparation_hold(typed, True)
             await checkpoint_runner_preparation(
                 typed.model_dump_json(),
@@ -1494,6 +1617,23 @@ class GcpBatchRunner:
             )
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
+        durable = await self.read_typed_handle(typed.job_id)
+        if (
+            durable is not None
+            and durable.phase is typed.phase
+            and durable.live().attempt == typed.live().attempt
+            and durable.live().runner_preparation_slot_acquired_at is not None
+        ):
+            typed = _with_record(
+                typed,
+                typed.live().model_copy(
+                    update={
+                        "runner_preparation_slot_acquired_at": (
+                            durable.live().runner_preparation_slot_acquired_at
+                        )
+                    }
+                ),
+            )
         typed = self._apply_preparation_hold(typed, False)
         await self._write_handle(typed)
         await checkpoint_runner_preparation(
@@ -2033,8 +2173,16 @@ class GcpBatchRunner:
             skip_quota_check=skip_quota_check,
             capacity_acquired_at=acquired_at,
         )
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         typed = typed.model_copy(update={"advance_pending": intent})
         await self._write_handle(typed)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         try:
             view = await self._create_job(request)
         except BatchJobExists as exc:

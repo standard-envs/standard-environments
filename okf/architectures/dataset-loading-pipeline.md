@@ -838,6 +838,14 @@ Dataset activities check `Principal(user_id=..., role=...).is_admin`, which is t
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
+
+## Runner preparation (2026-10-01)
+
+API `get_services` binds the trusted Temporal runner-publication verifier to capable adapters, including injected services.
+Readiness can then adopt a verified runner publication before admitting the separate toolchain hold.
+
+Evaluation jobs complete dataset-image publication and frozen sandbox-image preflight before their separate `runner_image` hold. The new `RunnerImageWorkflow` serves a dedicated runner queue and builds the provider toolchain, not the task images or taxonomy artifacts described here.
+
 ## Long-horizon threshold shared with launch (2026-10-02)
 
 The 8 h `[agent].timeout_sec` threshold that admits a long-horizon dataset on one

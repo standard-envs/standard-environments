@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import time
 from argparse import Namespace
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from queue import Queue
@@ -1018,10 +1019,12 @@ def test_a_deepseek_byok_route_passes_the_funding_route_check(
 
 
 def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"deepseek-migration-{uuid4()}"
     credential_id = uuid4()
     try:
@@ -1061,10 +1064,12 @@ def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
 
 
 def test_dev_role_downgrade_is_refused_while_a_dev_exists(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"dev-role-{uuid4()}"
     try:
         with engine.begin() as connection:
@@ -1125,10 +1130,12 @@ def test_live_claude_model_shape_reaches_the_database(migrated_database: str) ->
 
 
 def test_live_claude_model_downgrade_refuses_and_preserves_rules(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     job_id = uuid4()
     try:
         with engine.begin() as connection:
@@ -1356,11 +1363,11 @@ def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
 
 
 def test_draft_gate_migration_refuses_lossy_downgrade(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """The task-only parent schema must never erase immutable draft evidence."""
-    config = _alembic_config(migrated_database)
-    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    config = _alembic_config(downgrade_refusal_database)
+    sync_url = downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     engine = sa.create_engine(sync_url)
     user_id = f"draft-gate-downgrade-{uuid4()}"
     draft_id, revision_id = uuid4(), uuid4()
@@ -1473,11 +1480,13 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
 
 
 def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """PR36 must refuse, not erase, every newly durable approval subject."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"draft-approval-downgrade-{uuid4()}"
     draft_id, revision_id, task_id, submission_id = (
         uuid4(),
@@ -1626,10 +1635,12 @@ def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
 
 
 def test_draft_quality_migration_refuses_to_drop_paid_evidence(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"draft-quality-downgrade-{uuid4()}"
     draft_id, revision_id, oracle_id, quality_id = (uuid4() for _ in range(4))
     digest = "sha256:" + "d" * 64
@@ -2836,6 +2847,37 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
 
 
+def test_no_downgrade_commits_part_way() -> None:
+    """A downgrade stays in one transaction, so a later refusal rolls it all back."""
+    import ast
+
+    committing = []
+    for path in sorted((API_ROOT / "migrations" / "versions").glob("*.py")):
+        functions = {
+            node.name: node
+            for node in ast.parse(path.read_text()).body
+            if isinstance(node, ast.FunctionDef)
+        }
+        reached: set[str] = set()
+        pending = ["downgrade"]
+        while pending:
+            name = pending.pop()
+            if name in reached or name not in functions:
+                continue
+            reached.add(name)
+            for node in ast.walk(functions[name]):
+                if isinstance(node, ast.Name):
+                    pending.append(node.id)
+                elif (
+                    isinstance(node, ast.Attribute) and node.attr == "autocommit_block"
+                ):
+                    committing.append(path.name)
+    assert not committing, (
+        f"{sorted(set(committing))} commit inside downgrade(): a refusal further "
+        "down the chain then leaves the schema below head with no way back up."
+    )
+
+
 def test_automatic_retry_authority_migration_is_fail_closed(
     migrated_database: str,
 ) -> None:
@@ -3006,10 +3048,12 @@ def test_legacy_group_total_remains_unknown_after_migration(
 
 
 def test_complete_legacy_group_backfills_slots_and_initial_jobs(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"group-slot-backfill-{uuid4()}"
     dataset_id, group_id = uuid4(), uuid4()
     task_ids = [uuid4(), uuid4()]
@@ -3596,10 +3640,12 @@ async def test_new_task_draft_identity_index_is_unique_and_partial(session) -> N
 
 
 def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"openrouter-migration-{uuid4()}"
     credential_id = uuid4()
     try:
@@ -3652,9 +3698,11 @@ def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
 
 
 def test_model_route_schema_precision_secrecy_and_immutability(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"model-route-migration-{uuid4()}"
     credential_id, job_id, route_id = uuid4(), uuid4(), uuid4()
     try:
@@ -3740,9 +3788,11 @@ def test_model_route_schema_precision_secrecy_and_immutability(
                 {"r": route_id},
             )
         with pytest.raises(sa.exc.DBAPIError, match="admitted model routes exist"):
-            command.downgrade(_alembic_config(migrated_database), "118a1b2c3d4e")
+            command.downgrade(
+                _alembic_config(downgrade_refusal_database), "118a1b2c3d4e"
+            )
     finally:
-        command.upgrade(_alembic_config(migrated_database), "head")
+        command.upgrade(_alembic_config(downgrade_refusal_database), "head")
         with engine.begin() as connection:
             connection.execute(
                 sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
@@ -3875,10 +3925,12 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
 
 
 def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"anthropic-route-downgrade-{uuid4()}"
     job_id = uuid4()
 
@@ -3943,12 +3995,12 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
 
 
 def test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """Codex PR 248: run_group_jobs with two physical jobs for one task cannot
     satisfy the old (group_id, task_id) unique; the downgrade must say so."""
-    config = _alembic_config(migrated_database)
-    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    config = _alembic_config(downgrade_refusal_database)
+    sync_url = downgrade_refusal_database.replace("+asyncpg", "+psycopg")
     engine = sa.create_engine(sync_url)
     seed = uuid4()
     group_id, dataset_id, task_id = uuid4(), uuid4(), uuid4()
@@ -4426,11 +4478,13 @@ def test_temporal_job_execution_downgrade_restores_the_image_publish_hold(
 
 
 def test_temporal_job_execution_downgrade_refuses_a_hold_it_cannot_rebuild(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """A held row with neither task nor draft run would come back unheld."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     orphan = uuid4()
     try:
         with engine.begin() as connection:
@@ -4671,13 +4725,22 @@ def test_benchmark_import_acceptance_migration_round_trip(
         engine.dispose()
 
 
+@pytest.fixture
+def downgrade_refusal_database(database_url: str) -> Iterator[str]:
+    """A refused downgrade can commit earlier DDL, so it owns a disposable schema."""
+    with temporary_migrated_database(database_url, purpose="downgrade-refusal") as url:
+        yield url
+
+
 def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """Code review, PR 575: with no run group over one, the downgrade dropped the
     tables and every user's benchmarks with them; it refuses while any exist."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     try:
         with engine.begin() as connection:
@@ -4719,11 +4782,13 @@ def test_custom_benchmark_downgrade_refuses_while_benchmarks_exist(
 
 
 def test_custom_benchmark_downgrade_refuses_while_groups_launch_over_one(
-    migrated_database: str,
+    downgrade_refusal_database: str,
 ) -> None:
     """The downgrade refuses while any run group names a custom benchmark."""
-    config = _alembic_config(migrated_database)
-    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
     user_id = f"custom-benchmark-migration-{uuid4()}"
     benchmark_id = uuid4()
     digest = "sha256:" + "e" * 64
@@ -4901,3 +4966,165 @@ def test_retire_aws_batch_refuses_while_an_awsbatch_job_or_host_is_live(
             )
         command.upgrade(config, "head")
         engine.dispose()
+
+
+def test_runner_preparation_checks_validate_after_releasing_exclusive_lock(
+    database_url: str,
+) -> None:
+    """The upgrade validates after writers can resume; the downgrade stays atomic."""
+    name = "ck_job_submissions_wait_reason_known"
+    with temporary_migrated_database(
+        database_url, purpose="runner-preparation-lock"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3b8d5f2a0c6e")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        job_id = uuid4()
+        added: list[str] = []
+        validated: list[bool] = []
+
+        def observe_validation(
+            connection, cursor, statement, parameters, context, many
+        ):
+            """Inspect the migration's locks and attempt a concurrent job write."""
+            if f"ADD CONSTRAINT {name} CHECK" in statement:
+                added.append(statement)
+            if f"VALIDATE CONSTRAINT {name}" not in statement:
+                return
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+                "AND relation = 'job_submissions'::regclass "
+                "AND mode = 'AccessExclusiveLock' AND granted)"
+            )
+            assert cursor.fetchone() == (False,)
+            with engine.begin() as writer:
+                writer.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+                writer.execute(
+                    sa.text(
+                        "UPDATE job_submissions SET status = 'pending' "
+                        "WHERE job_id = :id"
+                    ),
+                    {"id": job_id},
+                )
+            validated.append(True)
+
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, kind, status, environment, harbor_job_config) "
+                        "VALUES (:id, 'harbor_run', 'pending', "
+                        "'gcpbatch', '{}')"
+                    ),
+                    {"id": job_id},
+                )
+            sa.event.listen(
+                sa.engine.Engine, "before_cursor_execute", observe_validation
+            )
+            for operation, revision in (
+                (command.upgrade, "c81a9e20f601"),
+                (command.downgrade, "3b8d5f2a0c6e"),
+            ):
+                operation(config, revision)
+                with engine.connect() as connection:
+                    assert (
+                        connection.scalar(
+                            sa.text(
+                                "SELECT convalidated FROM pg_constraint "
+                                "WHERE conname = :name"
+                            ),
+                            {"name": name},
+                        )
+                        is True
+                    )
+                with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+                    connection.execute(
+                        sa.text(
+                            "UPDATE job_submissions SET wait_reason = 'unknown' "
+                            "WHERE job_id = :id"
+                        ),
+                        {"id": job_id},
+                    )
+                runner_hold = sa.text(
+                    "UPDATE job_submissions SET wait_reason = 'runner_image' "
+                    "WHERE job_id = :id"
+                )
+                if operation is command.upgrade:
+                    with engine.begin() as connection:
+                        connection.execute(runner_hold, {"id": job_id})
+                        connection.execute(
+                            sa.text(
+                                "UPDATE job_submissions SET wait_reason = NULL "
+                                "WHERE job_id = :id"
+                            ),
+                            {"id": job_id},
+                        )
+                else:
+                    with (
+                        pytest.raises(sa.exc.IntegrityError),
+                        engine.begin() as connection,
+                    ):
+                        connection.execute(runner_hold, {"id": job_id})
+            upgraded, downgraded = added
+            assert "NOT VALID" in upgraded
+            # A downgrade may not commit part-way, so it validates under its own lock.
+            assert "NOT VALID" not in downgraded
+            assert validated == [True]
+        finally:
+            sa.event.remove(
+                sa.engine.Engine, "before_cursor_execute", observe_validation
+            )
+            engine.dispose()
+
+
+def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
+    """Finished held jobs can roll back; pending preparation must be drained first."""
+    with temporary_migrated_database(
+        database_url, purpose="runner-preparation-down"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "c81a9e20f601")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        live, ended = uuid4(), uuid4()
+        insert = sa.text(
+            "INSERT INTO job_submissions (job_id, kind, status, environment, "
+            "harbor_job_config, wait_reason) VALUES (:id, 'harbor_run', :status, "
+            "'gcpbatch', '{}', 'runner_image')"
+        )
+        try:
+            with engine.begin() as connection:
+                connection.execute(insert, {"id": live, "status": "pending"})
+                connection.execute(insert, {"id": ended, "status": "failed"})
+            with pytest.raises(RuntimeError, match="drain runner image"):
+                command.downgrade(config, "3b8d5f2a0c6e")
+            with engine.begin() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text(
+                            "SELECT wait_reason FROM job_submissions WHERE job_id = :id"
+                        ),
+                        {"id": ended},
+                    )
+                    == "runner_image"
+                )
+                connection.execute(
+                    sa.text("DELETE FROM job_submissions WHERE job_id = :id"),
+                    {"id": live},
+                )
+            command.downgrade(config, "3b8d5f2a0c6e")
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text(
+                            "SELECT wait_reason FROM job_submissions WHERE job_id = :id"
+                        ),
+                        {"id": ended},
+                    )
+                    is None
+                )
+                columns = sa.inspect(connection).get_columns("job_submissions")
+                assert not any(c["name"].startswith("runner_image_") for c in columns)
+            command.upgrade(config, "head")
+        finally:
+            engine.dispose()

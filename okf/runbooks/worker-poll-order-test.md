@@ -6,10 +6,10 @@ resource: "services/worker/tests/test_durability.py"
 tags: [runbook, testing, worker-queue]
 timestamp: "2026-10-03T01:30:00Z"
 verified:
-  by: "claude/cli-model-lists"
-  at: "2026-10-03T01:30:00Z"
-  method: "PR 638 (2026-10-02): read ge_worker.testing.launch_next and store.claim; launch_next now forwards an optional job_ids filter to store.claim, used by test_live_acceptance; added the section saying so."
-  details: "Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): test_durability.py replaced the batch-tree discard tests with test_a_finished_job_has_no_runner_output_for_the_worker_to_discard and added test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally; the rollback poll-order fixture this note documents is unchanged. Attestation only. Earlier: Store nothing, layer 4 (SN-U10, 2026-10-02): test_durability.py gained test_a_remote_lanes_async_handle_and_cleanup_are_awaited; the rollback poll-order fixture this note documents is unchanged. Attestation only. Earlier: Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
+  by: "codex/runner-preparation"
+  at: "2026-10-03T23:53:34Z"
+  method: "Read the new paragraph against FakeRunner preparation methods in test_durability and select_runner_policy, _select_synthetic_policies, _mark_prepared and synthetic_preparation_identity in ge_worker.testing. The SQL fixture uses each job’s actual deployment and environment. Poll-order instructions are unchanged; no fresh whole-note attestation is claimed. Earlier: PR 638 (2026-10-02): read ge_worker.testing.launch_next and store.claim; launch_next now forwards an optional job_ids filter to store.claim, used by test_live_acceptance; added the section saying so."
+  details: "Synthetic runner policy (2026-10-03): the VM test driver records a selected policy and composite completion before driving admission; rollback timestamps remain explicit. Scope is the new fixture paragraph. Earlier: Earlier: Store nothing, layer 5 (SN-U11, 2026-10-02): test_durability.py replaced the batch-tree discard tests with test_a_finished_job_has_no_runner_output_for_the_worker_to_discard and added test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally; the rollback poll-order fixture this note documents is unchanged. Attestation only. Earlier: Store nothing, layer 4 (SN-U10, 2026-10-02): test_durability.py gained test_a_remote_lanes_async_handle_and_cleanup_are_awaited; the rollback poll-order fixture this note documents is unchanged. Attestation only. Earlier: Original regression passed alone on fresh ge_test_workos_poll_order_20261001. Forced inverse timestamps reproduced its order assertion failure; intended distinct timestamps passed all 167 durability tests. Read against ge_worker.testing.bind_all and the regression fixture."
   status: pass
 sources:
   - resource: "services/worker/tests/test_durability.py"
@@ -38,3 +38,5 @@ intended fixture order then passed the complete durability test file.
 The same test driver module, `ge_worker.testing`, lets `launch_next` take a
 `job_ids` filter (2026-10-02). It only narrows which waiting row a test claims and
 does not change the poll order this fixture pins.
+
+Synthetic VM fixtures now record a selected runner policy for the job’s deployment/environment and a matching composite preparation marker before driving admission. `FakeRunner` supplies the preparation capability and exact digest. Missing-policy and legacy-proof regressions create their own incomplete rows, so the ready-fixture helpers do not replace those cases. The rollback regression still supplies distinct timestamps and retains its poll-order assertion. Real phase-boundary tests separately cover preparation holds and permanent errors.

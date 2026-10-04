@@ -19,9 +19,9 @@ sources:
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "codex/runner-preparation"
-  at: "2026-10-03T20:21:38Z"
-  details: "Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
-  method: "Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  at: "2026-10-03T23:29:48Z"
+  details: "Worker probe lifetime (2026-10-03): queued calls return while their shared probe runs; shutdown gathers probes before transport closure. Scope is the queued-probe paragraph. Earlier: Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
+  method: "Current combined checkout: 1,042 adapter, worker, SQL-policy, migration and Temporal checks passed in 86.85 seconds on the owned ge_test_runner636_final database; 43 focused restart, fault and policy checks also passed. This attests only the runner-preparation changes; current-head cloud acceptance is checked separately. Earlier: Read the queued-probe paragraph against JobService._runner_image_reasons and close. Parent-checkout worker regressions pass 78 tests, including 1,000 queued callers, shutdown and the real Git checkout cases omitted by the isolated cache run. No deployment or whole-note verification is attested. Earlier: Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier runner preparation review: Read lane admission after the EC2 main merge: image-proof readiness and identity invalidation use bootstrap image lanes; local VM holds still bound cap_local and decrement cap_vms. Runner preparation and cross-host slot checkpoints remain before provider create. Source inspection and focused preparation regressions, no live EC2 changes. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,6 +37,7 @@ covers:
   - "services/worker/src/ge_worker/activities.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
+  - "services/api/src/ge_api/db/tables/runner_preparation.py"
   - "infra/temporal/**"
 ---
 
@@ -50,9 +51,25 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
 (`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
-`CatalogSyncWorkflow` and `ImageLivenessWorkflow` on the dataset task queue, which is
-shared by every deployment on the namespace. The last two answer calls the API waits on
+`CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
+on the dataset task queue, shared by every deployment on the namespace. A
+dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
+runner-image task queue. The catalog worker refuses private signing configuration.
+`CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
 (catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
+
+`RunnerImageWorkflow` deduplicates demand-driven preparation by provider,
+repository and toolchain contract. It reuses a verified publication or builds
+from authorized Git bundles on a fresh managed Cloud Build worker. The trusted controller verifies the pushed digest and signs locally. The evaluation job retains its exact
+run ID while waiting in PREPARE; a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
+The activity has three attempts and a 45-minute overall ceiling. See
+[runner image readiness](run-submission.md#runner-image-readiness-2026-10-01).
+
+`RunnerPublicationWorkflow` retains the trusted build receipt for each provider,
+repository and contract. Providers query that receipt before adopting a digest;
+matching OCI labels alone cannot authorize replacement. The workflow stays
+running so the receipt survives completed-history expiry. The preparation build
+still has its finite deadline, and old unversioned results are not receipts.
 
 The `job_submissions` row stays the read model and the only state machine:
 `phases.phase_of(row, now)` names the next step (DONE, CANCEL, TERMINALIZE,
@@ -92,6 +109,18 @@ just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
 
+A pending bootstrap-image lane row needs a completed preparation marker matching the SQL-selected deployment/environment policy and a verified immutable digest before capacity, Studio or group admission. `job_state` moves legacy owned rows without that proof back to PREPARE. Host-driven Harbor lanes retain their VM ceiling without this gate. An already-compatible image records its checked digest without starting a build; a built image retains its exact publication run. A job-local adapter rechecks that digest before launch. A worker-local publication-key fault waits for a selected worker and refunds an unstarted launch’s charged attempt. Mismatched policy-aware workers preserve the selected generation’s proof, exact run and permanent error while waiting within the original 45-minute budget.
+
+The stored preparation identity includes the full configured runner reference. Explicit reference rotation invalidates queued proof; an unchanged reference keeps its exact digest even if its mutable tag moves. Actual Temporal build identities stay unchanged for publication deduplication. Missing policy blocks preparation and admission without discarding retained proof.
+
+Queued rows share one readiness probe per runner and image reference, including recovered digests and completed publications. They return a transient wait while it runs, releasing their activity slots. A completed probe's task-local digest and reasons expire twenty seconds after completion if no look consumes them. First consumption starts a one-second sharing window; later cache hits do not extend it. Running phases await fresh metadata. Shutdown cancels and gathers background probes before closing runner transports, and rejected candidates never change the shared adapter.
+
+RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
+
+An idle phase reacquires its VM slot under the same admission advisory lock before resumed placement. The worker commits `runner_preparation_slot_acquired_at` on the active phase before provider allocation; quota and preparation holds carrying that marker remain counted once. A fresh ownership read checks the exact committed phase handle after each checkpoint without holding the job row lock through provider calls. The adapter repeats the existing checkpoint before saving create intent and after that save, immediately before Batch creation, so committed cancellation or ownership changes prevent the create. Cancellation arriving after a create begins uses the existing accepted-job recovery and cancellation path. Image waits and confirmed no-allocation quota waits release the marker without resetting the original placement, quota or preparation clocks. Uncertain provider creates retain the slot for accepted-job recovery and the existing bounded placement lifecycle. Terminal rows hold no capacity. Phase-capacity inspection and serialization belong to the provider adapter; an adapter lacking that optional capability fails preparation if its idle row was deducted from capacity, while ordinary allocated handles remain counted.
+
+A phase preparation failure is committed under the owning workflow fence before provider cancellation. The activity then re-locks ownership before that side effect; a replacement owner prevents cancellation. A later cancelled provider handle is classified as preparation failure only when the durable preparation cause exists.
+
 ## Waking and timers
 
 Rows are the outbox: an `after_commit` listener in `ge_api.db.session` signals
@@ -110,6 +139,8 @@ step moves to another process.
 | `ge-runs.<deployment>` | workflows and activities for `shared` lanes (gcpbatch) | any worker of that deployment |
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke, ec2) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
+| `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
+| `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared and
 control queues and the dispatcher id from `Settings.deployment`, and each
@@ -131,6 +162,8 @@ takes a Postgres session advisory lock keyed by `ge-control:<deployment>`
 `ge-control:<host>:<pid>` in `pg_stat_activity`. A second holder on any host
 refuses before it touches Temporal and names the first; a dropped lease
 connection stops the worker through `fail_fast`.
+
+The control holder publishes `runner_preparation_policies` before serving activities and before admission. Publication uses that same lease connection, checks that its backend still holds the lock, and serializes writes with heartbeat and release. Shared workers read the selection and cannot publish their local configuration over it.
 
 ## Deployment scope on job rows
 
@@ -204,8 +237,28 @@ count, spend ceiling, credential identity and execution lineage.
 See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
 and the [worker runbook](../runbooks/worker-loop.md).
 
-## Runner publication workflows (2026-10-02)
+## Signed runner publications (2026-10-01)
 
-The catalog worker serves `RunnerPublicationWorkflow` on the dataset queue and refuses private signing configuration. Retained signed receipts stay queryable beyond completed build-history expiry. A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate runner-image queue, with bounded build retries and a 45-minute workflow deadline.
+`RunnerImageWorkflow` prepares clean committed runner snapshots on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must
+differ from the dataset queue. `RunnerPublicationWorkflow` stays on the dataset
+queue so existing retained receipts remain queryable. Its v2 structured result and the live `RunnerPublicationWorkflow`
+query both require an Ed25519 builder signature verified against a public PEM
+outside Temporal. A namespace client cannot authenticate a forged receipt.
+Before inspecting a tag, the build activity checks the provider's configured
+repository and its actual request-derived workflow ID. Before source execution, the builder accepts its deployed revision or a revision merged into `main` fetched from its trusted origin into writable scratch; it never advances the read-only release checkout. A matching verified digest and exact publication run survive a new registry hold; assigning a replacement run preserves the hold's original deadline. Active-run transport retries retain their exact identity.
+Workflow IDs include the public key fingerprint; legacy v1 results and another
+signing authority cannot satisfy a new build. The publication workflow remains
+running to retain receipts beyond completed-history expiry.
 
-`TemporalDatasetWorkflowClient` can start or join builds, read their exact signed result and query authenticated retained publications. Runtime trust comes from a public PEM outside Temporal. Automatic evaluation-worker holds and readiness activation land in later stack layers. See [runner builder setup](../../infra/beast/runner-publications.md).
+A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow.
+
+The private PEM is configured only on `ge_orchestrator.runner_main`, which
+registers no catalog activities. Production setup must give it a separate host,
+Docker daemon and runner-only registry identity; separate processes or users
+on catalog Docker do not protect the signer. Catalog registry configuration
+must not overlap the GCP runner repository. Missing keys fail as
+configuration refusals before evaluation launch attempts. The repeatable
+[runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
+step; subsequent contract changes still trigger automatic builds. This change
+contains no production key provisioning or deployment.

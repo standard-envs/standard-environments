@@ -34,18 +34,29 @@ async def test_reverted_build_source_refuses_its_previously_signed_image(
     shutil.copytree(root / "scripts", tmp_path / "scripts")
     shutil.copytree(root / "images", tmp_path / "images")
     monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(runner_contract, "harbor_commit_ingredient", lambda: "a" * 40)
+    monkeypatch.setattr(runner_contract, "requirements_ingredient", lambda: "b" * 16)
+    monkeypatch.setattr(runner_contract, "bootstrap_ingredient", lambda: "c" * 16)
     source = tmp_path / source_path
     original = source.read_text()
 
     def expected_contract():
         """The automatic preparation layer adds this recipe to the shared formula."""
         runner_contract.recipe_ingredient.cache_clear()
-        return runner_contract.contract_digest(
-            harbor_commit="a" * 40,
-            requirements="b" * 16,
-            bootstrap="c" * 16,
-            recipe=runner_contract.recipe_ingredient(),
+        digest = runner_contract.runner_contract_digest()
+        assert digest is not None
+        assert (
+            runner_contract.image_contract_digest(
+                {
+                    runner_contract.HARBOR_COMMIT_LABEL: "a" * 40,
+                    runner_contract.REQUIREMENTS_LABEL: "b" * 16,
+                    runner_contract.BOOTSTRAP_LABEL: "c" * 16,
+                    runner_contract.RECIPE_LABEL: runner_contract.recipe_ingredient(),
+                }
+            )
+            == digest
         )
+        return digest
 
     try:
         clean_contract = expected_contract()

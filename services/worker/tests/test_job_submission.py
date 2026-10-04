@@ -128,6 +128,26 @@ class FakeRunner:
         self.result = result or job_result([])
         self.status_value = RunStatus.SUCCEEDED
 
+    runner_image_reference = "registry.test/ge/runner:main"
+
+    def runner_image_request(self, provider):
+        """Expose the request identity stamped by the synthetic workflow driver."""
+        from ge_worker.testing import synthetic_runner_request
+
+        return synthetic_runner_request(provider)
+
+    async def inspect_runner_image(self, reference=None):
+        """Return immutable fresh evidence in the production capability shape."""
+        return [], reference or "registry.test/ge/runner@sha256:" + "a" * 64
+
+    def for_runner_image(self, reference):
+        """The synthetic adapter has no mutable image configuration to replace."""
+        return self
+
+    def select_runner_image(self, reference):
+        """Record the immutable selection made for this fake phase launch."""
+        self.selected_runner_image = reference
+
     async def submit(self, spec: JobSpec) -> RunHandle:
         self.submissions.append(spec)
         return RunHandle(
@@ -690,7 +710,7 @@ async def test_a_resolved_hold_is_admitted_only_after_its_workflow_sees_admit(
     from ge_api.db.tables import EnvironmentImage
     from ge_api.services.temporal_control import ImagesPublishStatus
     from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-    from ge_worker.testing import bind_all
+    from ge_worker.testing import _mark_prepared, bind_all
 
     session.add(
         EnvironmentImage(
@@ -720,6 +740,11 @@ async def test_a_resolved_hold_is_admitted_only_after_its_workflow_sees_admit(
 
     service._image_publish_client = Done()
     assert await service.prepare(job.job_id, owner) is None
+    await session.refresh(job)
+    assert job.wait_reason == "runner_image"
+    assert await service.prepare(job.job_id, owner) is None
+    await _mark_prepared(session, job.job_id)
+    await session.commit()
     admitted_early = await service.admit()
     await service.mark_waiting(job.job_id, owner)
     admitted = await service.admit()
@@ -5943,3 +5968,151 @@ async def test_an_uncertified_capture_skips_the_live_preview(
     # adds nothing, and the scrubber still builds from what the vault holds.
     _, terminal_scrub, _ = await service._credential_provenance(session, job)
     assert "[redacted" in terminal_scrub("key sk-ant-api03-" + "Zq7Wm2p" * 8)
+
+
+async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Restarting the worker joins the recorded run without consuming an attempt."""
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_api.services.temporal_control import StartedImages
+    from ge_core import runner_build_admission
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+    from ge_core.gcp_batch.testing import Harness, batch_settings
+    from ge_core.runner_images import RunnerImageRequest
+    from ge_worker.testing import bind_all, select_runner_policy
+
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": FakeRunner()})
+    job, _ = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, tmp_path / "data"
+    )
+    job.wait_reason = "runner_image"
+    await session.commit()
+    owner = (await bind_all(service))[job.job_id]
+    from ge_core.runner_publications import publication_authority
+
+    admission_key = Ed25519PrivateKey.generate()
+    private_path = tmp_path / "evaluator-admission-private.pem"
+    public_path = tmp_path / "evaluator-admission-public.pem"
+    private_path.write_bytes(
+        admission_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    private_path.chmod(0o600)
+    public_path.write_bytes(
+        admission_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    monkeypatch.setattr(
+        runner_build_admission,
+        "get_settings",
+        lambda: SimpleNamespace(
+            runner_publication=SimpleNamespace(
+                admission_signing_key_file=private_path,
+                admission_public_key_file=public_path,
+            )
+        ),
+    )
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(Ed25519PrivateKey.generate().public_key()),
+    )
+    digest = request.repository + "@sha256:" + "c" * 64
+    pending = True
+    adopted: list[str] = []
+    runner = Harness(
+        tmp_path / "gcp",
+        settings=batch_settings().model_copy(
+            update={"runner_image": request.repository + ":main"}
+        ),
+    ).runner
+    original_adopt = GcpBatchRunner.adopt_runner_image
+
+    async def reason(self, *, refresh=False):
+        """A copied candidate reports its own checked immutable image."""
+        assert refresh
+        if self._prepared_runner_image:
+            self._launch_runner_image.set(self._prepared_runner_image)
+            return None
+        return "runner_image_behind_contract: old"
+
+    def adopt(self, reference):
+        """Record shared adoption while retaining the real candidate mutation."""
+        original_adopt(self, reference)
+        if self is runner:
+            adopted.append(reference)
+
+    monkeypatch.setattr(GcpBatchRunner, "contract_reason", reason)
+    monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt)
+    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(GcpBatchRunner, "runner_image_request", lambda *_: request)
+
+    class Preparation:
+        """Return one durable run identity through several status looks."""
+
+        starts = 0
+        looks: list[tuple[str, str]] = []
+
+        async def start_runner_image(self, build):
+            """Starting is done once per job, and Temporal deduplicates globally."""
+            runner_build_admission.verify_build_admission(build)
+            assert (
+                replace(build, admission_expires_at=0, admission_signature="")
+                == request
+            )
+            assert build.workflow_id == request.workflow_id
+            self.starts += 1
+            return StartedImages(request.workflow_id, "exact-run")
+
+        async def runner_image_result(self, workflow_id, run_id):
+            """A completed run names the verified digest, never a mutable tag."""
+            self.looks.append((workflow_id, run_id))
+            return None if pending else digest
+
+    client = Preparation()
+    monkeypatch.setattr(service, "_images_client", lambda: client)
+    await select_runner_policy(
+        session, service.deployment, request, runner.runner_image_reference
+    )
+    await session.commit()
+    attempts = job.attempts
+    assert await service.prepare(job.job_id, owner) == 10
+    await session.refresh(job)
+    assert job.wait_reason == "runner_image"
+    assert job.runner_image_run_id == "exact-run"
+    assert job.last_error == "Preparing runner image"
+    assert job.attempts == attempts
+    assert await service.admit() == []
+    # A fresh service uses the DB row's exact run rather than starting another.
+    restarted = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "restart", storage=bundle_storage
+    )
+    monkeypatch.setattr(restarted, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(restarted, "_images_client", lambda: client)
+    assert await restarted.prepare(job.job_id, owner) == 10
+    assert await restarted.prepare(job.job_id, owner) == 10
+    pending = False
+    assert await restarted.prepare(job.job_id, owner) is None
+    await session.refresh(job)
+    assert job.wait_reason is None
+    assert job.runner_image_digest == digest
+    assert job.attempts == attempts
+    assert adopted == []
+    assert runner._prepared_runner_image is None
+    assert runner._launch_runner_image.get() == digest
+    assert client.starts == 1
+    assert client.looks == [(request.workflow_id, "exact-run")] * 3

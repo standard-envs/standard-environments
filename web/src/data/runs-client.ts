@@ -35,8 +35,9 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
-export const sandboxStageSchema = z.enum([
+const knownSandboxStageSchema = z.enum([
   "checking_images",
+  "preparing_runner",
   "publishing",
   "placing",
   "acquiring_capacity",
@@ -44,7 +45,14 @@ export const sandboxStageSchema = z.enum([
   "running",
   "grading",
 ]);
-export type SandboxStage = z.infer<typeof sandboxStageSchema>;
+// Known tone-map keys stay strings; Job, Run and RunGroupChild add null at the wire.
+// Unknown stages become null below, and stageTone accepts null with a fallback.
+export type SandboxStage = z.infer<typeof knownSandboxStageSchema>;
+/** Keep rows readable when a newer API adds a stage this bundle cannot display. */
+export const sandboxStageSchema = z.union([
+  knownSandboxStageSchema,
+  z.string().transform(() => null),
+]);
 
 /**
  * Every query-parameter name the server owns, in one place.

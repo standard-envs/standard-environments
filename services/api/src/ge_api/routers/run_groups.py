@@ -171,6 +171,7 @@ async def read_run_group_lane_readiness(
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
                 ready=status.ready,
+                can_prepare=status.can_prepare,
                 reason="; ".join(status.reasons) or None,
             )
             for status in await lane_readiness(services, session)

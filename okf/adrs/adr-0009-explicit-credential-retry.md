@@ -62,6 +62,9 @@ roles. Inferred retry reason codes change failure selection, not credential iden
 
 ## Enforcement and recovery
 
+A contract-only GCP readiness refusal admits a job into `runner_image` preparation with no attempt charged.
+Run-group children report `preparing_runner` for this hold and `checking_images` for deferred sandbox preflight.
+
 `reresolve_for_retry` validates the original bindings without querying candidate
 credentials. Run-group retry admission runs this check before constructing a
 replacement job, cloning gateway intent or reserving retry lineage. Existing
@@ -183,6 +186,11 @@ unreferenced material.
 source. Retry authority, lineage and credential recovery are unchanged, and
 `test_run_groups_custom_source.py` pins the dataset request digest to its
 pre-change value.
+
+
+## Runner preparation (2026-10-01)
+
+Remote replacement jobs now check runner-image preparation before admission, in addition to any retained dataset-image hold. Preparation does not replace credential re-resolution: retry still uses the existing explicit credential selection and durable binding rules.
 
 ## Continue until budget (2026-10-02)
 

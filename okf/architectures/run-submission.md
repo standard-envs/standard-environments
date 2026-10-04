@@ -7,10 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-03T21:56:04Z"
 status: stable
 verified:
-  by: "claude/cas-sole-log-source"
-  at: "2026-10-03T21:56:04Z"
-  details: "CAS as sole source (2026-10-03): the GCP read paragraph says phase_storage reads a pre-U9 tree only from the CAS once GE_GCPBATCH__LEGACY_TREES_MIGRATED is set."
-  method: "Read against job_logs.phase_storage (batch probe skipped when legacy_trees_migrated); test_a_migrated_estate_opens_legacy_trees_only_in_the_cas red then green. Earlier: Local Docker public digests (2026-10-02): new section read against sandbox._docker_images_from (approved sources returned as approved, pinned refs checked with source_approval.image_digest) and local_image_staging.stage_local_images (pull by digest, RepoDigest verification, no self-tag). Earlier: Read the sweep paragraph against content_store_sweep.configured_content_stores (no legacy_trees_migrated check) and test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  by: "codex/runner-preparation"
+  at: "2026-10-03T23:53:34Z"
+  details: "Stage type clarification (2026-10-04): the runner-readiness paragraph separates nullable client stage values from known tone-map keys. Scope is those three added lines. Earlier: Preserved main CAS attestation: CAS as sole source (2026-10-03): the GCP read paragraph says phase_storage reads a pre-U9 tree only from the CAS once GE_GCPBATCH__LEGACY_TREES_MIGRATED is set. Earlier: Runner preparation schema (2026-10-03): job rows retain composite preparation identity, exact publication run, digest and original hold clock; a separate deployment/environment policy selects the admitted generation. Scope is the new worker-preparation paragraph. Earlier: Docs folded into okf (2026-10-03): the source image approval and source-build networking links now point at the OKF notes those pages became (okf/architectures/source-image-approval.md, source-build-network.md). No other text changed. Earlier: Local Docker public digests (2026-10-02): new section on the Docker lane admitting and staging approved docker.io/ghcr/quay digests and pinned docker_image refs; central-registry and bare-tag paths unchanged. Earlier: CodeRabbit on #620 (2026-10-03): the content-store sweep paragraph says the gcpbatch bucket stays swept after migration, matching configured_content_stores."
+  method: "Read runs-client, client, run-groups-client and stage-tone against the type review; pnpm type-check and all 21 shared stage-compatibility tests passed on full stack 0c625e0d. This is a documentation/comment clarification with no runtime change. Earlier: Preserved recipe review: Read both production contract formulas and signed-receipt revert regression against source; parent formulas reproduced three failures and the production-formula/contract suite passed 19 tests. Earlier: Preserved main CAS attestation: Read against job_logs.phase_storage (batch probe skipped when legacy_trees_migrated); test_a_migrated_estate_opens_legacy_trees_only_in_the_cas red then green. Earlier: Read only the new paragraph against JobSubmission preparation fields, RunnerPreparationPolicy registration, ALEMBIC_HEAD b95e8a0c7d21 and JobService policy/prepare/admit/launch paths. The September readiness paragraph remains historical; API preflight now queues image-only repairable GCP reasons through remote_lane_reasons; mixed and host-driven refusals remain blocking. No whole-note or deployment verification is attested. Earlier: Docs folded into okf (2026-10-03): attestation only for the rest of the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). The validator resolves the new inline links. Earlier: Local Docker public digests (2026-10-02): new section read against sandbox._docker_images_from (approved sources returned as approved, pinned refs checked with source_approval.image_digest) and local_image_staging.stage_local_images (pull by digest, RepoDigest verification, no self-tag). Earlier: Read the sweep paragraph against content_store_sweep.configured_content_stores (no legacy_trees_migrated check) and test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -816,15 +816,51 @@ differences; repository/alias fallback requires matching the pulled digest.
 Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
 restricted to the accepted task's bindings.
 
-## Runner image readiness (2026-09-23)
 
-Each batch job ships the worker's own ge-core, so a runner image falls behind only
-when its toolchain does (Harbor, the dependency lock or the bootstrap). A lane whose
-image is behind reports `runner_image_behind_contract` at readiness, and
-`POST /run-groups` refuses with that reason as it does for any other readiness
-reason; nothing is queued behind a rebuild. The 2026-09-10 rebuild queue,
-`rebuild_required`, the launch `notice` and `job_submissions.runner_contract_digest`
-are removed (migration `63a252230ed3`). See [runner code per job](../runbooks/worker-loop.md#runner-code-ships-per-job-2026-09-23).
+## Runner image readiness (2026-10-01)
+Each Batch job ships the launching worker's ge-core wheels. A runner image needs
+rebuilding only when Harbor, locked dependencies, the bootstrap, or the Dockerfile
+recipe changes. Worker and OCI-label contract formulas include the same executable recipe epoch when automatic preparation activates; a signed image from an altered recipe cannot be adopted after its source is reverted. `GET /run-groups/readiness` remains read-only: an image refusal
+keeps `ready=false` and sets `can_prepare=true` only when every refusal is an
+image-contract, missing-image, or provider mismatch. Configuration and registry
+probe failures still block launch.
+
+`POST /run-groups` accepts these repairable refusals. Remote jobs pass through
+`wait_reason=runner_image` after dataset publication and sandbox preflight, before
+admission spends capacity. Direct jobs, replacements, and grader-only runs use
+the same hold. The launcher allows selection and says "prepares automatically";
+readiness refreshes every five seconds. Job progress reports `preparing_runner`.
+The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
+expose that nullable stage, while `SandboxStage` names known tone-map keys.
+A missing stage uses the status tone.
+
+The worker starts or joins `RunnerImageWorkflow` on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage stays on the dataset queue.
+Its ID contains the repository hash, provider, requested toolchain contract and signing-authority fingerprint; a code-only commit shares that ID. The job stores the exact workflow run in typed
+`runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
+job does not cancel the shared build. Builds retry at most three times, with
+five-minute backoff and a 45-minute overall limit; an unlaunched job fails when
+preparation cannot finish. Running jobs check preparation before a status call
+can create another phase; permanent build failure first requires confirmed
+provider cancellation before terminalization.
+
+Automatic GCP image adoption requires a versioned receipt from the
+trusted build activity as well as compatible OCI metadata. The receipt binds the
+digest, provider, configured repository, contract and source revision.
+`RunnerPublicationWorkflow` retains it across worker restarts and completed
+build-history expiry, so an unchanged image can be reused without rebuilding.
+An old string result or a registry writer's matching labels cannot authorize
+replacement.
+Before registry inspection, the build activity authorizes only the provider's
+configured GCP runner repository.
+It also requires the actual activity workflow ID to equal the exact
+request-derived workflow ID. The activity rejects foreign destinations and
+mismatched workflow IDs before inspection, as specified in the
+[runner builder setup](../../infra/beast/runner-publications.md).
+
+The 2026-09-23 change removed the earlier rebuild queue (migration
+`63a252230ed3`). This recovery uses Temporal, not that retired poller or a CI
+build on each merge. See [worker image preparation](../runbooks/worker-loop.md#automatic-runner-image-preparation-2026-10-01).
 
 `GET /jobs/{job_id}` returns `stage`, computed by the same `sandbox_stage` call the
 runs list uses, so the exact-run page reports placement, capacity and boot the way
@@ -1103,9 +1139,15 @@ working until time budget" checkbox whose default is the workspace read's
 `continue_until_budget`; the request carries the field only after the user flips it.
 The benchmark launcher offers Task default, On for every task, or Off.
 
+Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
+
+Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host-driven EC2; the readiness response keeps the original reasons for the preparation UI.
+
 ## Declared GPUs (2026-10-02)
 
 A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.
+
+Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
 
 The AGY judge-mapping SQL tests delete accepted cases' committed job in `finally`.
 Refused mappings raise `IntegrityError` at transaction exit and roll back their job

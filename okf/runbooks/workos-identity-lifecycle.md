@@ -6,10 +6,10 @@ status: draft
 timestamp: "2026-10-02T15:00:00Z"
 tags: [workos, identity, security, migrations]
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:50Z"
-  details: "OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
-  method: "OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
+  by: "codex/runner-preparation"
+  at: "2026-10-03T23:53:34Z"
+  details: "Runner policy schema (2026-10-03): readiness head advances to b95e8a0c7d21 after c81a9e20f601 for durable runner preparation and deployment/environment selection. Scope is this schema follow-up. Earlier: OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
+  method: "Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -200,3 +200,7 @@ custom benchmark instead of a dataset. `custom_benchmarks.owner_id` references
 tombstones the subject and leaves owned data in place, so it never deletes a user
 row that key would block. Identity tables, tombstones and owner mapping are
 unchanged.
+
+## Runner preparation schema follow-up (2026-10-03)
+
+The schema readiness head advances to `b95e8a0c7d21`. Revision `c81a9e20f601` adds per-job runner preparation fields and the hold reason; `b95e8a0c7d21` adds deployment/environment policy selection. Apply them and restart pre-protocol evaluation workers before enabling automatic holds. The policy downgrade refuses unfinished dependent jobs, including missing-policy holds; identity tables and deletion reconciliation remain unchanged.
