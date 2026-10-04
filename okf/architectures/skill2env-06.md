@@ -45,3 +45,6 @@ Forking and owned-version append share ordinal allocation and member persistence
 Failed and infrastructure-failed revalidation preserve their reason without renewing the task origin. Owner deletion extends the existing hashed-token preview table with a nullable owner scope. Admin previews retain null scope; each owner keeps at most five previews within the existing global limit. Migration round-trip and ORM drift checks run against a local test database.
 
 The owner lock and active-conversion check precede native preflight refresh, so a refused second request cannot rotate a running creator's credential. Creation and exact-version revalidation share queued request persistence and the active-owner guard. Downgrade refuses to remove containment when task origins exist. API configuration exposes the converter defaults and compressed upload limit.
+
+The benchmark append endpoint ships its generated OpenAPI contract in this layer.
+Its documentation links to this note so intermediate revisions have no missing target.

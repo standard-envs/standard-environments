@@ -999,6 +999,25 @@
         "title": "AppSelectionRead",
         "type": "object"
       },
+      "AppendOwnedTasks": {
+        "description": "Ordered owned task versions to append to a benchmark.",
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedTaskReference"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "AppendOwnedTasks",
+        "type": "object"
+      },
       "AttemptFailureRead": {
         "description": "Structured failure of an attempt: phase, stable code, bounded detail (166).",
         "properties": {
@@ -9197,6 +9216,26 @@
         ],
         "title": "OperatorRetryReason",
         "type": "string"
+      },
+      "OwnedTaskReference": {
+        "description": "An exact portfolio version selected for benchmark membership.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest"
+        ],
+        "title": "OwnedTaskReference",
+        "type": "object"
       },
       "Page_CatalogAppRead_": {
         "properties": {
@@ -18509,7 +18548,60 @@
             "description": "A field names a value the benchmark cannot hold"
           }
         },
-        "summary": "Reorder or remove members; forking is the only way to add one",
+        "summary": "Reorder or remove existing members",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/tasks/append": {
+      "post": {
+        "description": "Append owned task versions, keeping reorder and duplicate retries independent.",
+        "operationId": "appendBenchmarkTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendOwnedTasks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Append Benchmark Tasks",
         "tags": [
           "custom-benchmarks"
         ]
