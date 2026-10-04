@@ -3374,11 +3374,10 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 continue
             try:
                 async with session_scope() as session:
-                    reports.append(
-                        await plan_cli_run_import(
-                            session, dataset, principal, **policy_kwargs
-                        )
+                    planned = await plan_cli_run_import(
+                        session, dataset, principal, **policy_kwargs
                     )
+                reports.append(planned)
             except CliRunImportConflict as exc:
                 conflict_issue = CliRunImportIssue("import_conflict", str(exc))
                 issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
@@ -3388,6 +3387,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
                 )
             except Exception as exc:  # noqa: BLE001 - a plan failure is a coded issue
+                logging.getLogger(__name__).exception(
+                    "cli-runs planning failed for %s", dataset.catalog_dataset_id
+                )
                 error_issue = CliRunImportIssue(
                     "import_error", f"{type(exc).__name__}: {exc}"
                 )
@@ -3422,6 +3424,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             try:
                 return await apply_dataset(dataset, semaphore)
             except Exception as exc:  # noqa: BLE001 - one dataset must not end the batch
+                logging.getLogger(__name__).exception(
+                    "cli-runs import failed for %s", dataset.catalog_dataset_id
+                )
                 issue = CliRunImportIssue(
                     "import_error", f"{type(exc).__name__}: {exc}"
                 )

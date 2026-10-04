@@ -981,3 +981,46 @@ async def test_dry_run_failure_in_one_dataset_still_plans_the_others(
     assert issue["code"] == "import_error"
     assert issue["detail"] == "RuntimeError: database went away"
     assert by_id["example/b"]["would_create_runs"] == 3
+
+
+async def test_dry_run_session_close_failure_leaves_one_failed_report_and_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database error on closing the session never leaves a planned report too."""
+
+    @asynccontextmanager
+    async def scope():
+        """A session whose close fails."""
+        yield object()
+        raise RuntimeError("close failed")
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """One dataset."""
+        return CliRunInventory((_dataset("example/a"),), ())
+
+    async def plan(session, selected, actor, **kwargs: object):
+        """Plan successfully."""
+        return _report(selected.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    report_path = tmp_path / "report.json"
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(report_path),
+        ]
+    )
+
+    with caplog.at_level("ERROR"):
+        assert await cli._run_cli_runs(args) == 1
+
+    [report] = json.loads(report_path.read_text())["datasets"]
+    assert [issue["code"] for issue in report["quarantined"]] == ["import_error"]
+    assert "close failed" in caplog.text and "Traceback" in caplog.text
