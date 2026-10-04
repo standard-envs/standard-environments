@@ -106,11 +106,11 @@ export function ModelSamplingForm({ endpointId, model, onSave }: ModelSamplingFo
         void save();
       }}
     >
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-3 items-start gap-1.5">
         {fields.map((field) => {
           const hintId = `${baseId}-${field.name}`;
           return (
-            <label key={field.name} className="grid min-w-0 gap-0.5 text-[10.5px] text-muted">
+            <label key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
               {field.label}
               <input
                 className={FIELD}
