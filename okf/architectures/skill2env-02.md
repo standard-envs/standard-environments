@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T16:52:18Z"
-  method: "Read every source-intake paragraph against sources.py and its three regression suites; 95 targeted tests passed. New failures reproduced host normalization, final license file count, unbounded ref probes, selected/license blob substitution and license spool I/O. Live GitHub intake pinned the suggested code-review repository and cleaned its spools. Hosted acceptance is deferred."
+  at: "2026-10-04T17:45:17Z"
+  method: "Read source intake and retained-snapshot limits against sources.py; 101 targeted tests passed. Original code failed four final regressions covering off-loop spool I/O, cancellation during writes/opening and zero-byte snapshot multiplication; two recursive/license admission controls passed. Third-wave tests used offline HTTP and local storage. Hosted acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -21,6 +21,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_sources.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_feedback.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_second_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_intake_third_wave.py"
 ---
 
 Source intake reads skill contents without executing them. GitHub selections freeze a commit and ZIP intake rejects traversal, links, special files and expanded-size violations. SkillHub discovery reads a cached GitHub index and downloads only the selected skill and its license assets.
@@ -33,10 +34,8 @@ GitHub import resolves slash-containing branches and tags through two bounded ma
 
 Canonical source paths are limited to 255 UTF-8 bytes per component, 512 bytes overall and 32 components before host staging. GitHub JSON decoding and metadata spool cleanup run off the event loop. Unsupported ZIP compression already maps to the existing actionable refusal because `NotImplementedError` inherits `RuntimeError`; a real unsupported-method archive covers that behavior.
 
+Download spool opening, chunk writes and closure run off the event loop. Cancellation waits for each in-flight disk operation before closing its spool; a cancelled slow open also closes the eventual file handle. HTTP streaming and byte limits remain unchanged.
+
 Multi-skill intake prepares and validates every snapshot before its first storage write. A valid first skill followed by invalid frontmatter writes no source object. Content-addressed storage has no batch transaction: a later storage failure can leave unreferenced content, and intake does not delete blobs that may be shared with other references.
 
-Each final selected mapping, including injected license assets, must satisfy the 10,000-file and 128 MiB source limits before copying. Retained snapshot copies collectively stay within 128 MiB. Each selected file
-mapping, including license copies, must fit the remaining allowance before
-copying starts. A staging-budget refusal removes earlier prepared spools without
-writing a source object. Recursive parent assets and separately selectable
-descendant skills remain intact when their combined snapshots fit.
+Each final selected mapping, including injected license assets, must satisfy the 10,000-file and 128 MiB source limits before copying. Retained snapshot copies collectively stay within 128 MiB and 10,000 file and directory entries. Unique relative directories count once within each snapshot; copies in another snapshot count again. Each mapping must fit both remaining allowances before copying starts. A staging-budget refusal removes earlier prepared spools without writing a source object. Recursive parent assets and separately selectable descendant skills remain intact when their combined snapshots fit.

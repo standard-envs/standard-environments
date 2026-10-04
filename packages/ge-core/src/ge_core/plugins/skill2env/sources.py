@@ -12,8 +12,9 @@ import stat
 import tempfile
 import zipfile
 import zlib
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
+from functools import partial
 from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Literal
@@ -141,12 +142,18 @@ async def _read_url(
             value = response.headers.get("content-length")
             if value is not None and int(value) > limit:
                 raise ValueError("skill download exceeds its byte limit")
-            with destination.open("wb") as output:
+            spool = ExitStack()
+            try:
+                output = await _spool_io(
+                    lambda: spool.enter_context(destination.open("wb"))
+                )
                 async for chunk in response.aiter_bytes(chunk_size=65536):
                     count += len(chunk)
                     if count > limit:
                         raise ValueError("skill download exceeds its byte limit")
-                    output.write(chunk)
+                    await _spool_io(partial(output.write, chunk))
+            finally:
+                await _spool_io(spool.close)
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status == 404:
@@ -163,6 +170,23 @@ async def _read_url(
             "GitHub did not respond; upload the skill ZIP instead"
         ) from None
     return count
+
+
+async def _spool_io[T](operation: Callable[[], T]) -> T:
+    """Finish in-flight disk operations before cancellation can close their spool."""
+    pending = asyncio.create_task(asyncio.to_thread(operation))
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(pending)
+            break
+        except asyncio.CancelledError:
+            if pending.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
 
 
 async def _json_url(client: httpx.AsyncClient, url: str) -> dict:
@@ -565,7 +589,8 @@ def _prepare_snapshot(
     directory: Path,
     *,
     remaining_staging_bytes: int,
-) -> tuple[dict[str, str], str, int, int]:
+    remaining_staging_entries: int,
+) -> tuple[dict[str, str], str, int, int, int]:
     """Copy one skill within the remaining staging budget away from the event loop."""
     from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
 
@@ -592,6 +617,15 @@ def _prepare_snapshot(
         raise ValueError("skill folder exceeds its source limits")
     if size_bytes > remaining_staging_bytes:
         raise ValueError("source exceeds the aggregate snapshot staging byte limit")
+    directories = {
+        parent
+        for name in selected
+        for parent in PurePosixPath(name).parents
+        if parent != PurePosixPath(".")
+    }
+    staged_entries = len(selected) + len(directories)
+    if staged_entries > remaining_staging_entries:
+        raise ValueError("source exceeds the aggregate snapshot staging entry limit")
     metadata = _metadata(selected["SKILL.md"])
     for name, content in selected.items():
         path = directory.joinpath(*safe_path(name).parts)
@@ -603,6 +637,7 @@ def _prepare_snapshot(
         bundle.digest,
         len(selected),
         size_bytes,
+        staged_entries,
     )
 
 
@@ -620,16 +655,25 @@ async def _snapshots(
     async with AsyncExitStack() as stack:
         prepared = []
         staged_bytes = 0
+        staged_entries = 0
         for root in roots:
             directory = await stack.enter_async_context(_intake_directory())
-            metadata, digest, file_count, size_bytes = await asyncio.to_thread(
+            (
+                metadata,
+                digest,
+                file_count,
+                size_bytes,
+                entry_count,
+            ) = await asyncio.to_thread(
                 _prepare_snapshot,
                 root,
                 files,
                 directory,
                 remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
+                remaining_staging_entries=MAX_SOURCE_FILES - staged_entries,
             )
             staged_bytes += size_bytes
+            staged_entries += entry_count
             prepared.append((root, directory, metadata, digest, file_count, size_bytes))
         for root, directory, metadata, digest, file_count, size_bytes in prepared:
             stored = await storage.put_dir_layered(directory)
