@@ -45,6 +45,8 @@ const knownSandboxStageSchema = z.enum([
   "running",
   "grading",
 ]);
+// Known tone-map keys stay strings; Job, Run and RunGroupChild add null at the wire.
+// Unknown stages become null below, and stageTone accepts null with a fallback.
 export type SandboxStage = z.infer<typeof knownSandboxStageSchema>;
 /** Keep rows readable when a newer API adds a stage this bundle cannot display. */
 export const sandboxStageSchema = z.union([
