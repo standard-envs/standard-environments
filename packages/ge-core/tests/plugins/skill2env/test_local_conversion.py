@@ -146,7 +146,9 @@ def test_supervisor_preserves_rotation_and_phase_boundaries(
         json.loads((root / "handle.json").read_text())["external_ref"]
     )
     expected = (
-        RunStatus.CANCELLED
+        RunStatus.RUNNING
+        if outcome == "cleanup_failed"
+        else RunStatus.CANCELLED
         if outcome.startswith("cancel_")
         else RunStatus.SUCCEEDED
         if outcome in {"success", "revalidation"}
@@ -169,7 +171,9 @@ def test_supervisor_preserves_rotation_and_phase_boundaries(
     elif outcome == "deadline":
         assert saved.error == "local conversion deadline exceeded" and signals
     elif outcome == "cleanup_failed":
-        assert saved.error == "local resource cleanup failed"
+        assert saved.error is None
+        assert saved.cleanup_status is RunStatus.SUCCEEDED
+        assert json.loads((root / "handle.json").read_text())["finished_at"] is None
 
 
 @pytest.mark.parametrize("stale", [False, True])

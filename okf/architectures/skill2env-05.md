@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-03T03:42:26Z"
-  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  at: "2026-10-04T06:00:37Z"
+  method: "Read local cleanup retry and factory refusal against code and regressions; checked later worker integration read-only."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -23,6 +23,8 @@ covers:
   - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/plugin.py"
   - "packages/ge-core/tests/plugins/skill2env/test_local_conversion.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_local_runtime_feedback.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_factory_runtime_feedback.py"
   - "packages/ge-core/tests/plugins/test_creation_plugins.py"
   - "packages/ge-core/tests/test_config_factory.py"
 ---
@@ -37,3 +39,9 @@ After an inactive-process probe, status re-reads the journal before declaring fa
 
 The registered package carries its README alongside the upstream license and
 image definition, so distribution checks pass at the plugin's introduction.
+
+This core layer adds no conversion-admission API. The worker layer in PR #686 passes persisted job kinds into runner selection, imports creation results through the platform lifecycle before Harbor ingestion, and reconciles native rotation before cleanup. The package README states that application integration belongs to the later platform layers; conversion remains disabled by default.
+
+The configured Batch factory supplies no phase-admission callback. Mock coverage calls that factory with complete enabled settings and verifies that readiness and submit refuse before opening cloud channels or writing code, jobs or credentials. Hosted admission and acceptance remain unavailable.
+
+A teardown failure persists the intended terminal outcome as `cleanup_status` while the handle remains running without a completion timestamp. The supervisor attempts owned-resource teardown even when login finalization fails; stopped-runtime status retries both steps without relaunching a phase. Completion becomes terminal only after teardown and usable-login removal succeed, preserving the original success, cancellation or failure. Mock regressions cover transient finalizer and Docker failures, recovery and active-process refusal.

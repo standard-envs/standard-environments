@@ -186,6 +186,27 @@ def finish_creator_login(root: Path) -> None:
         shutil.rmtree(credentials, ignore_errors=True)
 
 
+async def finalize_cleanup(root: Path, state: LocalConversionState) -> RunHandle:
+    """Retain the intended outcome until login finalization and owned teardown pass."""
+    if state.cleanup_status is None:
+        state.cleanup_status = state.status
+        state.status = RunStatus.RUNNING
+        save_state(root, state)
+    try:
+        try:
+            try:
+                finish_creator_login(root)
+            finally:
+                await cleanup(root, state.job_id)
+        finally:
+            (root / "credential/auth.json").unlink(missing_ok=True)
+    except Exception:
+        return save_state(root, state)
+    state.status = state.cleanup_status
+    state.cleanup_status = None
+    return save_state(root, state)
+
+
 def supervise(root: Path) -> None:
     """Launch distinct phases and retain cancellation until cleanup has completed."""
     handle = RunHandle.model_validate_json((root / "handle.json").read_text())
@@ -282,17 +303,7 @@ def supervise(root: Path) -> None:
         if child is not None and child.poll() is None:
             signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
             child.wait(timeout=5)
-        try:
-            finish_creator_login(root)
-            asyncio.run(cleanup(root, state.job_id))
-        except Exception:
-            state.status, state.error = (
-                RunStatus.FAILED,
-                "local resource cleanup failed",
-            )
-        finally:
-            (root / "credential/auth.json").unlink(missing_ok=True)
-        save_state(root, state)
+        asyncio.run(finalize_cleanup(root, state))
 
 
 def main() -> None:

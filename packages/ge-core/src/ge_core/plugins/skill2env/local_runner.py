@@ -41,6 +41,7 @@ class LocalConversionState(BaseModel):
     status: RunStatus = RunStatus.RUNNING
     created_at: datetime
     error: str | None = None
+    cleanup_status: RunStatus | None = None
 
 
 def write_private(path: Path, payload: str) -> None:
@@ -260,26 +261,24 @@ class Skill2EnvLocalRunner:
                 RunStatus.RUNNING,
             ):
                 return latest
-            from ge_core.plugins.skill2env.local_runtime import (
-                cleanup,
-                finish_creator_login,
-            )
+            from ge_core.plugins.skill2env.local_runtime import finalize_cleanup
 
             root = self._directory(handle.job_id)
-            state = LocalConversionState.model_validate_json(current.external_ref or "")
-            finish_creator_login(root)
-            await cleanup(root, state.job_id)
-            state.status = (
-                RunStatus.CANCELLED
-                if (root / "cancel_requested").exists()
-                else RunStatus.FAILED
+            state = LocalConversionState.model_validate_json(
+                (latest or current).external_ref or ""
             )
-            state.error = (
-                None
-                if state.status is RunStatus.CANCELLED
-                else "local runtime stopped without a completion receipt"
-            )
-            return save_state(root, state)
+            if state.cleanup_status is None:
+                state.status = (
+                    RunStatus.CANCELLED
+                    if (root / "cancel_requested").exists()
+                    else RunStatus.FAILED
+                )
+                state.error = (
+                    None
+                    if state.status is RunStatus.CANCELLED
+                    else "local runtime stopped without a completion receipt"
+                )
+            return await finalize_cleanup(root, state)
         return current
 
     async def cancel(self, handle: RunHandle) -> RunHandle:

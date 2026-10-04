@@ -327,6 +327,8 @@ class Services:
 
     def runner_for(self, environment: str, kind: str | None = None) -> JobRunner | None:
         """Resolve a registered purpose before selecting the environment default."""
+        # No creation admission exists here; JobSubmitRequest forbids caller kinds.
+        # PR #686 passes persisted kinds from the worker; API admission arrives in #684.
         if kind is not None and (plugin := plugin_for(kind)) is not None:
             expected_environment = plugin.execution_environment(self.settings)
             return (
