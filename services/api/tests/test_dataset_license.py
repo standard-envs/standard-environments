@@ -454,3 +454,73 @@ def test_accepts_gpl_and_lgpl_only_and_or_later_forms() -> None:
 
         assert candidate is not None
         assert candidate.expression == expected, written
+
+
+def test_extracts_spdx_from_readme_list_item_markers() -> None:
+    """Bundle READMEs state the licence as a list item, often with a source note."""
+    cases = {
+        "- License: CC-BY-4.0 (dataset card)": "CC-BY-4.0",
+        "- License: MIT (upstream `github.com/yiyihum/da-code`).": "MIT",
+        "- License: Apache-2.0 (upstream repo LICENSE).": "Apache-2.0",
+        "- License: `cc-by-nc-4.0` (declared on the dataset card, "
+        "non-commercial use).": "CC-BY-NC-4.0",
+        "- License: CC-BY-NC-ND-4.0 (per the HF dataset card).": "CC-BY-NC-ND-4.0",
+        "* License: MIT": "MIT",
+        "+ License: MIT": "MIT",
+    }
+    for line, expected in cases.items():
+        readmes = {"README.md": f"# Bundle\n\n## Provenance\n\n{line}\n"}
+
+        candidate = extract_license(readmes, {})
+
+        assert candidate == LicenseCandidate(
+            expected, "readme.heading.license:README.md"
+        ), line
+
+
+def test_marker_with_text_beyond_one_closed_note_is_not_a_match() -> None:
+    """Only one id plus one closed note resolves; real lines that say more do not."""
+    lines = (
+        "- License: MIT (FeatBench benchmark); Apache 2.0 (Harbor adapter).",
+        "- License: MIT (source README frontmatter). The source asks that the data not",
+        "- License: MIT (both upstream sources; see the HF dataset's `ATTRIBUTION.md`/",
+        "- License: Apache-2.0, no redistribution restriction; nothing gated.",
+        "- License: MIT (code) (data differs)",
+        "- License: MIT (see (the) card)",
+        "- License: the dataset is CC-BY-NC-4.0",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line
+
+
+def test_list_item_marker_conflicting_with_a_heading_marker_returns_none() -> None:
+    """The list-item form joins the same conflict rule as every other marker."""
+    readmes = {"README.md": "## License: MIT\n\n- License: CC-BY-4.0 (dataset card)\n"}
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_list_item_marker_conflicting_with_a_license_file_returns_none() -> None:
+    """A list-item marker never outvotes a LICENSE file that says otherwise."""
+    readmes = {"README.md": "- License: Apache-2.0 (upstream repo LICENSE).\n"}
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software.\n"
+        )
+    }
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_markdown_link_marker_keeps_its_target_when_a_note_follows() -> None:
+    """A link target is not a source note, and a note after a link still strips."""
+    for value in ("[MIT](LICENSE)", "[MIT](LICENSE) (upstream)"):
+        readmes = {"README.md": f"- License: {value}\n"}
+
+        candidate = extract_license(readmes, {})
+
+        assert candidate is not None, value
+        assert candidate.expression == "MIT", value

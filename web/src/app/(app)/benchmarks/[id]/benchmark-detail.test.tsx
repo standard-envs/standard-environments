@@ -1499,6 +1499,8 @@ describe("BenchmarkDetail", () => {
     expect(
       await screen.findByText(`GET /datasets/${APEX_AGENTS_ID}`),
     ).toBeInTheDocument();
+    expect(screen.queryByTitle("licence")).not.toBeInTheDocument();
+    expect(screen.queryByText("not recorded")).not.toBeInTheDocument();
   });
 
   it("renders the publication's provenance instead of the gap when it exists", async () => {
@@ -1537,14 +1539,16 @@ describe("BenchmarkDetail", () => {
     expect(await screen.findByText("mercor/apex-agents")).toBeInTheDocument();
     expect(screen.getByText("ge-adapter-apex 0.4.0")).toBeInTheDocument();
     expect(screen.queryByText("api gap")).not.toBeInTheDocument();
-    expect(screen.getByText("licence")).toBeInTheDocument();
-    expect(screen.getByText("CC-BY-4.0")).toBeInTheDocument();
+    expect(screen.getByTitle("licence")).toHaveTextContent("CC-BY-4.0");
+    expect(screen.getByText("licence").nextElementSibling).toHaveTextContent(
+      "CC-BY-4.0",
+    );
     expect(
       screen.getByText("https://example.invalid/licence"),
     ).toBeInTheDocument();
   });
 
-  it("hides the licence rows entirely when there is nothing true to say (ticket 134)", async () => {
+  it("says the licence is not recorded instead of leaving a blank", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
     );
@@ -1555,8 +1559,11 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByText("harbor")).toBeInTheDocument();
-    expect(screen.queryByText("licence")).not.toBeInTheDocument();
+    expect(screen.getByText("licence").nextElementSibling).toHaveTextContent(
+      "not recorded",
+    );
     expect(screen.queryByText("licence source")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("licence")).not.toBeInTheDocument();
     expect(screen.queryByText("UNKNOWN")).not.toBeInTheDocument();
   });
 

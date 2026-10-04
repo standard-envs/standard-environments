@@ -260,6 +260,32 @@ def test_curator_extracts_license_from_declared_readme_marker(tmp_path: Path) ->
     )
 
 
+def test_curator_extracts_license_from_declared_readme_list_item(
+    tmp_path: Path,
+) -> None:
+    """The form bundle READMEs use: a list item with a source note (not a heading)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    readme_bytes = (
+        b"# bigdocs-bench\n\n## Provenance\n\n"
+        b"- Source: `ServiceNow/BigDocs-Bench`\n"
+        b"- License: CC-BY-4.0 (dataset card)\n"
+    )
+    (source / "README.md").write_bytes(readme_bytes)
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        license_evidence={"README.md": digest_bytes(readme_bytes)},
+    )
+
+    assert envelope.manifest.provenance.license_expression == "CC-BY-4.0"
+    assert envelope.manifest.provenance.license_source == (
+        "urn:ge:harbor-dataset-license:fixture/strict-harbor:"
+        "readme.heading.license:README.md"
+    )
+
+
 def test_curator_defaults_to_unknown_license_without_explicit_evidence(
     tmp_path: Path,
 ) -> None:

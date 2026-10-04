@@ -8,10 +8,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-_LICENSE_HEADING = re.compile(
-    r"^\s{0,3}(?:#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$", re.IGNORECASE
+# A plain line, a heading, or the list item bundle READMEs use ("- License: MIT").
+_LICENSE_MARKER = re.compile(
+    r"^\s{0,3}(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$",
+    re.IGNORECASE,
 )
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
+# One closed note after the id, as in "MIT (upstream LICENSE)". Text after the
+# note is never dropped, so a marker that says more stays unresolved.
+_TRAILING_NOTE = re.compile(r"\s+\([^()]*\)$")
 
 #: The candidate filenames this extractor reads, shared with the admission
 #: side (ticket 134 P2-a) so both name the same evidence in one place.
@@ -62,6 +67,8 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc0": "CC0-1.0",
     "cc-by-4.0": "CC-BY-4.0",
     "cc-by-sa-4.0": "CC-BY-SA-4.0",
+    "cc-by-nc-4.0": "CC-BY-NC-4.0",
+    "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
 }
 
 # Checked only against a LICENSE file's own canonical grant text, never a
@@ -198,7 +205,7 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
     candidates: list[LicenseCandidate] = []
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
-            heading = _LICENSE_HEADING.fullmatch(line)
+            heading = _LICENSE_MARKER.fullmatch(line)
             if heading is not None:
                 expression = _resolve_alias(heading.group(1))
                 if expression is not None:
@@ -240,9 +247,11 @@ def _signature_license(text: str) -> str | _Ambiguous | None:
 
 
 def _resolve_alias(value: str) -> str | None:
-    stripped = value.strip()
+    """Resolve one SPDX id, optionally backticked and followed by one closed note.
+    Anything else, including text after the note, is no match."""
+    stripped = _TRAILING_NOTE.sub("", value.strip().rstrip(".")).strip()
     link = _MARKDOWN_LINK.fullmatch(stripped)
     if link is not None:
         stripped = link.group(1).strip()
-    normalized = stripped.rstrip(".").casefold()
+    normalized = stripped.strip("`").rstrip(".").casefold()
     return _SPDX_ALIASES.get(normalized)
