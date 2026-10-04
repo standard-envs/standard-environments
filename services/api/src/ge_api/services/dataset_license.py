@@ -14,9 +14,38 @@ _LICENSE_MARKER = re.compile(
     re.IGNORECASE,
 )
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
-# One closed note after the id, as in "MIT (upstream LICENSE)". Text after the
-# note is never dropped, so a marker that says more stays unresolved.
-_TRAILING_NOTE = re.compile(r"\s+\(([^()]*)\)$")
+_CODE_SPAN = re.compile(r"`([^`]+)`")
+#: A marker is one short line; a longer one is skipped, which also bounds the
+#: time the patterns above can spend on padding inside an admitted README.
+_MAX_MARKER_LINE_CHARS = 500
+# Every word a source note may use. "MIT (upstream LICENSE)" says where the id
+# was read; any other word could qualify the licence, so the marker stays unresolved.
+_SOURCE_NOTE_WORDS = frozenset(
+    {
+        "card",
+        "dataset",
+        "declared",
+        "file",
+        "from",
+        "frontmatter",
+        "hf",
+        "hub",
+        "huggingface",
+        "in",
+        "its",
+        "licence",
+        "license",
+        "on",
+        "per",
+        "readme",
+        "repo",
+        "repository",
+        "see",
+        "source",
+        "the",
+        "upstream",
+    }
+)
 
 #: The candidate filenames this extractor reads, shared with the admission
 #: side (ticket 134 P2-a) so both name the same evidence in one place.
@@ -70,12 +99,6 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-nc-4.0": "CC-BY-NC-4.0",
     "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
 }
-
-# Any alias spelled inside a source note: "MIT (dual-licensed with GPL-3.0)" names
-# a second licence, so the marker is no longer one id and stays unresolved.
-_ALIAS_IN_NOTE = re.compile(
-    r"(?<!\w)(?:" + "|".join(re.escape(alias) for alias in _SPDX_ALIASES) + r")(?!\w)"
-)
 
 # Checked only against a LICENSE file's own canonical grant text, never a
 # title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
@@ -211,6 +234,8 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
     candidates: list[LicenseCandidate] = []
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
+            if len(line) > _MAX_MARKER_LINE_CHARS:
+                continue
             heading = _LICENSE_MARKER.fullmatch(line)
             if heading is not None:
                 expression = _resolve_alias(heading.group(1))
@@ -253,16 +278,25 @@ def _signature_license(text: str) -> str | _Ambiguous | None:
 
 
 def _resolve_alias(value: str) -> str | None:
-    """Resolve one SPDX id, optionally backticked and followed by one closed note.
-    Text after the note, or a note that itself names a licence, is no match."""
+    """Resolve one SPDX id, optionally a code span, with at most one source note.
+    Text after the note, or a note that does more than cite a source, is no match."""
     stripped = value.strip().rstrip(".")
-    note = _TRAILING_NOTE.search(stripped)
-    if note is not None:
-        if _ALIAS_IN_NOTE.search(note.group(1).casefold()):
+    opening = stripped.rfind("(")
+    if stripped.endswith(")") and opening > 0 and stripped[opening - 1].isspace():
+        note = stripped[opening + 1 : -1]
+        if ")" in note or not _is_source_note(note):
             return None
-        stripped = stripped[: note.start()].strip()
+        stripped = stripped[:opening].strip()
     link = _MARKDOWN_LINK.fullmatch(stripped)
     if link is not None:
         stripped = link.group(1).strip()
-    normalized = stripped.strip("`").rstrip(".").casefold()
-    return _SPDX_ALIASES.get(normalized)
+    span = _CODE_SPAN.fullmatch(stripped)
+    if span is not None:
+        stripped = span.group(1).strip()
+    return _SPDX_ALIASES.get(stripped.rstrip(".").casefold())
+
+
+def _is_source_note(note: str) -> bool:
+    """True when a note only cites where the id was read: source words, code spans."""
+    words = re.findall(r"[a-z]+", _CODE_SPAN.sub(" ", note.casefold()))
+    return all(word in _SOURCE_NOTE_WORDS for word in words)

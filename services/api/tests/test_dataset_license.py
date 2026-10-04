@@ -1,5 +1,7 @@
 """Unit tests for `dataset_license.extract_license` (ticket 134)."""
 
+import time
+
 from ge_api.services.dataset_license import LicenseCandidate, extract_license
 
 
@@ -462,8 +464,7 @@ def test_extracts_spdx_from_readme_list_item_markers() -> None:
         "- License: CC-BY-4.0 (dataset card)": "CC-BY-4.0",
         "- License: MIT (upstream `github.com/yiyihum/da-code`).": "MIT",
         "- License: Apache-2.0 (upstream repo LICENSE).": "Apache-2.0",
-        "- License: `cc-by-nc-4.0` (declared on the dataset card, "
-        "non-commercial use).": "CC-BY-NC-4.0",
+        "- License: `cc-by-nc-4.0` (dataset card)": "CC-BY-NC-4.0",
         "- License: CC-BY-NC-ND-4.0 (per the HF dataset card).": "CC-BY-NC-ND-4.0",
         "* License: MIT": "MIT",
         "+ License: MIT": "MIT",
@@ -538,3 +539,39 @@ def test_note_that_names_a_license_is_not_a_match() -> None:
         readmes = {"README.md": f"{line}\n"}
 
         assert extract_license(readmes, {}) is None, line
+
+
+def test_note_that_is_not_a_source_citation_is_not_a_match() -> None:
+    """A note may only say where the id was read; a qualification is never dropped."""
+    lines = (
+        "- License: CC-BY-4.0 (non-commercial use only)",
+        "- License: MIT (modified to forbid redistribution)",
+        "- License: MIT (or a proprietary license)",
+        "- License: MIT (see MIT-README.md)",
+        "- License: `cc-by-nc-4.0` (declared on the dataset card, non-commercial use).",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line
+
+
+def test_unbalanced_backticks_around_the_id_are_not_a_match() -> None:
+    """One matching pair of backticks is a code span; anything else is malformed."""
+    for value in ("`MIT", "MIT`", "``MIT``", "`MIT``", "`MIT` `"):
+        readmes = {"README.md": f"- License: {value}\n"}
+
+        assert extract_license(readmes, {}) is None, value
+
+
+def test_an_oversized_marker_line_is_skipped_in_linear_time() -> None:
+    """A megabyte of padding in a marker or a table cell must not stall the read."""
+    padding = " " * 1_000_000
+    padded = f"License: x{padding}y\n| License | x{padding}y |\n"
+    readmes = {"README.md": f"{padded}- License: MIT\n"}
+
+    started = time.monotonic()
+    candidate = extract_license(readmes, {})
+
+    assert time.monotonic() - started < 2.0
+    assert candidate == LicenseCandidate("MIT", "readme.heading.license:README.md")
