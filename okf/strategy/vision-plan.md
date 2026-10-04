@@ -35,7 +35,7 @@ supersedes: []
 
 # General Environments: Vision and Plan
 
-Version 4, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
+Version 5, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
 
 ## Summary
 
@@ -107,6 +107,8 @@ Each subscription runs only through the vendor's own unmodified CLI. For Claude 
 Runs execute today on local Docker and on the platform's cloud machines on GCP and AWS. The platform bills that compute at cloud cost plus a margin. The rate is not set.
 
 The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes of machine time, and nine in ten finished within 27 minutes. The owner's cloud spend on them came to about $300, or about $0.13 a run. Billing a run at twice that would come to about $0.26. Google's list price for the machine time alone is about $0.04 for a median run on the default machine (4 vCPU, 16 GiB). The bill is higher because it also pays for 1,020 failed and cancelled runs and for costs the run record does not show.
+
+Those runs are mostly short tasks: 1,394 of the 2,335 come from the apex-agents benchmarks. The library also holds tasks that run for many hours, and the longest recorded run took 19.9 hours. At list price a 20-hour run costs about $3 on the default machine and about $9 at E2B's or Daytona's rates, so the choice of compute matters most on long tasks.
 
 Bringing your own sandbox is planned. It is one more thing a user can supply themselves, after model credentials and a local model. A user enters their own key for a sandbox provider and runs there, onboarded the way Harbor onboards them.
 

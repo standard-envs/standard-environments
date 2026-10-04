@@ -48,6 +48,7 @@ From the development deployment's run records on 2026-10-04:
 - Those runs took a median of 16.8 minutes from start to finish, 20.6 minutes at the 75th percentile and 27.0 minutes at the 90th. 101 of them (4.3%) took 45 minutes or more.
 - Counted from submission, the median is 33.4 minutes and 947 runs (41%) took 45 minutes or more. The difference is time waiting to start: 4.0 minutes at the median and 127 minutes at the 90th percentile.
 - 543 runs were cancelled and 477 failed.
+- The sample is mostly short tasks: 1,394 of the 2,335 runs come from the two apex-agents benchmarks. 26 runs took two hours or more, and the longest took 19.9 hours. The owner says the long-running tasks in the library have not been run yet.
 
 A trial on Google Cloud Batch runs on `e2-standard-4` (4 vCPU, 16 GiB) with a 100 GiB boot disk, the defaults in `infra/gcpbatch/variables.tf`. Its agent phase and grading phase run one after the other on separate machines.
 
@@ -55,6 +56,7 @@ A trial on Google Cloud Batch runs on `e2-standard-4` (4 vCPU, 16 GiB) with a 10
 |---|---|---|---|---|
 | 16.8 minutes (median) | $0.038 | $0.023 | $0.004 | about $0.04 |
 | 27.0 minutes (90th percentile) | $0.060 | $0.036 | $0.006 | about $0.07 |
+| 20 hours | $2.68 | $1.61 | $0.27 | about $2.95 |
 
 These figures are list price multiplied by recorded run time. They assume every run used the cloud machine for its whole recorded duration. Some runs used local Docker, and machine boot time before a run starts is not in the record.
 
@@ -110,6 +112,8 @@ The same 4 vCPU and 16 GiB held for 16.8 minutes:
 | E2B, Daytona, Runta | $0.129 |
 | Modal Sandboxes | $0.187 |
 | Runloop | $0.234 |
+
+A 20-hour run on the same shape costs $2.68 on Google e2 on demand, $9.22 at E2B's, Daytona's and Runta's rates, $13.34 on Modal and $16.69 on Runloop.
 
 E2B lists 8 GiB as its largest memory size without contacting support, so the 16 GiB shape is above its published limit.
 
