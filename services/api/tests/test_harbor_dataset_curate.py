@@ -31,6 +31,7 @@ from ge_api.services.harbor_dataset_curate import (
     CurationRefused,
     _Counters,
     _DigestCache,
+    _license_candidates,
     _ObjectStore,
     curate_dataset,
     digest_bytes,
@@ -2040,3 +2041,10 @@ def test_the_digest_cache_refuses_to_write_through_a_symlink(tmp_path: Path) -> 
     assert envelope.manifest.tasks  # curation still succeeds
     assert outside_target.read_bytes() == b"do not touch\n"
     assert cache_path.is_symlink()
+
+
+def test_license_candidates_name_each_file_once_when_tasks_sit_at_the_root() -> None:
+    """A bundle whose tasks path is its root has four candidates, not eight."""
+    paths = [path for path, _ in _license_candidates(PurePosixPath("."))]
+
+    assert len(paths) == len(set(paths)) == 4

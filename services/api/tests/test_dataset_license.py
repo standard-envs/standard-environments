@@ -625,3 +625,23 @@ def test_a_path_span_must_point_at_a_readme_or_license_file() -> None:
         "- License: MIT (upstream `huggingface.co/datasets/owner/name`)",
     ):
         assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line
+
+
+def test_a_symbol_inside_a_source_word_span_is_not_a_citation() -> None:
+    """A code span is held to the same characters as the note around it."""
+    for line in ("- License: MIT (`source🚫`)", "- License: MIT (`upstream ≠ data`)"):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+
+
+def test_an_unresolved_marker_beside_a_resolved_one_is_ambiguous() -> None:
+    """A second licence line the extractor cannot read may contradict the first."""
+    for second in (
+        "- License: Proprietary",
+        "- License: GPL-3.0 with exception",
+        "License: see the data terms",
+        "| License | research use only |",
+    ):
+        readmes = {"README.md": f"- License: MIT\n{second}\n"}
+        assert extract_license(readmes, {}) is None, second
+    split = {"README.md": "- License: MIT\n", "tasks/README.md": "- License: custom\n"}
+    assert extract_license(split, {}) is None

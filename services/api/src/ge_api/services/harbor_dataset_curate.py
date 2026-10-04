@@ -982,11 +982,12 @@ def _dataset_readme_license(
 def _license_candidates(
     source_tasks_path: PurePosixPath,
 ) -> tuple[tuple[PurePosixPath, bool], ...]:
-    """Every path a dataset's licence may be read from, flagged when a README."""
+    """Every path a dataset's licence may be read from, once each, flagged when a
+    README; a tasks path that is the bundle root names the same four files."""
     return tuple(
         (path, name == "README.md")
         for name in LICENSE_EVIDENCE_FILENAMES
-        for path in (PurePosixPath(name), source_tasks_path / name)
+        for path in dict.fromkeys((PurePosixPath(name), source_tasks_path / name))
     )
 
 

@@ -239,9 +239,10 @@ def _license_file_match(
 
 
 def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous | None:
-    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None.
-    Covers two different READMEs and two markers in one README alike."""
+    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None, and
+    so is a resolved marker beside one whose value cannot be read."""
     candidates: list[LicenseCandidate] = []
+    unresolved = False
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
             if len(line) > _MAX_MARKER_LINE_CHARS:
@@ -249,6 +250,7 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
             heading = _LICENSE_MARKER.fullmatch(line)
             if heading is not None:
                 expression = _resolve_alias(heading.group(1))
+                unresolved = unresolved or expression is None
                 if expression is not None:
                     candidates.append(
                         LicenseCandidate(expression, f"readme.heading.license:{path}")
@@ -258,13 +260,14 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
             if len(cells) != 2 or cells[0].casefold() != "license" or not cells[1]:
                 continue
             expression = _resolve_alias(cells[1])
+            unresolved = unresolved or expression is None
             if expression is not None:
                 candidates.append(
                     LicenseCandidate(expression, f"readme.table.license:{path}")
                 )
     if not candidates:
         return None
-    if len({candidate.expression for candidate in candidates}) > 1:
+    if unresolved or len({candidate.expression for candidate in candidates}) > 1:
         return AMBIGUOUS
     return candidates[0]
 
@@ -312,14 +315,17 @@ def _is_source_note(note: str) -> bool:
     folded = note.casefold()
     spans = _CODE_SPAN.findall(folded)
     prose = _CODE_SPAN.sub(" ", folded)
-    if not (spans or prose.strip()) or not _NOTE_PROSE.fullmatch(prose):
+    if not (spans or prose.strip()):
         return False
     return _only_source_words(prose) and all(map(_cites_a_source, spans))
 
 
 def _only_source_words(text: str) -> bool:
-    """True when every word is a source word; a digit or another script is a word."""
-    return all(word in _SOURCE_NOTE_WORDS for word in re.findall(r"\w+", text))
+    """True when the text is source words and plain punctuation, nothing else: a
+    symbol fails it, and a digit or a word in another script is a word."""
+    return _NOTE_PROSE.fullmatch(text) is not None and all(
+        word in _SOURCE_NOTE_WORDS for word in re.findall(r"\w+", text)
+    )
 
 
 def _cites_a_source(span: str) -> bool:
