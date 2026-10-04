@@ -19,9 +19,10 @@ import math
 import os
 import re
 import subprocess
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any
 
 from harbor.models.task.config import VerifierEnvironmentMode
 from harbor.models.task.verifier_mode import resolve_task_verifier_mode
@@ -29,7 +30,6 @@ from harbor.models.task.verifier_mode import resolve_task_verifier_mode
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
 from .task_config import HarborTaskConfigError, validate_harbor_task_toml
-
 
 REQUIRED_FILES = (
     "instruction.md",
@@ -67,10 +67,10 @@ class PostCheckReport:
     """Static task check outcome with named checks and accumulated refusals."""
 
     ok: bool
-    checks: Dict[str, bool] = field(default_factory=dict)
-    errors: List[str] = field(default_factory=list)
+    checks: dict[str, bool] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize static check outcomes for private acceptance evidence."""
         return asdict(self)
 
@@ -92,7 +92,7 @@ class TaskPostChecker:
         del expected_name, creator_result, axes  # host authors task.toml itself
         task_dir = task_dir.resolve()
         report = PostCheckReport(ok=False)
-        errors: List[str] = []
+        errors: list[str] = []
 
         self._check_structure(task_dir, errors)
         report.checks["structure"] = not errors
@@ -120,16 +120,16 @@ class TaskPostChecker:
         return report
 
     @staticmethod
-    def _check_structure(task_dir: Path, errors: List[str]) -> None:
+    def _check_structure(task_dir: Path, errors: list[str]) -> None:
         """Refuse missing required files, private artifacts and nonrelocatable task
         links."""
         if not task_dir.is_dir():
             errors.append(f"task directory missing: {task_dir}")
             return
-        for relative in REQUIRED_FILES:
-            path = task_dir / relative
+        for relative_name in REQUIRED_FILES:
+            path = task_dir / relative_name
             if not path.is_file() or path.is_symlink():
-                errors.append(f"required regular file missing: {relative}")
+                errors.append(f"required regular file missing: {relative_name}")
         if (task_dir / "rubric.md").exists():
             errors.append("root rubric.md is not allowed; use tests/rubric.md")
         for directory in REQUIRED_DIRECTORIES:
@@ -160,7 +160,7 @@ class TaskPostChecker:
                     )
 
     @staticmethod
-    def _check_task_toml(path: Path, errors: List[str]) -> None:
+    def _check_task_toml(path: Path, errors: list[str]) -> None:
         """Read and validate the host-authored Harbor task configuration."""
         try:
             text = path.read_text(encoding="utf-8")
@@ -176,7 +176,7 @@ class TaskPostChecker:
             errors.append("Skill2Env requires a separate verifier environment")
 
     @staticmethod
-    def _check_shell(path: Path, errors: List[str]) -> None:
+    def _check_shell(path: Path, errors: list[str]) -> None:
         """Run bounded Bash syntax checks without executing task scripts."""
         try:
             syntax = subprocess.run(
@@ -193,7 +193,7 @@ class TaskPostChecker:
         task_dir: Path,
         dockerfile: str,
         bundle: SkillBundle,
-        errors: List[str],
+        errors: list[str],
     ) -> None:
         """Refuse privileged Docker inputs, credentials and leaked private source
         provenance."""
@@ -245,7 +245,7 @@ def _file_fingerprint(path: Path) -> tuple[int, bytes] | None:
     return (size, digest.digest()) if size else None
 
 
-def _check_grading_copies(task_dir: Path, errors: List[str]) -> None:
+def _check_grading_copies(task_dir: Path, errors: list[str]) -> None:
     """Refuse exact private grading copies inside the solver's environment context."""
     private: dict[tuple[int, bytes], set[Path]] = {}
     for directory in ("tests", "solution", "environment"):
@@ -328,7 +328,7 @@ def _numeric_leaves(value: Any) -> Iterable[float]:
             yield from _numeric_leaves(item)
 
 
-def _read_text(path: Path, errors: List[str]) -> str:
+def _read_text(path: Path, errors: list[str]) -> str:
     """Read required task text and append an actionable refusal on failure."""
     try:
         return path.read_text(encoding="utf-8")
@@ -350,9 +350,9 @@ def _text_file_matches(path: Path, pattern: re.Pattern[str], token_length: int) 
     return False
 
 
-def _dockerfile_logical_lines(value: str) -> List[str]:
+def _dockerfile_logical_lines(value: str) -> list[str]:
     """Join continued Dockerfile lines for privileged-input checks."""
-    logical: List[str] = []
+    logical: list[str] = []
     current = ""
     for line in value.splitlines():
         stripped = line.rstrip()

@@ -10,14 +10,13 @@ import json
 
 from .axes import (
     ARCHETYPE_EXAMPLES,
-    AxisPreference,
     PERSONA_EXAMPLES,
     PRIMARY_VERIFIER_PATTERN_EXAMPLES,
+    AxisPreference,
     complexity_label,
     complexity_turns,
 )
 from .models import SkillBundle, Workflow
-
 
 _VERIFIER_PATTERN_REQUIREMENTS = {
     "exact_state": (
@@ -368,7 +367,8 @@ judgment. An expert who already knows the approach should still finish in a few 
 Network policy has three distinct phases:
 
 - Authoring: you have outbound network access to acquire public assets.
-- Image build: the Dockerfile may pull its base image and install pinned packages.
+- Image build: the Dockerfile may pull its tagged base image; every RUN step is offline and
+  installs only packages vendored into the role context during authoring.
 - Task runtime: no network is available. Vendor every runtime input and fixture; do not leave
   commands that fetch mutable task data in the environment, verifier, or solution.
 

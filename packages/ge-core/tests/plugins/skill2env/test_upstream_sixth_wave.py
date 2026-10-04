@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from test_upstream_audit import INDEX_DIGEST, RAW_INDEX
+from test_upstream_audit import IMAGE_CONFIGS, INDEX_DIGEST, RAW_INDEX, _lookup_commands
 from test_upstream_lifecycle import _bundle, _result, _task
 
 from ge_core.plugins.skill2env._upstream import buildaudit, validation
@@ -33,9 +33,10 @@ def _audit(
     registry_calls, trial_calls = [], []
 
     def inspect(args, **kwargs):
-        """Return deterministic OCI bytes without Docker or network access."""
+        """Return manifest bytes and pinned image configs without network."""
         registry_calls.append(args)
-        return subprocess.CompletedProcess(args, registry_status, RAW_INDEX, "offline")
+        payload = RAW_INDEX if "--raw" in args else IMAGE_CONFIGS
+        return subprocess.CompletedProcess(args, registry_status, payload, "offline")
 
     class Runner:
         """Expose trial admission without executing task containers."""
@@ -74,7 +75,7 @@ def test_local_add_sources_ignore_destination_flags_and_heredoc_body(
     )
     assert report.ok, report.errors
     assert report.base_image_digests == {"python:3.12-slim": INDEX_DIGEST}
-    assert len(registry) == 1
+    assert registry == _lookup_commands("python:3.12-slim")
     assert trials == ["oracle", "nop"]
 
 
@@ -156,7 +157,7 @@ def test_audited_images_and_real_stage_aliases_indices_remain_supported(
     report, registry, trials = _audit(tmp_path, monkeypatch, dockerfile)
     assert report.ok, report.errors
     assert report.base_image_digests == {"python:3.12-slim": INDEX_DIGEST}
-    assert len(registry) == 1
+    assert registry == _lookup_commands("python:3.12-slim")
     assert trials == ["oracle", "nop"]
 
 
@@ -176,7 +177,9 @@ def test_dependency_check_uses_existing_default_final_stage_closure(
         "python:3.12-slim": INDEX_DIGEST,
         "alpine:3.20": INDEX_DIGEST,
     }
-    assert len(registry) == 2
+    assert registry == (
+        _lookup_commands("python:3.12-slim") + _lookup_commands("alpine:3.20")
+    )
     assert trials == ["oracle", "nop"]
 
 
@@ -193,7 +196,11 @@ def test_bad_candidate_pin_is_policy_failure_not_registry_outage(
     assert report.status == "rejected"
     assert report.reason_code == "base_image_policy"
     assert trials == []
-    assert len(registry) == (1 if pin.startswith("sha256:") and len(pin) == 71 else 0)
+    assert registry == (
+        [_lookup_commands(f"python:3.12-slim@{pin}")[0]]
+        if pin.startswith("sha256:") and len(pin) == 71
+        else []
+    )
 
 
 def test_real_registry_failure_remains_infrastructure_failure(tmp_path, monkeypatch):
@@ -206,7 +213,7 @@ def test_real_registry_failure_remains_infrastructure_failure(tmp_path, monkeypa
     )
     assert report.status == "infra_failed"
     assert report.reason_code == "registry_unavailable"
-    assert len(registry) == 1
+    assert registry == [_lookup_commands(f"python:3.12-slim@{INDEX_DIGEST}")[0]]
     assert trials == []
 
 
@@ -221,7 +228,7 @@ def test_exact_pinned_manifest_still_reaches_both_trials(tmp_path, monkeypatch):
     )
     assert report.ok, report.errors
     assert report.base_image_digests == {reference: INDEX_DIGEST}
-    assert len(registry) == 1
+    assert registry == _lookup_commands(reference)
     assert trials == ["oracle", "nop"]
 
 
@@ -433,7 +440,9 @@ def test_separate_grader_recipe_uses_the_same_public_source_policy(
     assert report.status == "rejected"
     assert report.reason_code == "base_image_policy"
     assert trials == []
-    assert len(registry) == (1 if "sha512:bad" in grader else 0)
+    assert registry == (
+        _lookup_commands("python:3.12-slim") if "sha512:bad" in grader else []
+    )
 
 
 @pytest.mark.parametrize("same_base", [True, False])
@@ -461,5 +470,9 @@ def test_both_role_recipes_are_pinned_before_trials_with_shared_lookup_deduplica
         "python:3.12-slim": INDEX_DIGEST,
         grader_base: INDEX_DIGEST,
     }
-    assert len(registry) == (1 if same_base else 2)
+    assert registry == (
+        _lookup_commands("python:3.12-slim")
+        if same_base
+        else _lookup_commands("python:3.12-slim") + _lookup_commands("alpine:3.20")
+    )
     assert trials == ["oracle", "nop"]

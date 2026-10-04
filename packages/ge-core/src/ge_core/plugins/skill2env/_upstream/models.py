@@ -7,9 +7,24 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional
+from typing import Any, TypedDict
 
 from .axes import validate_axis_values
+
+
+class GenerationSummary(TypedDict, total=False):
+    """Typed fields shared by pipeline, batch and resumed summary JSON."""
+
+    schema_version: str
+    bundle_digest: str | None
+    requested_skills: int
+    terminal_records: int
+    status_counts: dict[str, int]
+    retained_tasks: int
+    generator_invocations: int
+    attempts: list[dict[str, object]]
+    acceptance_gate: dict[str, bool]
+    interrupted: bool
 
 
 CREATOR_STATUSES = {"created", "skipped"}
@@ -45,7 +60,7 @@ class FileRecord:
     kind: str
     line_count: int = 0
     mode: int = 0o644
-    link_target: Optional[str] = None
+    link_target: str | None = None
 
 
 @dataclass
@@ -60,10 +75,10 @@ class SkillBundle:
     name: str
     description: str
     license: str
-    files: List[FileRecord]
+    files: list[FileRecord]
     digest: str
 
-    def provenance(self) -> Dict[str, Any]:
+    def provenance(self) -> dict[str, Any]:
         """Serialize source identity, license and exact inventoried file digests."""
         return {
             "id": self.id,
@@ -81,13 +96,13 @@ class AssetSource:
     """One public or Skill-bundled source suggested by the planner."""
 
     description: str
-    url: Optional[str] = None
-    path: Optional[str] = None
-    revision: Optional[str] = None
+    url: str | None = None
+    path: str | None = None
+    revision: str | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize a described planner asset source without absent optional fields."""
-        value: Dict[str, Any] = {"description": self.description}
+        value: dict[str, Any] = {"description": self.description}
         if self.url is not None:
             value["url"] = self.url
         if self.path is not None:
@@ -107,7 +122,7 @@ class AssetRecommendation:
     composition: str
     fallback: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize the asset purpose, source options and construction guidance."""
         return {
             "purpose": self.purpose,
@@ -120,16 +135,16 @@ class AssetRecommendation:
 
 @dataclass(frozen=True)
 class Workflow:
-    """Planner workflow with a free-form plan, advisory assets and ranked axis combinations.
+    """Planner workflow with a free-form plan, assets and ranked axis combinations.
     The host passes the plan to the creator without enforcing its fields."""
 
     name: str
     summary: str
-    plan: Dict[str, Any] = field(default_factory=dict)
+    plan: dict[str, Any] = field(default_factory=dict)
     asset_recommendations: tuple[AssetRecommendation, ...] = ()
     axis_pool: tuple = ()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize a named workflow with advisory plans, asset guidance and ranked
         axes."""
         return {
@@ -149,17 +164,17 @@ class CreatorResult:
     """Private result written by the single creator invocation."""
 
     status: str
-    skip_reason_code: Optional[str]
-    skip_reason: Optional[str]
+    skip_reason_code: str | None
+    skip_reason: str | None
     description: str
-    required_tools: List[str]
-    expected_artifacts: List[str]
+    required_tools: list[str]
+    expected_artifacts: list[str]
     network_mode: str
-    allowed_hosts: List[str]
-    realized_axes: Dict[str, str] = field(default_factory=dict)
+    allowed_hosts: list[str]
+    realized_axes: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "CreatorResult":
+    def from_dict(cls, data: dict[str, Any]) -> CreatorResult:
         """Validate the complete creator result schema, network policy and realized
         axes."""
         if not isinstance(data, dict):
@@ -248,7 +263,7 @@ class CreatorResult:
             realized_axes=realized_axes,
         )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize the private creator result contract for retained run evidence."""
         return asdict(self)
 
@@ -263,20 +278,20 @@ class GenerationRecord:
     source_path: str
     status: str
     stage: str
-    reason_code: Optional[str] = None
-    reason: Optional[str] = None
-    bundle_digest: Optional[str] = None
-    task_dirs: List[str] = field(default_factory=list)
-    attempts: List[Dict[str, Any]] = field(default_factory=list)
+    reason_code: str | None = None
+    reason: str | None = None
+    bundle_digest: str | None = None
+    task_dirs: list[str] = field(default_factory=list)
+    attempts: list[dict[str, Any]] = field(default_factory=list)
     generator_invocations: int = 0
     elapsed_seconds: float = 0.0
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize the skill outcome and accepted or failed variant receipts."""
         return asdict(self)
 
 
-def _required_string(data: Dict[str, Any], key: str) -> str:
+def _required_string(data: dict[str, Any], key: str) -> str:
     """Read a named nonempty creator field and reject malformed values."""
     value = data.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -291,7 +306,7 @@ def _string(value: Any, key: str) -> str:
     return value.strip()
 
 
-def _optional_string(value: Any) -> Optional[str]:
+def _optional_string(value: Any) -> str | None:
     """Accept null or normalize a nonempty optional creator string."""
     if value is None:
         return None
@@ -300,7 +315,7 @@ def _optional_string(value: Any) -> Optional[str]:
     return value.strip()
 
 
-def _string_list(data: Dict[str, Any], key: str) -> List[str]:
+def _string_list(data: dict[str, Any], key: str) -> list[str]:
     """Validate unique nonempty creator strings and preserve their order."""
     value = data.get(key)
     if not isinstance(value, list):
@@ -313,12 +328,12 @@ def _string_list(data: Dict[str, Any], key: str) -> List[str]:
     return result
 
 
-def _string_dict(data: Dict[str, Any], key: str) -> Dict[str, str]:
+def _string_dict(data: dict[str, Any], key: str) -> dict[str, str]:
     """Validate and normalize nonempty creator string keys and values."""
     value = data.get(key)
     if not isinstance(value, dict):
         raise ContractError(f"{key} must be an object")
-    result: Dict[str, str] = {}
+    result: dict[str, str] = {}
     for raw_key, raw_value in value.items():
         if not isinstance(raw_key, str) or not raw_key.strip():
             raise ContractError(f"{key} keys must be non-empty strings")

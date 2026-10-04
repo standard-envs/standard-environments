@@ -9,10 +9,11 @@ import json
 import os
 import secrets
 import threading
-from datetime import datetime, timezone
+from collections.abc import Callable, Iterable
+from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Optional
-
+from typing import Any
 
 TERMINAL_JOB_STATUSES = {"succeeded", "failed", "skipped", "cancelled"}
 TERMINAL_RUN_STATUSES = {"succeeded", "failed", "cancelled"}
@@ -20,21 +21,21 @@ TERMINAL_RUN_STATUSES = {"succeeded", "failed", "cancelled"}
 
 def utc_now() -> str:
     """Format a UTC tracker timestamp with millisecond precision."""
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def new_run_id() -> str:
     """Combine a UTC timestamp and random suffix for a private run identifier."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     return f"{stamp}-{secrets.token_hex(3)}"
 
 
-def default_runs_root(cwd: Optional[Path] = None) -> Path:
+def default_runs_root(cwd: Path | None = None) -> Path:
     """Place standalone private run state under the selected working directory."""
     return (cwd or Path.cwd()) / ".skill2env" / "runs"
 
 
-def make_job_id(skill_key: str, phase: str, variant: Optional[int] = None) -> str:
+def make_job_id(skill_key: str, phase: str, variant: int | None = None) -> str:
     """Combine skill key, phase and required variant index into a creator job
     identifier."""
     if variant is None:
@@ -52,7 +53,7 @@ class RunTracker:
 
     schema_version = "1.0"
 
-    def __init__(self, root: Path, manifest: Dict[str, Any]):
+    def __init__(self, root: Path, manifest: dict[str, Any]):
         """Initialize locked job state and path lookups from the persisted run
         manifest."""
         self.root = root.expanduser().resolve()
@@ -60,7 +61,7 @@ class RunTracker:
         self.run_id = str(manifest["run_id"])
         self._lock = threading.RLock()
         self._sequence = 0
-        self._jobs: Dict[str, Dict[str, Any]] = {
+        self._jobs: dict[str, dict[str, Any]] = {
             str(job["id"]): {
                 "status": "queued",
                 "stage": "queued",
@@ -81,7 +82,7 @@ class RunTracker:
         self._run_message = ""
         self._cancelled = threading.Event()
         # Optional observer invoked with each status snapshot (e.g. CLI progress).
-        self.on_status: Optional[Callable[[Dict[str, Any]], None]] = None
+        self.on_status: Callable[[dict[str, Any]], None] | None = None
 
     @classmethod
     def create(
@@ -90,12 +91,14 @@ class RunTracker:
         *,
         run_id: str,
         kind: str,
-        config: Dict[str, Any],
-        jobs: Iterable[Dict[str, Any]],
-    ) -> "RunTracker":
+        config: dict[str, Any],
+        jobs: Iterable[dict[str, Any]],
+    ) -> RunTracker:
         """Create owned run state only within a new or empty directory."""
         resolved_root = root.expanduser().resolve()
-        if resolved_root.exists() and (not resolved_root.is_dir() or any(resolved_root.iterdir())):
+        if resolved_root.exists() and (
+            not resolved_root.is_dir() or any(resolved_root.iterdir())
+        ):
             raise ValueError("run state directory must be new or empty")
         resolved_root.mkdir(parents=True, exist_ok=True)
         jobs_list = [dict(job) for job in jobs]
@@ -121,8 +124,8 @@ class RunTracker:
         return tracker
 
     def job_id_for(
-        self, state_dir: Path, phase: str, variant: Optional[int] = None
-    ) -> Optional[str]:
+        self, state_dir: Path, phase: str, variant: int | None = None
+    ) -> str | None:
         """Find a registered job by resolved private state path, phase and variant."""
         key = (str(state_dir.expanduser().resolve()), phase, variant)
         return self._job_lookup.get(key)
@@ -132,7 +135,7 @@ class RunTracker:
         job = self.job_definition(job_id)
         return Path(job["stdout_path"]), Path(job["stderr_path"])
 
-    def job_definition(self, job_id: str) -> Dict[str, Any]:
+    def job_definition(self, job_id: str) -> dict[str, Any]:
         """Find the manifest job definition or reject an unknown identifier."""
         for job in self.manifest["jobs"]:
             if job["id"] == job_id:
@@ -235,7 +238,7 @@ class RunTracker:
                         message=message,
                     )
 
-    def _append_event(self, payload: Dict[str, Any]) -> None:
+    def _append_event(self, payload: dict[str, Any]) -> None:
         """Append and fsync the next sequenced run event."""
         self._sequence += 1
         event = {
@@ -253,7 +256,7 @@ class RunTracker:
     def _write_status(self) -> None:
         """Atomically persist current job counts and notify the optional progress
         observer."""
-        counts: Dict[str, int] = {}
+        counts: dict[str, int] = {}
         for state in self._jobs.values():
             status = str(state["status"])
             counts[status] = counts.get(status, 0) + 1
@@ -273,10 +276,8 @@ class RunTracker:
         _write_json_atomic(self.root / "status.json", payload)
         observer = self.on_status
         if observer is not None:
-            try:
+            with suppress(Exception):
                 observer(payload)
-            except Exception:  # noqa: BLE001 - progress display must never break a run
-                pass
 
 
 def _write_json_atomic(path: Path, value: Any) -> None:

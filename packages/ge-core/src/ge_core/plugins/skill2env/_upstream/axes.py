@@ -14,60 +14,142 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
-
+from typing import Any
 
 ARCHETYPE_EXAMPLES: Mapping[str, str] = {
-    "repair_debug": "diagnose and fix defects in an existing system until behavior is correct",
-    "build_to_spec": "build a new artifact, service, or program that satisfies a precise spec",
-    "repo_change": "resolve an issue or implement a scoped feature in an existing real repository while preserving its behavior and tests",
-    "system_build_repair": "build, compile, install, or repair a system or toolchain under realistic dependency and runtime constraints",
-    "service_runtime": "implement or debug a service, CLI, daemon, or protocol including process lifecycle, concurrency, and error paths",
-    "interactive_qa": "exercise an existing browser or interactive application through realistic headless flows and verify observable behavior",
-    "operate_configure": "configure, deploy, migrate, or operate a seeded local system until it reaches a required state",
-    "audit_report": "inspect evidence to diagnose root causes or assess explicit criteria and produce structured findings without necessarily changing the system",
-    "transform_convert": "convert data or documents between formats without losing meaning",
-    "edit_preserve": "modify an existing document, media, data, or design artifact while preserving unaffected content and fidelity",
-    "author_to_constraints": "author a document, design, or artifact satisfying hard constraints",
-    "optimize_metric": "improve a measurable metric without breaking functional correctness",
-    "data_query": "query or analyze seeded data with reproducible statistics, modeling, or forecasting and report checkable results",
-    "investigate_synthesize": "research a seeded local corpus and synthesize a cited, checkable report",
-    "plan_decide": "produce a decision memo or deck from messy inputs under reconciliation constraints",
+    "repair_debug": (
+        "diagnose and fix defects in an existing system until behavior is correct"
+    ),
+    "build_to_spec": (
+        "build a new artifact, service, or program that satisfies a precise spec"
+    ),
+    "repo_change": (
+        "resolve an issue or implement a scoped feature in an existing "
+        "real repository while preserving its behavior and tests"
+    ),
+    "system_build_repair": (
+        "build, compile, install, or repair a system or toolchain under "
+        "realistic dependency and runtime constraints"
+    ),
+    "service_runtime": (
+        "implement or debug a service, CLI, daemon, or protocol "
+        "including process lifecycle, concurrency, and error paths"
+    ),
+    "interactive_qa": (
+        "exercise an existing browser or interactive application through "
+        "realistic headless flows and verify observable behavior"
+    ),
+    "operate_configure": (
+        "configure, deploy, migrate, or operate a seeded local system "
+        "until it reaches a required state"
+    ),
+    "audit_report": (
+        "inspect evidence to diagnose root causes or assess explicit "
+        "criteria and produce structured findings without necessarily "
+        "changing the system"
+    ),
+    "transform_convert": (
+        "convert data or documents between formats without losing meaning"
+    ),
+    "edit_preserve": (
+        "modify an existing document, media, data, or design artifact "
+        "while preserving unaffected content and fidelity"
+    ),
+    "author_to_constraints": (
+        "author a document, design, or artifact satisfying hard constraints"
+    ),
+    "optimize_metric": (
+        "improve a measurable metric without breaking functional correctness"
+    ),
+    "data_query": (
+        "query or analyze seeded data with reproducible statistics, "
+        "modeling, or forecasting and report checkable results"
+    ),
+    "investigate_synthesize": (
+        "research a seeded local corpus and synthesize a cited, checkable report"
+    ),
+    "plan_decide": (
+        "produce a decision memo or deck from messy inputs under "
+        "reconciliation constraints"
+    ),
     "harden_secure": "find and fix security weaknesses while keeping behavior intact",
-    "author_tests": "write tests, fuzzers, or analysis rules that catch planted defects",
-    "creative_build": "build a game, visual, or interactive artifact verified by headless simulation",
+    "author_tests": (
+        "write tests, fuzzers, or analysis rules that catch planted defects"
+    ),
+    "creative_build": (
+        "build a game, visual, or interactive artifact verified by headless simulation"
+    ),
 }
 
 PRIMARY_VERIFIER_PATTERN_EXAMPLES: Mapping[str, str] = {
-    "exact_state": "assert final files, persisted state, and cross-file invariants directly",
+    "exact_state": (
+        "assert final files, persisted state, and cross-file invariants directly"
+    ),
     "metric_threshold": "measure a deterministic metric against a documented threshold",
-    "protocol_conformance": "exercise schemas, transitions, and error paths against local fixtures",
-    "differential_equivalence": "compare behavior against a private reference oracle over many inputs",
-    "adversarial_corpus": "ship planted positives and negatives; verify both directions",
-    "behavioral_simulation": "drive a program, browser, or interactive artifact headlessly over deterministic scripted inputs and assert its behavior",
-    "regression_suite": "ship an executable test suite the solution must make pass without breaking planted guards",
-    "rendered_artifact": "render a document, media, or UI artifact and assert its content, geometry, metadata, and fidelity",
-    "evidence_traceability": "verify claims and findings trace to seeded sources and cover planted evidence",
-    "metamorphic_invariants": "exercise many inputs and assert round-trip, idempotence, monotonicity, or relation-preserving properties",
+    "protocol_conformance": (
+        "exercise schemas, transitions, and error paths against local fixtures"
+    ),
+    "differential_equivalence": (
+        "compare behavior against a private reference oracle over many inputs"
+    ),
+    "adversarial_corpus": (
+        "ship planted positives and negatives; verify both directions"
+    ),
+    "behavioral_simulation": (
+        "drive a program, browser, or interactive artifact headlessly "
+        "over deterministic scripted inputs and assert its behavior"
+    ),
+    "regression_suite": (
+        "ship an executable test suite the solution must make pass "
+        "without breaking planted guards"
+    ),
+    "rendered_artifact": (
+        "render a document, media, or UI artifact and assert its "
+        "content, geometry, metadata, and fidelity"
+    ),
+    "evidence_traceability": (
+        "verify claims and findings trace to seeded sources and cover planted evidence"
+    ),
+    "metamorphic_invariants": (
+        "exercise many inputs and assert round-trip, idempotence, "
+        "monotonicity, or relation-preserving properties"
+    ),
 }
 
 PERSONA_EXAMPLES: Mapping[str, str] = {
-    "software_engineer": "an engineer who builds, maintains, and debugs software systems",
-    "platform_engineer": "an engineer who develops internal platforms, tooling, and integrations",
-    "site_reliability_engineer": "an engineer who operates reliable production services",
+    "software_engineer": (
+        "an engineer who builds, maintains, and debugs software systems"
+    ),
+    "platform_engineer": (
+        "an engineer who develops internal platforms, tooling, and integrations"
+    ),
+    "site_reliability_engineer": (
+        "an engineer who operates reliable production services"
+    ),
     "quality_engineer": "an engineer who designs tests and validates product behavior",
     "performance_engineer": "an engineer who measures and improves system performance",
-    "data_engineer": "an engineer who builds and maintains data pipelines and transformations",
-    "data_analyst": "an analyst who answers operational and business questions from data",
+    "data_engineer": (
+        "an engineer who builds and maintains data pipelines and transformations"
+    ),
+    "data_analyst": (
+        "an analyst who answers operational and business questions from data"
+    ),
     "security_engineer": "an engineer who finds and remediates security weaknesses",
     "security_auditor": "an auditor who evaluates systems against security controls",
-    "product_designer": "a designer who creates usable visual and interactive artifacts",
-    "document_specialist": "a specialist who creates and transforms structured documents",
+    "product_designer": (
+        "a designer who creates usable visual and interactive artifacts"
+    ),
+    "document_specialist": (
+        "a specialist who creates and transforms structured documents"
+    ),
     "technical_writer": "a writer who produces precise technical documentation",
     "researcher": "a researcher who synthesizes evidence into defensible findings",
-    "product_manager": "a manager who turns evidence and constraints into product decisions",
+    "product_manager": (
+        "a manager who turns evidence and constraints into product decisions"
+    ),
     "executive": "an executive who makes strategic decisions from concise evidence",
     "growth_marketer": "a marketer who measures and improves acquisition or conversion",
     "game_developer": "a developer who builds and tests interactive game systems",
@@ -97,7 +179,7 @@ def complexity_turns(level: str) -> str | None:
 
 
 def complexity_label(level: str) -> str:
-    """Human-readable tag such as ``hard (solvable in 10-20 turns)``; unknown levels pass through."""
+    """Label known complexity levels with their expected turn range."""
     turns = complexity_turns(level)
     return f"{level} (solvable in {turns} turns)" if turns else level
 
@@ -117,7 +199,15 @@ _LABEL_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
 
 _ARCHETYPE_KEYWORDS: Mapping[str, tuple[str, ...]] = {
     "repair_debug": ("debug", "fix", "repair", "troubleshoot", "diagnose", "bug"),
-    "build_to_spec": ("scaffold", "create", "build", "generate", "starter", "template", "mcp"),
+    "build_to_spec": (
+        "scaffold",
+        "create",
+        "build",
+        "generate",
+        "starter",
+        "template",
+        "mcp",
+    ),
     "repo_change": (
         "repository",
         "repo",
@@ -207,7 +297,14 @@ _ARCHETYPE_KEYWORDS: Mapping[str, tuple[str, ...]] = {
         "existing spreadsheet",
         "existing presentation",
     ),
-    "author_to_constraints": ("author", "write", "design", "presentation", "report", "artifact"),
+    "author_to_constraints": (
+        "author",
+        "write",
+        "design",
+        "presentation",
+        "report",
+        "artifact",
+    ),
     "optimize_metric": ("optimize", "performance", "latency", "speed", "memory"),
     "data_query": (
         "sql",
@@ -233,7 +330,14 @@ _ARCHETYPE_KEYWORDS: Mapping[str, tuple[str, ...]] = {
     ),
     "plan_decide": ("decision", "strategy", "board", "memo", "roadmap", "stakeholder"),
     "harden_secure": ("security", "harden", "exploit", "sanitize", "cve", "injection"),
-    "author_tests": ("test", "fuzz", "coverage", "property-based", "semgrep", "mutation"),
+    "author_tests": (
+        "test",
+        "fuzz",
+        "coverage",
+        "property-based",
+        "semgrep",
+        "mutation",
+    ),
     "creative_build": ("game", "animation", "canvas", "art", "interactive", "frontend"),
 }
 
@@ -242,8 +346,16 @@ _VERIFIER_PATTERNS_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
     "build_to_spec": ("exact_state", "protocol_conformance", "behavioral_simulation"),
     "repo_change": ("regression_suite", "differential_equivalence", "exact_state"),
     "system_build_repair": ("regression_suite", "exact_state", "metric_threshold"),
-    "service_runtime": ("protocol_conformance", "regression_suite", "behavioral_simulation"),
-    "interactive_qa": ("behavioral_simulation", "rendered_artifact", "regression_suite"),
+    "service_runtime": (
+        "protocol_conformance",
+        "regression_suite",
+        "behavioral_simulation",
+    ),
+    "interactive_qa": (
+        "behavioral_simulation",
+        "rendered_artifact",
+        "regression_suite",
+    ),
     "operate_configure": ("exact_state", "regression_suite", "protocol_conformance"),
     "audit_report": ("adversarial_corpus", "evidence_traceability", "exact_state"),
     "transform_convert": (
@@ -266,7 +378,11 @@ _VERIFIER_PATTERNS_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
         "differential_equivalence",
         "metric_threshold",
     ),
-    "investigate_synthesize": ("evidence_traceability", "exact_state", "adversarial_corpus"),
+    "investigate_synthesize": (
+        "evidence_traceability",
+        "exact_state",
+        "adversarial_corpus",
+    ),
     "plan_decide": ("exact_state", "metric_threshold"),
     "harden_secure": ("adversarial_corpus", "regression_suite", "exact_state"),
     "author_tests": ("adversarial_corpus", "differential_equivalence"),
@@ -279,7 +395,11 @@ _VERIFIER_PATTERNS_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
 }
 
 _PERSONA_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
-    "repair_debug": ("software_engineer", "support_engineer", "site_reliability_engineer"),
+    "repair_debug": (
+        "software_engineer",
+        "support_engineer",
+        "site_reliability_engineer",
+    ),
     "build_to_spec": ("software_engineer", "platform_engineer", "product_designer"),
     "repo_change": ("software_engineer", "quality_engineer", "support_engineer"),
     "system_build_repair": (
@@ -301,7 +421,11 @@ _PERSONA_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
     "audit_report": ("security_auditor", "compliance_officer", "quality_engineer"),
     "transform_convert": ("data_engineer", "document_specialist", "software_engineer"),
     "edit_preserve": ("document_specialist", "product_designer", "data_engineer"),
-    "author_to_constraints": ("technical_writer", "product_designer", "document_specialist"),
+    "author_to_constraints": (
+        "technical_writer",
+        "product_designer",
+        "document_specialist",
+    ),
     "optimize_metric": (
         "performance_engineer",
         "site_reliability_engineer",
@@ -319,6 +443,7 @@ _PERSONA_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
 @dataclass(frozen=True)
 class TaskAxes:
     """Realized task archetype, verifier and presentation metadata."""
+
     archetype: str
     primary_verifier_pattern: str
     complexity: str
@@ -329,7 +454,7 @@ class TaskAxes:
     def to_dict(self) -> dict[str, str]:
         """Serialize task axes with the public expected-turn complexity label."""
         value = asdict(self)
-        # Public metadata carries the expected-turn range, e.g. "hard (solvable in 10-20 turns)".
+        # Public complexity labels include their expected turn range.
         value["complexity"] = complexity_label(self.complexity)
         return value
 
@@ -378,9 +503,9 @@ def sample_axes(
     if pool:
         primary_combo, rest = _pick_combo(rng, pool)
         archetype = primary_combo["archetype"]
-        primary_verifier_pattern = primary_combo.get("primary_verifier_pattern") or rng.choice(
-            _default_verifier_patterns(archetype)
-        )
+        primary_verifier_pattern = primary_combo.get(
+            "primary_verifier_pattern"
+        ) or rng.choice(_default_verifier_patterns(archetype))
         persona = primary_combo.get("persona") or rng.choice(
             _PERSONA_BY_ARCHETYPE.get(archetype, PERSONAS)
         )
@@ -398,7 +523,9 @@ def sample_axes(
     else:
         weights = classify_skill(bundle)
         archetype = _weighted_choice(rng, weights)
-        fallbacks = tuple(item for item in _ranked_rest(rng, weights) if item != archetype)
+        fallbacks = tuple(
+            item for item in _ranked_rest(rng, weights) if item != archetype
+        )
         primary_verifier_pattern = rng.choice(_default_verifier_patterns(archetype))
         verifier_pattern_fallbacks = _unique(
             [
@@ -442,7 +569,8 @@ def validate_axis_values(values: Mapping[str, str]) -> list[str]:
             errors.append(f"unknown realized_axes key: {key}")
         elif not valid_axis_label(value):
             errors.append(
-                f"invalid realized_axes.{key}: {value!r} (expected a short lowercase slug)"
+                f"invalid realized_axes.{key}: {value!r} "
+                "(expected a short lowercase slug)"
             )
     return errors
 
@@ -465,7 +593,9 @@ def _usable_pool(workflow: Any) -> list[dict[str, str]]:
     pool = getattr(workflow, "axis_pool", None) or ()
     combos: list[dict[str, str]] = []
     for combo in pool:
-        if not isinstance(combo, Mapping) or not valid_axis_label(combo.get("archetype")):
+        if not isinstance(combo, Mapping) or not valid_axis_label(
+            combo.get("archetype")
+        ):
             continue
         cleaned: dict[str, str] = {"archetype": combo["archetype"]}
         for key in ("primary_verifier_pattern", "persona"):
@@ -510,7 +640,9 @@ def _weighted_choice(rng: random.Random, weights: Mapping[str, float]) -> str:
 
 def _ranked_rest(rng: random.Random, weights: Mapping[str, float]) -> list[str]:
     """Rank remaining axis labels by weight with a small random tie-breaker."""
-    jittered = [(float(weight) + rng.random() * 0.01, name) for name, weight in weights.items()]
+    jittered = [
+        (float(weight) + rng.random() * 0.01, name) for name, weight in weights.items()
+    ]
     return [name for _, name in sorted(jittered, reverse=True)]
 
 

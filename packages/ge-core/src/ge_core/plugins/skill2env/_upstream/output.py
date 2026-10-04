@@ -12,8 +12,10 @@ import re
 import secrets
 import shutil
 import string
+from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
-from typing import Any, Dict, Iterable
+from typing import Any
 
 from .axes import AxisPreference
 from .models import CreatorResult
@@ -57,7 +59,7 @@ def publish_task(*, candidate: Path, output_dir: Path, task_name: str) -> Path:
     return destination
 
 
-def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) -> Path:
+def write_corpus_manifest(output_dir: Path, attempts: Iterable[dict[str, Any]]) -> Path:
     """Write the one compact public manifest for this corpus root."""
     root = output_dir.expanduser().absolute()
     entries = []
@@ -83,6 +85,16 @@ def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) 
                 entry["path"] = None
         entries.append(entry)
     path = root / "_corpus_manifest.json"
+    write_json_atomic(
+        path, {"schema_version": "1.0", "attempts": entries}, ensure_ascii=False
+    )
+    return path
+
+
+def write_json_atomic(path: Path, value: Any, *, ensure_ascii: bool = True) -> None:
+    """Replace JSON through a nonfollowing parent and an exclusive sibling inode."""
+    path = path.expanduser().absolute()
+    root = path.parent
     descriptor = os.open(root.anchor, os.O_RDONLY | os.O_DIRECTORY)
     temporary = f".corpus-{secrets.token_hex(16)}.tmp"
     try:
@@ -100,24 +112,21 @@ def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) 
         )
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(
-                {"schema_version": "1.0", "attempts": entries},
+                value,
                 handle,
                 indent=2,
-                ensure_ascii=False,
+                ensure_ascii=ensure_ascii,
                 sort_keys=True,
             )
             handle.write("\n")
         os.replace(temporary, path.name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
     finally:
-        try:
+        with suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=descriptor)
-        except FileNotFoundError:
-            pass
         os.close(descriptor)
-    return path
 
 
-def append_jsonl(path: Path, payload: Dict[str, Any]) -> None:
+def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
     """Append a sorted JSON record to the private run evidence stream."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:

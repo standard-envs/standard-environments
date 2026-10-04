@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_upstream_audit import INDEX_DIGEST, RAW_INDEX
+from test_upstream_audit import IMAGE_CONFIGS, INDEX_DIGEST, RAW_INDEX, _lookup_commands
 from test_upstream_lifecycle import _result, _task
 from test_upstream_source_boundary import source_bundle
 from test_upstream_third_wave import accepted_receipt
@@ -199,10 +199,12 @@ def test_public_registry_resolution_is_credential_free(tmp_path, monkeypatch, ex
             name, str(operator) if name == "DOCKER_CONFIG" else "FAKE_PRIVATE"
         )
     roots = []
+    calls = []
 
     def inspect(args, *, timeout, env=None):
         """Inspect the exact command environment instead of contacting a registry."""
         assert env is not None
+        calls.append(args)
         root = Path(env["DOCKER_CONFIG"])
         roots.append(root)
         assert root != operator
@@ -212,13 +214,16 @@ def test_public_registry_resolution_is_credential_free(tmp_path, monkeypatch, ex
             name not in env
             for name in ("DOCKER_AUTH_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST")
         )
-        return subprocess.CompletedProcess(args, 0, RAW_INDEX, "")
+        payload = RAW_INDEX if "--raw" in args else IMAGE_CONFIGS
+        return subprocess.CompletedProcess(args, 0, payload, "")
 
     monkeypatch.setattr(buildaudit, "_docker", inspect)
     assert (
         buildaudit.BuildAuditor(registry_attempts=1)._resolve_base("python:3.13-slim")
         == INDEX_DIGEST
     )
+    assert calls == _lookup_commands("python:3.13-slim")
+    assert len(roots) == 2 and roots[0] == roots[1]
     assert (operator / "config.json").read_text() == raw
     assert all(not root.exists() for root in roots)
 

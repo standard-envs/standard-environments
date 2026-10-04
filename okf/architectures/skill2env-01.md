@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T22:44:00Z"
-  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases now pass and combined package, image-source and task-build checks pass 509. A fresh native Codex standalone conversion was retained automatically after Oracle 1 and NOP 0; a real Codex solver scored 1 on all five checks without changing its accepted digest."
+  at: "2026-10-04T23:14:00Z"
+  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases pass and combined package, image-source and task-build checks pass 546. A native Codex conversion was retained after Oracle 1 and NOP 0; a real solver scored 1 on all five checks without changing its accepted digest. All 37 new review-regression cases yield 28 failures and 9 passing controls on the published original; all pass on the fixes. Real Docker helper bootstrap, anonymous pinned-config inspection and bounded sandbox probing passed. Ruff and mypy now cover the converter."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -29,6 +29,12 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_fifth_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_sixth_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_seventh_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_creator_network_bootstrap.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_creator_lifecycle_resources.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_receipt_write_feedback.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_public_cli_setup.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_inherited_base_policy.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/__main__.py"
   - "packages/ge-core/tests/plugins/skill2env/test_contract_digest_feedback.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_separate_grader.py"
   - "packages/ge-core/tests/test_image_sources.py"
@@ -66,7 +72,7 @@ covers:
 
 Vendored Skill2Env preserves NVIDIA Research attribution, Apache-2.0 licensing and retained third-party notices. The package contains the upstream generator Dockerfile and bounded GE request contracts; it includes no skill corpus or collection license archive.
 
-The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision in `_upstream/UPSTREAM.md`; it includes no SkillHub corpus. GE changes bound bundle line reads, pin registry digests, align creator prompts with Harbor contracts, and enforce native-login isolation in the generator. Vendored source stays outside GE lint and type scopes. Shared CLI state lives beside the job-owned credential and has no blanket shell approval rules.
+The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision in `_upstream/UPSTREAM.md`; it includes no SkillHub corpus. GE changes bound bundle line reads, pin registry digests, align creator prompts with Harbor contracts, and enforce native-login isolation in the generator. The GE-modified vendored converter participates in GE lint, formatting and type checks; only prompt text has a documented E501 exception. Shared CLI state lives beside the job-owned credential and has no blanket shell approval rules.
 
 The image auditor pins continued FROM instructions with the parser used to inventory bases; heredoc bodies remain unchanged. Successful registry responses with different manifest bytes are refused immediately. Creator retries use native CLI error events and stderr, excluding agent messages. Boundary tests cover regular-tree limits, partial revalidation authority and model-default parity.
 
@@ -88,7 +94,7 @@ Resume requires the existing marker to bind accepted task bytes to the pipeline'
 
 Public-task privacy scans include invalid UTF-8 and binary assets, preserve case-insensitive provenance matching and keep overlap for the complete token length. Unreadable assets fail the privacy check. Source metadata uses bounded descriptor reads with a 64 KiB byte cap; complete large skill bodies and assets remain supported. Axis classification reads only its 20,000-character prefix.
 
-Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 246 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
+Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 250 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
 
 The standalone audit refuses variable-expanded or literal remote ADD source operands before registry resolution. Local ADD destinations and flags may contain variables; shell and JSON forms preserve heredoc file bodies. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.
 
@@ -105,6 +111,8 @@ Generated tasks use Harbor’s existing separate-grader protocol. The host autho
 A hand-authored local Harbor control passed Oracle 1 and NOP 0 with no trial exceptions and separate verifier mode. The Oracle agent and grader had distinct hostnames; world-only data was absent from the grader, its private rubric was present, and the Oracle asserted that private tests were absent from the agent. Owned containers were removed. The private proof is in separate-grader-control-20261004/proof.json; this control verifies the protocol, not a fresh creator/model conversion.
 
 Standalone creator calls now own GE’s allowlisted public-address network unless a higher GE caller supplies its enforced container namespace. The default host tuple lives in plugin contracts and an operator can replace it with exact hosts through the CLI. Version and sandbox probes run without network access. Network setup failure and normal closure remove the owned namespace; existing callers reuse their sidecars. The nested native-login filesystem policy remains in force.
+
+Standalone startup builds a missing egress helper from the installed, pinned Harbor package's trusted context under its content-addressed linux/amd64 name before allocating a network. Existing staged images are reused, and callers supplying an enforced namespace skip helper setup. This trusted bootstrap can download its image dependencies; generated task builds remain offline. Build failure stops before namespace allocation. Real Docker validation used an absent private proof tag, started and reused the network, and removed its owned containers and image; no model ran for that check.
 
 Source staging materializes only admitted files, verifies source and staged bytes and canonical 0644/0755 modes, and retains admitted internal file links. Directory links are refused. Task digests include canonical executable modes, completion markers use schema 1.3, and publication checks the copied digest before recording acceptance. Manifest replacement opens parent directories without following links and atomically replaces the destination inode, preserving outside symlink and hardlink canaries. Names used for path components retain short-name behavior and cap long names with a stable digest suffix.
 
@@ -123,3 +131,11 @@ Creator instructions keep unchanged scaffolding for reference variants under tes
 A fresh standalone CLI conversion on 2026-10-04 used native Codex 0.146.0 and gpt-5.6-sol with high reasoning to generate a CSV invoice repair task. One creator invocation produced one automatically retained task. Oracle scored 1 on all five dimensions and NOP scored 0; a real Codex Harbor solver then scored 1 on all five with no trial exception. The accepted task digest stayed 569d90693be31b0afdb789e378bc6704ba841d43ab08d7051b60ad8279f810c7. Private evidence is under ~/.cache/ce-review-skill2env/standalone-678-functional/; no cloud resources were created.
 
 The solver run supplied explicit public installer hosts through Harbor's run configuration without editing the task. Earlier installer attempts failed before model execution and remain recorded. The separate combined GE runtime adapter still fails its pinned base lookup under its offline builder policy; its failure is outside this standalone layer and is preserved for that layer's validation. This local development evidence creates no Mac dependency for production.
+
+Standalone creator processes receive missing default limits of 2 CPUs, 4096 MiB memory and 256 PIDs while preserving trusted caller resource options. Private CLI-state cleanup runs even when network teardown fails, propagates failures and retains failed network ownership for cleanup retry. Runner settings are validated before durable tracking is created, and the public package exposes the existing CLI through python -m ge_core.plugins.skill2env.
+
+Completion markers use the same descriptor-bound atomic replacement as corpus manifests, preserving outside linked-file canaries. Submission with --org rewrites and publishes private copies, leaving accepted task bytes, digests and receipts unchanged; staging is removed after success or failure. These local boundary tests do not publish a corpus remotely.
+
+Public base resolution now inspects configs through the resolved immutable manifest/index reference before caching it. Any inherited ONBUILD instruction in any returned platform config is refused before Harbor; unavailable or malformed config evidence remains an infrastructure refusal. This prevents inherited mutable ADD/COPY sources from bypassing the authored Dockerfile policy. The prompt's phase overview now states the same offline RUN rule as its dependency instructions.
+
+The blanket Ruff exclusion and mypy ignore_errors override were removed after an independent Claude Opus 5.5 concurrence with the repository-rule read. Import modernization, literal wrapping and type corrections preserve runtime interfaces and attribution; a shared typed summary describes existing pipeline/batch JSON fields. Actual Ruff and mypy checks pass across the complete converter.

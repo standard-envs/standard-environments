@@ -11,18 +11,18 @@ import re
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ..contracts import MAX_CANDIDATE_BYTES, validate_regular_tree
 from .buildaudit import BuildAuditor, task_digest
 from .bundle import BundleError, load_skill_bundle
 from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner
-from .output import safe_name, write_corpus_manifest
+from .models import GenerationSummary
+from .output import safe_name, write_corpus_manifest, write_json_atomic
 from .pipeline import PipelineConfig, SkillPipeline
 from .task_config import HarborTaskConfigError, validate_harbor_task_toml
 from .tracker import RunTracker, make_job_id, utc_now
 from .validation import DEFAULT_MAX_TASK_SIZE_MIB, REQUIRED_FILES, TaskPostChecker
-
 
 DONE_MARKER = ".skill2env_done.json"
 # This upstream CLI resumes completed partial batches without regenerating successes.
@@ -41,7 +41,7 @@ class BatchConfig:
     reasoning_effort: str
     codex_version: str
     generator_image: str
-    max_tasks_per_skill: Optional[int] = None
+    max_tasks_per_skill: int | None = None
     max_parallel_workers: int = 4
     max_task_size_mib: int = DEFAULT_MAX_TASK_SIZE_MIB
     resume: bool = False
@@ -71,7 +71,7 @@ class SkillSpec:
 
 def discover_skills(
     input_root: Path, output_root: Path, run_dir: Path
-) -> List[SkillSpec]:
+) -> list[SkillSpec]:
     """Find nested SKILL.md entries and assign stable ordered batch paths."""
     input_root = input_root.expanduser().resolve()
     output_root = output_root.expanduser().resolve()
@@ -108,7 +108,7 @@ def _check_output_path(output: Path, root: Path) -> None:
             raise ValueError("skill output contains a linked or nondirectory component")
 
 
-def create_batch_tracker(config: BatchConfig, specs: List[SkillSpec]) -> RunTracker:
+def create_batch_tracker(config: BatchConfig, specs: list[SkillSpec]) -> RunTracker:
     """Pre-register creator slots and private log locations for discovered skills."""
     for spec in specs:
         _check_output_path(spec.output, config.output_root.expanduser().resolve())
@@ -157,7 +157,7 @@ class BatchRunner:
     def __init__(
         self,
         config: BatchConfig,
-        specs: List[SkillSpec],
+        specs: list[SkillSpec],
         runner: ContainerizedCodexRunner,
         tracker: RunTracker,
     ):
@@ -168,11 +168,11 @@ class BatchRunner:
         self.tracker = tracker
         self.auditor = BuildAuditor()
 
-    def run(self) -> Dict[str, object]:
+    def run(self) -> GenerationSummary:
         """Resume verified receipts and run pending skills before writing the corpus
         manifest."""
-        summaries: Dict[str, Dict[str, object]] = {}
-        pending: List[SkillSpec] = []
+        summaries: dict[str, GenerationSummary] = {}
+        pending: list[SkillSpec] = []
         if self.config.resume:
             for spec in self.specs:
                 finished = _load_finished_state(spec)
@@ -189,7 +189,7 @@ class BatchRunner:
             max_workers=min(self.config.max_parallel_workers, max(len(pending), 1)),
             thread_name_prefix="skill2env-skill",
         )
-        futures: Dict[Future[Dict[str, object]], SkillSpec] = {}
+        futures: dict[Future[GenerationSummary], SkillSpec] = {}
         interrupted = False
         try:
             for spec in pending:
@@ -243,7 +243,7 @@ class BatchRunner:
         )
         return summary
 
-    def _run_skill(self, spec: SkillSpec) -> Dict[str, object]:
+    def _run_skill(self, spec: SkillSpec) -> GenerationSummary:
         """Run host acceptance for one skill and persist its completion receipt."""
         pipeline_config = PipelineConfig(
             skill_path=spec.source,
@@ -269,7 +269,7 @@ class BatchRunner:
         self._write_done_marker(spec, summary)
         return summary
 
-    def _write_done_marker(self, spec: SkillSpec, summary: Dict[str, object]) -> None:
+    def _write_done_marker(self, spec: SkillSpec, summary: GenerationSummary) -> None:
         """Record durable per-skill completion so later runs can resume past it."""
         counts = dict(summary.get("status_counts", {}))
         status = next(iter(counts)) if len(counts) == 1 else None
@@ -285,10 +285,11 @@ class BatchRunner:
         for attempt in summary.get("attempts", []):
             if attempt.get("status") != "retained":
                 continue
+            path = attempt.get("path")
+            if not isinstance(path, (str, Path)):
+                return
             try:
-                relative = (
-                    Path(attempt["path"]).resolve().relative_to(spec.output.resolve())
-                )
+                relative = Path(path).resolve().relative_to(spec.output.resolve())
             except (KeyError, TypeError, ValueError, OSError):
                 return
             attempts.append({**attempt, "path": relative.as_posix()})
@@ -306,11 +307,9 @@ class BatchRunner:
             "run_id": self.config.run_dir.name,
             "completed_at": utc_now(),
         }
-        (spec.output / DONE_MARKER).write_text(
-            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        write_json_atomic(spec.output / DONE_MARKER, payload)
 
-    def _mark_skill_resumed(self, spec: SkillSpec, finished: Dict[str, Any]) -> None:
+    def _mark_skill_resumed(self, spec: SkillSpec, finished: dict[str, Any]) -> None:
         """Retire pre-registered creator slots covered by a verified completion
         receipt."""
         status = finished.get("status", "retained")
@@ -339,10 +338,10 @@ class BatchRunner:
 
 
 def _aggregate_summaries(
-    summaries: Dict[str, Dict[str, object]], *, requested: int
-) -> Dict[str, object]:
+    summaries: dict[str, GenerationSummary], *, requested: int
+) -> GenerationSummary:
     """Combine skill counts and preserve any terminal failure in batch acceptance."""
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     retained = 0
     invocations = 0
     terminal = 0
@@ -377,7 +376,7 @@ def _aggregate_summaries(
     }
 
 
-def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
+def _load_finished_state(spec: SkillSpec) -> dict[str, Any] | None:
     """Resume accepted task receipts bound to the current complete source inventory."""
     marker = spec.output / DONE_MARKER
     if marker.exists() or marker.is_symlink():
@@ -441,7 +440,7 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _valid_published_task(path: Path, digest: Optional[str] = None) -> bool:
+def _valid_published_task(path: Path, digest: str | None = None) -> bool:
     """Check task structure and compare accepted bytes when a receipt is available."""
     if path.is_symlink() or not path.is_dir():
         return False
@@ -456,9 +455,9 @@ def _valid_published_task(path: Path, digest: Optional[str] = None) -> bool:
 
 
 def _resumed_summary(
-    finished: Dict[str, Any], output: Optional[Path] = None
-) -> Dict[str, object]:
-    """Reconstruct accepted manifest entries without hiding persisted partial failures."""
+    finished: dict[str, Any], output: Path | None = None
+) -> GenerationSummary:
+    """Restore accepted entries while preserving persisted partial failures."""
     retained = int(finished.get("retained_tasks", 0) or 0)
     gate = finished.get("acceptance_gate", {})
     no_failures = (
@@ -493,9 +492,9 @@ def _resumed_summary(
 
 
 def _merge_prior_manifest(
-    output_root: Path, attempts: List[Dict[str, object]]
-) -> List[Dict[str, object]]:
-    """Preserve unchanged accepted receipts when merging newly generated manifest entries."""
+    output_root: Path, attempts: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """Merge fresh manifest entries with unchanged accepted receipts."""
     manifest_path = output_root / "_corpus_manifest.json"
     try:
         prior = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -506,7 +505,7 @@ def _merge_prior_manifest(
         for attempt in attempts
         if attempt.get("task_name")
     }
-    merged: List[Dict[str, object]] = []
+    merged: list[dict[str, object]] = []
     for entry in prior.get("attempts", []) if isinstance(prior, dict) else []:
         if not isinstance(entry, dict):
             continue
@@ -537,7 +536,7 @@ def _merge_prior_manifest(
     return merged
 
 
-def _failed_summary() -> Dict[str, object]:
+def _failed_summary() -> GenerationSummary:
     """Return a terminal failed skill summary without accepted task receipts."""
     return {
         "schema_version": "3.0",

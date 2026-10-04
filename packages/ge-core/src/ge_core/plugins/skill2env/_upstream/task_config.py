@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
-from typing import Iterable, Mapping
 
 from harbor.models.task.config import (
     AgentConfig,
@@ -25,10 +25,8 @@ from pydantic import ValidationError
 from ge_core.harbor.scaffold import HARBOR_SCHEMA_VERSION
 
 from ..contracts import validate_regular_tree
-
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
-
 
 TASK_SCHEMA_VERSION = HARBOR_SCHEMA_VERSION
 TASK_PACKAGE_ORG = "skill2env"
@@ -115,7 +113,7 @@ def build_authoritative_task_config(
         solution=SolutionConfig(),
         artifacts=list(creator_result.expected_artifacts),
     )
-    # Validate the serialized representation too; this is the exact form written to disk.
+    # Validate the serialized form written to disk.
     validate_harbor_task_toml(config.model_dump_toml())
     return config
 

@@ -74,7 +74,7 @@ target-version = "py312"
 # calls emitted by autogenerate -- reflowing them by hand makes the next
 # regeneration a conflict, and a migration is a historical record rather than
 # code anyone reads for style.
-extend-exclude = ["services/api/migrations/versions", "packages/ge-core/src/ge_core/plugins/skill2env/_upstream"]
+extend-exclude = ["services/api/migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -84,6 +84,8 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 # default is the framework's required idiom, not the mutable-default bug B008
 # exists to catch.
 "cli/src/ge_cli/main.py" = ["B008"]
+# Multiline creator briefs preserve authored instruction lines.
+"packages/ge-core/src/ge_core/plugins/skill2env/_upstream/prompts.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ge_cloud_run_identity", "ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
@@ -165,7 +167,3 @@ markers = [
     "gcs: publishes to a real GCS bucket; excluded from CI",
     "live: reads machine-local repository companions; run explicitly",
 ]
-
-[[tool.mypy.overrides]]
-module = "ge_core.plugins.skill2env._upstream.*"
-ignore_errors = true

@@ -6,19 +6,18 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from .axes import AxisPreference, TaskAxes, sample_axes
 from .buildaudit import TaskAuditor, task_digest
 from .bundle import BundleError, load_skill_bundle
 from .generator import AgentRunner, GeneratorError
-from .models import ContractError, GenerationRecord
+from .models import ContractError, GenerationRecord, GenerationSummary
 from .output import (
     append_jsonl,
     format_task_name,
@@ -47,7 +46,7 @@ class PipelineConfig:
     reasoning_effort: str
     codex_version: str
     generator_image: str
-    max_tasks_per_skill: Optional[int] = None
+    max_tasks_per_skill: int | None = None
     max_parallel_workers: int = 1
     max_task_size_mib: int = DEFAULT_MAX_TASK_SIZE_MIB
     write_manifest: bool = True
@@ -63,8 +62,8 @@ class SkillPipeline:
         runner: AgentRunner,
         *,
         auditor: TaskAuditor,
-        post_checker: Optional[TaskPostChecker] = None,
-        tracker: Optional[RunTracker] = None,
+        post_checker: TaskPostChecker | None = None,
+        tracker: RunTracker | None = None,
         show_progress: bool = True,
     ):
         """Attach creator, host acceptance, static checker and optional run tracking."""
@@ -75,7 +74,7 @@ class SkillPipeline:
         self.tracker = tracker
         self.show_progress = show_progress
 
-    def run(self) -> Dict[str, object]:
+    def run(self) -> GenerationSummary:
         """Create one skill record and write its private summary and optional public
         manifest."""
         cfg = self.config
@@ -137,11 +136,12 @@ class SkillPipeline:
         self._skip_surplus_jobs(count)
         workers = min(self.config.max_parallel_workers, count)
         record.generator_invocations = count
-        attempts: Dict[int, Dict[str, object]] = {}
+        attempts: dict[int, dict[str, object]] = {}
         if self.show_progress:
             detail = f", {len(workflows)} workflow(s)" if workflows else ""
             print(
-                f"  -> running {count} creator(s) with up to {workers} worker(s){detail}"
+                f"  -> running {count} creator(s) "
+                f"with up to {workers} worker(s){detail}"
             )
 
         executor = ThreadPoolExecutor(
@@ -149,7 +149,7 @@ class SkillPipeline:
             thread_name_prefix="skill2env-creator",
         )
         futures = {}
-        task_names: Dict[int, str] = {}
+        task_names: dict[int, str] = {}
         try:
             for variant in range(count):
                 task_name = format_task_name(bundle.id)
@@ -212,7 +212,8 @@ class SkillPipeline:
         ]
         statuses = [str(attempt["status"]) for attempt in record.attempts]
         failures = [
-            f"variant {attempt['variant']} [{attempt['reason_code']}]: {attempt['reason']}"
+            f"variant {attempt['variant']} [{attempt['reason_code']}]: "
+            f"{attempt['reason']}"
             for attempt in record.attempts
             if attempt["status"] not in {"retained", "skipped"}
         ]
@@ -239,8 +240,8 @@ class SkillPipeline:
             record.reason = "; ".join(failures) or "no task was retained"
         return self._finish_record(record, started)
 
-    def _analyze_workflows(self, bundle) -> List:
-        """Identify distinct Skill workflows once per skill; degrade to none on failure."""
+    def _analyze_workflows(self, bundle) -> list:
+        """Identify workflows once per skill; use none on planner failure."""
         if not self.config.decompose_workflows:
             return []
         analyze = getattr(self.runner, "analyze", None)
@@ -256,9 +257,9 @@ class SkillPipeline:
         *,
         variant: int,
         bundle,
-        workflows: Optional[List] = None,
-        task_name: Optional[str] = None,
-    ) -> Dict[str, object]:
+        workflows: list | None = None,
+        task_name: str | None = None,
+    ) -> dict[str, object]:
         """Create and audit a variant without publishing after cancellation."""
         self._check_cancelled()
         if task_name is None:
@@ -445,7 +446,7 @@ class SkillPipeline:
         record.elapsed_seconds = round(time.monotonic() - started, 3)
         return record
 
-    def _job_id(self, variant: int) -> Optional[str]:
+    def _job_id(self, variant: int) -> str | None:
         """Locate the pre-registered creator slot for this private state directory."""
         if self.tracker is None:
             return None
@@ -458,7 +459,7 @@ class SkillPipeline:
             self.tracker.update_job(job_id, status=status, stage=stage, message=message)
 
     def _skip_surplus_jobs(self, count: int) -> None:
-        """Retire pre-registered creator slots beyond the resolved task count (auto mode)."""
+        """Retire creator slots beyond the resolved task count."""
         if self.tracker is None:
             return
         variant = count
@@ -488,12 +489,12 @@ class SkillPipeline:
 
 
 def summarize_records(
-    records: List[GenerationRecord], *, requested: int
-) -> Dict[str, object]:
+    records: list[GenerationRecord], *, requested: int
+) -> GenerationSummary:
     """Count accepted variants and keep skill or attempt failures in the acceptance
     gate."""
-    counts: Dict[str, int] = {}
-    attempts: List[Dict[str, object]] = []
+    counts: dict[str, int] = {}
+    attempts: list[dict[str, object]] = []
     invocations = 0
     for record in records:
         counts[record.status] = counts.get(record.status, 0) + 1
@@ -545,8 +546,8 @@ def _validate_realized_axes(axes: AxisPreference, result) -> None:
         )
     if realized.get("primary_verifier_pattern") not in axes.allowed_verifier_patterns():
         raise ContractError(
-            "creator realized primary_verifier_pattern must be the sampled primary pattern "
-            "or one of its ordered fallbacks"
+            "creator realized primary_verifier_pattern must be the sampled "
+            "primary pattern or one of its ordered fallbacks"
         )
 
 

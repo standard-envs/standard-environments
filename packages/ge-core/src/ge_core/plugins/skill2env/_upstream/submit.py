@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 import os
-import stat
 import shutil
+import stat
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence
+from tempfile import TemporaryDirectory
 
 from .task_config import validate_harbor_task_toml
 
@@ -19,8 +20,8 @@ class SubmitError(RuntimeError):
     """Raised when a submission step cannot proceed."""
 
 
-def discover_task_dirs(paths: Sequence[Path]) -> List[Path]:
-    """Discover single tasks or recursive corpora; deduplicate and sort their directories."""
+def discover_task_dirs(paths: Sequence[Path]) -> list[Path]:
+    """Discover tasks or corpora, deduplicating their sorted directories."""
     found: dict[Path, None] = {}
     for raw in paths:
         expanded = raw.expanduser()
@@ -58,7 +59,9 @@ def rewrite_task_org(task_dir: Path, org: str) -> str:
         with os.fdopen(fd, "r+", encoding="utf-8") as handle:
             fd = None
             config = validate_harbor_task_toml(handle.read())
-            current = (config.task.name if config.task and config.task.name else "") or task_dir.name
+            current = (
+                config.task.name if config.task and config.task.name else ""
+            ) or task_dir.name
             new_name = f"{org}/{current.rsplit('/', 1)[-1]}"
             if current == new_name:
                 return new_name
@@ -69,11 +72,10 @@ def rewrite_task_org(task_dir: Path, org: str) -> str:
             validate_harbor_task_toml(text)
             current_info = os.fstat(handle.fileno())
             named_info = os.stat("task.toml", dir_fd=root_fd, follow_symlinks=False)
-            if (
-                current_info.st_nlink != 1
-                or (current_info.st_dev, current_info.st_ino)
-                != (named_info.st_dev, named_info.st_ino)
-            ):
+            if current_info.st_nlink != 1 or (
+                current_info.st_dev,
+                current_info.st_ino,
+            ) != (named_info.st_dev, named_info.st_ino):
                 raise SubmitError("task.toml changed before rewrite")
             handle.seek(0)
             handle.write(text)
@@ -93,8 +95,9 @@ def harbor_executable() -> str:
     executable = shutil.which("harbor")
     if executable is None:
         raise SubmitError(
-            "the 'harbor' CLI is not on PATH; install the harbor package "
-            "(it ships with skill2env's dependencies) or activate the project environment"
+            "the 'harbor' CLI is not on PATH; install the harbor package (it "
+            "ships with skill2env's dependencies) or activate the project "
+            "environment"
         )
     return executable
 
@@ -123,7 +126,7 @@ def publish(
     *,
     tags: Sequence[str] = (),
     public: bool = False,
-    concurrency: Optional[int] = None,
+    concurrency: int | None = None,
 ) -> int:
     """Run `harbor publish` on the resolved task directories, streaming output."""
     command = [harbor_executable(), "publish", *[str(path) for path in task_dirs]]
@@ -140,10 +143,10 @@ def publish(
 def submit_tasks(
     paths: Sequence[Path],
     *,
-    org: Optional[str] = None,
+    org: str | None = None,
     tags: Sequence[str] = (),
     public: bool = False,
-    concurrency: Optional[int] = None,
+    concurrency: int | None = None,
     dry_run: bool = False,
 ) -> int:
     """End-to-end submission: discover, auth preflight, optional rename, publish."""
@@ -162,9 +165,18 @@ def submit_tasks(
 
     check_auth()
     if org:
-        for task_dir in task_dirs:
-            name = rewrite_task_org(task_dir, org)
-            print(f"task.name set to {name}  [{task_dir}]")
+        with TemporaryDirectory(prefix="skill2env-submit-") as temporary:
+            staged_dirs = []
+            for index, task_dir in enumerate(task_dirs):
+                staged = Path(temporary) / str(index) / task_dir.name
+                shutil.copytree(task_dir, staged, symlinks=True)
+                name = rewrite_task_org(staged, org)
+                print(f"task.name set to {name}  [{task_dir}]")
+                staged_dirs.append(staged)
+            print(f"Publishing {len(staged_dirs)} task(s) to the Harbor registry...")
+            return publish(
+                staged_dirs, tags=tags, public=public, concurrency=concurrency
+            )
     print(f"Publishing {len(task_dirs)} task(s) to the Harbor registry...")
     return publish(task_dirs, tags=tags, public=public, concurrency=concurrency)
 

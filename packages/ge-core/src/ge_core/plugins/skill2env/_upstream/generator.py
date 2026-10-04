@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import hashlib
+import json
 import os
 import random
 import re
@@ -18,17 +18,22 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Callable, Iterator, Optional, Protocol, TypeVar
+from typing import BinaryIO, Protocol, TextIO, TypeVar
 
+from ge_core.gcp_batch.egress import (
+    VM_PLATFORM,
+    sidecar_context_path,
+    sidecar_local_name,
+)
 from ge_core.harbor.source_network import BuildNetwork, build_network_policy
 from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
-from ..contracts import DEFAULT_GENERATION_HOSTS
-
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key
 
+from ..contracts import DEFAULT_GENERATION_HOSTS
 from .axes import AxisPreference, valid_axis_label
 from .models import (
     AssetRecommendation,
@@ -40,8 +45,8 @@ from .models import (
     Workflow,
 )
 from .prompts import creator_prompt, workflow_analysis_prompt
+from .task_config import ENVIRONMENT_CPUS, ENVIRONMENT_MEMORY_MB
 from .tracker import RunTracker
-
 
 DEFAULT_CODEX_VERSION = "0.146.0"
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -53,6 +58,11 @@ DEFAULT_RETRY_BASE_DELAY_SEC = 15.0
 RETRY_MAX_DELAY_SEC = 300.0
 GENERATOR_IMAGE_REVISION = "assets2"
 MAX_CONTROL_BYTES = 64 * 1024
+DEFAULT_CREATOR_RESOURCE_LIMITS = (
+    ("--cpus", str(ENVIRONMENT_CPUS)),
+    ("--memory", f"{ENVIRONMENT_MEMORY_MB}m"),
+    ("--pids-limit", "256"),
+)
 
 # Command permissions deny reads and writes to the shared native login state.
 CONTAINER_CODEX_HOME = PurePosixPath("/skill2env-codex-home")
@@ -95,7 +105,7 @@ _RETRYABLE_CODES = {"codex_failed"}
 _T = TypeVar("_T")
 
 
-def retryable_codex_error(exc: "GeneratorError") -> bool:
+def retryable_codex_error(exc: GeneratorError) -> bool:
     """Classify trusted CLI failures without interpreting the agent transcript."""
     return exc.code in _RETRYABLE_CODES and bool(
         _RETRYABLE_OUTPUT.search(exc.retry_output)
@@ -115,6 +125,7 @@ class GeneratorError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.retry_output = message if retry_output is None else retry_output
+        self.workspace: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -122,7 +133,7 @@ class CreationRun:
     """Creator result and temporary workspace retained for host validation."""
 
     workspace: Path
-    task_dir: Optional[Path]
+    task_dir: Path | None
     result: CreatorResult
     transcript: str
     prompt: str
@@ -170,14 +181,14 @@ class ContainerizedCodexRunner:
     def __init__(
         self,
         *,
-        auth_json: Optional[Path] = None,
+        auth_json: Path | None = None,
         model: str = DEFAULT_MODEL,
         reasoning_effort: str = DEFAULT_REASONING_EFFORT,
         codex_version: str = DEFAULT_CODEX_VERSION,
-        image: Optional[str] = None,
+        image: str | None = None,
         creator_timeout_sec: int = 3600,
-        tracker: Optional[RunTracker] = None,
-        max_parallel_workers: Optional[int] = None,
+        tracker: RunTracker | None = None,
+        max_parallel_workers: int | None = None,
         max_codex_attempts: int = DEFAULT_MAX_CODEX_ATTEMPTS,
         retry_base_delay_sec: float = DEFAULT_RETRY_BASE_DELAY_SEC,
         container_args: tuple[str, ...] = (),
@@ -215,7 +226,7 @@ class ContainerizedCodexRunner:
         self.tracker = tracker
         self.max_codex_attempts = max_codex_attempts
         self.retry_base_delay_sec = retry_base_delay_sec
-        self._shared_codex_home: Optional[Path] = None
+        self._shared_codex_home: Path | None = None
         self._shared_home_lock = threading.Lock()
         # Global cap on concurrent Codex agent containers (planner + creators),
         # regardless of how the calling thread pools are shaped.
@@ -311,7 +322,8 @@ class ContainerizedCodexRunner:
         if not self._external_image and self.codex_version not in reported:
             raise GeneratorError(
                 "codex_version_mismatch",
-                f"generator image reports {reported!r}, expected {self.codex_version!r}",
+                f"generator image reports {reported!r}, "
+                f"expected {self.codex_version!r}",
             )
         if self._external_image:
             self.codex_version = reported or self.codex_version
@@ -320,7 +332,7 @@ class ContainerizedCodexRunner:
         self._prepared = True
 
     def _sandbox_container_args(self) -> list[str]:
-        """Allow the nested Linux sandbox to establish its own restrictions."""
+        """Bound the creator and permit the nested sandbox's own restrictions."""
         # Docker default profiles prevent the nested Codex sandbox from starting.
         # The fake-login probe checks this local boundary, not every sandbox bypass.
         return [
@@ -329,10 +341,19 @@ class ContainerizedCodexRunner:
             "--security-opt",
             "apparmor=unconfined",
             *_docker_user_args(),
+            *[
+                part
+                for flag, value in DEFAULT_CREATOR_RESOURCE_LIMITS
+                if not any(
+                    argument == flag or argument.startswith(flag + "=")
+                    for argument in self.container_args
+                )
+                for part in (flag, value)
+            ],
         ]
 
     def _check_command_sandbox(self) -> None:
-        """Verify denied reads with fake login bytes before mounting native credentials."""
+        """Probe fake-login read denial before mounting native credentials."""
         probe_args = []
         skip_value = False
         for argument in self.container_args:
@@ -427,6 +448,7 @@ class ContainerizedCodexRunner:
                 )
         with self._network_lock:
             if self._creator_network is None:
+                self._ensure_creator_network_image()
                 home = self._ensure_shared_codex_home()
                 root = Path(tempfile.mkdtemp(prefix="creator-network-", dir=home))
                 network = BuildNetwork(root.name, root, self._network_policy)
@@ -451,16 +473,44 @@ class ContainerizedCodexRunner:
                 ],
             ]
 
+    def _ensure_creator_network_image(self) -> None:
+        """Stage Harbor's trusted helper once before standalone namespace allocation."""
+        name = sidecar_local_name()
+        inspect = _host_command(["docker", "image", "inspect", name], timeout=60)
+        if inspect.returncode == 0:
+            return
+        context = sidecar_context_path()
+        build = _host_command(
+            [
+                "docker",
+                "build",
+                "--platform",
+                VM_PLATFORM,
+                "--tag",
+                name,
+                "--file",
+                str(context / "Dockerfile"),
+                str(context),
+            ],
+            timeout=900,
+        )
+        if build.returncode:
+            raise GeneratorError(
+                "creator_network_image_build_failed", _bounded_output(build, 8000)
+            )
+
     def close(self) -> None:
         """Remove private CLI state after all generation processes have stopped."""
-        with self._network_lock:
-            if self._creator_network is not None:
-                asyncio.run(self._creator_network.close(self._network_command))
-                self._creator_network = None
-        with self._shared_home_lock:
-            if self._shared_codex_home is not None:
-                shutil.rmtree(self._shared_codex_home)
-                self._shared_codex_home = None
+        try:
+            with self._network_lock:
+                if self._creator_network is not None:
+                    asyncio.run(self._creator_network.close(self._network_command))
+                    self._creator_network = None
+        finally:
+            with self._shared_home_lock:
+                if self._shared_codex_home is not None:
+                    shutil.rmtree(self._shared_codex_home)
+                    self._shared_codex_home = None
 
     def analyze(
         self,
@@ -469,7 +519,7 @@ class ContainerizedCodexRunner:
         state_dir: Path,
         max_workflows: int = MAX_WORKFLOWS,
     ) -> list[Workflow]:
-        """Identify the distinct instructed workflows in a Skill (host-owned pre-pass)."""
+        """Identify distinct Skill workflows in a host-owned pre-pass."""
         self.prepare()
         return self._retry_codex(
             lambda: self._analyze_once(
@@ -549,7 +599,7 @@ class ContainerizedCodexRunner:
         phase: str,
         variant_index: int,
     ) -> _T:
-        """Retry transient native failures in fresh workspaces after discarding failed output."""
+        """Discard failed output and retry transient errors in fresh workspaces."""
         delay = self.retry_base_delay_sec
         for attempt in range(1, self.max_codex_attempts + 1):
             try:
@@ -652,7 +702,10 @@ class ContainerizedCodexRunner:
                 variant_index=variant_index,
             )
             try:
-                result = CreatorResult.from_dict(_read_control_json(result_path))
+                result_data = _read_control_json(result_path)
+                if not isinstance(result_data, dict):
+                    raise ContractError("creator result must be an object")
+                result = CreatorResult.from_dict(result_data)
             except (OSError, ValueError, ContractError, TypeError) as exc:
                 raise GeneratorError("creator_contract_failed", str(exc)) from exc
 
@@ -899,7 +952,7 @@ MAX_AXIS_POOL_COMBOS = 5
 
 
 def _read_control_json(path: Path) -> object:
-    """Parse bounded creator JSON from a nonfollowing regular, single-link descriptor."""
+    """Read bounded creator JSON through a regular, single-link descriptor."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as handle:
         info = os.fstat(handle.fileno())
@@ -1056,8 +1109,8 @@ def _login_scrubber(auth: Path) -> Scrubber:
 
 
 def _drain_stream(
-    stream: Optional[object],
-    targets: list[Optional[Path]],
+    stream: TextIO | None,
+    targets: list[Path | None],
     capture: list[str],
     scrubber: Scrubber | None = None,
 ) -> None:
@@ -1102,8 +1155,8 @@ def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
                     )
                 _stage_internal_symlink(root / record.path, target, root, destination)
             else:
-                with target.open("xb") as staged:
-                    shutil.copyfileobj(handle, staged)
+                with target.open("xb") as staged_file:
+                    shutil.copyfileobj(handle, staged_file)
                 target.chmod(record.mode)
     for record in bundle.files:
         with _admitted_source_file(root, record) as (_, source):
@@ -1192,7 +1245,7 @@ def _new_workspace(state_dir: Path, prefix: str) -> Path:
 
 
 def _docker_user_args() -> list[str]:
-    """Use the host user so mounted tasks remain writable for host configuration updates."""
+    """Keep mounted tasks writable by the host user."""
     getuid = getattr(os, "getuid", None)
     getgid = getattr(os, "getgid", None)
     if getuid is None or getgid is None:
@@ -1241,7 +1294,7 @@ def _bounded_output(result: subprocess.CompletedProcess[str], limit: int) -> str
 
 
 def _host_command(
-    command: list[str], *, timeout: int
+    command: list[str], *, timeout: float
 ) -> subprocess.CompletedProcess[str]:
     """Run a bounded host command and classify Docker timeout or launch failures."""
     try:

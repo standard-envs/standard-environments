@@ -9,12 +9,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
 from ..contracts import DEFAULT_GENERATION_HOSTS, MAX_CANDIDATE_BYTES
-
 from .batch import BatchConfig, BatchRunner, create_batch_tracker, discover_skills
 from .generator import (
     DEFAULT_CODEX_VERSION,
@@ -28,6 +27,7 @@ from .generator import (
     GeneratorError,
     default_generator_image,
 )
+from .models import GenerationSummary
 from .submit import SubmitError, submit_tasks
 from .tracker import RunTracker, default_runs_root, new_run_id
 from .validation import DEFAULT_MAX_TASK_SIZE_MIB
@@ -40,18 +40,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     generate = subparsers.add_parser(
         "generate",
-        description="Generate host-validated Harbor tasks from every SKILL.md below an input root",
+        description=(
+            "Generate host-validated Harbor tasks from every SKILL.md below "
+            "an input root"
+        ),
     )
     generate.add_argument(
         "--input-root",
         type=Path,
         required=True,
-        help="Directory scanned recursively for SKILL.md (a directory with one SKILL.md works too)",
+        help=(
+            "Directory scanned recursively for SKILL.md (a directory with "
+            "one SKILL.md works too)"
+        ),
     )
     generate.add_argument(
         "--generation-allowed-host",
         action="append",
-        help="Exact public host allowed for creator egress; replaces defaults when supplied",
+        help=(
+            "Exact public host allowed for creator egress; replaces defaults "
+            "when supplied"
+        ),
     )
     generate.add_argument("--out", type=Path, required=True)
     generate.add_argument(
@@ -72,7 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-parallel-workers",
         type=int,
         default=4,
-        help="Maximum Codex agents (planner + creators) running concurrently across the batch",
+        help=(
+            "Maximum Codex agents (planner + creators) running concurrently "
+            "across the batch"
+        ),
     )
     generate.add_argument(
         "--max-task-size-mib",
@@ -110,7 +122,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--codex-max-attempts",
         type=int,
         default=DEFAULT_MAX_CODEX_ATTEMPTS,
-        help="Attempts per Codex call before a transient failure (rate limit, auth refresh race) becomes fatal",
+        help=(
+            "Attempts per Codex call before a transient failure (rate limit, "
+            "auth refresh race) becomes fatal"
+        ),
     )
     generate.add_argument(
         "--codex-retry-base-sec",
@@ -139,7 +154,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     submit.add_argument(
         "--org",
-        help="Rewrite the task package org before publishing (task.name becomes <org>/<task>)",
+        help=(
+            "Rewrite the task package org before publishing (task.name "
+            "becomes <org>/<task>)"
+        ),
     )
     submit.add_argument(
         "--tag",
@@ -166,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> None:
+def main(argv: list[str] | None = None) -> None:
     """Dispatch the parsed command after checking generation limits."""
     args = build_parser().parse_args(argv)
     if args.command == "generate":
@@ -236,10 +254,14 @@ def _run_generate(args: argparse.Namespace) -> None:
     specs = discover_skills(input_root, output_root, run_dir)
     if not specs:
         raise SystemExit(f"no SKILL.md files found under: {input_root}")
-    tracker = create_batch_tracker(config, specs)
-    print(f"Run state and creator logs: {run_dir}")
-    runner = _make_runner(args, tracker)
     try:
+        runner = _make_runner(args, None)
+    except ValueError as exc:
+        raise SystemExit(f"invalid generation settings: {exc}") from exc
+    try:
+        tracker = create_batch_tracker(config, specs)
+        runner.tracker = tracker
+        print(f"Run state and creator logs: {run_dir}")
         tracker.update_run("Preparing generator image")
         print("Preparing generator image...")
         try:
@@ -251,12 +273,12 @@ def _run_generate(args: argparse.Namespace) -> None:
             raise SystemExit(f"generator setup failed [{exc.code}]: {exc}") from exc
         except KeyboardInterrupt:
             _finish_interrupted(tracker, "Generation interrupted during setup")
-            raise SystemExit(130)
+            raise SystemExit(130) from None
         tracker.update_run("Generator ready; starting generation pipeline")
         try:
             summary = _run_batch_with_progress(config, specs, runner, tracker)
         except KeyboardInterrupt:
-            raise SystemExit(130)
+            raise SystemExit(130) from None
         print(json.dumps(summary, indent=2, sort_keys=True))
         retained = summary.get("retained_tasks", 0)
         passed = bool(summary.get("acceptance_gate", {}).get("passed", False))
@@ -273,10 +295,10 @@ def _run_generate(args: argparse.Namespace) -> None:
 
 def _run_batch_with_progress(
     config: BatchConfig,
-    specs: List[Any],
+    specs: list[Any],
     runner: ContainerizedCodexRunner,
     tracker: RunTracker,
-) -> Dict[str, object]:
+) -> GenerationSummary:
     """Run the batch while rendering one overall progress line from tracker state."""
     progress = Progress(
         TextColumn("[bold cyan]generating[/bold cyan]"),
@@ -289,7 +311,7 @@ def _run_batch_with_progress(
         "generate", total=len(tracker.manifest["jobs"]), detail="starting"
     )
 
-    def on_status(payload: Dict[str, Any]) -> None:
+    def on_status(payload: dict[str, Any]) -> None:
         """Render current terminal-job counts and running task outcomes."""
         counts = payload.get("counts", {})
         detail = (
@@ -332,7 +354,7 @@ def _run_submit(args: argparse.Namespace) -> None:
 
 
 def _make_runner(
-    args: argparse.Namespace, tracker: RunTracker
+    args: argparse.Namespace, tracker: RunTracker | None
 ) -> ContainerizedCodexRunner:
     """Apply CLI model, credential, timeout and retry settings to the creator runner."""
     return ContainerizedCodexRunner(
@@ -358,7 +380,8 @@ def _validate_generation_args(args: argparse.Namespace) -> None:
         raise SystemExit("numeric limits must be positive")
     if not 1 <= args.max_task_size_mib <= MAX_CANDIDATE_BYTES // 1024**2:
         raise SystemExit(
-            f"--max-task-size-mib must be between 1 and {MAX_CANDIDATE_BYTES // 1024**2}"
+            "--max-task-size-mib must be between 1 and "
+            f"{MAX_CANDIDATE_BYTES // 1024**2}"
         )
     if args.codex_max_attempts < 1 or args.codex_retry_base_sec <= 0:
         raise SystemExit("retry settings must be positive")

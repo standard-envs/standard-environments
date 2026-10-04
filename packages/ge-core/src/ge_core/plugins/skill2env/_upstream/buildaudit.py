@@ -16,11 +16,12 @@ import shlex
 import subprocess
 import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Lock
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Protocol
 
 from harbor.job import Job
 from harbor.models.job.config import DatasetConfig, JobConfig
@@ -31,7 +32,6 @@ from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 
 from .task_config import validate_harbor_task_toml
 from .validation import reward_max, reward_passes
-
 
 _FROM = re.compile(
     r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$",
@@ -102,10 +102,12 @@ def external_base_images(dockerfile: str) -> list[str]:
     """Return static external FROM references, excluding scratch and prior stages."""
     from ge_core.harbor.image_sources import (
         ImageSourceError,
+        _leading_flags,
         dockerfile_dependencies,
         dockerfile_frontend,
+    )
+    from ge_core.harbor.image_sources import (
         _dockerfile_instructions as source_instructions,
-        _leading_flags,
     )
 
     try:
@@ -160,7 +162,7 @@ def external_base_images(dockerfile: str) -> list[str]:
 
 
 def _check_add_sources(instruction: str) -> None:
-    """Refuse remote or expanded ADD sources without inspecting flags or destinations."""
+    """Refuse remote or expanded ADD sources; preserve flags and destinations."""
     from ge_core.harbor.image_sources import _raw_words
 
     parts = instruction.split(None, 1)
@@ -228,7 +230,7 @@ def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]
         end = start
         while line.rstrip().endswith(escape) and not line.rstrip().endswith(escape * 2):
             line = line.rstrip()[:-1]
-            for end, continuation in lines:
+            for _end, continuation in lines:
                 if continuation.strip() and not continuation.lstrip().startswith("#"):
                     line += continuation
                     break
@@ -509,21 +511,36 @@ class BuildAuditor:
                         timeout=self.registry_timeout_sec,
                         env=env,
                     )
+                    digest = (
+                        _verified_pinned_digest(result.stdout or "", pinned)
+                        if pinned
+                        else _manifest_digest(result.stdout or "")
+                    )
+                    if result.returncode == 0 and digest is not None:
+                        reference = base if pinned else f"{base}@{digest}"
+                        configs = _docker(
+                            [
+                                "buildx",
+                                "imagetools",
+                                "inspect",
+                                "--format",
+                                "{{json .Image}}",
+                                reference,
+                            ],
+                            timeout=self.registry_timeout_sec,
+                            env=env,
+                        )
+                        if configs.returncode:
+                            raise RegistryResolutionError(_tail(configs))
+                        _check_inherited_build_triggers(configs.stdout or "")
+                        return digest
+                    if pinned and result.returncode == 0:
+                        raise BuildAuditError(
+                            "registry manifest bytes differ from the immutable pin"
+                        )
+                    last_error = _tail(result)
             except RegistryResolutionError as exc:
                 last_error = str(exc)
-            else:
-                digest = (
-                    _verified_pinned_digest(result.stdout or "", pinned)
-                    if pinned
-                    else _manifest_digest(result.stdout or "")
-                )
-                if result.returncode == 0 and digest is not None:
-                    return digest
-                if pinned and result.returncode == 0:
-                    raise BuildAuditError(
-                        "registry manifest bytes differ from the immutable pin"
-                    )
-                last_error = _tail(result)
             if attempt < self.registry_attempts:
                 # Exponential backoff: Docker Hub's unauthenticated pull
                 # limit needs far longer pauses than a linear ramp gives.
@@ -537,6 +554,22 @@ class BuildAuditor:
             f"registry resolution failed after "
             f"{self.registry_attempts} attempts for {base}: {last_error}"
         )
+
+
+def _check_inherited_build_triggers(value: str) -> None:
+    """Refuse inherited build instructions in every config of the pinned image."""
+    try:
+        images = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise RegistryResolutionError("base image configs are not JSON") from exc
+    if not isinstance(images, dict) or not images:
+        raise RegistryResolutionError("base image configs are unavailable")
+    configs = [images] if "config" in images else list(images.values())
+    for image in configs:
+        if not isinstance(image, dict) or not isinstance(image.get("config"), dict):
+            raise RegistryResolutionError("base image config has an invalid shape")
+        if image["config"].get("OnBuild"):
+            raise BuildAuditError("base image ONBUILD instructions are not supported")
 
 
 def _verified_pinned_digest(value: str, expected: str) -> str | None:

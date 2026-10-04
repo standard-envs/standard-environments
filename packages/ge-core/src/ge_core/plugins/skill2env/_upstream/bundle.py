@@ -13,14 +13,13 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import yaml
 
 from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 
 from .models import ContractError, FileRecord, SkillBundle
-
 
 MAX_FRONTMATTER_BYTES = 64 * 1024
 ENTRY_DOCUMENTS = ("SKILL.md", "AGENTS.md", "skill-card.md")
@@ -46,7 +45,7 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
         raise BundleError("skill_not_found", f"skill directory not found: {skill_root}")
 
     entry_document = _find_entry_document(skill_root)
-    records: List[FileRecord] = []
+    records: list[FileRecord] = []
     aggregate = hashlib.sha256()
 
     for file_path in _walk_files(skill_root):
@@ -70,7 +69,7 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
         mode = EXECUTABLE_MODE if file_path.stat().st_mode & 0o111 else REGULAR_MODE
         aggregate.update(relative.encode("utf-8"))
         aggregate.update(b"\0")
-        aggregate.update(f"{mode:o}\0{link_target or ''}\0".encode("utf-8"))
+        aggregate.update(f"{mode:o}\0{link_target or ''}\0".encode())
         aggregate.update(bytes.fromhex(digest))
         records.append(
             FileRecord(relative, size, digest, kind, line_count, mode, link_target)
@@ -124,12 +123,12 @@ def _find_entry_document(root: Path) -> Path:
     raise BundleError("entry_missing", f"no supported entry document under {root}")
 
 
-def _walk_files(root: Path) -> List[Path]:
+def _walk_files(root: Path) -> list[Path]:
     """Inventory regular source files without following directory links."""
-    paths: List[Path] = []
+    paths: list[Path] = []
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
-        kept_dirs: List[str] = []
+        kept_dirs: list[str] = []
         for name in sorted(dirs):
             candidate = current_path / name
             if candidate.is_symlink():
@@ -162,7 +161,7 @@ def _walk_files(root: Path) -> List[Path]:
     return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
 
 
-def _inspect_file(path: Path) -> Tuple[int, str, str, int]:
+def _inspect_file(path: Path) -> tuple[int, str, str, int]:
     """Hash and classify a file incrementally so large assets need not be buffered."""
     digest = hashlib.sha256()
     decoder = codecs.getincrementaldecoder("utf-8")()
@@ -193,17 +192,17 @@ def _inspect_file(path: Path) -> Tuple[int, str, str, int]:
             last = ""
             handle.seek(0)
             with io.TextIOWrapper(handle, encoding="utf-8", newline=None) as text:
-                for chunk in iter(lambda: text.read(65536), ""):
-                    line_count += chunk.count("\n")
-                    last = chunk[-1]
+                for text_chunk in iter(lambda: text.read(65536), ""):
+                    line_count += text_chunk.count("\n")
+                    last = text_chunk[-1]
             if last and last != "\n":
                 line_count += 1
     return size, digest.hexdigest(), "text" if is_text else "binary", line_count
 
 
-def _parse_frontmatter_file(path: Path) -> Dict[str, Any]:
+def _parse_frontmatter_file(path: Path) -> dict[str, Any]:
     """Read metadata only from a regular source descriptor."""
-    lines: List[str] = []
+    lines: list[str] = []
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
@@ -236,8 +235,7 @@ def _parse_frontmatter_file(path: Path) -> Dict[str, Any]:
 def _check_metadata_yaml(text: str) -> None:
     """Refuse aliases and bound metadata event count and depth before construction."""
     nodes = depth = 0
-    for event in yaml.parse(text):
-        nodes += 1
+    for nodes, event in enumerate(yaml.parse(text), start=1):
         if isinstance(event, yaml.events.AliasEvent):
             raise BundleError(
                 "invalid_metadata", "skill metadata aliases are not supported"

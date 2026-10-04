@@ -43,6 +43,25 @@ RAW_INDEX = (
     + "\n"
 )
 INDEX_DIGEST = "sha256:" + hashlib.sha256(RAW_INDEX.encode()).hexdigest()
+IMAGE_CONFIGS = json.dumps(
+    {
+        f"linux/{architecture}": {
+            "architecture": architecture,
+            "os": "linux",
+            "config": {},
+        }
+        for architecture in ("amd64", "arm64")
+    }
+)
+
+
+def _lookup_commands(base):
+    """Require one raw manifest lookup and one inspection of its exact pinned config."""
+    reference = base if "@" in base else f"{base}@{INDEX_DIGEST}"
+    return [
+        ["buildx", "imagetools", "inspect", "--raw", base],
+        ["buildx", "imagetools", "inspect", "--format", "{{json .Image}}", reference],
+    ]
 
 
 def _fake_harbor(monkeypatch, sidecars, rewards):
@@ -203,18 +222,9 @@ def test_multiarch_tag_pins_raw_index_without_losing_from_platform(
     calls = []
 
     def inspect(args, **kwargs):
-        """Expose both raw OCI data and the old verbose platform descriptors."""
+        """Expose exact raw OCI bytes and both platform image configurations."""
         calls.append(args)
-        payload = (
-            RAW_INDEX
-            if args[0] == "buildx"
-            else json.dumps(
-                [
-                    {"Descriptor": manifest}
-                    for manifest in json.loads(RAW_INDEX)["manifests"]
-                ]
-            )
-        )
+        payload = RAW_INDEX if "--raw" in args else IMAGE_CONFIGS
         return subprocess.CompletedProcess(args, 0, payload, "")
 
     monkeypatch.setattr(buildaudit, "_docker", inspect)
@@ -232,7 +242,9 @@ def test_multiarch_tag_pins_raw_index_without_losing_from_platform(
         f"FROM --platform=linux/arm64 python:3.12-slim@{INDEX_DIGEST} AS arm\n"
         f"FROM --platform=linux/amd64 python:3.12-slim@{INDEX_DIGEST} AS amd\n"
     )
-    assert calls == [["buildx", "imagetools", "inspect", "--raw", "python:3.12-slim"]]
+    assert calls == _lookup_commands("python:3.12-slim")
+    assert auditor._resolve_bases(["python:3.12-slim"]) == digests
+    assert calls == _lookup_commands("python:3.12-slim")
 
 
 @pytest.mark.parametrize("pinned", [False, True])
@@ -249,7 +261,8 @@ def test_registry_transport_failure_retries_before_using_raw_digest(
         calls.append(args)
         if len(calls) < 3:
             raise buildaudit.RegistryResolutionError("registry unavailable")
-        return subprocess.CompletedProcess(args, 0, RAW_INDEX, "")
+        payload = RAW_INDEX if "--raw" in args else IMAGE_CONFIGS
+        return subprocess.CompletedProcess(args, 0, payload, "")
 
     monkeypatch.setattr(buildaudit, "_docker", inspect)
     monkeypatch.setattr(buildaudit.time, "sleep", sleeps.append)
@@ -259,17 +272,22 @@ def test_registry_transport_failure_retries_before_using_raw_digest(
         )
         == INDEX_DIGEST
     )
-    assert len(calls) == 3
+    raw, config = _lookup_commands(base)
+    assert calls == [raw, raw, raw, config]
     assert sleeps == [1, 2]
 
 
 @pytest.mark.parametrize("payload", ["not JSON", "[]", '{"schemaVersion":1}'])
 def test_tag_resolution_refuses_non_schema_two_raw_bytes(monkeypatch, payload):
     """Only parseable schema-two manifest bytes can become an image pin."""
-    monkeypatch.setattr(
-        buildaudit,
-        "_docker",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, payload, ""),
-    )
+    calls = []
+
+    def inspect(args, **kwargs):
+        """Record malformed manifest reads and missing config evidence."""
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, payload, "")
+
+    monkeypatch.setattr(buildaudit, "_docker", inspect)
     with pytest.raises(buildaudit.RegistryResolutionError):
         buildaudit.BuildAuditor(registry_attempts=1)._resolve_base("python:3.12-slim")
+    assert calls == [_lookup_commands("python:3.12-slim")[0]]

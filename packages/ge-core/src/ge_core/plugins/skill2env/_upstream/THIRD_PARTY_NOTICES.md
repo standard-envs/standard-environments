@@ -96,3 +96,11 @@ GE’s local modifications add creator egress policy, anonymous image resolution
 source and task execution-mode identity, bounded control-file intake and offline
 solver/grader builds. The pinned NVIDIA snapshot, copyright headers and component
 licenses remain unchanged; no skill collection is bundled.
+
+Standalone creator setup builds a missing egress helper from GE's installed,
+pinned Harbor package context, retaining that context's Dockerfile and runtime
+files. Existing staged images and caller-owned network namespaces are reused.
+
+GE also adds bounded standalone processes, receipt-preserving submission, inherited
+base-trigger refusal and a public module CLI; lint/type corrections retain the
+upstream licensing and attribution.
