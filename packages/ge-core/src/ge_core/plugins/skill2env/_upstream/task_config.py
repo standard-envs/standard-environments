@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: refuse linked or special files before authoritative host writes.
 
 """Authoritative Harbor task configuration generation and validation."""
 
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 from typing import Iterable, Mapping
 
@@ -18,6 +21,8 @@ from harbor.models.task.config import (
     VerifierConfig,
 )
 from pydantic import ValidationError
+
+from ..contracts import validate_regular_tree
 
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
@@ -111,6 +116,7 @@ def write_authoritative_task_toml(
     base_image_pins: Mapping[str, str] | None = None,
 ) -> Path:
     """Replace any agent-authored task.toml with the authoritative host version."""
+    validate_regular_tree(task_dir)
     config = build_authoritative_task_config(
         task_name=task_name,
         bundle=bundle,
@@ -121,7 +127,20 @@ def write_authoritative_task_toml(
     text = config.model_dump_toml().rstrip() + "\n"
     validate_harbor_task_toml(text)
     path = task_dir / "task.toml"
-    path.write_text(text, encoding="utf-8")
+    directory = os.open(task_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        descriptor = os.open(
+            "task.toml", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o644, dir_fd=directory,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise HarborTaskConfigError("task.toml must be a single-link regular file")
+            handle.truncate(0)
+            handle.write(text)
+    finally:
+        os.close(directory)
     return path
 
 

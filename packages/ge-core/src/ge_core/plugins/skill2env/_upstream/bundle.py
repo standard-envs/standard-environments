@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# GE modification: count text lines in bounded chunks during intake.
+# GE modification: bound line reads and refuse special files before source reads.
 
 """Load complete Agent Skill directories with stable provenance and no size policy."""
 
@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import io
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -95,6 +97,7 @@ def _find_entry_document(root: Path) -> Path:
 
 
 def _walk_files(root: Path) -> List[Path]:
+    """Inventory regular source files without following directory links."""
     paths: List[Path] = []
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
@@ -115,7 +118,14 @@ def _walk_files(root: Path) -> List[Path]:
             kept_dirs.append(name)
         dirs[:] = kept_dirs
         for name in sorted(files):
-            paths.append(current_path / name)
+            candidate = current_path / name
+            try:
+                mode = candidate.stat().st_mode
+            except OSError as exc:
+                raise BundleError("file_unreadable", f"cannot inspect {candidate.name}") from exc
+            if not stat.S_ISREG(mode):
+                raise BundleError("file_not_regular", f"special source file: {candidate.name}")
+            paths.append(candidate)
     return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
 
 
@@ -125,7 +135,10 @@ def _inspect_file(path: Path) -> Tuple[int, str, str, int]:
     decoder = codecs.getincrementaldecoder("utf-8")()
     size = 0
     is_text = True
-    with path.open("rb") as handle:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise BundleError("file_not_regular", f"special source file: {path.name}")
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             size += len(chunk)
             digest.update(chunk)
@@ -142,21 +155,26 @@ def _inspect_file(path: Path) -> Tuple[int, str, str, int]:
             except UnicodeDecodeError:
                 is_text = False
 
-    line_count = 0
-    if is_text:
-        last = ""
-        with path.open("r", encoding="utf-8", newline=None) as handle:
-            for chunk in iter(lambda: handle.read(65536), ""):
-                line_count += chunk.count("\n")
-                last = chunk[-1]
-        if last and last != "\n":
-            line_count += 1
+        line_count = 0
+        if is_text:
+            last = ""
+            handle.seek(0)
+            with io.TextIOWrapper(handle, encoding="utf-8", newline=None) as text:
+                for chunk in iter(lambda: text.read(65536), ""):
+                    line_count += chunk.count("\n")
+                    last = chunk[-1]
+            if last and last != "\n":
+                line_count += 1
     return size, digest.hexdigest(), "text" if is_text else "binary", line_count
 
 
 def _parse_frontmatter_file(path: Path) -> Dict[str, Any]:
+    """Read metadata only from a regular source descriptor."""
     lines: List[str] = []
-    with path.open("r", encoding="utf-8") as handle:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise BundleError("file_not_regular", f"special source file: {path.name}")
         if handle.readline().strip() != "---":
             return {}
         for line in handle:

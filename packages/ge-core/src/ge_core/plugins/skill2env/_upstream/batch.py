@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: verify retained completion receipts before resuming tasks.
 
 """Batch orchestration for monitored skill generation runs."""
 
@@ -11,12 +12,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .buildaudit import BuildAuditor
+from ..contracts import validate_regular_tree
+from .buildaudit import BuildAuditor, task_digest
 from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner
 from .output import safe_name, write_corpus_manifest
 from .pipeline import PipelineConfig, SkillPipeline
+from .task_config import HarborTaskConfigError, validate_harbor_task_toml
 from .tracker import RunTracker, make_job_id, utc_now
-from .validation import DEFAULT_MAX_TASK_SIZE_MIB, TaskPostChecker
+from .validation import DEFAULT_MAX_TASK_SIZE_MIB, REQUIRED_FILES, TaskPostChecker
 
 
 DONE_MARKER = ".skill2env_done.json"
@@ -121,6 +124,8 @@ def create_batch_tracker(config: BatchConfig, specs: List[SkillSpec]) -> RunTrac
 
 
 class BatchRunner:
+    """Coordinate skill workers and verify durable resume receipts."""
+
     def __init__(
         self,
         config: BatchConfig,
@@ -233,11 +238,21 @@ class BatchRunner:
         if status not in FINISHED_STATUSES:
             return
         spec.output.mkdir(parents=True, exist_ok=True)
+        attempts = []
+        for attempt in summary.get("attempts", []):
+            if attempt.get("status") != "retained":
+                continue
+            try:
+                relative = Path(attempt["path"]).resolve().relative_to(spec.output.resolve())
+            except (KeyError, TypeError, ValueError, OSError):
+                return
+            attempts.append({"path": relative.as_posix(), "digest": attempt.get("digest")})
         payload = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "skill": spec.relative,
             "status": status,
             "retained_tasks": int(summary.get("retained_tasks", 0)),
+            "attempts": attempts,
             "run_id": self.config.run_dir.name,
             "completed_at": utc_now(),
         }
@@ -309,23 +324,65 @@ def _aggregate_summaries(
 
 
 def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
-    """Return the prior completion state for a skill, or None if it must run.
-
-    Prefers the durable done marker; falls back to detecting published tasks so
-    runs that predate markers still resume past their retained skills.
-    """
+    """Resume verified completion receipts, or structurally valid pre-marker tasks."""
     marker = spec.output / DONE_MARKER
-    if marker.is_file():
+    if marker.exists() or marker.is_symlink():
+        if marker.is_symlink() or not marker.is_file():
+            return None
         try:
             data = json.loads(marker.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = None
-        if isinstance(data, dict) and data.get("status") in FINISHED_STATUSES:
-            return data
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(data, dict) or data.get("status") not in FINISHED_STATUSES:
+            return None
+        retained = data.get("retained_tasks")
+        if type(retained) is not int or retained < 0:
+            return None
+        if data["status"] == "skipped":
+            return data if retained == 0 else None
+        attempts = data.get("attempts")
+        if not isinstance(attempts, list) or len(attempts) != retained or retained == 0:
+            return None
+        paths = set()
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                return None
+            relative = attempt.get("path")
+            digest = attempt.get("digest")
+            if not isinstance(relative, str) or not isinstance(digest, str) or not digest:
+                return None
+            path = Path(relative)
+            if path.is_absolute() or not path.parts or ".." in path.parts:
+                return None
+            absolute = spec.output / path
+            try:
+                local = absolute.resolve() == spec.output.resolve() / path
+            except (OSError, RuntimeError):
+                return None
+            if not local:
+                return None
+            if path.as_posix() in paths or not _valid_published_task(absolute, digest):
+                return None
+            paths.add(path.as_posix())
+        return data
     published = sorted(spec.output.glob("task_*/task.toml"))
-    if published:
+    if published and all(_valid_published_task(path.parent) for path in published):
         return {"status": "retained", "retained_tasks": len(published), "legacy": True}
     return None
+
+
+def _valid_published_task(path: Path, digest: Optional[str] = None) -> bool:
+    """Check task structure and compare accepted bytes when a receipt is available."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    if any(not (path / relative).is_file() for relative in REQUIRED_FILES):
+        return False
+    try:
+        validate_regular_tree(path)
+        validate_harbor_task_toml((path / "task.toml").read_text(encoding="utf-8"))
+        return digest is None or task_digest(path) == digest
+    except (OSError, UnicodeError, ValueError, HarborTaskConfigError):
+        return False
 
 
 def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:

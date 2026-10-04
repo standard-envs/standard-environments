@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: stop and roll back publication after batch cancellation.
 
 """One creator call per task followed by host-owned acceptance."""
 
@@ -52,6 +53,8 @@ class PipelineConfig:
 
 
 class SkillPipeline:
+    """Create, audit and publish skill variants while honoring cancellation."""
+
     def __init__(
         self,
         config: PipelineConfig,
@@ -237,8 +240,8 @@ class SkillPipeline:
         workflows: Optional[List] = None,
         task_name: Optional[str] = None,
     ) -> Dict[str, object]:
-        if self.tracker is not None and self.tracker.cancelled:
-            raise GeneratorError("cancelled", "Batch generation was interrupted")
+        """Create and audit a variant without publishing after cancellation."""
+        self._check_cancelled()
         if task_name is None:
             task_name = format_task_name(bundle.id)
         workflow = workflows[variant % len(workflows)] if workflows else None
@@ -346,6 +349,7 @@ class SkillPipeline:
                 }
 
             self._update_job(variant, "running", "accepting", "Harbor Oracle and NOP")
+            self._check_cancelled()
             audit = self.auditor.audit(
                 run.task_dir,
                 audit_dir=private_dir / "acceptance",
@@ -368,11 +372,17 @@ class SkillPipeline:
                 }
 
             self._update_job(variant, "running", "publishing", "Publishing retained task")
+            self._check_cancelled()
             published = publish_task(
                 candidate=run.task_dir,
                 output_dir=self.config.output_dir,
                 task_name=task_name,
             )
+            try:
+                self._check_cancelled()
+            except GeneratorError:
+                shutil.rmtree(published)
+                raise
             self._update_job(variant, "succeeded", "complete", str(published))
             return {
                 "task_name": task_name,
@@ -386,6 +396,11 @@ class SkillPipeline:
             }
         finally:
             shutil.rmtree(run.workspace, ignore_errors=True)
+
+    def _check_cancelled(self) -> None:
+        """Stop new acceptance or publication once the run has been interrupted."""
+        if self.tracker is not None and self.tracker.cancelled:
+            raise GeneratorError("cancelled", "Batch generation was interrupted")
 
     @staticmethod
     def _retain_rejected_candidate(task_dir: Path, private_dir: Path) -> None:

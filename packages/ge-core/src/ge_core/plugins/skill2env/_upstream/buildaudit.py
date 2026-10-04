@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Modified by General Environments: verify pinned registry bytes through Buildx.
+# GE modification: reject terminal reward errors and preserve multiarch base selection.
 
 """Host-owned base-image checks and Harbor Oracle/NOP acceptance."""
 
@@ -23,8 +23,10 @@ from harbor.job import Job
 from harbor.models.job.config import DatasetConfig, JobConfig
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig
 
+from ge_core.harbor.reward_errors import collect_reward_errors
+
 from .task_config import validate_harbor_task_toml
-from .validation import reward_mean, reward_passes
+from .validation import reward_max, reward_passes
 
 
 _FROM = re.compile(
@@ -145,7 +147,9 @@ class HarborTrialRunner:
         agent: str,
         jobs_dir: Path,
     ) -> dict[str, float | int]:
+        """Return one complete Harbor grade, rejecting terminal verifier errors."""
         async def execute() -> dict[str, float | int]:
+            """Read the result and its root or step error evidence from the job."""
             config = JobConfig(
                 job_name=agent,
                 jobs_dir=jobs_dir,
@@ -175,6 +179,12 @@ class HarborTrialRunner:
                 )
             if trial.verifier_result is None or trial.verifier_result.rewards is None:
                 raise BuildAuditError(f"Harbor {agent} produced no verifier reward")
+            reward_errors = collect_reward_errors(job.job_dir / trial.trial_name)
+            if reward_errors:
+                raise BuildAuditError(
+                    f"Harbor {agent} produced terminal reward errors: "
+                    + ", ".join(sorted(reward_errors))
+                )
             return trial.verifier_result.rewards
 
         return asyncio.run(execute())
@@ -193,13 +203,14 @@ class BuildAuditor:
         retry_max_backoff_sec: float = 120.0,
         nop_reward_threshold: float = 0.0,
     ):
+        """Configure registry retries and the maximum accepted NOP dimension."""
         self.trial_runner = trial_runner or HarborTrialRunner()
         self.registry_attempts = registry_attempts
         self.registry_timeout_sec = registry_timeout_sec
         self.retry_backoff_sec = retry_backoff_sec
         self.retry_max_backoff_sec = retry_max_backoff_sec
         # Graded verifiers must not hand the pristine state free partial credit:
-        # the mean NOP reward may not exceed this threshold.
+        # no NOP reward dimension may exceed this threshold.
         self.nop_reward_threshold = nop_reward_threshold
         # A batch shares one auditor across its workers. Cache only successfully
         # resolved immutable digests so repeated candidates do not exhaust the
@@ -208,6 +219,7 @@ class BuildAuditor:
         self._base_image_cache_lock = Lock()
 
     def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport:
+        """Pin public bases and require complete valid Oracle and NOP grades."""
         task_dir = task_dir.resolve()
         audit_dir.mkdir(parents=True, exist_ok=True)
         report = BuildAuditReport(
@@ -266,11 +278,11 @@ class BuildAuditor:
                 agent="nop",
                 jobs_dir=audit_dir / "harbor",
             )
-            nop_mean = reward_mean(report.nop_reward)
-            if nop_mean > self.nop_reward_threshold:
+            nop_max = reward_max(report.nop_reward)
+            if nop_max > self.nop_reward_threshold:
                 raise BuildAuditError(
                     f"Harbor NOP earned reward on pristine state "
-                    f"(mean {nop_mean:g} > threshold {self.nop_reward_threshold:g})"
+                    f"(max {nop_max:g} > threshold {self.nop_reward_threshold:g})"
                 )
         except (BuildAuditError, OSError, RuntimeError, ValueError) as exc:
             report.reason_code = "nop_failed"
@@ -314,9 +326,7 @@ class BuildAuditor:
         for attempt in range(1, self.registry_attempts + 1):
             try:
                 result = _docker(
-                    ["buildx", "imagetools", "inspect", "--raw", base]
-                    if pinned
-                    else ["manifest", "inspect", "--verbose", base],
+                    ["buildx", "imagetools", "inspect", "--raw", base],
                     timeout=self.registry_timeout_sec,
                 )
             except RegistryResolutionError as exc:
@@ -351,40 +361,19 @@ def _verified_pinned_digest(value: str, expected: str) -> str | None:
     """Require registry manifest bytes to hash to the requested immutable pin."""
     if _DIGEST.fullmatch(expected) is None:
         return None
+    digest = _manifest_digest(value)
+    return digest if digest == expected else None
+
+
+def _manifest_digest(value: str) -> str | None:
+    """Hash raw schema-two manifest or index bytes without choosing a platform."""
     try:
         manifest = json.loads(value)
     except json.JSONDecodeError:
         return None
     if not isinstance(manifest, dict) or manifest.get("schemaVersion") != 2:
         return None
-    digest = "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
-    return digest if digest == expected else None
-
-
-def _manifest_digest(value: str) -> str | None:
-    """Extract one runnable Linux manifest digest from Docker's verbose JSON."""
-    try:
-        payload = json.loads(value)
-    except json.JSONDecodeError:
-        return None
-    entries = payload if isinstance(payload, list) else [payload]
-    fallback: str | None = None
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        descriptor = entry.get("Descriptor")
-        if not isinstance(descriptor, dict):
-            continue
-        digest = descriptor.get("digest")
-        if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
-            continue
-        fallback = fallback or digest
-        target = descriptor.get("platform")
-        if isinstance(target, dict) and target.get("os") == "linux":
-            architecture = target.get("architecture")
-            if isinstance(architecture, str) and architecture != "unknown":
-                return digest
-    return fallback
+    return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:

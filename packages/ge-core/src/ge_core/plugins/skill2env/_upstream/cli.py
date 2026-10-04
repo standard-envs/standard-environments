@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: close private runner state on every generation exit.
 
 """Command-line entry point for skill2env."""
 
@@ -170,6 +171,7 @@ def main(argv: Optional[List[str]] = None) -> None:
 
 
 def _run_generate(args: argparse.Namespace) -> None:
+    """Generate a batch and always release its private runner state."""
     input_root = args.input_root.expanduser().resolve()
     if not input_root.is_dir():
         raise SystemExit(f"--input-root is not a directory: {input_root}")
@@ -202,28 +204,34 @@ def _run_generate(args: argparse.Namespace) -> None:
     tracker = create_batch_tracker(config, specs)
     print(f"Run state and creator logs: {run_dir}")
     runner = _make_runner(args, tracker)
-    tracker.update_run("Preparing generator image")
-    print("Preparing generator image...")
     try:
-        runner.prepare()
-    except GeneratorError as exc:
-        _finish_setup_failure(tracker, f"generator setup failed [{exc.code}]: {exc}")
-        raise SystemExit(f"generator setup failed [{exc.code}]: {exc}") from exc
-    except KeyboardInterrupt:
-        _finish_interrupted(tracker, "Generation interrupted during setup")
-        raise SystemExit(130)
-    tracker.update_run("Generator ready; starting generation pipeline")
-    try:
-        summary = _run_batch_with_progress(config, specs, runner, tracker)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    print(json.dumps(summary, indent=2, sort_keys=True))
-    retained = summary.get("retained_tasks", 0)
-    passed = bool(summary.get("acceptance_gate", {}).get("passed", False))
-    if not isinstance(retained, int) or retained == 0:
-        raise SystemExit(2)
-    if not passed:
-        raise SystemExit(1)
+        tracker.update_run("Preparing generator image")
+        print("Preparing generator image...")
+        try:
+            runner.prepare()
+        except GeneratorError as exc:
+            _finish_setup_failure(tracker, f"generator setup failed [{exc.code}]: {exc}")
+            raise SystemExit(f"generator setup failed [{exc.code}]: {exc}") from exc
+        except KeyboardInterrupt:
+            _finish_interrupted(tracker, "Generation interrupted during setup")
+            raise SystemExit(130)
+        tracker.update_run("Generator ready; starting generation pipeline")
+        try:
+            summary = _run_batch_with_progress(config, specs, runner, tracker)
+        except KeyboardInterrupt:
+            raise SystemExit(130)
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        retained = summary.get("retained_tasks", 0)
+        passed = bool(summary.get("acceptance_gate", {}).get("passed", False))
+        if not isinstance(retained, int) or retained == 0:
+            raise SystemExit(2)
+        if not passed:
+            raise SystemExit(1)
+    finally:
+        try:
+            runner.cancel_all()
+        finally:
+            runner.close()
 
 
 def _run_batch_with_progress(

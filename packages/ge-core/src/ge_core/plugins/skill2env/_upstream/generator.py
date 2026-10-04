@@ -1,16 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Modified by General Environments: inject trusted container isolation arguments.
+# GE modification: verify staged bytes and bind execution to inspected image identity.
 
 """Containerized Codex runner for one-call task creation."""
 
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -40,7 +42,7 @@ MAX_WORKFLOWS = 8
 DEFAULT_MAX_CODEX_ATTEMPTS = 5
 DEFAULT_RETRY_BASE_DELAY_SEC = 15.0
 RETRY_MAX_DELAY_SEC = 300.0
-GENERATOR_IMAGE_REVISION = "assets1"
+GENERATOR_IMAGE_REVISION = "assets2"
 
 # Command permissions deny reads and writes to the shared native login state.
 CONTAINER_CODEX_HOME = PurePosixPath("/skill2env-codex-home")
@@ -203,6 +205,7 @@ class ContainerizedCodexRunner:
                 process.terminate()
 
     def prepare(self) -> None:
+        """Bind a verified sandbox probe and later execution to one image identity."""
         if self._prepared:
             return
         if shutil.which("docker") is None:
@@ -238,6 +241,14 @@ class ContainerizedCodexRunner:
                     raise GeneratorError(
                         "generator_image_build_failed", _bounded_output(build, 12000)
                     )
+
+        identity = _host_command(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", self.image], timeout=60
+        )
+        image_id = (identity.stdout or "").strip()
+        if identity.returncode != 0 or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None:
+            raise GeneratorError("generator_image_identity", "generator image has no immutable local identity")
+        self.image = image_id
 
         version = _host_command(
             ["docker", "run", "--rm", "--entrypoint", "codex", self.image, "--version"],
@@ -850,6 +861,7 @@ def _drain_stream(
 
 
 def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
+    """Stage only regular bytes matching the inventoried source digest."""
     destination.mkdir(parents=True, exist_ok=False)
     root = bundle.root.resolve()
 
@@ -879,7 +891,20 @@ def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
         if source_path.is_symlink():
             _stage_internal_symlink(source_path, target, root, destination)
         else:
-            shutil.copy2(source, target)
+            descriptor = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise GeneratorError("source_not_regular", "bundle file is not regular")
+                with target.open("wb") as staged:
+                    shutil.copyfileobj(handle, staged)
+                target.chmod(stat.S_IMODE(info.st_mode))
+    for record in bundle.files:
+        staged = destination / record.path
+        with staged.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        if digest != record.sha256:
+            raise GeneratorError("source_changed", f"bundle file digest changed: {record.path}")
 
 
 def _stage_internal_symlink(

@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: enforce finite reward dimensions in range and the NOP ceiling.
 
 """Minimal must-have static checks for creator-authored Harbor tasks.
 
@@ -234,21 +235,31 @@ def reward_passes(value: Any) -> bool:
 
 
 def reward_mean(value: Any) -> float:
-    """Mean over numeric reward leaves; used to gate NOP free partial credit."""
+    """Mean over normalized numeric reward leaves."""
     leaves = list(_numeric_leaves(value))
     if not leaves:
         raise ValueError("reward contains no numeric values")
     return sum(leaves) / len(leaves)
 
 
+def reward_max(value: Any) -> float:
+    """Maximum numeric reward leaf; enforces the NOP ceiling per dimension."""
+    leaves = list(_numeric_leaves(value))
+    if not leaves:
+        raise ValueError("reward contains no numeric values")
+    return max(leaves)
+
+
 def _numeric_leaves(value: Any) -> Iterable[float]:
+    """Yield finite numeric leaves within the normalized reward interval."""
     if isinstance(value, bool):
         return
     if isinstance(value, (int, float)):
-        number = float(value)
-        if not math.isfinite(number):
+        if isinstance(value, float) and not math.isfinite(value):
             raise ValueError("reward values must be finite")
-        yield number
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("reward values must be in [0, 1]")
+        yield float(value)
     elif isinstance(value, dict):
         for item in value.values():
             yield from _numeric_leaves(item)
