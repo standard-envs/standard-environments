@@ -51,8 +51,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
 
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
   // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
+  const detailedNames = new Set(verdict.dimensions.map((dimension) => dimension.name));
   const reportedDimensions = Object.entries(data.verifier.reward ?? {}).filter(
-    ([name]) => name !== "reward" && name !== "mean_score",
+    ([name]) => name !== "reward" && name !== "mean_score" && !detailedNames.has(name),
   );
   const graded = verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0;
 
@@ -195,7 +196,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         <Dimension key={dimension.name} dimension={dimension} config={config} />
       ))}
 
-      {verdict.dimensions.length === 0 && reportedDimensions.length > 0 ? (
+      {reportedDimensions.length > 0 ? (
         <dl aria-label="Reported Harbor reward dimensions" className="divide-y divide-border-soft">
           {reportedDimensions.map(([name, score]) => (
             <div key={name} className="flex justify-between px-3.5 py-2 font-mono text-xs">

@@ -611,6 +611,11 @@ class LocalHarborRunner:
                 release = harness_release(agent["name"])
                 if release is None:
                     continue
+                if not release.setup_hosts:
+                    raise UnsafeModelRoute(
+                        "Source builds require reviewed setup host metadata for "
+                        f"{release.harness}"
+                    )
                 setup_hosts.extend(release.setup_hosts)
                 agent["extra_allowed_hosts"] = list(
                     dict.fromkeys(

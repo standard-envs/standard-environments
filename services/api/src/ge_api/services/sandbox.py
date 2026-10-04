@@ -190,9 +190,10 @@ def _approved_sources(
     *,
     trusted_runtime: bool = False,
 ) -> dict[str, str]:
-    """The approved base for each source recipe on *provider*."""
+    """Approve source bases, with private receipt trust limited to Docker."""
     if task.task_id is None or (
-        task.state is not ReviewState.ACCEPTED and not trusted_runtime
+        task.state is not ReviewState.ACCEPTED
+        and not (provider == RunnerEnvironment.DOCKER.value and trusted_runtime)
     ):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"

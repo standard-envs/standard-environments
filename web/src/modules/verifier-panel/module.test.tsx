@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -66,6 +66,20 @@ function renderPanel(
     />,
   );
 }
+
+it("keeps reward-only dimensions beside partial criteria without duplicating detailed scores", () => {
+  renderPanel({
+    trialId: "partial-details", reward: { reward: 0.25, controls: 1, counterexample: 0.75 },
+    rewardDetails: { controls: { score: 1, criteria: [{ id: "c", name: "explained control", value: 1, weight: 1 }] } },
+    exceptionType: null,
+  }, null);
+  const reported = screen.getByLabelText("Reported Harbor reward dimensions");
+  expect(within(reported).getByText("counterexample")).toBeInTheDocument();
+  expect(within(reported).getByText("0.75")).toBeInTheDocument();
+  expect(within(reported).queryByText("controls")).not.toBeInTheDocument();
+  expect(screen.getByText("explained control")).toBeInTheDocument();
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.25");
+});
 
 const NO_GATE = null;
 
