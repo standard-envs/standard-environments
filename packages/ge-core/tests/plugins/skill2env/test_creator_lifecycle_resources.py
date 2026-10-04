@@ -121,6 +121,8 @@ def test_actual_creator_command_bounds_resources_and_preserves_network(
             assert matches == [value]
         assert all(argument in command for argument in network)
         assert command[command.index("--label") + 1] == "job=retained"
+        assert "no-new-privileges" in command
+        assert command[command.index("--cap-drop") + 1] == "ALL"
     finally:
         runner.close()
 

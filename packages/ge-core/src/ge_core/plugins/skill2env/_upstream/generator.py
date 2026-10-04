@@ -340,6 +340,10 @@ class ContainerizedCodexRunner:
             "seccomp=unconfined",
             "--security-opt",
             "apparmor=unconfined",
+            "--security-opt",
+            "no-new-privileges",
+            "--cap-drop",
+            "ALL",
             *_docker_user_args(),
             *[
                 part
