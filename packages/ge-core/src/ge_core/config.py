@@ -819,6 +819,8 @@ class RunnerCloudBuildSettings(BaseModel):
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
+    # Daily spend ceilings are opt-in so needed runner replacements are not blocked.
+    # The global slot and build timeout bound concurrency and duration, not daily spend.
     max_builds_per_day: int | None = Field(default=None, ge=1, le=100)
     max_reserved_runtime_seconds_per_day: int | None = Field(
         default=None, ge=60, le=150000
