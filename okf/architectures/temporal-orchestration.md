@@ -315,7 +315,7 @@ ineligible; imported snapshot tombstones block reads before storage access. See
 
 ## Skill2Env durable conversions
 
-Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the dedicated GCP runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Hosted conversion remains disabled pending its separate live acceptance. See [Skill2Env](skill2env.md).
+Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the configured plugin runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Hosted conversion remains disabled pending its separate live acceptance. See [Skill2Env lifecycle](skill2env-09.md).
 
 Invalid native login rotation preserves saved auth and releases the channel so
 terminal status and cancellation can proceed; transient vault failures remain
