@@ -147,7 +147,7 @@ Prices per hour, on demand, read on 2026-10-04. Google's figures add the GPU to 
 | A100 | $2.93 for the GPU alone | $1.76 | $2.50 (80 GB, 12 vCPU, 142 GB) | $2.10 (40 GB), $2.50 (80 GB) |
 | H100 or H200 | $9.80 for an H100 alone | $5.86 | $5.00 (H200, 23 vCPU, 256 GB) | $3.95 (H100), $4.54 (H200) |
 
-A 20-hour L4 run lists at $17.08 on Google and $16.00 on Hugging Face. A 20-hour T4 run lists at $10.80 and $8.00.
+A 20-hour L4 run lists at $17.07 on Google and $16.00 on Hugging Face. A 20-hour T4 run lists at $10.80 and $8.00.
 
 - The platform's Google Batch lane registers T4 and L4 machines today (`ge_core/gcp_batch/gpus.py`).
 - Harbor's capability table lists GPU support for `daytona`, `modal`, `gke`, `beam`, `opensandbox` and `prime`.
