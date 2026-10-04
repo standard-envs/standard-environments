@@ -2047,30 +2047,6 @@ def test_a_numeric_projection_withholds_an_analysis_trials_version_report(
     assert projected.evidence.reported_agent_version == expected
 
 
-async def test_run_already_imported_against_another_publication_is_skipped(
-    session, users, tmp_path: Path
-) -> None:
-    """An older-publication import is reported and skipped, never contradicted."""
-    _, tasks = await _publication(session)
-    inventory = _inventory(tmp_path)
-    await _apply(session, inventory, tmp_path)
-    second = await _publication_sharing_tasks(session, tasks)
-    older = replace(
-        inventory,
-        publication_dataset_id=second,
-        trials=tuple(
-            replace(artifact, executed_task_digest=_digest("older"))
-            for artifact in inventory.trials
-        ),
-    )
-
-    report = await _apply(session, older, tmp_path)
-
-    assert report.created_runs == 0
-    assert {issue.code for issue in report.skipped} == {"attached_to_other_publication"}
-    assert len(report.skipped) == 3
-
-
 async def test_shared_task_digest_in_a_newer_publication_is_skipped_not_a_conflict(
     session, users, tmp_path: Path
 ) -> None:
@@ -2177,3 +2153,24 @@ async def test_existing_publication_evidence_still_requires_the_exact_digest(
         CliRunImportConflict, match="canonical task attribution is missing"
     ):
         await _apply(session, mismatched, tmp_path)
+
+
+async def test_changed_run_already_imported_elsewhere_is_a_conflict_not_a_skip(
+    session, users, tmp_path: Path
+) -> None:
+    """A source trial changed since its import elsewhere is never skipped."""
+    _, tasks = await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    second = await _publication_sharing_tasks(session, tasks)
+    changed = replace(
+        inventory,
+        publication_dataset_id=second,
+        trials=(
+            replace(inventory.trials[0], trial_digest=_digest("changed")),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="changed or attribution differs"):
+        await _apply(session, changed, tmp_path)

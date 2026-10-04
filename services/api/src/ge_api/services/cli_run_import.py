@@ -211,7 +211,7 @@ async def _refuse_run_imported_elsewhere(
     """A run already imported against another publication is skipped, never moved."""
     row = (
         await session.execute(
-            sa.select(CliJobImport.dataset_id, CanonicalDatasetPublication.name)
+            sa.select(CliJobImport, CanonicalDatasetPublication.name)
             .join(
                 CanonicalDatasetPublication,
                 CanonicalDatasetPublication.dataset_id == CliJobImport.dataset_id,
@@ -225,8 +225,18 @@ async def _refuse_run_imported_elsewhere(
     ).first()
     if row is None:
         return
-    if row.name != publication.name:
+    record, name = row
+    if name != publication.name:
         raise CliRunImportConflict("source trial identity is already occupied")
+    source_identity = {
+        "source_harbor_job_id": artifact.source_harbor_job_id,
+        "source_job_digest": artifact.job_digest,
+        "source_trial_digest": artifact.trial_digest,
+        "executed_task_digest": artifact.executed_task_digest,
+        "artifact_ref": artifact.trial_ref,
+    }
+    if not _record_matches(record, source_identity):
+        raise CliRunImportConflict("source trial changed or attribution differs")
     raise CliRunAttachedElsewhere(
         f"run of {artifact.task_name} is already imported against another "
         "publication of this dataset"

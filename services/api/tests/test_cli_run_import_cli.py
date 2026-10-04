@@ -399,6 +399,46 @@ async def test_race_recovery_converges_when_every_run_sits_in_another_publicatio
     )
 
 
+async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing imported because no task name is published is not a success."""
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def plan(session, selected, actor):
+        return replace(
+            _report(selected.catalog_dataset_id, dry_run=True),
+            candidate_runs=0,
+            candidate_analyses=0,
+            would_create_runs=0,
+            would_create_analyses=0,
+            skipped=(CliRunImportIssue("task_not_published", "task a"),),
+        )
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        return CliRunInventory((_dataset("example/a"),), ())
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 1
+
+
 async def test_race_recovery_does_not_converge_when_every_task_is_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -3537,7 +3537,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
     print(f"skipped tasks      {sum(len(report.skipped) for report in reports)}")
     print(f"report             {args.report}")
     failed = bool(inventory.issues) or any(
-        report.conflicts or report.quarantined for report in reports
+        report.conflicts
+        or report.quarantined
+        or (
+            report.candidate_runs == 0
+            and any(issue.code == "task_not_published" for issue in report.skipped)
+        )
+        for report in reports
     )
     return 1 if failed else 0
 
