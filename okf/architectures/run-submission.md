@@ -1148,3 +1148,9 @@ Single-job and run-group launch preflight share the registered lane readiness he
 A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.
 
 Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
+
+The AGY judge-mapping SQL tests delete accepted cases' committed job in `finally`.
+Refused mappings raise `IntegrityError` at transaction exit and roll back their job
+and environment rows; the same final delete then matches no row. Later admission
+and worker-capacity tests therefore see only their own jobs when files run on the
+same test database.

@@ -105,4 +105,9 @@ def test_the_database_pairs_an_agy_judge_model_with_its_tier(
             with pytest.raises(sa.exc.IntegrityError, match="AGY_MODEL_EFFORT"):
                 write()
     finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
         engine.dispose()
