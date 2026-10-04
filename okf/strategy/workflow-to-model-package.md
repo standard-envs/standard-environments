@@ -15,7 +15,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T16:40:00Z"
-  method: "This note is a proposal written from the owner's description on 2026-10-04; the steps are a plan, not built behaviour. The 'exists today' rows were checked the same day: the taxonomy counts and the Jev classifier against okf/datasets/dataset-taxonomy-publication.md, task search and forking on the development deployment's benchmark pages, custom benchmarks against okf/datasets/custom-benchmarks.md, self-hosted models on the Settings page, and the ge CLI's run and grade commands against cli/src/ge_cli/main.py. No workflow search, benchmark split, training recipe or deploy check was found in the code, so each is listed as to build. The held-out split and the notes on provider terms are the writer's additions to the owner's description."
+  method: "This note is a proposal written from the owner's description on 2026-10-04; the steps are a plan, not built behaviour. The 'exists today' rows were checked the same day: the taxonomy counts and the Jev classifier against okf/datasets/dataset-taxonomy-publication.md, task search and forking on the development deployment's benchmark pages, custom benchmarks against okf/datasets/custom-benchmarks.md, self-hosted models on the Settings page, and the ge CLI's run and grade commands against cli/src/ge_cli/main.py. No workflow search, benchmark split, training recipe or deploy check was found in the code, so each is listed as to build. The held-out split and the notes on provider terms are the writer's additions to the owner's description. Revision of 2026-10-04: agent traces added as a second source of practice tasks, read from the trace-to-skill plugin's README and skill files."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -49,7 +49,7 @@ A small or medium-sized business that has a repeatable workflow, internal docume
 4. **Baseline.** Candidate open models run on the held-out set. A frontier model can run beside them as a reference for what is achievable.
 5. **Teach the domain.** The chosen model continues pretraining on the business's internal documents and data, on the business's hardware or a hosted trainer.
 6. **Measure.** The held-out set runs again. The change from the baseline shows what the documents alone added, and the training is adjusted if it added little.
-7. **Add practice tasks.** A task-generation package turns internal documents into new tasks. They join the training set, and reviewed ones can join the held-out set.
+7. **Add practice tasks.** New tasks come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. They join the training set, and reviewed ones can join the held-out set.
 8. **Post-train.** The model trains on its graded attempts at the training tasks.
 9. **Measure again.** The held-out set gives the final score against the baseline and the step 6 score.
 10. **Keep it.** The held-out benchmark becomes the business's evaluation set. It runs after each new batch of training data and from the command line as a check before each deploy.
@@ -66,6 +66,7 @@ The package documents more than one training route (continued pretraining, super
 | Private benchmark from chosen tasks | Fork up to a whole benchmark into a private custom benchmark | Built |
 | Training and held-out split | A fixed split of a custom benchmark | To build |
 | Baseline and repeat runs | Runs against several models, including self-hosted models through the relay | Built |
+| Tasks from agent traces | trace-to-skill works as a plugin; skill2env is in review | Partly built |
 | Task generation from documents | A plugin package | To build |
 | Training recipes | Package content; training runs on the business's hardware or a partner's | To build |
 | Deploy check | The `ge` CLI runs and grades tasks on the user's machine; a pass or fail check for a deploy pipeline is not built | To build |

@@ -228,7 +228,7 @@ Each point names the evidence it rests on.
 | | Strengths | Weaknesses |
 |---|---|---|
 | **Opportunities** | Lead with authoring and learning, where nothing competes. Offer the full loop to local-model hobbyists using open teacher models for the training step | Open access and add export first, since both are prerequisites for a community. Hand training to a partner instead of building it |
-| **Threats** | Publish in Harbor's format and treat Harbor Hub, Prime Intellect and DataVendor as outlets. Keep authored tasks private by default so they stay sellable | Keep subscription routing within each provider's written conditions and plan for it to change. Do not build the market before the community exists |
+| **Threats** | Let users publish tasks to Harbor Hub and hand training to a partner such as Prime Intellect. Keep authored tasks private by default so they stay sellable. The owner decided on 2026-10-04 to have no involvement with DataVendor | Keep subscription routing within each provider's written conditions and plan for it to change. Do not build the market before the community exists |
 
 ## Arguments against an open marketplace
 
