@@ -15,7 +15,12 @@ STARTUP = ROOT / "infra/main-vm/startup.sh"
 
 
 def _boot_trust(
-    tmp_path: Path, missing: str = "", malformed: str = ""
+    tmp_path: Path,
+    missing: str = "",
+    malformed: str = "",
+    *,
+    fail_private_move: bool = False,
+    first_boot: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run boot installation with real PEMs and an isolated secret reader."""
     text = STARTUP.read_text()
@@ -44,18 +49,44 @@ def _boot_trust(
     ]:
         if name != missing:
             (secrets / name).write_bytes(b"not a PEM" if name == malformed else value)
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    (previous / "runner-publication-public.pem").write_bytes(
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    (previous / "runner-admission-private.pem").write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
     for directory, name in [
         ("runner-publications", "runner-publication-public.pem"),
         ("runner-admission", "runner-admission-private.pem"),
     ]:
         path = tmp_path / "ge" / directory / name
         path.parent.mkdir(parents=True)
-        path.write_text("previous key")
+        if not first_boot:
+            path.write_bytes((previous / name).read_bytes())
+            path.chmod(0o444 if "public" in name else 0o600)
+    fault = (
+        f'mv() {{ if [[ $1 == "{tmp_path}/ge/runner-admission/'
+        'runner-admission-private.pem.new" ]]; then return 1; fi; '
+        'command mv "$@"; }\n'
+        if fail_private_move
+        else ""
+    )
     script = (
         "set -euo pipefail\numask 077\n"
         f"RUNTIME_UID={os.getuid()}\n"
         f"secret() {{ cat '{secrets}/'$1; }}\n"
         f"chown() {{ printf '%s\\n' \"$*\" >>'{tmp_path}/ownership'; }}\n"
+        + fault
         + function
         + f"install_runner_trust\ntouch '{tmp_path}/release-started'\n"
     )
@@ -113,7 +144,7 @@ def test_a_missing_secret_preserves_existing_keys_and_blocks_release(
         ("runner-admission", "runner-admission-private.pem"),
     ]:
         path = tmp_path / "ge" / directory / name
-        assert path.read_text() == "previous key"
+        assert path.read_bytes() == (tmp_path / "previous" / path.name).read_bytes()
         assert not path.with_suffix(path.suffix + ".new").exists()
 
 
@@ -138,7 +169,7 @@ def test_a_malformed_secret_preserves_both_existing_keys(
     assert done.returncode != 0
     assert not (tmp_path / "release-started").exists()
     for path in (tmp_path / "ge").glob("*/*.pem"):
-        assert path.read_text() == "previous key"
+        assert path.read_bytes() == (tmp_path / "previous" / path.name).read_bytes()
 
 
 @pytest.mark.parametrize("installed", [True, False])
@@ -192,3 +223,24 @@ def test_missing_openssl_installs_a_reviewed_pin_without_downgrading_the_base() 
     assert "apt-get update" in install
     assert "openssl=3.0.20-1~deb12u2" in install
     assert "jq nftables openssl" not in text
+
+
+@pytest.mark.parametrize("first_boot", [False, True])
+def test_a_failed_private_rename_rolls_back_publication_trust(
+    tmp_path: Path, first_boot: bool
+) -> None:
+    """Failure restores prior trust or removes a first-boot public key."""
+    done = _boot_trust(tmp_path, fail_private_move=True, first_boot=first_boot)
+    assert done.returncode != 0
+    assert not (tmp_path / "release-started").exists()
+    for directory, name in [
+        ("runner-publications", "runner-publication-public.pem"),
+        ("runner-admission", "runner-admission-private.pem"),
+    ]:
+        path = tmp_path / "ge" / directory / name
+        if first_boot:
+            assert not path.exists()
+        else:
+            assert path.read_bytes() == (tmp_path / "previous" / path.name).read_bytes()
+        assert not path.with_suffix(path.suffix + ".new").exists()
+        assert not path.with_suffix(path.suffix + ".previous").exists()

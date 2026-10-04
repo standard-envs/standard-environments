@@ -34,8 +34,24 @@ install_runner_trust() {
   chmod 0444 "${public}.new"
   chown "${RUNTIME_UID}:${RUNTIME_UID}" "${private}.new"
   chmod 0600 "${private}.new"
-  mv "${public}.new" "${public}"
-  mv "${private}.new" "${private}"
+  local had_public=0
+  if [[ -f "${public}" ]]; then
+    if ! cp -p "${public}" "${public}.previous"; then
+      rm -f "${public}.new" "${private}.new" "${public}.previous"
+      return 1
+    fi
+    had_public=1
+  fi
+  if ! mv "${public}.new" "${public}" || ! mv "${private}.new" "${private}"; then
+    if ((had_public)); then
+      mv "${public}.previous" "${public}"
+    else
+      rm -f "${public}"
+    fi
+    rm -f "${public}.new" "${private}.new"
+    return 1
+  fi
+  rm -f "${public}.previous"
 }
 
 # Failed provisioning leaves releases stopped and current containers up; repair and retry boot.
