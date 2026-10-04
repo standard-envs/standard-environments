@@ -1215,6 +1215,105 @@ async def test_close_disposes_the_current_client_bundle_exactly_once(
         await h.runner.ensure_ready()
 
 
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("operation", ["configured_probe", "pinned_probe", "submit"])
+async def test_adapter_copies_share_lazy_client_lifetime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool, operation: str
+) -> None:
+    """Private probes and launches share a lazy bundle owned by the original."""
+    h, _, _, _, repository, old, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    pinned = repository + "@" + old
+    original_factory = h.runner._clients_factory
+    close = AsyncMock()
+
+    async def clients() -> GcpBatchClients:
+        """Track the production bundle's single shutdown callback."""
+        return replace(await original_factory(), close=close)
+
+    factory = AsyncMock(side_effect=clients)
+    h.runner._clients_factory = factory
+    if warm:
+        await h.runner._c()
+    candidate = h.runner.for_runner_image(pinned)
+    nested = candidate.for_runner_image(pinned)
+    assert factory.await_count == int(warm)
+
+    if operation == "submit":
+        handle = await nested.submit(h.spec())
+        await nested.status(handle)
+        assert h.batch.requests[0].image == pinned
+    else:
+        for _ in range(2):
+            if operation == "configured_probe":
+                result = await h.runner.inspect_runner_image()
+            else:
+                result = await nested.inspect_runner_image(pinned)
+            assert result == ([], pinned)
+    assert factory.await_count == 1
+    close.assert_not_awaited()
+
+    await nested.close()
+    await candidate.close()
+    close.assert_not_awaited()
+    assert await nested._c() is await h.runner._c()
+    assert factory.await_count == 1
+    await h.runner.close()
+    await h.runner.close()
+    close.assert_awaited_once()
+    for runner in (h.runner, candidate, nested):
+        with pytest.raises(RuntimeError, match="runner is closed"):
+            await runner._c()
+
+
+async def test_copied_adapter_transport_recovery_updates_shared_owner(
+    tmp_path: Path,
+) -> None:
+    """Recovery replaces the original's bundle, including preexisting copies."""
+    h = RecoveryHarness(tmp_path)
+    candidate = h.runner.for_runner_image(IMAGE_PIN)
+    sibling = h.runner.for_runner_image(IMAGE_PIN)
+
+    async def read(clients: GcpBatchClients) -> object:
+        """Fail only the first bundle at the normal provider transport boundary."""
+        if clients.batch is h.stale:
+            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+        return clients.batch
+
+    assert await candidate._provider_read("batch.get", read) is h.fresh
+    assert (await h.runner._c()).batch is h.fresh
+    assert (await sibling._c()).batch is h.fresh
+    assert h.built == 2 and h.closed == ["stale"]
+    await candidate.close()
+    assert h.closed == ["stale"]
+    await h.runner.close()
+    await h.runner.close()
+    assert h.closed == ["stale", "fresh"]
+
+
+async def test_copied_adapters_discard_the_shared_bundle_once(
+    tmp_path: Path,
+) -> None:
+    """Concurrent stale copies cannot close or retain the owner's replacement."""
+    h = RecoveryHarness(tmp_path)
+    candidate = h.runner.for_runner_image(IMAGE_PIN)
+    sibling = candidate.for_runner_image(IMAGE_PIN)
+    stale = await h.runner._c()
+    assert await candidate._c() is stale
+    await asyncio.gather(
+        candidate._discard_clients(stale),
+        sibling._discard_clients(stale),
+        h.runner._discard_clients(stale),
+    )
+    assert h.closed == ["stale"]
+    fresh = await sibling._c()
+    await candidate._discard_clients(stale)
+    assert await h.runner._c() is fresh
+    assert await candidate._c() is fresh
+    assert h.built == 2 and h.closed == ["stale"]
+    await h.runner.close()
+    assert h.closed == ["stale", "fresh"]
+
+
 async def test_factory_bundle_close_invokes_every_gcp_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6995,6 +7094,110 @@ async def test_preparation_delete_timeout_adopts_accepted_job_first(tmp_path):
     assert len(h.batch.requests) == 1
 
 
+@pytest.mark.parametrize("ready", [False, True])
+@pytest.mark.parametrize("already_claimed", [False, True])
+async def test_worker_vm_slot_survives_copies_and_releases_on_new_wait(
+    tmp_path, ready, already_claimed
+):
+    """A worker's durable slot survives launch copies but idle waits free it."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+
+    async def pending():
+        """The initial agent has no allocation while its image prepares."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.launch(h.spec())
+    typed = _typed(held)
+    stamp = h.now
+    live = typed.live().model_copy(
+        update={"runner_preparation_slot_acquired_at": stamp}
+    )
+    claimed = typed.model_copy(update={typed.phase.value: live})
+    held = held.model_copy(update={"external_ref": claimed.model_dump_json()})
+    if already_claimed:
+        await h.runner.restore_preparation_slot(claimed.model_dump_json())
+    original_create = h.batch.create_job
+    observed = []
+
+    async def create(request):
+        """Provider creation sees the copied, persisted slot before allocating."""
+        durable = await h.runner.read_typed_handle(held.job_id)
+        observed.append(durable.live().runner_preparation_slot_acquired_at)
+        return await original_create(request)
+
+    h.batch.create_job = create
+
+    async def prepare():
+        """Sync the worker checkpoint into the adapter only after the DB commit."""
+        await h.runner.restore_preparation_slot(claimed.model_dump_json())
+        if not ready:
+            raise RunnerPreparationPending()
+
+    with runner_launch_preparation(prepare):
+        resumed = await h.runner.status(held)
+    if ready:
+        assert observed == [stamp]
+        assert len(h.batch.requests) == 1
+    else:
+        assert observed == []
+        assert h.batch.requests == []
+        assert _typed(resumed).live().runner_preparation_slot_acquired_at is None
+        assert (
+            _typed(resumed).live().runner_preparation_held_at
+            == typed.live().runner_preparation_held_at
+        )
+
+
+async def test_confirmed_quota_wait_releases_worker_slot_without_resetting_clocks(
+    tmp_path,
+):
+    """An idle quota wave frees its slot while retaining the original budgets."""
+    from ge_core.runner_images import runner_launch_preparation
+
+    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    held = await h.launch(h.spec())
+    typed = _typed(held)
+    quota_started = typed.live().quota_held_at
+    placement_started = typed.placement_started_at
+    assert quota_started is not None and typed.live().job_name is None
+    h.now += timedelta(seconds=60)
+
+    async def claim():
+        """The worker reacquires an idle quota phase before this placement pass."""
+        current = await h.runner.read_typed_handle(held.job_id)
+        live = current.live().model_copy(
+            update={"runner_preparation_slot_acquired_at": h.now}
+        )
+        await h.runner.restore_preparation_slot(
+            current.model_copy(update={current.phase.value: live}).model_dump_json()
+        )
+
+    with runner_launch_preparation(claim):
+        waiting = await h.runner.status(held)
+    live = _typed(waiting).live()
+    assert live.runner_preparation_slot_acquired_at is None
+    assert live.quota_held_at == quota_started
+    assert live.capacity_acquired_at is None
+    assert _typed(waiting).placement_started_at == placement_started
+    assert h.batch.requests == []
+    assert h.reservations.held == {}
+
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 0.0)
+    with runner_launch_preparation(claim):
+        resumed = await h.runner.status(waiting)
+    assert _typed(resumed).live().job_name is not None
+    assert len(h.batch.requests) == 1
+    assert _typed(resumed).live().quota_held_at is None
+
+
 @pytest.mark.parametrize("mode", ["reserve_disabled", "no_client", "spot"])
 async def test_preparation_wait_preserves_quota_skip_without_a_reservation(
     tmp_path, mode
@@ -7258,8 +7461,9 @@ async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
 async def test_unknown_worker_contract_refuses_only_fresh_phase_gate(
     tmp_path, monkeypatch, refresh
 ):
-    """Fresh launches need a known worker contract; ordinary lookup stays tolerant."""
+    """Without publication verification, only fresh launches need a known contract."""
     h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    h.runner.publication_verifier = None
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
     )
@@ -7475,14 +7679,15 @@ async def test_original_probe_generation_preserves_newer_configured_metadata(
         """Only the old primary is incompatible; configured B requires no adoption."""
         return image_labels(WORKER_PIN if reference == primary else SAME_PIN)
 
+    verified_digests = []
+
     async def verify(provider, repo, verified_contract, digest):
-        """Suspend A's verified publication while configured B completes."""
-        assert (provider, repo, verified_contract, digest) == (
-            "gcpbatch",
-            repository,
-            contract,
-            candidate_a,
-        )
+        """Verify B immediately while A's signed publication remains suspended."""
+        assert (provider, repo, verified_contract) == ("gcpbatch", repository, contract)
+        assert digest in {candidate_a, candidate_b}
+        verified_digests.append(digest)
+        if digest == candidate_b:
+            return True
         arrived.set()
         await release.wait()
         return True
@@ -7510,6 +7715,7 @@ async def test_original_probe_generation_preserves_newer_configured_metadata(
     assert older_reason is None and older_digest == candidate_a
     assert h.runner._prepared_runner_image is None
     assert h.runner.runner_image_info == metadata_b
+    assert set(verified_digests) == {candidate_a, candidate_b}
     assert h.runner._contract_reason_cache == cache_b
     assert await h.runner.contract_reason() is None
     assert configured_calls == 2
@@ -7731,3 +7937,177 @@ async def test_ordinary_advance_recovers_accepted_target_after_old_hold_cleanup(
     assert first.reservation not in reservations.held
     assert len(h.batch.requests) == 1
     ready.assert_not_awaited()
+
+
+async def _held_capacity_schema_fixture(tmp_path, phase):
+    """Create the persisted preparation hold for either active provider phase."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = DIGEST
+        typed = await h.runner._advance_to_grader(typed)
+        await h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+
+    async def pending():
+        """Persist an idle phase before any provider VM is allocated."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert _typed(held).live().runner_preparation_held_at == h.now
+    return h, held
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+@pytest.mark.parametrize("operation", ["inspect", "claim", "restore"])
+@pytest.mark.parametrize("future_shape", ["additional_state", "changed_required_state"])
+async def test_capacity_helpers_refuse_future_schema_without_writes(
+    tmp_path, monkeypatch, phase, operation, future_shape
+):
+    """Future provider state is refused before it can be validated or truncated."""
+    h, held = await _held_capacity_schema_fixture(tmp_path, phase)
+    payload = json.loads(held.external_ref)
+    payload["schema_version"] = HANDLE_SCHEMA_VERSION + 1
+    payload["future_provider_state"] = {"capacity_owner": "next-worker-generation"}
+    payload[phase.value]["runner_preparation_slot_acquired_at"] = h.now.isoformat()
+    payload[phase.value]["future_capacity_lease"] = {"owner": "newer-worker"}
+    if future_shape == "changed_required_state":
+        payload.pop("agent")
+    raw = json.dumps(payload)
+    h.handles.rows[held.job_id] = raw
+    original_rows = dict(h.handles.rows)
+    save = AsyncMock(wraps=h.handles.save)
+    monkeypatch.setattr(h.handles, "save", save)
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1} is newer"
+    ):
+        if operation == "inspect":
+            h.runner.inspect_preparation_slot(raw)
+        elif operation == "claim":
+            h.runner.claim_preparation_slot(raw, h.now + timedelta(seconds=30))
+        else:
+            await h.runner.restore_preparation_slot(raw)
+    save.assert_not_awaited()
+    assert h.handles.rows == original_rows
+    assert h.handles.rows[held.job_id] == raw
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+async def test_current_capacity_claim_roundtrips_only_active_slot(tmp_path, phase):
+    """Claiming and restoring a current hold changes only its active phase's slot."""
+    h, held = await _held_capacity_schema_fixture(tmp_path, phase)
+    original = json.loads(held.external_ref)
+    original_rows = dict(h.handles.rows)
+    slot = h.runner.inspect_preparation_slot(held.external_ref)
+    assert slot.idle and slot.acquired_at is None
+    acquired_at = h.now + timedelta(seconds=30)
+    raw = h.runner.claim_preparation_slot(held.external_ref, acquired_at)
+    expected = json.loads(held.external_ref)
+    expected[phase.value]["runner_preparation_slot_acquired_at"] = (
+        acquired_at.isoformat().replace("+00:00", "Z")
+    )
+    assert json.loads(raw) == expected
+    claimed_slot = h.runner.inspect_preparation_slot(raw)
+    assert claimed_slot.idle and claimed_slot.acquired_at == acquired_at
+    assert h.handles.rows == original_rows
+    await h.runner.restore_preparation_slot(raw)
+    durable = await h.runner.read_typed_handle(held.job_id)
+    assert durable is not None
+    assert durable.model_dump(mode="json") == expected
+    assert durable.placement_started_at == _typed(held).placement_started_at
+    assert durable.live().runner_preparation_held_at == h.now
+    assert durable.trees is not None
+    assert durable.trees.model_dump(mode="json") == original["trees"]
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("path", ["tag", "adopted", "exact"])
+@pytest.mark.parametrize("trusted", [False, True])
+async def test_primary_and_exact_runner_digests_require_signed_provenance(
+    tmp_path, monkeypatch, path, trusted
+):
+    """Copied labels cannot authorize a tag or an independently retained digest."""
+    h, _, _, _, repository, old, _, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    digest = repository + "@" + old
+    if path == "adopted":
+        h.runner._settings = h.runner._settings.model_copy(
+            update={"runner_image": repository + "@sha256:" + "d" * 64}
+        )
+        h.runner.adopt_runner_image(digest)
+    verifier = AsyncMock(return_value=trusted)
+    h.runner.publication_verifier = verifier
+    reasons, inspected = await h.runner.inspect_runner_image(
+        digest if path == "exact" else None
+    )
+    if trusted:
+        assert (reasons, inspected) == ([], digest)
+    else:
+        assert reasons and reasons[0].startswith("runner_image_unverified:")
+        assert inspected is None
+    verifier.assert_awaited_once_with("gcpbatch", repository, contract, digest)
+
+
+@pytest.mark.parametrize("path", ["configured", "unsigned_exact", "signed_exact"])
+async def test_unsigned_tag_fallback_keeps_exact_inspections_exact(
+    tmp_path, monkeypatch, path
+):
+    """Configured probes may recover a signed digest; exact probes stay exact."""
+    h, _, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    unsigned, signed = repository + "@" + old, repository + "@" + new
+    statuses[new] = 200
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+
+    async def verified(provider, repo, actual_contract, digest):
+        """Only the independently published digest has a signed receipt."""
+        assert (provider, repo, actual_contract) == ("gcpbatch", repository, contract)
+        return digest == signed
+
+    h.runner.publication_verifier = verified
+    reference = {
+        "configured": None,
+        "unsigned_exact": unsigned,
+        "signed_exact": signed,
+    }[path]
+    reasons, inspected = await h.runner.inspect_runner_image(reference)
+    if path == "unsigned_exact":
+        assert reasons and reasons[0].startswith("runner_image_unverified:")
+        assert inspected is None
+    else:
+        assert (reasons, inspected) == ([], signed)
+
+
+async def test_explicit_immutable_configured_pin_keeps_operator_authority(
+    tmp_path, monkeypatch
+):
+    """The configured exact digest itself is immutable operator-selected authority."""
+    h, _, _, _, repository, old, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    digest = repository + "@" + old
+    h.runner._settings = h.runner._settings.model_copy(update={"runner_image": digest})
+    h.runner.publication_verifier = AsyncMock(return_value=False)
+    assert await h.runner.inspect_runner_image(digest) == ([], digest)
+    h.runner.publication_verifier.assert_not_awaited()
+
+
+async def test_unknown_contract_cannot_authorize_a_mutable_runner_tag(
+    tmp_path, monkeypatch
+):
+    """Publication verification refuses a tag when no worker contract is known."""
+    h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
+    )
+    reason = await h.runner.contract_reason()
+    assert reason is not None and reason.startswith("runner_image_unverified:")
+    h.runner.publication_verifier.assert_not_awaited()

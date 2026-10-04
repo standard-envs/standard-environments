@@ -17,9 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
 
-#: What this code writes and the newest it reads (KTD13); newer is refused.
-#: 4: runner preparation holds suspend placement; schema 3 workers must refuse them.
-HANDLE_SCHEMA_VERSION = 4
+#: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership.
+HANDLE_SCHEMA_VERSION = 5
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -92,6 +91,8 @@ class PhaseRecord(BaseModel):
     quota_held_at: datetime | None = None
     #: Runner preparation uses its own deadline, outside the placement budget.
     runner_preparation_held_at: datetime | None = None
+    #: Worker admission durably reacquired the VM slot for this idle phase.
+    runner_preparation_slot_acquired_at: datetime | None = None
 
 
 class GcpBatchHandle(BaseModel):
@@ -143,7 +144,7 @@ class GcpBatchHandle(BaseModel):
 
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:
-        """Upgrade v1 phase placement and attempts; preserve v2 and v3 records."""
+        """Upgrade v1 placement and attempts; preserve schemas 2 through 4 records."""
         if self.schema_version >= HANDLE_SCHEMA_VERSION:
             return self
         if self.schema_version >= 2:

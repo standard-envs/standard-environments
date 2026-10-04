@@ -83,3 +83,8 @@ payload carries the judge credential only (`credential=None`), so the
 invariant this ADR mandates -- the agent side never sees judge material --
 degrades to "there is no agent side" rather than being weakened. See
 [Two-VM GCP Batch Execution Architecture](../architectures/two-vm-gcp-batch.md#grader-only-regrade-of-a-foreign-jobs-output-ticket-182).
+
+
+## Runner preparation (2026-10-01)
+
+Both phases now select verified provider-specific runner publications through the Temporal preparation workflow. Image recovery does not share agent and grader VMs or their credentials; GCP still creates each phase separately.

@@ -103,7 +103,8 @@ async def run() -> None:
             handle_store=PostgresHandleStore(sessionmaker),
         )
         await warm_runner_code(services.runners)
-        service = JobService(sessionmaker, services, settings)
+        service = JobService(sessionmaker, services, settings, control_lease=lease)
+        await service.publish_runner_policy()
         client = await connect_temporal(temporal)
         # Rows this process adds or changes (retries, releases) wake the dispatcher.
         set_dispatcher_waker(

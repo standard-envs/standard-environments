@@ -153,6 +153,7 @@ from ge_api.db.tables.run_purges import (
     RunPurgeJobOutcome,
     RunPurgePreviewToken,
 )
+from ge_api.db.tables.runner_preparation import RunnerPreparationPolicy
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -245,6 +246,7 @@ __all__ = [
     "JobProviderPhase",
     "JobSandboxGpu",
     "RunnerHandle",
+    "RunnerPreparationPolicy",
     "JobSandboxImage",
     "JobSubmission",
     "LedgerEntry",
