@@ -38,7 +38,9 @@ install_runner_trust() {
   mv "${private}.new" "${private}"
 }
 
-# Preserve running containers while preventing a release from racing boot writes.
+# Failed provisioning leaves releases stopped and current containers up; repair and retry boot.
+# Successful boot restarts the watcher below. Interrupted releases retry at generation=0:
+# ge-release overwrites deploy.env.new before atomic rename, then repeats Compose pull/up.
 if systemctl cat ge-release.service >/dev/null 2>&1; then
   systemctl stop ge-release.service
 fi

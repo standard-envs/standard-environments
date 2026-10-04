@@ -180,6 +180,7 @@ mode-0700 directory. It fetches and validates both PEMs before replacing either;
 Boot stops an existing release watcher before provisioning; running containers
 stay up. Missing or malformed secrets preserve Compose and leave that watcher
 stopped. Successful boot restarts it only after all files are installed.
+After repairing a failed secret fetch, rerun metadata startup to resume releases.
 This key installation does not start the dedicated signer; its service and
 managed-build configuration remain prerequisites for automatic preparation.
 
