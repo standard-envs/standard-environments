@@ -855,3 +855,33 @@ def test_version_probe_has_no_network_or_native_login(tmp_path, monkeypatch):
         assert str(runner.auth_json) not in " ".join(probe)
     finally:
         runner.close()
+
+
+@pytest.mark.parametrize(
+    "network", [(), ("--network", "container:owner"), ("--network=container:owner",)]
+)
+def test_offline_sandbox_probe_retains_job_cleanup_and_resource_args(
+    tmp_path, monkeypatch, network
+):
+    """Probe network is offline while job labels and resource bounds remain in force."""
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}")
+    label = "ge.skill2env.job-id=probe-control"
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth, container_args=(*network, "--label", label, "--memory", "4096m")
+    )
+    commands = []
+
+    def command(argv, **kwargs):
+        """Capture the bounded fake-login probe without starting a Docker process."""
+        commands.append(argv)
+        return subprocess.CompletedProcess(argv, 3, "", "")
+
+    monkeypatch.setattr(generator, "_host_command", command)
+    with pytest.raises(generator.GeneratorError, match="command sandbox"):
+        runner._check_command_sandbox()
+    argv = commands[0]
+    assert argv[argv.index("--label") + 1] == label
+    assert argv[argv.index("--memory") + 1] == "4096m"
+    assert argv.count("--network") == 1 and argv[argv.index("--network") + 1] == "none"
+    assert not any("container:owner" in arg for arg in argv)

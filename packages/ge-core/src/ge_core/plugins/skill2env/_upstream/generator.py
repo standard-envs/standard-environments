@@ -333,6 +333,15 @@ class ContainerizedCodexRunner:
 
     def _check_command_sandbox(self) -> None:
         """Verify denied reads with fake login bytes before mounting native credentials."""
+        probe_args = []
+        skip_value = False
+        for argument in self.container_args:
+            if skip_value:
+                skip_value = False
+            elif argument == "--network":
+                skip_value = True
+            elif not argument.startswith("--network="):
+                probe_args.append(argument)
         with tempfile.TemporaryDirectory(
             prefix="skill2env-sandbox-", dir=self._ensure_shared_codex_home()
         ) as temporary:
@@ -345,6 +354,7 @@ class ContainerizedCodexRunner:
                 [
                     "docker",
                     "run",
+                    *probe_args,
                     "--rm",
                     "--network",
                     "none",
