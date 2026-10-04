@@ -1850,6 +1850,16 @@ async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
             if not args.apply:
                 # Postgres itself refuses any write in this transaction.
                 await session.execute(sa.text("SET TRANSACTION READ ONLY"))
+            # The stored role decides, as on the publication path it writes beside.
+            stored = await session.scalar(
+                sa.select(User.role).where(User.user_id == args.as_user)
+            )
+            if stored is not None and stored != Role.ADMIN:
+                print(
+                    "dataset licence refresh requires an admin identity",
+                    file=sys.stderr,
+                )
+                return 2
             rows = await refresh_licenses(
                 session,
                 args.catalog or settings.dataset_catalog_root,

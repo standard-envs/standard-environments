@@ -30,7 +30,7 @@ from test_harbor_dataset_license_update import _published_row, _revise_manifest
 
 from ge_api import cli
 from ge_api.db.base import Base
-from ge_api.db.tables import CanonicalDatasetPublication
+from ge_api.db.tables import CanonicalDatasetPublication, User
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.services.dataset_license_refresh import (
     LicenseRefreshRow,
@@ -41,6 +41,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     lock_publication_identity,
 )
+from ge_core.ports.identity import Role
 from ge_core.ports.storage import ObjectStorage
 
 _LICENSE_COLUMNS = {"license_expression", "license_source"}
@@ -511,6 +512,29 @@ async def test_command_refuses_a_non_admin_before_the_database(
     )
 
     assert await cli._run_dataset_license_refresh(args) == 2
+
+
+async def test_command_refuses_an_admin_whose_stored_role_was_revoked(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored role decides, as on the publication path: a demoted row is refused."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-admin").values(role=Role.CONTRIBUTOR)
+    )
+    _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--apply", "--catalog", str(catalog_root)]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 2
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
 
 
 async def test_command_writes_nothing_when_a_requested_dataset_is_unknown(
