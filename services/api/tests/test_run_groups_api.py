@@ -338,6 +338,7 @@ class _HangingProbe:
 
     returncode = None
     killed = False
+    reaped = False
 
     async def communicate(self) -> tuple[bytes, bytes]:
         """Block until killed, as a probe waiting on an unresponsive daemon does."""
@@ -346,8 +347,15 @@ class _HangingProbe:
         return b"", b""
 
     def kill(self) -> None:
-        """Record the kill and let communicate return."""
+        """Record the kill and let communicate and wait return."""
         self.killed = True
+
+    async def wait(self) -> int:
+        """Return once killed, and record that the caller waited for the exit."""
+        while not self.killed:
+            await asyncio.sleep(0.001)
+        self.reaped = True
+        return -9
 
 
 def _hang_the_docker_probe(monkeypatch) -> _HangingProbe:
@@ -385,33 +393,54 @@ async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
     assert _lanes(readiness)["docker"]["ready"] is False
     assert "Docker daemon did not respond" in _lanes(readiness)["docker"]["reason"]
     assert probe.killed
+    assert probe.reaped
+
+
+@pytest.mark.parametrize("kill_is_ignored", [False, True])
+async def test_timeout_refusal_is_bounded_after_the_kill(
+    monkeypatch, kill_is_ignored: bool
+) -> None:
+    """Neither held-open pipes nor a probe that will not die can stall the refusal."""
+    probe = _hang_the_docker_probe(monkeypatch)
+
+    async def never() -> tuple[bytes, bytes]:
+        """Never reach end of file, as pipes held by another process do."""
+        await asyncio.sleep(3600)
+        return b"", b""
+
+    monkeypatch.setattr(probe, "communicate", never)
+    if kill_is_ignored:
+        monkeypatch.setattr(probe, "wait", never)
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes._DOCKER_REAP_SECONDS", 0.01, raising=False
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="Docker daemon did not respond"):
+        await asyncio.wait_for(_REAL_REQUIRE_LOCAL_DOCKER(), timeout=2)
+    assert probe.killed
 
 
 async def test_probe_that_exits_at_the_deadline_is_still_a_refusal(monkeypatch) -> None:
     """A probe that has already exited when the deadline fires is not killed again."""
     probe = _hang_the_docker_probe(monkeypatch)
-    calls = 0
 
-    async def hang_then_drain() -> tuple[bytes, bytes]:
-        """Outlive the deadline once, then answer the reap."""
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            probe.returncode = 0
-            await asyncio.sleep(3600)
+    async def exit_then_hang() -> tuple[bytes, bytes]:
+        """Record an exit, then outlive the deadline."""
+        probe.returncode = 0
+        await asyncio.sleep(3600)
         return b"", b""
 
     def already_gone() -> None:
         """Fail the way asyncio does when asked to kill an exited process."""
         raise ProcessLookupError
 
-    monkeypatch.setattr(probe, "communicate", hang_then_drain)
+    monkeypatch.setattr(probe, "communicate", exit_then_hang)
     monkeypatch.setattr(probe, "kill", already_gone)
     monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
 
     with pytest.raises(JobSubmissionRefused, match="Docker daemon did not respond"):
-        await _REAL_REQUIRE_LOCAL_DOCKER()
-    assert calls == 2
+        await asyncio.wait_for(_REAL_REQUIRE_LOCAL_DOCKER(), timeout=2)
 
 
 async def test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable(
@@ -431,6 +460,7 @@ async def test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable(
     assert "cannot start Docker CLI" not in str(refusal.value)
     assert "lost the Docker CLI" in str(refusal.value)
     assert probe.killed
+    assert probe.reaped
 
 
 async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
@@ -443,6 +473,7 @@ async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
     with pytest.raises(asyncio.CancelledError):
         await check
     assert probe.killed
+    assert probe.reaped
 
 
 async def test_receipt_eligible_groups_pool_across_attributed_users(
