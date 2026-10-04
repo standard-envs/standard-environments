@@ -15,7 +15,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:55:00Z"
-  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API; the machine type and boot disk size were read in infra/gcpbatch/variables.tf. The cost per run is list price multiplied by recorded duration, not a figure from a cloud bill."
+  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API; the machine type and boot disk size were read in infra/gcpbatch/variables.tf. The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -37,7 +37,7 @@ This note supports the compute section of the [vision and plan](../strategy/visi
 1. **Hosted sandboxes cost more than plain cloud machines.** Of 19 hosted Linux sandbox products with public prices, 18 list above a Google e2 machine for the same reserved CPU and memory.
 2. **The gap is 2 to 7 times on demand.** Sandboxes that bill for reserved resources run from 2.09 times (Prime Intellect) to 6.86 times (Islo) the Google e2 on-demand price, and 3.5 to 11.4 times the Spot price. E2B, Daytona and Runta publish identical rates at 3.44 times.
 3. **One exception.** Hugging Face sandboxes bill as Jobs, and its smallest flavor (2 vCPU, 16 GB) lists at $0.01 an hour, below any machine here. The feature is marked experimental.
-4. **A run on the platform costs cents.** A median run of 16.8 minutes on the default machine costs about $0.04 in Google compute at list price.
+4. **A run on the platform costs cents.** The owner reports about $300 of cloud spend for 2,335 successful runs, about $0.13 each. List price for the machine time of a median run is about $0.04.
 5. **Google Cloud Batch adds no fee.** Its pricing page says "There is no additional cost for using Batch."
 
 ## What a run costs the platform
@@ -45,7 +45,9 @@ This note supports the compute section of the [vision and plan](../strategy/visi
 From the development deployment's run records on 2026-10-04:
 
 - 3,371 runs recorded; 2,335 succeeded with a model.
-- Those runs took a median of 16.8 minutes, 20.6 minutes at the 75th percentile and 27.0 minutes at the 90th.
+- Those runs took a median of 16.8 minutes from start to finish, 20.6 minutes at the 75th percentile and 27.0 minutes at the 90th. 101 of them (4.3%) took 45 minutes or more.
+- Counted from submission, the median is 33.4 minutes and 947 runs (41%) took 45 minutes or more. The difference is time waiting to start: 4.0 minutes at the median and 127 minutes at the 90th percentile.
+- 543 runs were cancelled and 477 failed.
 
 A trial on Google Cloud Batch runs on `e2-standard-4` (4 vCPU, 16 GiB) with a 100 GiB boot disk, the defaults in `infra/gcpbatch/variables.tf`. Its agent phase and grading phase run one after the other on separate machines.
 
@@ -54,7 +56,9 @@ A trial on Google Cloud Batch runs on `e2-standard-4` (4 vCPU, 16 GiB) with a 10
 | 16.8 minutes (median) | $0.038 | $0.023 | $0.004 | about $0.04 |
 | 27.0 minutes (90th percentile) | $0.060 | $0.036 | $0.006 | about $0.07 |
 
-These figures are list price multiplied by recorded run time. They assume every run used the cloud machine for its whole recorded duration. Some runs used local Docker, and machine boot time before a run starts is not in the record. A bill-based figure needs the billing export.
+These figures are list price multiplied by recorded run time. They assume every run used the cloud machine for its whole recorded duration. Some runs used local Docker, and machine boot time before a run starts is not in the record.
+
+Summed over all recorded run time, list price comes to about $110 for the successful runs (746 machine-hours) and about $158 for every run, failed and cancelled included (1,070 machine-hours), disk included in both. The owner reports the actual cloud spend as about $300, which is about $0.13 per successful run and about 1.9 times the list-price total. The remaining gap is not broken down. The sandbox comparisons below are list price against list price, so a sandbox bill would carry the same failed runs.
 
 ## Cloud baselines
 
@@ -121,7 +125,7 @@ E2B lists 8 GiB as its largest memory size without contacting support, so the 16
 
 ## Not established
 
-- A bill-based cost per run for the platform.
+- What makes up the owner's bill beyond list-price machine time. The $300 figure is the owner's and was not read from a billing export.
 - Machine boot and image-pull time on Google or AWS.
 - Prices for CoreWeave Sandbox, and for clusters on Alibaba, OpenShift and SkyPilot.
 - Spot interruption rates, network egress, and negotiated discounts.
