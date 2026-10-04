@@ -182,6 +182,16 @@ def _run_generate(args: argparse.Namespace) -> None:
         if args.run_dir
         else (default_runs_root() / run_id).resolve()
     )
+    roots = (input_root, output_root, run_dir)
+    if any(
+        left.is_relative_to(right) or right.is_relative_to(left)
+        for index, left in enumerate(roots)
+        for right in roots[index + 1:]
+    ):
+        raise SystemExit(
+            "input, output and private run paths overlap; "
+            "use --out and --run-dir outside --input-root"
+        )
     if (run_dir / "manifest.json").exists():
         raise SystemExit(f"--run-dir already contains a run: {run_dir}")
     image = args.generator_image or default_generator_image(args.codex_version)

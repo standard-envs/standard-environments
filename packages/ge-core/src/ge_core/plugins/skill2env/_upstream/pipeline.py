@@ -465,6 +465,8 @@ def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dic
         invocations += record.generator_invocations
     retained = sum(1 for attempt in attempts if attempt.get("status") == "retained")
     failed = sum(
+        record.status in {"failed", "infra_failed"} for record in records
+    ) + sum(
         1
         for attempt in attempts
         if attempt.get("status") in {"failed", "infra_failed"}

@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional, Protocol, TypeVar
 
+from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key
+
 from .axes import AxisPreference, valid_axis_label
 from .models import (
     AssetRecommendation,
@@ -270,6 +272,8 @@ class ContainerizedCodexRunner:
 
     def _sandbox_container_args(self) -> list[str]:
         """Allow the nested Linux sandbox to establish its own restrictions."""
+        # Docker default profiles prevent the nested Codex sandbox from starting.
+        # The fake-login probe checks this local boundary, not every sandbox bypass.
         return [
             "--security-opt", "seccomp=unconfined",
             "--security-opt", "apparmor=unconfined", *_docker_user_args(),
@@ -403,11 +407,7 @@ class ContainerizedCodexRunner:
         phase: str,
         variant_index: int,
     ) -> _T:
-        """Run one Codex call, retrying provider failures or transient upstream errors.
-
-        Each retry starts from a fresh workspace (the failed one is discarded),
-        so a partially written task tree never leaks into the next attempt.
-        """
+        """Retry transient native failures in fresh workspaces after discarding failed output."""
         delay = self.retry_base_delay_sec
         for attempt in range(1, self.max_codex_attempts + 1):
             try:
@@ -485,22 +485,23 @@ class ContainerizedCodexRunner:
         axes: AxisPreference,
         workflow: Workflow | None = None,
     ) -> CreationRun:
+        """Keep successful output; discard the allocation on every creator failure."""
         workspace = _new_workspace(state_dir, f"create-{_safe_name(bundle.id)}-")
-        _stage_bundle(bundle, workspace / "source")
-        task_dir = workspace / task_name
-        for relative in ("environment", "tests", "solution"):
-            (task_dir / relative).mkdir(parents=True, exist_ok=True)
-        prompt = creator_prompt(
-            bundle=bundle,
-            task_name=task_name,
-            variant_index=variant_index,
-            axes=axes,
-            workflow=workflow,
-        )
-        transcript_path = workspace / "creator-transcript.jsonl"
-        output_path = workspace / "creator-last-message.txt"
-        result_path = workspace / "creator-result.json"
         try:
+            _stage_bundle(bundle, workspace / "source")
+            task_dir = workspace / task_name
+            for relative in ("environment", "tests", "solution"):
+                (task_dir / relative).mkdir(parents=True, exist_ok=True)
+            prompt = creator_prompt(
+                bundle=bundle,
+                task_name=task_name,
+                variant_index=variant_index,
+                axes=axes,
+                workflow=workflow,
+            )
+            transcript_path = workspace / "creator-transcript.jsonl"
+            output_path = workspace / "creator-last-message.txt"
+            result_path = workspace / "creator-result.json"
             transcript = self._run_codex(
                 workspace=workspace,
                 prompt=prompt,
@@ -535,13 +536,17 @@ class ContainerizedCodexRunner:
                 prompt=prompt,
             )
         except GeneratorError as exc:
+            shutil.rmtree(workspace, ignore_errors=True)
             wrapped = GeneratorError(
                 exc.code, f"{exc} (diagnostic workspace: {workspace})",
                 retry_output=exc.retry_output,
             )
-            # Let the retry loop discard this workspace before re-attempting.
+            # Retain the allocation path for idempotent retry cleanup.
             wrapped.workspace = workspace
             raise wrapped from exc
+        except BaseException:
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise
 
     def _run_codex(
         self,
@@ -608,7 +613,8 @@ class ContainerizedCodexRunner:
             f"type=bind,src={workspace},dst={workspace}",
             "--mount",
             f"type=bind,src={shared_codex_home},dst={CONTAINER_CODEX_HOME}",
-            # Native Codex can rotate this login; agent commands cannot read it.
+            # Native Codex uses this login; its command policy denies the native home.
+            # The probe verifies one denial, not resistance to every sandbox bypass.
             "--mount",
             f"type=bind,src={self.auth_json},dst={CONTAINER_CODEX_HOME / 'auth.json'}",
             "--workdir",
@@ -645,6 +651,7 @@ class ContainerizedCodexRunner:
             if job_id is not None:
                 durable_stdout, durable_stderr = self.tracker.log_paths(job_id)
 
+        scrubber = _login_scrubber(self.auth_json)
         transcript_parts: list[str] = []
         stderr_parts: list[str] = []
         try:
@@ -657,7 +664,7 @@ class ContainerizedCodexRunner:
                 bufsize=1,
             )
         except OSError as exc:
-            raise GeneratorError("docker_execution_failed", str(exc)) from exc
+            raise GeneratorError("docker_execution_failed", scrubber(str(exc))) from None
 
         with self._active_lock:
             self._active_processes.add(process)
@@ -669,13 +676,13 @@ class ContainerizedCodexRunner:
         drain_threads = [
             threading.Thread(
                 target=_drain_stream,
-                args=(process.stdout, stdout_targets, transcript_parts),
+                args=(process.stdout, stdout_targets, transcript_parts, scrubber),
                 name="skill2env-creator-stdout",
                 daemon=True,
             ),
             threading.Thread(
                 target=_drain_stream,
-                args=(process.stderr, stderr_targets, stderr_parts),
+                args=(process.stderr, stderr_targets, stderr_parts, scrubber),
                 name="skill2env-creator-stderr",
                 daemon=True,
             ),
@@ -707,7 +714,7 @@ class ContainerizedCodexRunner:
         except OSError as exc:
             process.kill()
             process.wait()
-            raise GeneratorError("docker_execution_failed", str(exc)) from exc
+            raise GeneratorError("docker_execution_failed", scrubber(str(exc))) from None
         finally:
             for thread in drain_threads:
                 thread.join(timeout=5)
@@ -719,22 +726,23 @@ class ContainerizedCodexRunner:
         if returncode != 0:
             completed = subprocess.CompletedProcess(command, returncode, transcript, stderr)
             failure = _bounded_output(completed, 12000)
-            raise GeneratorError("codex_failed", failure, retry_output=_native_error_output(completed))
+            retry_output = (
+                "rate limit"
+                if _RETRYABLE_OUTPUT.search(_native_error_output(completed))
+                else ""
+            )
+            raise GeneratorError("codex_failed", scrubber(failure), retry_output=retry_output)
         if not output_path.is_file():
             raise GeneratorError("codex_output_missing", "Codex produced no final response file")
-        return transcript
+        return scrubber(transcript)
 
 
 MAX_AXIS_POOL_COMBOS = 5
 
 
 def _parse_workflows(data: object, *, limit: int) -> list[Workflow]:
-    """Leniently parse the planner's workflows.json into a bounded Workflow list.
-
-    ``name``/``summary`` are required; ``plan``, ``asset_recommendations``, and
-    ``axis_pool`` are optional planner enrichments that degrade to empty values,
-    never to a failed run.
-    """
+    """Bound named workflows; malformed optional plans, assets and axis pools
+    default to empty guidance rather than failing the run."""
     raw = data.get("workflows", []) if isinstance(data, dict) else data
     if not isinstance(raw, list):
         return []
@@ -837,11 +845,39 @@ def _parse_axis_pool(value: object) -> tuple:
     return tuple(combos)
 
 
+def _login_scrubber(auth: Path) -> Scrubber:
+    """Register supplied native login values before diagnostic persistence."""
+    scrubber = Scrubber()
+    try:
+        raw = auth.read_text(encoding="utf-8")
+        parsed = json.loads(raw)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise GeneratorError(
+            "auth_unreadable", "native login cannot be read for diagnostic masking"
+        ) from exc
+    if has_credential_shape(raw):
+        scrubber.register(raw)
+    def register(value: object, sensitive: bool = False) -> None:
+        """Find safely maskable credential leaves under sensitive login keys."""
+        if isinstance(value, dict):
+            for key, child in value.items():
+                register(child, sensitive or is_sensitive_key(str(key)))
+        elif isinstance(value, list):
+            for child in value:
+                register(child, sensitive)
+        elif sensitive and isinstance(value, str) and has_credential_shape(value):
+            scrubber.register(value)
+    register(parsed)
+    return scrubber
+
+
 def _drain_stream(
-    stream: Optional[object], targets: list[Optional[Path]], capture: list[str]
+    stream: Optional[object], targets: list[Optional[Path]], capture: list[str], scrubber: Scrubber | None = None
 ) -> None:
+    """Persist masked diagnostics while keeping native retry parsing in memory."""
     if stream is None:
         return
+    scrubber = scrubber or Scrubber()
     handles = []
     try:
         for path in targets:
@@ -852,7 +888,7 @@ def _drain_stream(
         for line in iter(stream.readline, ""):
             capture.append(line)
             for handle in handles:
-                handle.write(line)
+                handle.write(scrubber(line))
                 handle.flush()
     finally:
         for handle in handles:
@@ -929,11 +965,7 @@ def _new_workspace(state_dir: Path, prefix: str) -> Path:
 
 
 def _docker_user_args() -> list[str]:
-    """Run the creator as the host user so bind-mounted files stay host-owned.
-
-    Without this, the container defaults to root and leaves root-owned task
-    trees that the host cannot rewrite (e.g. when authoring task.toml).
-    """
+    """Use the host user so mounted tasks remain writable for host configuration updates."""
     getuid = getattr(os, "getuid", None)
     getgid = getattr(os, "getgid", None)
     if getuid is None or getgid is None:

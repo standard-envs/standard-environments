@@ -142,6 +142,9 @@ class TaskPostChecker:
                     errors.append(f"private/generated artifact is public: {relative}")
                 if not path.is_symlink():
                     continue
+                if Path(os.readlink(path)).is_absolute():
+                    errors.append(f"absolute task symlink cannot be relocated: {relative}")
+                    continue
                 try:
                     subtree = task_dir / relative.parts[0]
                     path.resolve(strict=True).relative_to(subtree)
@@ -231,7 +234,7 @@ def reward_passes(value: Any) -> bool:
     leaves = list(_numeric_leaves(value))
     if not leaves:
         raise ValueError("reward contains no numeric values")
-    return all(math.isclose(item, 1.0, abs_tol=1e-9) for item in leaves)
+    return all(item == 1.0 for item in leaves)
 
 
 def reward_mean(value: Any) -> float:

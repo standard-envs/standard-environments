@@ -13,7 +13,7 @@ def test_continued_from_instructions_are_pinned_without_rewriting_heredocs(tmp_p
     """Audit and rewrite share FROM syntax while preserving heredoc file bodies."""
     path = tmp_path / "Dockerfile"
     path.write_text(
-        "# syntax=docker/dockerfile:1\n"
+        "# ordinary Dockerfile comment\n"
         "FROM \\\n  python:3.12-slim \\\n  AS build\n"
         "RUN <<EOF\nFROM untrusted:literal\nEOF\nFROM build AS final\n"
     )
@@ -23,7 +23,7 @@ def test_continued_from_instructions_are_pinned_without_rewriting_heredocs(tmp_p
     assert buildaudit.external_base_images(path.read_text()) == [
         "python:3.12-slim@" + digest
     ]
-    assert "# syntax=docker/dockerfile:1" in path.read_text()
+    assert "# ordinary Dockerfile comment" in path.read_text()
     assert "FROM untrusted:literal\nEOF" in path.read_text()
     assert "FROM build AS final" in path.read_text()
 

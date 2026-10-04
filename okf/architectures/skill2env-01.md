@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T05:01:27Z"
-  method: "Read against the upstream feedback fixes; local regression suite and fake-login image sandbox probe passed. Hosted acceptance is deferred."
+  at: "2026-10-04T11:55:00Z"
+  method: "Read changed upstream boundaries and causal tests. Standalone package tests passed with fake credentials and mocked execution. Fresh conversion, real trial and hosted acceptance are not claimed by this follow-up."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -23,6 +23,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_generator_image_integrity.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_audit.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_lifecycle.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_second_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
@@ -65,3 +66,11 @@ The contracts define the passing validation summary once; the trusted writer and
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 
 Audit acceptance rejects Harbor terminal reward sidecars, nonfinite or out-of-range dimensions, and any NOP dimension above its configured ceiling. Base pinning hashes a complete manifest or index so Docker retains the requested platform. The default creator image uses an official immutable Node index, a signed Debian snapshot and an npm integrity lock; prepared execution uses its inspected local image ID. Operator-provided images remain a trust input, with hosted signing deferred. The local arm64 build and fake-login sandbox probe passed without cloud resources.
+
+Standalone batch summaries count terminal intake failures, and resumed partial receipts retain their failure gate without rerunning accepted tasks. Corpus manifest merges require unchanged accepted digests and relative paths within the output root. The CLI refuses overlapping source, output and private state paths; run tracking requires a new or empty directory.
+
+Failed creator setup removes its allocated workspace. Native stdout, stderr and surfaced failures use the shared credential scrubber with safely registered supplied login values. Native error events determine retry eligibility before redaction; agent messages do not grant retries. Tests use opaque fake login values.
+
+Task checks refuse absolute asset symlinks before relocation. Org rewrites use non-following, nonblocking descriptors and require a regular file with one link. The standalone auditor refuses external Dockerfile frontends and remote ADD before registry or Harbor calls, preserving local ADD and heredoc content. Oracle acceptance requires each reward dimension to equal one.
+
+The earlier fake-login probe demonstrates its tested filesystem denial. Docker outer-profile exceptions allow the nested Codex sandbox to start; neither that probe nor this follow-up proves resistance to every sandbox bypass. Fresh end-to-end conversion and real solver validation remain required before publishing the changed source.

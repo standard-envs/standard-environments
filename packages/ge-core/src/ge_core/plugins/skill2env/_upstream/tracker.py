@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,11 +85,11 @@ class RunTracker:
         config: Dict[str, Any],
         jobs: Iterable[Dict[str, Any]],
     ) -> "RunTracker":
+        """Create owned run state only within a new or empty directory."""
         resolved_root = root.expanduser().resolve()
+        if resolved_root.exists() and (not resolved_root.is_dir() or any(resolved_root.iterdir())):
+            raise ValueError("run state directory must be new or empty")
         resolved_root.mkdir(parents=True, exist_ok=True)
-        for name in ("manifest.json", "events.jsonl", "status.json", "summary.json"):
-            (resolved_root / name).unlink(missing_ok=True)
-        shutil.rmtree(resolved_root / "jobs", ignore_errors=True)
         jobs_list = [dict(job) for job in jobs]
         started_at = utc_now()
         for job in jobs_list:

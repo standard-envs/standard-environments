@@ -108,14 +108,8 @@ class AssetRecommendation:
 
 @dataclass(frozen=True)
 class Workflow:
-    """One distinct instructed workflow identified by the planner pass.
-
-    ``plan`` is free-form planner-owned metadata (scenario, world inventory,
-    planted defects, solution sketch, verifier strategy, ...); the host passes
-    it through to the creator without enforcing a field set.
-    ``asset_recommendations`` is structured but advisory source/composition
-    guidance. ``axis_pool`` is the planner's ranked list of suitable axis combos.
-    """
+    """Planner workflow with a free-form plan, advisory assets and ranked axis combinations.
+    The host passes the plan to the creator without enforcing its fields."""
 
     name: str
     summary: str

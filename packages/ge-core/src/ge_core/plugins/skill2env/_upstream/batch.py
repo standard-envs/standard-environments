@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -253,6 +254,9 @@ class BatchRunner:
             "status": status,
             "retained_tasks": int(summary.get("retained_tasks", 0)),
             "attempts": attempts,
+            "acceptance_gate": summary.get(
+                "acceptance_gate", {"no_generation_failures": status != "retained_partial"}
+            ),
             "run_id": self.config.run_dir.name,
             "completed_at": utc_now(),
         }
@@ -386,7 +390,13 @@ def _valid_published_task(path: Path, digest: Optional[str] = None) -> bool:
 
 
 def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:
+    """Resume accepted bytes without hiding persisted or legacy partial failures."""
     retained = int(finished.get("retained_tasks", 0) or 0)
+    gate = finished.get("acceptance_gate", {})
+    no_failures = (
+        isinstance(gate, dict)
+        and gate.get("no_generation_failures", finished.get("status") != "retained_partial") is True
+    )
     return {
         "schema_version": "3.0",
         "requested_skills": 1,
@@ -397,8 +407,8 @@ def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:
         "attempts": [],
         "acceptance_gate": {
             "all_retained_tasks_host_accepted": retained > 0,
-            "no_generation_failures": True,
-            "passed": retained > 0,
+            "no_generation_failures": no_failures,
+            "passed": retained > 0 and no_failures,
         },
     }
 
@@ -406,11 +416,7 @@ def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:
 def _merge_prior_manifest(
     output_root: Path, attempts: List[Dict[str, object]]
 ) -> List[Dict[str, object]]:
-    """Keep prior manifest entries whose published tasks still exist on disk.
-
-    Without this, a resumed run would overwrite _corpus_manifest.json with only
-    the newly generated attempts and drop the record of earlier retained tasks.
-    """
+    """Preserve unchanged accepted receipts when merging newly generated manifest entries."""
     manifest_path = output_root / "_corpus_manifest.json"
     try:
         prior = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -427,8 +433,23 @@ def _merge_prior_manifest(
         relative = entry.get("path")
         if not name or name in new_names or not isinstance(relative, str):
             continue
-        absolute = output_root / relative
-        if not (absolute / "task.toml").is_file():
+        relative_path = Path(relative)
+        digest = entry.get("digest")
+        if (
+            relative_path.is_absolute()
+            or not relative_path.parts
+            or ".." in relative_path.parts
+        ):
+            continue
+        absolute = output_root / relative_path
+        try:
+            if absolute.resolve() != output_root.resolve() / relative_path:
+                continue
+        except (OSError, RuntimeError):
+            continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            continue
+        if not _valid_published_task(absolute, digest=digest):
             continue
         merged.append({**entry, "path": str(absolute)})
     merged.extend(attempts)

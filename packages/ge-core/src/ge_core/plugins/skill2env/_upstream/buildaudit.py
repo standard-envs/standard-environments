@@ -81,6 +81,23 @@ class TrialRunner(Protocol):
 
 def external_base_images(dockerfile: str) -> list[str]:
     """Return static external FROM references, excluding scratch and prior stages."""
+    from ge_core.harbor.image_sources import (
+        ImageSourceError,
+        dockerfile_frontend,
+        _dockerfile_instructions as source_instructions,
+    )
+
+    try:
+        if any(
+            instruction.split(None, 1)[0].upper() == "ADD"
+            and re.search(r"(?:https?://|git://|git@)", instruction)
+            for instruction in source_instructions(dockerfile)
+        ):
+            raise BuildAuditError("remote ADD sources are not supported")
+        if dockerfile_frontend(dockerfile) is not None:
+            raise BuildAuditError("external Dockerfile frontends are not supported")
+    except ImageSourceError as exc:
+        raise BuildAuditError(str(exc)) from exc
     aliases: set[str] = set()
     bases: list[str] = []
     seen: set[str] = set()
