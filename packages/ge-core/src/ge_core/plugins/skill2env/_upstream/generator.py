@@ -108,6 +108,7 @@ class GeneratorError(RuntimeError):
 
 @dataclass(frozen=True)
 class CreationRun:
+    """Creator result and temporary workspace retained for host validation."""
     workspace: Path
     task_dir: Optional[Path]
     result: CreatorResult
@@ -116,12 +117,15 @@ class CreationRun:
 
 
 class AgentRunner(Protocol):
+    """Creator interface for preparation, workflow planning and task authoring."""
     model: str
     reasoning_effort: str
     codex_version: str
     image: str
 
-    def prepare(self) -> None: ...
+    def prepare(self) -> None:
+        """Prepare the configured creator execution environment before model calls."""
+        ...
 
     def analyze(
         self,
@@ -129,7 +133,9 @@ class AgentRunner(Protocol):
         *,
         state_dir: Path,
         max_workflows: int = MAX_WORKFLOWS,
-    ) -> list[Workflow]: ...
+    ) -> list[Workflow]:
+        """Identify named skill workflows within the configured planning limit."""
+        ...
 
     def create(
         self,
@@ -140,7 +146,9 @@ class AgentRunner(Protocol):
         state_dir: Path,
         axes: AxisPreference,
         workflow: Workflow | None = None,
-    ) -> CreationRun: ...
+    ) -> CreationRun:
+        """Author one candidate and retain its workspace for host acceptance."""
+        ...
 
 
 class ContainerizedCodexRunner:
@@ -161,6 +169,8 @@ class ContainerizedCodexRunner:
         retry_base_delay_sec: float = DEFAULT_RETRY_BASE_DELAY_SEC,
         container_args: tuple[str, ...] = (),
     ):
+        """Validate creator settings and initialize shared cancellation and
+        concurrency state."""
         if not model.strip():
             raise ValueError("a pinned Codex model is required")
         if reasoning_effort not in REASONING_EFFORTS:
@@ -200,6 +210,7 @@ class ContainerizedCodexRunner:
         self._active_lock = threading.Lock()
 
     def cancel_all(self) -> None:
+        """Terminate every currently active creator or planner process."""
         with self._active_lock:
             processes = list(self._active_processes)
         for process in processes:
@@ -351,6 +362,8 @@ class ContainerizedCodexRunner:
         state_dir: Path,
         max_workflows: int,
     ) -> list[Workflow]:
+        """Plan workflows from staged admitted bytes and always remove the planner
+        workspace."""
         workspace = _new_workspace(state_dir, f"analyze-{_safe_name(bundle.id)}-")
         try:
             _stage_bundle(bundle, workspace / "source")
@@ -384,6 +397,8 @@ class ContainerizedCodexRunner:
         axes: AxisPreference,
         workflow: Workflow | None = None,
     ) -> CreationRun:
+        """Prepare the creator image and apply bounded retries to one candidate
+        authoring call."""
         self.prepare()
         return self._retry_codex(
             lambda: self._create_once(
@@ -459,6 +474,8 @@ class ContainerizedCodexRunner:
         sleep_for: float,
         exc: GeneratorError,
     ) -> None:
+        """Record the next retry delay and bounded diagnostic in the matching tracker
+        job."""
         if self.tracker is None:
             return
         job_id = self.tracker.job_id_for(state_dir, phase, variant_index)
@@ -560,6 +577,8 @@ class ContainerizedCodexRunner:
         variant_index: int,
         phase: str = "creator",
     ) -> str:
+        """Apply the global planner and creator semaphore to a native Codex
+        invocation."""
         if self._worker_slots is None:
             return self._execute_codex(
                 workspace=workspace,
@@ -595,6 +614,8 @@ class ContainerizedCodexRunner:
         variant_index: int,
         phase: str = "creator",
     ) -> str:
+        """Run native Codex in Docker with isolated login state and redacted durable
+        streams."""
         workspace = workspace.resolve()
         # Host-owned HOME inside the bind mount so a non-root container user
         # can write ephemeral state, and so created task files stay writable
@@ -770,6 +791,7 @@ def _parse_workflows(data: object, *, limit: int) -> list[Workflow]:
 
 
 def _parse_plan(value: object) -> dict:
+    """Preserve nonempty planner keys from an optional advisory plan object."""
     if not isinstance(value, dict):
         return {}
     return {str(key): item for key, item in value.items() if str(key).strip()}
@@ -802,6 +824,7 @@ def _parse_asset_recommendations(value: object) -> tuple[AssetRecommendation, ..
 
 
 def _parse_asset_sources(value: object) -> tuple[AssetSource, ...]:
+    """Keep described planner sources that supply a public URL or bundled path."""
     if not isinstance(value, list):
         return ()
     sources: list[AssetSource] = []
@@ -825,10 +848,13 @@ def _parse_asset_sources(value: object) -> tuple[AssetSource, ...]:
 
 
 def _nonempty_text(value: object) -> str:
+    """Normalize an optional planner string, treating malformed values as empty."""
     return value.strip() if isinstance(value, str) and value.strip() else ""
 
 
 def _parse_axis_pool(value: object) -> tuple:
+    """Bound planner archetype combinations and discard malformed optional axis
+    labels."""
     if not isinstance(value, list):
         return ()
     combos: list[dict[str, str]] = []
@@ -946,6 +972,7 @@ def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
 def _stage_internal_symlink(
     source: Path, target: Path, source_root: Path, destination_root: Path
 ) -> None:
+    """Recreate a source link relative to its equivalent admitted staged target."""
     resolved = source.resolve()
     try:
         resolved_relative = resolved.relative_to(source_root)
@@ -959,6 +986,7 @@ def _stage_internal_symlink(
 
 
 def _new_workspace(state_dir: Path, prefix: str) -> Path:
+    """Allocate a unique resolved creator workspace under the private run directory."""
     workspaces = state_dir / "workspaces"
     workspaces.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix=prefix, dir=workspaces)).resolve()
@@ -974,6 +1002,7 @@ def _docker_user_args() -> list[str]:
 
 
 def _safe_name(value: str) -> str:
+    """Normalize a skill identifier for private workspace names."""
     cleaned = "".join(char if char.isalnum() or char in "-_" else "-" for char in value)
     return cleaned.strip("-") or "skill"
 
@@ -998,11 +1027,13 @@ def _native_error_output(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _bounded_output(result: subprocess.CompletedProcess[str], limit: int) -> str:
+    """Return a bounded native command diagnostic or its empty-output exit status."""
     value = (result.stdout or "") + (result.stderr or "")
     return value[-limit:] or f"command exited {result.returncode} without output"
 
 
 def _host_command(command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run a bounded host command and classify Docker timeout or launch failures."""
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:

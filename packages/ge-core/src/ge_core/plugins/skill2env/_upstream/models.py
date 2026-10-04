@@ -34,6 +34,8 @@ class ContractError(ValueError):
 
 @dataclass(frozen=True)
 class FileRecord:
+    """Admitted relative file path with its size, content hash and text
+    classification."""
     path: str
     size: int
     sha256: str
@@ -43,6 +45,7 @@ class FileRecord:
 
 @dataclass
 class SkillBundle:
+    """Complete admitted source inventory and private skill provenance."""
     id: str
     provider: str
     source_path: str
@@ -55,6 +58,7 @@ class SkillBundle:
     digest: str
 
     def provenance(self) -> Dict[str, Any]:
+        """Serialize source identity, license and exact inventoried file digests."""
         return {
             "id": self.id,
             "provider": self.provider,
@@ -76,6 +80,7 @@ class AssetSource:
     revision: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize a described planner asset source without absent optional fields."""
         value: Dict[str, Any] = {"description": self.description}
         if self.url is not None:
             value["url"] = self.url
@@ -97,6 +102,7 @@ class AssetRecommendation:
     fallback: str
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the asset purpose, source options and construction guidance."""
         return {
             "purpose": self.purpose,
             "kind": self.kind,
@@ -118,6 +124,8 @@ class Workflow:
     axis_pool: tuple = ()
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize a named workflow with advisory plans, asset guidance and ranked
+        axes."""
         return {
             "name": self.name,
             "summary": self.summary,
@@ -145,6 +153,8 @@ class CreatorResult:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CreatorResult":
+        """Validate the complete creator result schema, network policy and realized
+        axes."""
         if not isinstance(data, dict):
             raise ContractError("creator result must be an object")
         expected_fields = {
@@ -226,11 +236,14 @@ class CreatorResult:
         )
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the private creator result contract for retained run evidence."""
         return asdict(self)
 
 
 @dataclass
 class GenerationRecord:
+    """Terminal skill outcome with admitted digest, attempts and creator invocation
+    counts."""
     skill_id: str
     provider: str
     source_path: str
@@ -245,10 +258,12 @@ class GenerationRecord:
     elapsed_seconds: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the skill outcome and accepted or failed variant receipts."""
         return asdict(self)
 
 
 def _required_string(data: Dict[str, Any], key: str) -> str:
+    """Read a named nonempty creator field and reject malformed values."""
     value = data.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ContractError(f"{key} must be a non-empty string")
@@ -256,12 +271,14 @@ def _required_string(data: Dict[str, Any], key: str) -> str:
 
 
 def _string(value: Any, key: str) -> str:
+    """Normalize a creator string field while allowing empty text."""
     if not isinstance(value, str):
         raise ContractError(f"{key} must be a string")
     return value.strip()
 
 
 def _optional_string(value: Any) -> Optional[str]:
+    """Accept null or normalize a nonempty optional creator string."""
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
@@ -270,6 +287,7 @@ def _optional_string(value: Any) -> Optional[str]:
 
 
 def _string_list(data: Dict[str, Any], key: str) -> List[str]:
+    """Validate unique nonempty creator strings and preserve their order."""
     value = data.get(key)
     if not isinstance(value, list):
         raise ContractError(f"{key} must be a list")
@@ -282,6 +300,7 @@ def _string_list(data: Dict[str, Any], key: str) -> List[str]:
 
 
 def _string_dict(data: Dict[str, Any], key: str) -> Dict[str, str]:
+    """Validate and normalize nonempty creator string keys and values."""
     value = data.get(key)
     if not isinstance(value, dict):
         raise ContractError(f"{key} must be an object")

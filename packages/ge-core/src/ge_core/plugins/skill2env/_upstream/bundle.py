@@ -20,11 +20,14 @@ import yaml
 from .models import ContractError, FileRecord, SkillBundle
 
 
+MAX_FRONTMATTER_BYTES = 64 * 1024
 ENTRY_DOCUMENTS = ("SKILL.md", "AGENTS.md", "skill-card.md")
 
 
 class BundleError(ContractError):
+    """Skill intake refusal carrying a stable pipeline reason code."""
     def __init__(self, code: str, message: str):
+        """Retain the intake reason code alongside its user-facing error."""
         super().__init__(message)
         self.code = code
 
@@ -85,6 +88,7 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
 
 
 def _find_entry_document(root: Path) -> Path:
+    """Prefer root entry names before searching nested skill documents."""
     for name in ENTRY_DOCUMENTS:
         candidate = root / name
         if candidate.is_file():
@@ -172,17 +176,23 @@ def _parse_frontmatter_file(path: Path) -> Dict[str, Any]:
     """Read metadata only from a regular source descriptor."""
     lines: List[str] = []
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+    with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise BundleError("file_not_regular", f"special source file: {path.name}")
-        if handle.readline().strip() != "---":
+        first = handle.readline(MAX_FRONTMATTER_BYTES + 1)
+        if first.strip() != b"---":
             return {}
-        for line in handle:
-            if line.strip() == "---":
+        remaining = MAX_FRONTMATTER_BYTES
+        while True:
+            line = handle.readline(remaining + 1)
+            if len(line) > remaining:
+                raise BundleError("frontmatter_too_large", "skill frontmatter exceeds 64 KiB")
+            if not line:
+                return {}
+            remaining -= len(line)
+            if line.strip() == b"---":
                 break
-            lines.append(line)
-        else:
-            return {}
+            lines.append(line.decode("utf-8"))
     try:
         parsed = yaml.safe_load("".join(lines)) or {}
     except yaml.YAMLError:
@@ -191,6 +201,7 @@ def _parse_frontmatter_file(path: Path) -> Dict[str, Any]:
 
 
 def _normalise_license(value: Any) -> str:
+    """Normalize missing, textual and structured license metadata for provenance."""
     if value is None:
         return "unknown"
     if isinstance(value, str):

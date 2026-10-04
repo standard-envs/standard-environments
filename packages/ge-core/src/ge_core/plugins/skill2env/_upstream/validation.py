@@ -60,18 +60,22 @@ FORBIDDEN_PUBLIC_NAMES = {
 
 
 class PostCheckError(ContractError):
+    """Static host refusal containing every failed task check."""
     def __init__(self, errors: Sequence[str]):
+        """Retain all static check failures in one contract exception."""
         self.errors = list(errors)
         super().__init__("; ".join(self.errors))
 
 
 @dataclass
 class PostCheckReport:
+    """Static task check outcome with named checks and accumulated refusals."""
     ok: bool
     checks: Dict[str, bool] = field(default_factory=dict)
     errors: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize static check outcomes for private acceptance evidence."""
         return asdict(self)
 
 
@@ -87,6 +91,8 @@ class TaskPostChecker:
         creator_result: CreatorResult,
         axes: TaskAxes | None = None,
     ) -> PostCheckReport:
+        """Check required structure, scripts, Harbor configuration and public-task
+        privacy."""
         del expected_name, creator_result, axes  # host authors task.toml itself
         task_dir = task_dir.resolve()
         report = PostCheckReport(ok=False)
@@ -119,6 +125,8 @@ class TaskPostChecker:
 
     @staticmethod
     def _check_structure(task_dir: Path, errors: List[str]) -> None:
+        """Refuse missing required files, private artifacts and nonrelocatable task
+        links."""
         if not task_dir.is_dir():
             errors.append(f"task directory missing: {task_dir}")
             return
@@ -153,6 +161,7 @@ class TaskPostChecker:
 
     @staticmethod
     def _check_task_toml(path: Path, errors: List[str]) -> None:
+        """Read and validate the host-authored Harbor task configuration."""
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
@@ -165,6 +174,7 @@ class TaskPostChecker:
 
     @staticmethod
     def _check_shell(path: Path, errors: List[str]) -> None:
+        """Run bounded Bash syntax checks without executing task scripts."""
         try:
             syntax = subprocess.run(
                 ["bash", "-n", str(path)], capture_output=True, text=True, timeout=10
@@ -182,6 +192,8 @@ class TaskPostChecker:
         bundle: SkillBundle,
         errors: List[str],
     ) -> None:
+        """Refuse privileged Docker inputs, credentials and leaked private source
+        provenance."""
         for line in _dockerfile_logical_lines(dockerfile):
             if not re.match(r"^\s*(COPY|ADD)\b", line, re.I):
                 continue
@@ -211,8 +223,13 @@ class TaskPostChecker:
                 continue
             # task.toml legitimately records the bundle digest in its metadata.
             if path.name != "task.toml":
-                for _, pattern in private_patterns:
-                    if _text_file_matches(path, pattern):
+                for token, pattern in private_patterns:
+                    try:
+                        matched = _text_file_matches(path, pattern, len(token))
+                    except OSError as exc:
+                        errors.append(f"cannot scan task privacy for {relative}: {exc}")
+                        break
+                    if matched:
                         errors.append(f"task contains private source provenance: {relative}")
                         break
 
@@ -272,6 +289,7 @@ def _numeric_leaves(value: Any) -> Iterable[float]:
 
 
 def _read_text(path: Path, errors: List[str]) -> str:
+    """Read required task text and append an actionable refusal on failure."""
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -279,21 +297,21 @@ def _read_text(path: Path, errors: List[str]) -> str:
         return ""
 
 
-def _text_file_matches(path: Path, pattern: re.Pattern[str]) -> bool:
+def _text_file_matches(path: Path, pattern: re.Pattern[str], token_length: int) -> bool:
+    """Scan every file with bounded decoding and enough overlap for the literal
+    token."""
     overlap = ""
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            while chunk := handle.read(64 * 1024):
-                value = overlap + chunk
-                if pattern.search(value):
-                    return True
-                overlap = value[-256:]
-    except (OSError, UnicodeDecodeError):
-        return False
+    with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+        while chunk := handle.read(64 * 1024):
+            value = overlap + chunk
+            if pattern.search(value):
+                return True
+            overlap = value[-(token_length - 1):] if token_length > 1 else ""
     return False
 
 
 def _dockerfile_logical_lines(value: str) -> List[str]:
+    """Join continued Dockerfile lines for privileged-input checks."""
     logical: List[str] = []
     current = ""
     for line in value.splitlines():

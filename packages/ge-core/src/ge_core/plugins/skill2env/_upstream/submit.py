@@ -89,6 +89,7 @@ def rewrite_task_org(task_dir: Path, org: str) -> str:
 
 
 def harbor_executable() -> str:
+    """Locate the Harbor CLI or report how to enable the publication command."""
     executable = shutil.which("harbor")
     if executable is None:
         raise SubmitError(
@@ -169,6 +170,8 @@ def submit_tasks(
 
 
 def _task_name(task_dir: Path) -> str:
+    """Read the configured package name, falling back to the directory for dry-run
+    listing."""
     try:
         config = validate_harbor_task_toml(
             (task_dir / "task.toml").read_text(encoding="utf-8")

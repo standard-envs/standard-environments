@@ -54,6 +54,7 @@ class RegistryResolutionError(RuntimeError):
 
 @dataclass
 class BuildAuditReport:
+    """Host acceptance outcome with exact task, image and Harbor reward evidence."""
     status: str
     reason_code: str | None = None
     errors: list[str] = field(default_factory=list)
@@ -65,18 +66,28 @@ class BuildAuditReport:
 
     @property
     def ok(self) -> bool:
+        """Authorize publication only for the accepted audit status."""
         return self.status == "accepted"
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize image pinning and Harbor acceptance evidence for private
+        storage."""
         return asdict(self)
 
 
 class TaskAuditor(Protocol):
-    def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport: ...
+    """Host boundary that admits task bytes using build and grading evidence."""
+    def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport:
+        """Audit candidate task bytes and persist evidence outside the public task
+        tree."""
+        ...
 
 
 class TrialRunner(Protocol):
-    def run(self, task_dir: Path, *, agent: str, jobs_dir: Path) -> dict[str, float | int]: ...
+    """Harbor execution boundary used for Oracle and NOP acceptance trials."""
+    def run(self, task_dir: Path, *, agent: str, jobs_dir: Path) -> dict[str, float | int]:
+        """Execute one Harbor agent and return its numeric reward dimensions."""
+        ...
 
 
 def external_base_images(dockerfile: str) -> list[str]:
@@ -312,6 +323,7 @@ class BuildAuditor:
 
     @staticmethod
     def _check_base_policy(bases: Sequence[str]) -> None:
+        """Refuse unapproved registries and generated task images before resolution."""
         if not bases:
             raise BuildAuditError("Dockerfile must use at least one public base image")
         for reference in bases:
@@ -325,6 +337,7 @@ class BuildAuditor:
                 raise BuildAuditError(f"local/generated base image is forbidden: {reference}")
 
     def _resolve_bases(self, bases: Sequence[str]) -> dict[str, str]:
+        """Resolve each base through the shared digest cache under its lock."""
         resolved: dict[str, str] = {}
         for base in bases:
             cache_key = base.casefold()
@@ -445,6 +458,7 @@ def task_digest(task_dir: Path) -> str:
 
 
 def _registry_for(reference: str) -> str:
+    """Infer the registry authority from an image reference or Docker Hub shorthand."""
     without_digest = reference.split("@", 1)[0]
     if "/" not in without_digest:
         return "docker.io"
@@ -460,6 +474,7 @@ def _docker(
     timeout: float,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a bounded Docker command and classify launch or timeout failures."""
     try:
         return subprocess.run(
             ["docker", *args],
@@ -477,5 +492,6 @@ def _docker(
 
 
 def _tail(result: subprocess.CompletedProcess[str], limit: int = 4000) -> str:
+    """Return a bounded combined Docker diagnostic or its empty-output exit status."""
     value = ((result.stdout or "") + (result.stderr or "")).strip()
     return value[-limit:] or f"docker exited {result.returncode} without output"

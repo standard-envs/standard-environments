@@ -38,6 +38,7 @@ from .validation import (
 
 @dataclass
 class PipelineConfig:
+    """Paths, authoring limits and manifest policy for one admitted skill."""
     skill_path: Path
     output_dir: Path
     state_dir: Path
@@ -65,6 +66,7 @@ class SkillPipeline:
         tracker: Optional[RunTracker] = None,
         show_progress: bool = True,
     ):
+        """Attach creator, host acceptance, static checker and optional run tracking."""
         self.config = config
         self.runner = runner
         self.auditor = auditor
@@ -73,6 +75,8 @@ class SkillPipeline:
         self.show_progress = show_progress
 
     def run(self) -> Dict[str, object]:
+        """Create one skill record and write its private summary and optional public
+        manifest."""
         cfg = self.config
         cfg.output_dir.mkdir(parents=True, exist_ok=True)
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
@@ -95,6 +99,8 @@ class SkillPipeline:
         return summary
 
     def _run_skill(self) -> GenerationRecord:
+        """Inventory admitted source bytes and aggregate the host-checked creator
+        variants."""
         started = time.monotonic()
         source_path = self.config.skill_path.expanduser().resolve()
         record = GenerationRecord(
@@ -261,15 +267,15 @@ class SkillPipeline:
             axes=axes,
             workflow=workflow,
         )
-        private_dir = write_creator_state(
-            self.config.state_dir,
-            task_name=task_name,
-            result=run.result,
-            transcript=run.transcript,
-            prompt=run.prompt,
-            axes=axes,
-        )
         try:
+            private_dir = write_creator_state(
+                self.config.state_dir,
+                task_name=task_name,
+                result=run.result,
+                transcript=run.transcript,
+                prompt=run.prompt,
+                axes=axes,
+            )
             if run.result.status == "skipped":
                 self._update_job(
                     variant,
@@ -404,6 +410,8 @@ class SkillPipeline:
 
     @staticmethod
     def _retain_rejected_candidate(task_dir: Path, private_dir: Path) -> None:
+        """Move rejected task bytes into private evidence without preserving old
+        candidate copies."""
         destination = private_dir / "candidate"
         if destination.exists():
             shutil.rmtree(destination)
@@ -411,10 +419,12 @@ class SkillPipeline:
 
     @staticmethod
     def _finish_record(record: GenerationRecord, started: float) -> GenerationRecord:
+        """Attach elapsed monotonic time to a terminal skill record."""
         record.elapsed_seconds = round(time.monotonic() - started, 3)
         return record
 
     def _job_id(self, variant: int) -> Optional[str]:
+        """Locate the pre-registered creator slot for this private state directory."""
         if self.tracker is None:
             return None
         return self.tracker.job_id_for(self.config.state_dir, "creator", variant)
@@ -422,6 +432,7 @@ class SkillPipeline:
     def _update_job(
         self, variant: int, status: str, stage: str, message: str
     ) -> None:
+        """Update the matching creator slot when durable run tracking is present."""
         job_id = self._job_id(variant)
         if self.tracker is not None and job_id is not None:
             self.tracker.update_job(job_id, status=status, stage=stage, message=message)
@@ -444,6 +455,7 @@ class SkillPipeline:
             variant += 1
 
     def _finish_all_jobs(self, status: str, stage: str, message: str) -> None:
+        """Apply a terminal skill outcome to every pre-registered creator slot."""
         if self.tracker is None:
             return
         variant = 0
@@ -456,6 +468,8 @@ class SkillPipeline:
 
 
 def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dict[str, object]:
+    """Count accepted variants and keep skill or attempt failures in the acceptance
+    gate."""
     counts: Dict[str, int] = {}
     attempts: List[Dict[str, object]] = []
     invocations = 0
@@ -473,6 +487,7 @@ def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dic
     )
     return {
         "schema_version": "3.0",
+        "bundle_digest": records[0].bundle_digest if len(records) == 1 else None,
         "requested_skills": requested,
         "terminal_records": len(records),
         "status_counts": counts,
@@ -488,6 +503,7 @@ def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dic
 
 
 def _effective_axes(axes: AxisPreference, result) -> TaskAxes:
+    """Combine permitted creator-realized axes with sampled presentation metadata."""
     _validate_realized_axes(axes, result)
     return TaskAxes(
         archetype=result.realized_axes["archetype"],
@@ -500,6 +516,7 @@ def _effective_axes(axes: AxisPreference, result) -> TaskAxes:
 
 
 def _validate_realized_axes(axes: AxisPreference, result) -> None:
+    """Refuse creator archetypes or verifiers outside the sampled fallback sets."""
     realized = result.realized_axes
     if realized.get("archetype") not in axes.allowed_archetypes():
         raise ContractError(
@@ -514,6 +531,7 @@ def _validate_realized_axes(axes: AxisPreference, result) -> None:
 
 
 def _write_run_config(config: PipelineConfig) -> None:
+    """Serialize private pipeline settings with JSON-compatible path strings."""
     payload = {
         **asdict(config),
         "skill_path": str(config.skill_path),
@@ -524,6 +542,8 @@ def _write_run_config(config: PipelineConfig) -> None:
 
 
 def _write_json(path: Path, value: object) -> None:
+    """Write formatted UTF-8 private run evidence after creating its parent
+    directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n",

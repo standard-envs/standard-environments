@@ -80,10 +80,13 @@ _GENERIC_VERIFIER_REQUIREMENT = (
 
 
 def _catalog_block(catalog: dict[str, str]) -> str:
+    """Render labeled axis descriptions as creator prompt bullets."""
     return "\n".join(f"- {label}: {description}" for label, description in catalog.items())
 
 
 def _complexity_block(level: str) -> str:
+    """Describe the sampled expected-turn horizon and prohibit artificial task
+    padding."""
     turns = complexity_turns(level)
     label = complexity_label(level)
     if turns is None:
@@ -103,6 +106,7 @@ def _complexity_block(level: str) -> str:
 
 
 def _verifier_pattern_block(axes: AxisPreference) -> str:
+    """Render verifier requirements in the sampled primary and fallback order."""
     patterns = (axes.primary_verifier_pattern, *axes.verifier_pattern_fallbacks)
     lines = []
     for index, pattern in enumerate(patterns):
@@ -285,6 +289,7 @@ Source skill id: {bundle.id}. Your final message is diagnostic only; the file is
 
 
 def _workflow_block(workflow: Workflow | None) -> str:
+    """Render assigned workflow plans and asset guidance for candidate creation."""
     if workflow is None:
         return ""
     block = f"\n## Assigned workflow\n\nFocus: {workflow.name} — {workflow.summary}\n"

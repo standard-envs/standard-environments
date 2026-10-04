@@ -19,25 +19,31 @@ TERMINAL_RUN_STATUSES = {"succeeded", "failed", "cancelled"}
 
 
 def utc_now() -> str:
+    """Format a UTC tracker timestamp with millisecond precision."""
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def new_run_id() -> str:
+    """Combine a UTC timestamp and random suffix for a private run identifier."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"{stamp}-{secrets.token_hex(3)}"
 
 
 def default_runs_root(cwd: Optional[Path] = None) -> Path:
+    """Place standalone private run state under the selected working directory."""
     return (cwd or Path.cwd()) / ".skill2env" / "runs"
 
 
 def make_job_id(skill_key: str, phase: str, variant: Optional[int] = None) -> str:
+    """Combine skill key, phase and required variant index into a creator job
+    identifier."""
     if variant is None:
         raise ValueError("creator jobs require a variant index")
     return f"{skill_key}:{phase}:{variant:03d}"
 
 
 def job_log_name(job_id: str) -> str:
+    """Normalize a job identifier for its private log filename."""
     return job_id.replace(":", "-").replace("/", "-")
 
 
@@ -47,6 +53,8 @@ class RunTracker:
     schema_version = "1.0"
 
     def __init__(self, root: Path, manifest: Dict[str, Any]):
+        """Initialize locked job state and path lookups from the persisted run
+        manifest."""
         self.root = root.expanduser().resolve()
         self.manifest = manifest
         self.run_id = str(manifest["run_id"])
@@ -115,25 +123,30 @@ class RunTracker:
     def job_id_for(
         self, state_dir: Path, phase: str, variant: Optional[int] = None
     ) -> Optional[str]:
+        """Find a registered job by resolved private state path, phase and variant."""
         key = (str(state_dir.expanduser().resolve()), phase, variant)
         return self._job_lookup.get(key)
 
     def log_paths(self, job_id: str) -> tuple[Path, Path]:
+        """Return the registered durable stdout and stderr paths for a job."""
         job = self.job_definition(job_id)
         return Path(job["stdout_path"]), Path(job["stderr_path"])
 
     def job_definition(self, job_id: str) -> Dict[str, Any]:
+        """Find the manifest job definition or reject an unknown identifier."""
         for job in self.manifest["jobs"]:
             if job["id"] == job_id:
                 return job
         raise KeyError(job_id)
 
     def job_status(self, job_id: str) -> str:
+        """Read one job status under the shared tracker lock."""
         with self._lock:
             return str(self._jobs[job_id]["status"])
 
     @property
     def cancelled(self) -> bool:
+        """Expose whether cancellation has been requested for this run."""
         return self._cancelled.is_set()
 
     def update_job(
@@ -144,6 +157,7 @@ class RunTracker:
         stage: str,
         message: str = "",
     ) -> None:
+        """Persist a job transition while preserving already terminal outcomes."""
         if status not in {"queued", "running", *TERMINAL_JOB_STATUSES}:
             raise ValueError(f"invalid job status: {status}")
         with self._lock:
@@ -170,6 +184,7 @@ class RunTracker:
             self._write_status()
 
     def update_run(self, message: str) -> None:
+        """Persist a running progress message until the run becomes terminal."""
         with self._lock:
             if self._run_status in TERMINAL_RUN_STATUSES:
                 return
@@ -186,6 +201,7 @@ class RunTracker:
             self._write_status()
 
     def finish(self, status: str, *, message: str = "", summary: Any = None) -> None:
+        """Persist one terminal run transition and its optional summary."""
         if status not in TERMINAL_RUN_STATUSES:
             raise ValueError(f"invalid terminal run status: {status}")
         with self._lock:
@@ -207,6 +223,7 @@ class RunTracker:
                 _write_json_atomic(self.root / "summary.json", summary)
 
     def cancel_nonterminal(self, message: str) -> None:
+        """Signal run cancellation and mark unfinished jobs cancelled."""
         self._cancelled.set()
         with self._lock:
             for job_id, state in self._jobs.items():
@@ -219,6 +236,7 @@ class RunTracker:
                     )
 
     def _append_event(self, payload: Dict[str, Any]) -> None:
+        """Append and fsync the next sequenced run event."""
         self._sequence += 1
         event = {
             "schema_version": self.schema_version,
@@ -233,6 +251,8 @@ class RunTracker:
             os.fsync(handle.fileno())
 
     def _write_status(self) -> None:
+        """Atomically persist current job counts and notify the optional progress
+        observer."""
         counts: Dict[str, int] = {}
         for state in self._jobs.values():
             status = str(state["status"])
@@ -260,6 +280,7 @@ class RunTracker:
 
 
 def _write_json_atomic(path: Path, value: Any) -> None:
+    """Write JSON through a unique sibling temporary before replacing the target."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     temporary.write_text(

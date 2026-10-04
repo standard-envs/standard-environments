@@ -318,6 +318,7 @@ _PERSONA_BY_ARCHETYPE: Mapping[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class TaskAxes:
+    """Realized task archetype, verifier and presentation metadata."""
     archetype: str
     primary_verifier_pattern: str
     complexity: str
@@ -326,6 +327,7 @@ class TaskAxes:
     expertise: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize task axes with the public expected-turn complexity label."""
         value = asdict(self)
         # Public metadata carries the expected-turn range, e.g. "hard (solvable in 10-20 turns)".
         value["complexity"] = complexity_label(self.complexity)
@@ -341,15 +343,19 @@ class AxisPreference(TaskAxes):
 
     @property
     def primary(self) -> str:
+        """Expose the preferred archetype through the planner-facing primary name."""
         return self.archetype
 
     def allowed_archetypes(self) -> tuple[str, ...]:
+        """Return the preferred archetype followed by permitted fallbacks."""
         return (self.archetype, *self.fallbacks)
 
     def allowed_verifier_patterns(self) -> tuple[str, ...]:
+        """Return the preferred verifier pattern followed by permitted fallbacks."""
         return (self.primary_verifier_pattern, *self.verifier_pattern_fallbacks)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize selected axes and their ordered planner fallback labels."""
         return {
             **super().to_dict(),
             "primary": self.primary,
@@ -424,6 +430,7 @@ def sample_axes(
 
 
 def valid_axis_label(value: Any) -> bool:
+    """Accept nonempty axis labels matching the planner label syntax."""
     return isinstance(value, str) and _LABEL_PATTERN.fullmatch(value) is not None
 
 
@@ -454,6 +461,7 @@ def classify_skill(bundle: Any) -> dict[str, float]:
 
 
 def _usable_pool(workflow: Any) -> list[dict[str, str]]:
+    """Keep valid planner archetypes and their optional verifier and persona labels."""
     pool = getattr(workflow, "axis_pool", None) or ()
     combos: list[dict[str, str]] = []
     for combo in pool:
@@ -478,10 +486,12 @@ def _pick_combo(
 
 
 def _default_verifier_patterns(archetype: str) -> tuple[str, ...]:
+    """Return verifier defaults for an archetype, falling back to exact state."""
     return _VERIFIER_PATTERNS_BY_ARCHETYPE.get(archetype, ("exact_state",))
 
 
 def _unique(values: Sequence[str]) -> tuple[str, ...]:
+    """Deduplicate ranked axis labels while preserving their first occurrence."""
     seen: set[str] = set()
     result: list[str] = []
     for value in values:
@@ -492,17 +502,20 @@ def _unique(values: Sequence[str]) -> tuple[str, ...]:
 
 
 def _weighted_choice(rng: random.Random, weights: Mapping[str, float]) -> str:
+    """Sample one axis label using nonnegative catalog weights."""
     names = list(weights)
     values = [max(float(weights[name]), 0.0) for name in names]
     return rng.choices(names, weights=values, k=1)[0]
 
 
 def _ranked_rest(rng: random.Random, weights: Mapping[str, float]) -> list[str]:
+    """Rank remaining axis labels by weight with a small random tie-breaker."""
     jittered = [(float(weight) + rng.random() * 0.01, name) for name, weight in weights.items()]
     return [name for _, name in sorted(jittered, reverse=True)]
 
 
 def _bundle_text(bundle: Any) -> str:
+    """Collect skill metadata and bounded entry prefixes for axis classification."""
     parts = [
         str(getattr(bundle, "id", "")),
         str(getattr(bundle, "name", "")),
@@ -518,7 +531,8 @@ def _bundle_text(bundle: Any) -> str:
         source = root / path
         if path == getattr(bundle, "entry_document", "") or source.name == "SKILL.md":
             try:
-                parts.append(source.read_text(encoding="utf-8")[:20000])
+                with source.open(encoding="utf-8") as handle:
+                    parts.append(handle.read(20000))
             except (OSError, UnicodeDecodeError):
                 pass
     return "\n".join(parts).casefold()

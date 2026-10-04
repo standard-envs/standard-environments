@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from ge_core.plugins.skill2env._upstream import batch, cli, pipeline
+from ge_core.plugins.skill2env._upstream import bundle as source_bundle_module
 from ge_core.plugins.skill2env._upstream.axes import sample_axes
 from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditReport, task_digest
 from ge_core.plugins.skill2env._upstream.generator import CreationRun, GeneratorError
@@ -77,6 +78,7 @@ def _batch_fixture(tmp_path):
     """Create production batch paths and its real durable run tracker."""
     source = tmp_path / "source"
     source.mkdir()
+    (source / "SKILL.md").write_text("# Sample\n")
     spec = batch.SkillSpec("sample", source, tmp_path / "out", tmp_path / "state", ".")
     config = batch.BatchConfig(
         source, spec.output, tmp_path / "run", "model", "low", "version", "image"
@@ -96,10 +98,18 @@ def test_resume_rejects_missing_or_modified_accepted_task(tmp_path, damage):
     runner._write_done_marker(
         spec,
         {
+            "bundle_digest": source_bundle_module.load_skill_bundle(spec.source).digest,
             "status_counts": {"retained": 1},
             "retained_tasks": 1,
             "attempts": [
-                {"status": "retained", "path": str(task), "digest": task_digest(task)}
+                {
+                    "task_name": task.name,
+                    "variant": 0,
+                    "axes": {},
+                    "status": "retained",
+                    "path": str(task),
+                    "digest": task_digest(task),
+                }
             ],
         },
     )
@@ -128,11 +138,19 @@ def test_resume_preserves_partial_and_skipped_completion(tmp_path, status, retai
             spec.output / "task_sample", bundle, _result(sample_axes(bundle, 0))
         )
         attempts.append(
-            {"status": "retained", "path": str(task), "digest": task_digest(task)}
+            {
+                "task_name": task.name,
+                "variant": 0,
+                "axes": {},
+                "status": "retained",
+                "path": str(task),
+                "digest": task_digest(task),
+            }
         )
     runner._write_done_marker(
         spec,
         {
+            "bundle_digest": source_bundle_module.load_skill_bundle(spec.source).digest,
             "status_counts": {status: 1},
             "retained_tasks": retained,
             "attempts": attempts,
@@ -191,7 +209,7 @@ def test_count_only_marker_cannot_certify_accepted_task_bytes(tmp_path):
 
 @pytest.mark.parametrize("corrupt", [False, True])
 def test_legacy_resume_requires_actual_task_structure(tmp_path, corrupt):
-    """Pre-marker output remains resumable only with complete Harbor task files."""
+    """Pre-marker output cannot prove host acceptance even with complete files."""
     spec, _ = _batch_fixture(tmp_path)
     bundle = _bundle(spec.source)
     task = _task(spec.output / "task_sample", bundle, _result(sample_axes(bundle, 0)))
@@ -199,11 +217,7 @@ def test_legacy_resume_requires_actual_task_structure(tmp_path, corrupt):
         (task / "task.toml").write_text("invalid TOML")
         assert batch._load_finished_state(spec) is None
     else:
-        assert batch._load_finished_state(spec) == {
-            "status": "retained",
-            "retained_tasks": 1,
-            "legacy": True,
-        }
+        assert batch._load_finished_state(spec) is None
 
 
 @pytest.mark.parametrize(

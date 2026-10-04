@@ -32,6 +32,7 @@ from .validation import DEFAULT_MAX_TASK_SIZE_MIB
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define standalone generation and Harbor publication command arguments."""
     parser = argparse.ArgumentParser(prog="skill2env")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -159,6 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> None:
+    """Dispatch the parsed command after checking generation limits."""
     args = build_parser().parse_args(argv)
     if args.command == "generate":
         _validate_generation_args(args)
@@ -192,6 +194,20 @@ def _run_generate(args: argparse.Namespace) -> None:
             "input, output and private run paths overlap; "
             "use --out and --run-dir outside --input-root"
         )
+    auth_path = args.auth_json.expanduser()
+    auth_resolved = auth_path.resolve()
+    if any(
+        auth_path.absolute().is_relative_to(root) or auth_resolved.is_relative_to(root)
+        for root in roots
+    ):
+        raise SystemExit("--auth-json must be outside input, output and private run paths")
+    if auth_resolved.is_file():
+        for root in roots:
+            for candidate in root.rglob("*"):
+                if candidate.is_file() and candidate.samefile(auth_resolved):
+                    raise SystemExit(
+                        "generation paths contain an alias of --auth-json credentials"
+                    )
     if (run_dir / "manifest.json").exists():
         raise SystemExit(f"--run-dir already contains a run: {run_dir}")
     image = args.generator_image or default_generator_image(args.codex_version)
@@ -263,6 +279,7 @@ def _run_batch_with_progress(
     )
 
     def on_status(payload: Dict[str, Any]) -> None:
+        """Render current terminal-job counts and running task outcomes."""
         counts = payload.get("counts", {})
         detail = (
             f"running {counts.get('running', 0)} · "
@@ -285,6 +302,7 @@ def _run_batch_with_progress(
 
 
 def _run_submit(args: argparse.Namespace) -> None:
+    """Validate upload concurrency and propagate Harbor publication failures."""
     if args.concurrency is not None and args.concurrency < 1:
         raise SystemExit("--concurrency must be positive")
     try:
@@ -303,6 +321,7 @@ def _run_submit(args: argparse.Namespace) -> None:
 
 
 def _make_runner(args: argparse.Namespace, tracker: RunTracker) -> ContainerizedCodexRunner:
+    """Apply CLI model, credential, timeout and retry settings to the creator runner."""
     return ContainerizedCodexRunner(
         model=args.model,
         reasoning_effort=args.reasoning_effort,
@@ -318,6 +337,7 @@ def _make_runner(args: argparse.Namespace, tracker: RunTracker) -> Containerized
 
 
 def _validate_generation_args(args: argparse.Namespace) -> None:
+    """Refuse nonpositive task, concurrency, timeout and retry limits."""
     if args.max_tasks_per_skill is not None and args.max_tasks_per_skill < 1:
         raise SystemExit("--max-tasks-per-skill must be a positive integer")
     if args.max_parallel_workers < 1 or args.creator_timeout_sec < 1:
@@ -329,6 +349,7 @@ def _validate_generation_args(args: argparse.Namespace) -> None:
 
 
 def _finish_setup_failure(tracker: RunTracker, message: str) -> None:
+    """Fail all pre-registered jobs and store a failed batch acceptance summary."""
     for job in tracker.manifest["jobs"]:
         tracker.update_job(
             str(job["id"]),
@@ -357,6 +378,7 @@ def _finish_setup_failure(tracker: RunTracker, message: str) -> None:
 
 
 def _finish_interrupted(tracker: RunTracker, message: str) -> None:
+    """Cancel unfinished jobs and store a cancelled batch summary."""
     tracker.cancel_nonterminal(message)
     requested = len({str(job["skill_key"]) for job in tracker.manifest["jobs"]})
     tracker.finish(

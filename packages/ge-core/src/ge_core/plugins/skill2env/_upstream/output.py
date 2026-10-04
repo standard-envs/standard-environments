@@ -42,12 +42,16 @@ def publish_task(*, candidate: Path, output_dir: Path, task_name: str) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     destination = output_dir / task_name
     staging = output_dir / f".{task_name}.tmp"
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"task already exists: {destination}")
     if staging.exists():
         shutil.rmtree(staging)
-    shutil.copytree(candidate, staging, symlinks=True)
-    staging.rename(destination)
+    try:
+        shutil.copytree(candidate, staging, symlinks=True)
+        staging.rename(destination)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
     return destination
 
 
@@ -74,12 +78,14 @@ def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) 
 
 
 def append_jsonl(path: Path, payload: Dict[str, Any]) -> None:
+    """Append a sorted JSON record to the private run evidence stream."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def safe_name(value: str) -> str:
+    """Normalize a skill path or identifier for a lowercase corpus key."""
     return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-") or "skill"
 
 
@@ -90,6 +96,7 @@ def format_task_name(skill_id: str) -> str:
 
 
 def _write_json(path: Path, value: Any) -> None:
+    """Write formatted UTF-8 JSON after creating its parent directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n",

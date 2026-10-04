@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T11:55:00Z"
-  method: "Read changed upstream boundaries and causal tests. Standalone package tests passed with fake credentials and mocked execution. Fresh conversion, real trial and hosted acceptance are not claimed by this follow-up."
+  at: "2026-10-04T17:40:31Z"
+  method: "Read changed upstream receipt, privacy, bounded-read and cleanup boundaries. All 135 affected tests passed with fake credentials and controlled execution; the new assertions produced 27 failures against original HEAD. No real model, Docker, database or cloud execution was performed by this follow-up."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -24,6 +24,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_audit.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_lifecycle.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_second_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_third_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
@@ -74,3 +75,9 @@ Failed creator setup removes its allocated workspace. Native stdout, stderr and 
 Task checks refuse absolute asset symlinks before relocation. Org rewrites use non-following, nonblocking descriptors and require a regular file with one link. The standalone auditor refuses external Dockerfile frontends and remote ADD before registry or Harbor calls, preserving local ADD and heredoc content. Oracle acceptance requires each reward dimension to equal one.
 
 The earlier fake-login probe demonstrates its tested filesystem denial. Docker outer-profile exceptions allow the nested Codex sandbox to start; neither that probe nor this follow-up proves resistance to every sandbox bypass. Fresh end-to-end conversion and real solver validation remain required before publishing the changed source.
+
+Resume requires the existing marker to bind accepted task bytes to the pipeline's admitted source digest. Fresh source inventory rejects edited, added or removed files and unbound old markers; structural task discovery cannot substitute for acceptance. The marker retains complete accepted attempt metadata so a crash before the final manifest can resume without losing task names, axes or counts.
+
+Public-task privacy scans include invalid UTF-8 and binary assets, preserve case-insensitive provenance matching and keep overlap for the complete token length. Unreadable assets fail the privacy check. Source metadata uses bounded descriptor reads with a 64 KiB byte cap; complete large skill bodies and assets remain supported. Axis classification reads only its 20,000-character prefix.
+
+Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 139 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.

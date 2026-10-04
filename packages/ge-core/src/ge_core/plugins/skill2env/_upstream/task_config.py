@@ -156,6 +156,8 @@ def validate_harbor_task_toml(text: str) -> TaskConfig:
 def _task_keywords(
     bundle: SkillBundle, creator_result: CreatorResult, axes: TaskAxes | None
 ) -> list[str]:
+    """Derive public task keywords from skill identity, realized axes and required
+    tools."""
     axis_keywords = [axes.archetype, axes.complexity] if axes is not None else []
     return _unique_nonempty([bundle.id, *axis_keywords, *creator_result.required_tools]) or [
         "skill2env"
@@ -163,6 +165,7 @@ def _task_keywords(
 
 
 def _unique_nonempty(values: Iterable[str]) -> list[str]:
+    """Normalize and deduplicate case-insensitive keywords in their original order."""
     result: list[str] = []
     seen: set[str] = set()
     for value in values:

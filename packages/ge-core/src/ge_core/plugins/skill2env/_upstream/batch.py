@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from ..contracts import validate_regular_tree
 from .buildaudit import BuildAuditor, task_digest
+from .bundle import BundleError, load_skill_bundle
 from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner
 from .output import safe_name, write_corpus_manifest
 from .pipeline import PipelineConfig, SkillPipeline
@@ -31,6 +32,7 @@ FINISHED_STATUSES = {"retained", "retained_partial", "skipped"}
 
 @dataclass(frozen=True)
 class BatchConfig:
+    """Paths, creator limits and resume policy for a standalone skill batch."""
     input_root: Path
     output_root: Path
     run_dir: Path
@@ -52,6 +54,7 @@ class BatchConfig:
 
 @dataclass(frozen=True)
 class SkillSpec:
+    """One discovered skill with its output and private tracker locations."""
     key: str
     source: Path
     output: Path
@@ -60,6 +63,7 @@ class SkillSpec:
 
 
 def discover_skills(input_root: Path, output_root: Path, run_dir: Path) -> List[SkillSpec]:
+    """Find nested SKILL.md entries and assign stable ordered batch paths."""
     input_root = input_root.expanduser().resolve()
     output_root = output_root.expanduser().resolve()
     run_dir = run_dir.expanduser().resolve()
@@ -85,6 +89,7 @@ def discover_skills(input_root: Path, output_root: Path, run_dir: Path) -> List[
 
 
 def create_batch_tracker(config: BatchConfig, specs: List[SkillSpec]) -> RunTracker:
+    """Pre-register creator slots and private log locations for discovered skills."""
     slots = config.task_slots()
     jobs = []
     for spec in specs:
@@ -134,6 +139,7 @@ class BatchRunner:
         runner: ContainerizedCodexRunner,
         tracker: RunTracker,
     ):
+        """Attach the shared creator runner, durable tracker and host auditor."""
         self.config = config
         self.specs = specs
         self.runner = runner
@@ -141,6 +147,8 @@ class BatchRunner:
         self.auditor = BuildAuditor()
 
     def run(self) -> Dict[str, object]:
+        """Resume verified receipts and run pending skills before writing the corpus
+        manifest."""
         summaries: Dict[str, Dict[str, object]] = {}
         pending: List[SkillSpec] = []
         if self.config.resume:
@@ -150,7 +158,7 @@ class BatchRunner:
                     pending.append(spec)
                     continue
                 self._mark_skill_resumed(spec, finished)
-                summaries[spec.key] = _resumed_summary(finished)
+                summaries[spec.key] = _resumed_summary(finished, spec.output)
         else:
             pending = list(self.specs)
         # Pools are sized to the worker budget; the runner's global semaphore is
@@ -208,6 +216,7 @@ class BatchRunner:
         return summary
 
     def _run_skill(self, spec: SkillSpec) -> Dict[str, object]:
+        """Run host acceptance for one skill and persist its completion receipt."""
         pipeline_config = PipelineConfig(
             skill_path=spec.source,
             output_dir=spec.output,
@@ -239,6 +248,11 @@ class BatchRunner:
         if status not in FINISHED_STATUSES:
             return
         spec.output.mkdir(parents=True, exist_ok=True)
+        bundle_digest = summary.get("bundle_digest")
+        if not isinstance(bundle_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", bundle_digest
+        ):
+            return
         attempts = []
         for attempt in summary.get("attempts", []):
             if attempt.get("status") != "retained":
@@ -247,9 +261,10 @@ class BatchRunner:
                 relative = Path(attempt["path"]).resolve().relative_to(spec.output.resolve())
             except (KeyError, TypeError, ValueError, OSError):
                 return
-            attempts.append({"path": relative.as_posix(), "digest": attempt.get("digest")})
+            attempts.append({**attempt, "path": relative.as_posix()})
         payload = {
-            "schema_version": "1.1",
+            "schema_version": "1.2",
+            "bundle_digest": bundle_digest,
             "skill": spec.relative,
             "status": status,
             "retained_tasks": int(summary.get("retained_tasks", 0)),
@@ -265,6 +280,8 @@ class BatchRunner:
         )
 
     def _mark_skill_resumed(self, spec: SkillSpec, finished: Dict[str, Any]) -> None:
+        """Retire pre-registered creator slots covered by a verified completion
+        receipt."""
         status = finished.get("status", "retained")
         for variant in range(self.config.task_slots()):
             job_id = make_job_id(spec.key, "creator", variant)
@@ -276,6 +293,7 @@ class BatchRunner:
             )
 
     def _mark_skill_failed(self, spec: SkillSpec, message: str) -> None:
+        """Record the same terminal skill failure for every registered creator slot."""
         job_ids = [
             make_job_id(spec.key, "creator", variant)
             for variant in range(self.config.task_slots())
@@ -292,6 +310,7 @@ class BatchRunner:
 def _aggregate_summaries(
     summaries: Dict[str, Dict[str, object]], *, requested: int
 ) -> Dict[str, object]:
+    """Combine skill counts and preserve any terminal failure in batch acceptance."""
     counts: Dict[str, int] = {}
     retained = 0
     invocations = 0
@@ -328,7 +347,7 @@ def _aggregate_summaries(
 
 
 def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
-    """Resume verified completion receipts, or structurally valid pre-marker tasks."""
+    """Resume accepted task receipts bound to the current complete source inventory."""
     marker = spec.output / DONE_MARKER
     if marker.exists() or marker.is_symlink():
         if marker.is_symlink() or not marker.is_file():
@@ -338,6 +357,13 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
         except (OSError, UnicodeError, json.JSONDecodeError):
             return None
         if not isinstance(data, dict) or data.get("status") not in FINISHED_STATUSES:
+            return None
+        if data.get("schema_version") != "1.2":
+            return None
+        try:
+            if data.get("bundle_digest") != load_skill_bundle(spec.source).digest:
+                return None
+        except (BundleError, OSError):
             return None
         retained = data.get("retained_tasks")
         if type(retained) is not int or retained < 0:
@@ -353,7 +379,17 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
                 return None
             relative = attempt.get("path")
             digest = attempt.get("digest")
-            if not isinstance(relative, str) or not isinstance(digest, str) or not digest:
+            if (
+                not isinstance(relative, str)
+                or not isinstance(digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or attempt.get("status") != "retained"
+                or not isinstance(attempt.get("task_name"), str)
+                or not attempt["task_name"]
+                or type(attempt.get("variant")) is not int
+                or attempt["variant"] < 0
+                or not isinstance(attempt.get("axes"), dict)
+            ):
                 return None
             path = Path(relative)
             if path.is_absolute() or not path.parts or ".." in path.parts:
@@ -369,9 +405,6 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
                 return None
             paths.add(path.as_posix())
         return data
-    published = sorted(spec.output.glob("task_*/task.toml"))
-    if published and all(_valid_published_task(path.parent) for path in published):
-        return {"status": "retained", "retained_tasks": len(published), "legacy": True}
     return None
 
 
@@ -389,8 +422,10 @@ def _valid_published_task(path: Path, digest: Optional[str] = None) -> bool:
         return False
 
 
-def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:
-    """Resume accepted bytes without hiding persisted or legacy partial failures."""
+def _resumed_summary(
+    finished: Dict[str, Any], output: Optional[Path] = None
+) -> Dict[str, object]:
+    """Reconstruct accepted manifest entries without hiding persisted partial failures."""
     retained = int(finished.get("retained_tasks", 0) or 0)
     gate = finished.get("acceptance_gate", {})
     no_failures = (
@@ -404,7 +439,13 @@ def _resumed_summary(finished: Dict[str, Any]) -> Dict[str, object]:
         "status_counts": {"resumed": 1},
         "retained_tasks": retained,
         "generator_invocations": 0,
-        "attempts": [],
+        "attempts": [
+            {
+                **attempt,
+                "path": str(output / attempt["path"]) if output is not None else attempt["path"],
+            }
+            for attempt in finished.get("attempts", [])
+        ],
         "acceptance_gate": {
             "all_retained_tasks_host_accepted": retained > 0,
             "no_generation_failures": no_failures,
@@ -457,6 +498,7 @@ def _merge_prior_manifest(
 
 
 def _failed_summary() -> Dict[str, object]:
+    """Return a terminal failed skill summary without accepted task receipts."""
     return {
         "schema_version": "3.0",
         "requested_skills": 1,

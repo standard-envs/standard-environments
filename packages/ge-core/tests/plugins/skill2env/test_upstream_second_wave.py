@@ -23,6 +23,7 @@ from ge_core.plugins.skill2env._upstream import (
     validation,
 )
 from ge_core.plugins.skill2env._upstream.axes import sample_axes
+from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
 from ge_core.plugins.skill2env._upstream.models import GenerationRecord
 
 
@@ -47,10 +48,14 @@ def test_partial_resume_preserves_failed_gate(tmp_path, monkeypatch, legacy):
     runner._write_done_marker(
         spec,
         {
+            "bundle_digest": load_skill_bundle(spec.source).digest,
             "status_counts": {"retained_partial": 1},
             "retained_tasks": 1,
             "attempts": [
                 {
+                    "task_name": task.name,
+                    "variant": 0,
+                    "axes": {},
                     "status": "retained",
                     "path": str(task),
                     "digest": buildaudit.task_digest(task),
