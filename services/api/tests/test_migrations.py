@@ -30,11 +30,7 @@ from alembic import command
 from alembic.config import Config
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
-from ge_api.testing import (
-    API_ROOT,
-    refusal_left_revision_at_or_above,
-    temporary_migrated_database,
-)
+from ge_api.testing import API_ROOT, temporary_migrated_database
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -3977,9 +3973,9 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
                 )
                 == "anthropic_compatible"
             )
-            assert refusal_left_revision_at_or_above(
-                connection.scalar(sa.text("SELECT version_num FROM alembic_version")),
-                "152b1c2d3e4f",
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == ALEMBIC_HEAD
             )
     finally:
         command.upgrade(config, "head")

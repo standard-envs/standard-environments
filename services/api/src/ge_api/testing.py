@@ -906,15 +906,3 @@ async def seed_cli_listing(
         reason=None,
         reported_version=version if row.per_version else None,
     )
-
-
-def refusal_left_revision_at_or_above(version: str, refuser: str) -> bool:
-    """Whether the refusing migration is still applied, whatever rolled back."""
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    config = Config(str(API_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    heads = ScriptDirectory.from_config(config).get_heads()
-    above = ScriptDirectory.from_config(config).iterate_revisions(heads[0], refuser)
-    return version == refuser or version in {rev.revision for rev in above}
