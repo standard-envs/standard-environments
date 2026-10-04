@@ -140,7 +140,7 @@ A hobbyist wants a local model that is good at home repair. An accounting firm w
 |---|---|---|---|
 | Assemble a benchmark | Fork `mercor/ace-diy` and add tasks from planned repairs | Describe the workflow; search gathers matching tasks, such as those in `apex-accounting`, into a private benchmark | Forking and private benchmarks built; workflow search planned |
 | Split train and test | Split the private benchmark once; the test part is never trained on | Split the private benchmark once; the test part is the evaluation set | Private benchmarks built; split planned |
-| Baseline | Run frontier models and the local model | Run candidate open models on the held-out set | Built |
+| Baseline | Run frontier models and the local model | Pick among candidate open models on a validation part, then baseline the chosen one on the test part | Runs built; split planned |
 | Teach the domain | Continue pretraining on purchased DIY books | Continue pretraining on internal documents and data | Runs on the user's hardware; recipe planned as a package |
 | Add training tasks | Generate about 2,000 tasks from the books | Generate tasks from internal documents and from the firm's own agent traces | Planned package |
 | Post-train and measure | Train on runs of the training tasks, then run the test set again | Train on graded runs of the training tasks, then run the test set again | Runs are recorded; export and training handoff planned |
