@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,7 +19,6 @@ from run_groups_api_support import (
     _finish_with_receipt_evidence,
     _ingest_failed_source,
     _lanes,
-    _ready_local_docker,  # noqa: F401 - autouse
     _request,
     _request_with_retry,
     _retry_policy,
@@ -331,6 +331,53 @@ async def test_broken_docker_cli_refuses_readiness_and_submission(
     assert response.status_code == 409
     assert "cannot start Docker CLI" in response.json()["detail"]
     assert groups.json()["items"] == []
+
+
+async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
+    client, monkeypatch
+) -> None:
+    """A probe that outlives its deadline is a slow daemon, not a broken CLI."""
+
+    class _HangingProbe:
+        """`docker info` that answers only once it has been killed."""
+
+        returncode = None
+        killed = False
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            """Block until killed, as a probe waiting on a sleeping engine does."""
+            while not self.killed:
+                await asyncio.sleep(0.001)
+            return b"", b""
+
+        def kill(self) -> None:
+            """Record the kill and let communicate return."""
+            self.killed = True
+
+    probe = _HangingProbe()
+
+    async def hanging_cli(*_args, **_kwargs) -> _HangingProbe:
+        return probe
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.shutil.which",
+        lambda *_args, **_kwargs: "docker",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", hanging_cli
+    )
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+    # The autouse fixture stubbed the probe; put the real one back for this test.
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.require_local_docker",
+        _REAL_REQUIRE_LOCAL_DOCKER,
+    )
+    readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+
+    assert readiness.status_code == 200
+    assert _lanes(readiness)["docker"]["ready"] is False
+    assert "Docker daemon did not respond" in _lanes(readiness)["docker"]["reason"]
+    assert probe.killed
 
 
 async def test_receipt_eligible_groups_pool_across_attributed_users(

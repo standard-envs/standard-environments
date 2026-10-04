@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_api.services import run_group_lanes
 from ge_api.services import run_purge as run_purge_module
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.testing import as_user
@@ -1117,3 +1118,8 @@ async def test_the_preview_counts_every_eligible_run_by_lane_and_status(
         {"lane": "docker", "status": "failed", "count": 2},
         {"lane": "gcpbatch", "status": "cancelled", "count": 1},
     ]
+
+
+def test_api_tests_do_not_reach_the_local_docker_daemon() -> None:
+    """Every API test gets the stubbed probe, whether or not its module asks for it."""
+    assert run_group_lanes.require_local_docker.__module__ != run_group_lanes.__name__
