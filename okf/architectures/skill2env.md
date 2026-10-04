@@ -304,3 +304,19 @@ control scored zero in every dimension without an exception. The browser opened
 the retained outputs and appended the exact version to the private benchmark.
 Owner reads passed, foreign reads returned 404, and Docker resources and job
 credential material were removed. The README identifies the retained proof files.
+
+
+Fresh local validation on 2026-10-04 exercised the reviewed task-tool build. The
+first automatic candidate failed Oracle and retained no task; Docker copy exposed
+unreadable mode-0700 grader support directories for its UID-65534 probe. A second
+conversion of the same source passed Oracle/NOP without candidate edits. Its real
+Codex 0.160.0 trial reproduced the defect, passed the three controls and preserved
+the repository. Traceability scored 0.9 because the generated regex missed accurate
+parent-attribution wording; the original report and score remain. A fabricated-
+observation control scored zero in all four dimensions. The browser inspected the
+report and diagnostics and appended the exact private version to an owned benchmark.
+Foreign reads returned 404, and owned Docker resources and credential material were
+removed. GitHub preview clearing and the raw ZIP API were exercised; browser ZIP
+upload was blocked by extension file access. The [dated README proof](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#review-fix-validation-2026-10-04)
+records both conversions and the focused project-suite scope. These local checks
+do not establish hosted execution, security approval or skill benefit.

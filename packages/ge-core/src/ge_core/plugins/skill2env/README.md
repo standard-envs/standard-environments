@@ -517,3 +517,68 @@ version to the private benchmark. Owner reads passed and foreign reads returned
 run folder was retained in local CAS before removal. Evidence is in
 `delivery-fresh-creator-proof.json`, `delivery-fresh-solver-proof.json` and
 `delivery-fresh-false-evidence-proof.json` in the directory above.
+
+
+### Review-fix validation: 2026-10-04
+
+A fresh production web build served the reviewed stack at `87120d8b`. The local
+API and worker executable sources matched that revision byte for byte. The
+browser opened the collapsed tile, reused the retained seven-file Sentry skill,
+selected `gpt-5.6-sol` with `xhigh` reasoning, and started conversion. Closing and
+reopening the tile preserved the selection and continued progress polling.
+
+The first conversion, job `213142d8-032a-4dfa-ab27-44250ff77136`, retained no task.
+Its only candidate failed Oracle with four zero scores and no Harbor exception.
+The generated verifier ran probes as UID 65534, but its copied tracer and candidate
+fixture directories had mode 0700. An offline diagnostic reproduced that child's
+inability to read those directories using Docker copy, matching Harbor's upload
+semantics. This explains the missing call traces; the failed candidate and receipt
+remain unchanged. When diagnosing a generated grader, check copied file modes,
+subprocess identity, imports and captured events before interpreting a zero score.
+A macOS bind mount does not necessarily reproduce Docker copy permissions.
+
+The browser started a second automatic conversion of the same skill snapshot,
+without editing either candidate. Job `cf203d68-90dd-4c08-b931-f9728286d2fd` used
+one attempt and retained private task `9f603153-05e5-492d-ac7a-9233b37dd6ea`, with
+digest `sha256:8d6c1d6e8f3f995c21b77ea3a4780a1d4791c5403f5da81622f259aeec902ae9`.
+Oracle scored one and NOP zero in all four dimensions, without exceptions. These
+are two separate conversions, not a successful retry of the rejected candidate.
+
+A browser-launched real Harbor trial, `e16d851d-dd96-4f37-a74c-cda54594f27f`, ran
+Codex 0.160.0 with `gpt-5.6-sol` and `high` reasoning against the real python-dotenv
+PR snapshots. Its probe used both public readers, passed the plain, empty and
+single-quote controls, and reproduced the trailing-backslash defect. The trajectory
+records `pytest -q tests/test_main.py -q` completing at 100%, with one skip;
+this was the focused project suite, not a fresh full-suite run. Controls, defect
+reproduction and repository preservation scored one. Report traceability scored
+0.9 because the generated provenance regex missed the report's accurate phrase
+“inherited from the parent.” The report, task bytes and score remain unchanged.
+
+The browser opened the retained report and verifier diagnostics, listed the
+executable probe, and appended the exact task version to the existing private
+benchmark. Owner reads passed; another contributor's task, generation, benchmark,
+trial, artifacts and run-folder reads returned 404. The creator credential directory
+and solver run directory were removed after their required artifacts were retained.
+No owned Harbor containers, networks or volumes remained. Security approval is
+still absent.
+
+An offline fabricated-observation control submitted Oracle's report and a probe
+that wrote files directly without calling dotenv. Real Harbor returned zero in all
+four dimensions, without an exception or task digest change. This checks rejection
+of invented observations; it does not establish resistance to hostile verifier or
+probe code, whose isolation requirements are described above.
+
+The browser also previewed the user-supplied public GitHub code-review repository
+as a 50-file snapshot. Editing its URL cleared the old preview and source selection.
+The real ZIP API accepted the original seven-file archive with the same bundle
+digest. Browser ZIP upload could not be exercised because the Chrome extension
+refused local-file access; that acceptance step remains unverified.
+
+Evidence stays outside Git in
+`~/.cache/skill2env/local-browser-functional-20261002/babysit-20261004/`, including
+`fresh-conversion-rejected-proof.json`, `rejected-verifier-permission-diagnostic.json`,
+`fresh-regeneration-creator-proof.json`, `fresh-regeneration-solver-proof.json`,
+`fresh-solver-verifier-details.json`, `fresh-regeneration-false-evidence-proof.json`
+and `fresh-owned-harbor-cleanup.json`. These runs used local Docker and local test
+storage. They establish neither hosted execution, sharing approval nor an A/B
+comparison of skill benefit.

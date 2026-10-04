@@ -8,8 +8,8 @@ sources:
   - resource: "web/src/components/skill2env-section.tsx"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T08:08:00Z"
-  method: "Read the complete task-tool component and API/native model contracts; 34 UI tests passed across four files, with corrected causal reds retained. Full TypeScript and touched ESLint passed. Browser conversion/trial and hosted acceptance are separate gates."
+  at: "2026-10-04T09:00:00Z"
+  method: "Read the complete task-tool component and API/native model contracts; 34 UI tests passed across four files, with corrected causal reds retained. Full TypeScript and touched ESLint passed. Fresh browser conversion, exact-version benchmark append and real local Harbor solver/control were inspected; partial traceability and rejected first candidate are retained in the README. Hosted and browser ZIP acceptance remain unverified."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -32,4 +32,4 @@ The converter's configured reasoning efforts constrain the native model catalog.
 
 An uncertain response keeps the source, credential, model, effort, cap and idempotency key frozen for retry. Session storage reads, writes and removals are best-effort. Blocked writes cannot prevent the API request or strand Submitting; blocked removals cannot mask success or a definite refusal. Retry remains available in the mounted form through collapse/reopen. Recovery across navigation requires working storage; failed removal may leave an earlier envelope there, whose idempotency key remains unchanged.
 
-Current review validation uses rendered components, isolated query caches and mocked API responses. It checks source identity, replacement file identity, posted model/effort envelopes, retry and hidden polling. It does not provide a new browser conversion, solver trial or hosted acceptance result.
+Rendered regressions use isolated query caches and mocked API responses to check source identity, replacement file identity, posted model/effort envelopes, retry and hidden polling. Fresh local browser validation also exercised collapse/reopen, immutable GitHub preview clearing, retained-source conversion, real Harbor execution, output and grade views, and exact-version private benchmark membership. The first generated candidate was rejected; the second passed Oracle/NOP and the solver retained a 0.9 traceability score. The [plugin README](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#review-fix-validation-2026-10-04) records the receipts and grading limitations. Browser ZIP upload was blocked by extension file access; the raw ZIP API was exercised separately. No hosted acceptance or security approval is claimed.
