@@ -473,9 +473,11 @@ only to `ge-main-runner-publication-public` and `ge-main-runner-admission-privat
 Their versions are uploaded outside Terraform so private PEMs never enter state.
 Before applying the pending Compose metadata, populate these versions using the
 [signing setup](../../infra/beast/runner-publications.md#generate-and-distribute-trust).
-`startup.sh` fetches and parses both Ed25519 PEMs before installing either or
+`startup.sh` stops an existing release watcher before provisioning and leaves
+the running containers up. It fetches and parses both Ed25519 PEMs before installing either or
 updating Compose and restarting the release watcher. A failed fetch or malformed
-PEM preserves the existing files and stops boot before release activation.
+PEM preserves the existing files and leaves the watcher stopped. On success it
+restarts the watcher only after all boot files are installed.
 
 The evaluator worker mounts `/etc/ge/runner-admission` read-only and reads
 `runner-admission-private.pem` there, mode 0600.

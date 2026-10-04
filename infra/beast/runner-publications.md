@@ -177,7 +177,9 @@ Check `http://127.0.0.1:8001/health/ready`, the Compose worker's running state a
 its restart count before declaring the VM healthy. Boot installs publication
 trust root-owned mode 0444 and admission trust UID/GID 65532 mode 0600 in a
 mode-0700 directory. It fetches and validates both PEMs before replacing either;
-missing or malformed secrets stop before Compose or the release watcher changes.
+Boot stops an existing release watcher before provisioning; running containers
+stay up. Missing or malformed secrets preserve Compose and leave that watcher
+stopped. Successful boot restarts it only after all files are installed.
 This key installation does not start the dedicated signer; its service and
 managed-build configuration remain prerequisites for automatic preparation.
 

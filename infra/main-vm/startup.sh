@@ -27,7 +27,7 @@ install_runner_trust() {
     || ! openssl pkey -in "${private}.new" -pubout \
       | openssl pkey -pubin -text -noout | grep -q ED25519; then
     rm -f "${public}.new" "${private}.new"
-    echo "startup: runner trust unavailable; Compose and release service left unchanged" >&2
+    echo "startup: runner trust unavailable; Compose preserved, release watcher stopped" >&2
     return 1
   fi
   chown root:root "${public}.new"
@@ -37,6 +37,11 @@ install_runner_trust() {
   mv "${public}.new" "${public}"
   mv "${private}.new" "${private}"
 }
+
+# Preserve running containers while preventing a release from racing boot writes.
+if systemctl cat ge-release.service >/dev/null 2>&1; then
+  systemctl stop ge-release.service
+fi
 
 if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null \
   || ! command -v openssl >/dev/null; then

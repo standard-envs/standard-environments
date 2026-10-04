@@ -139,3 +139,25 @@ def test_a_malformed_secret_preserves_both_existing_keys(
     assert not (tmp_path / "release-started").exists()
     for path in (tmp_path / "ge").glob("*/*.pem"):
         assert path.read_text() == "previous key"
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_boot_quiesces_an_existing_release_watcher_before_provisioning(
+    tmp_path: Path, installed: bool
+) -> None:
+    """A live watcher cannot race boot; a first boot has no unit to stop."""
+    prelude = STARTUP.read_text().split("if ! command -v docker", 1)[0]
+    calls = tmp_path / "systemctl-calls"
+    script = (
+        "set -euo pipefail\n"
+        f"systemctl() {{ printf '%s\\n' \"$*\" >>'{calls}'; "
+        f"if [[ $1 == cat ]]; then return {0 if installed else 1}; fi; }}\n" + prelude
+    )
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert calls.read_text().splitlines() == ["cat ge-release.service"] + (
+        ["stop ge-release.service"] if installed else []
+    )
+    assert STARTUP.read_text().index("systemctl stop ge-release.service") < (
+        STARTUP.read_text().index("\ninstall_runner_trust\n")
+    )
