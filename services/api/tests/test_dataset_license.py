@@ -672,3 +672,15 @@ def test_an_oversized_marker_beside_a_resolved_one_is_ambiguous() -> None:
         assert extract_license(readmes, {}) is None, long_line[:24]
     prose = {"README.md": "- License: MIT\n" + "x" * 600 + "\n"}
     assert extract_license(prose, {}) is not None
+
+
+def test_a_locator_that_names_a_license_inside_a_part_is_not_a_citation() -> None:
+    """An extension or a prefix around the id does not hide it; a longer word does."""
+    for line in (
+        "- License: MIT (see `github.com/org/GPL-3.0.txt`)",
+        "- License: MIT (`docs/LICENSE-GPL-3.0/LICENSE`)",
+        "- License: MIT (`github.com/org/repo-apache-2.0`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    summit = "- License: MIT (upstream `github.com/summit-org/repo`)\n"
+    assert extract_license({"README.md": summit}, {}) is not None

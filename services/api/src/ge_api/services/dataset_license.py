@@ -115,6 +115,13 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
 }
 
+#: A licence id standing as a word of its own inside a longer name (`GPL-3.0.txt`).
+_LICENSE_ID_WORD = re.compile(
+    "(?<![a-z0-9])(?:"
+    + "|".join(map(re.escape, sorted(_SPDX_ALIASES, key=len, reverse=True)))
+    + ")(?![a-z0-9])"
+)
+
 # Checked only against a LICENSE file's own canonical grant text, never a
 # title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
 _TEXT_SIGNATURES: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -343,5 +350,6 @@ def _cites_a_source(span: str) -> bool:
     if len(parts) == 1:
         return span in _EVIDENCE_NAMES or bool(_source_words(span))
     return (parts[-1] in _EVIDENCE_NAMES or parts[0] in _SOURCE_HOSTS) and all(
-        _PATH_SEGMENT.fullmatch(part) and part not in _SPDX_ALIASES for part in parts
+        _PATH_SEGMENT.fullmatch(part) and not _LICENSE_ID_WORD.search(part)
+        for part in parts
     )

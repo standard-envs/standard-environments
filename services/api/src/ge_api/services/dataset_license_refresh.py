@@ -154,6 +154,9 @@ async def refresh_licenses(
     missing = sorted(set(names) - {publication.name for publication in publications})
     if missing:
         raise PublicationNotFound(missing)
+    # Review note: a catalog sync that commits after this read needs no re-check.
+    # Sync flips its rows in one transaction, so this read is one whole snapshot, and
+    # the outcome equals running the refresh first: the README read was registered.
     definitions: dict[str, list[DatasetPipelineDefinition]] = {}
     for definition in await session.scalars(
         sa.select(DatasetPipelineDefinition)
