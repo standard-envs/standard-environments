@@ -136,5 +136,7 @@ if ! systemctl restart ge-runner-image-builder; then
   echo "runner signer provision failed; restored previous configuration" >&2
   exit 1
 fi
-/opt/ge-runner/bin/uv cache prune
+if ! /opt/ge-runner/bin/uv cache prune; then
+  echo 'runner signer activated; uv cache prune failed' >&2
+fi
 echo 'runner signer installed on the existing Temporal VM'

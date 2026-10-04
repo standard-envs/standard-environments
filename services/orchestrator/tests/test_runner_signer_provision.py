@@ -201,6 +201,7 @@ def provision_activation_host(tmp_path):
     uv.write_text(
         f'#!/bin/sh\nprintf "%s\\n" "${{UV_CACHE_DIR}}|$*" >> "{cache}/uv-calls"\n'
         f'echo "uv $*" >> "{calls}"\n'
+        'exit "${FAIL_PRUNE:-0}"\n'
     )
     uv.chmod(0o755)
     activation = activation.replace("/srv/ge-runner-release", str(current))
@@ -251,8 +252,9 @@ def test_failed_provision_restores_previous_release_and_units(
 
 
 @pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("prune_failed", [False, True])
 def test_provision_prunes_uv_cache_only_after_success(
-    provision_activation_host, failed
+    provision_activation_host, failed, prune_failed
 ):
     """Execute the restart boundary; only a successful activation prunes its cache."""
     executable, env, current, _, installed, active, calls, cache = (
@@ -261,6 +263,7 @@ def test_provision_prunes_uv_cache_only_after_success(
     current.unlink()
     current.symlink_to(Path(env["RELEASE"]))
     env["FAIL_CANDIDATE"] = "1" if failed else "0"
+    env["FAIL_PRUNE"] = "1" if prune_failed else "0"
     boundary = "if ! systemctl restart ge-runner-image-builder; then"
     tail = boundary + executable.read_text().split(boundary, 1)[1]
     result = subprocess.run(
@@ -280,6 +283,11 @@ def test_provision_prunes_uv_cache_only_after_success(
         assert not current.is_symlink()
         assert active.read_text() == "stopped\n"
     else:
+        assert "runner signer installed on the existing Temporal VM" in result.stdout
+        if prune_failed:
+            assert "runner signer activated; uv cache prune failed" in result.stderr
+        else:
+            assert result.stderr == ""
         assert calls.read_text().splitlines() == [
             "restart ge-runner-image-builder",
             "uv cache prune",
