@@ -1026,6 +1026,7 @@ def read_bundle_license(
     readmes: dict[str, str] = {}
     license_files: dict[str, str] = {}
     evidence: list[tuple[str, str]] = []
+    evidence_bytes = 0
     try:
         for path, is_readme in _license_candidates(source_tasks_path):
             try:
@@ -1034,6 +1035,10 @@ def read_bundle_license(
                 if isinstance(exc.__cause__, FileNotFoundError):
                     continue
                 raise CurationRefused(exc.code, path.as_posix()) from exc
+            # The aggregate bound admission holds declared evidence to (134).
+            evidence_bytes += len(content)
+            if evidence_bytes > limits.max_license_evidence_bytes:
+                raise CurationRefused("license_evidence_too_large", path.as_posix())
             evidence.append((path.as_posix(), digest_bytes(content)))
             texts = readmes if is_readme else license_files
             texts[path.as_posix()] = content.decode("utf-8", errors="replace")

@@ -25,7 +25,7 @@ from ge_api.db.base import Base
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.services.dataset_license_refresh import refresh_licenses
-from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_import import ImportLimits, ValidatedDatasetImport
 from ge_core.ports.storage import ObjectStorage
 
 _LICENSE_COLUMNS = {"license_expression", "license_source"}
@@ -315,6 +315,49 @@ async def test_a_pipeline_rerun_after_a_refresh_is_a_duplicate_not_a_conflict(
 
     assert report.status == "duplicate"
     assert row.license_source == _MIT_SOURCE
+
+
+async def test_a_rerun_that_curates_unknown_after_a_refresh_is_still_a_duplicate(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """A receipt that pins no README makes curation emit UNKNOWN again; that manifest
+    is the stored one byte for byte, so the run is a duplicate and the licence stays."""
+    storage = valid_storage()
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path, storage=storage
+    )
+    await refresh_licenses(session, catalog_root, apply=True)
+
+    report = await publisher_factory(storage).publish(canonical_import)
+
+    assert report.status == "duplicate"
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_a_bundle_over_the_license_evidence_byte_limit_is_unreadable(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """All candidates share one `max_license_evidence_bytes`, as at admission."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    (catalog_root / _BUNDLE / "LICENSE").write_text("x" * 4096)
+
+    rows = await refresh_licenses(
+        session,
+        catalog_root,
+        apply=True,
+        limits=ImportLimits(max_license_evidence_bytes=1024),
+    )
+
+    assert [row.action for row in rows] == ["unreadable"]
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
 
 
 def _cli_over(monkeypatch: pytest.MonkeyPatch, session: AsyncSession) -> list[str]:

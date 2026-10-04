@@ -60,6 +60,9 @@ def _read_definition_license(
     catalog_root: Path, definition: DatasetPipelineDefinition, limits: ImportLimits
 ) -> BundleLicense | None:
     """The licence one registered bundle states, or None when it cannot be read."""
+    # Review note: a README the receipt never pinned does not break a later pipeline
+    # run. Curation emits UNKNOWN again, that manifest is the stored one byte for
+    # byte, and publish answers `duplicate` on the digest before it compares licences.
     root = catalog_root.resolve()
     source_root = (root / definition.dataset_root).resolve()
     try:
