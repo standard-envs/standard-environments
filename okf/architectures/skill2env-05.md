@@ -34,3 +34,6 @@ The host-boundary registry records local run-folder ownership, local CAS-root ha
 Failed, cancelled and timed-out conversions capture a changed same-account login after the creator stops, remove its usable mount, and retain the private reconciliation channel until the worker releases it. Stopped-supervisor recovery follows the same order. A submit interrupted before its journal exists removes staged login files and can retry under the job lock. Fake-process tests exercise both phase orders, failure outcomes and rotation release without using Docker or real credentials.
 
 After an inactive-process probe, status re-reads the journal before declaring failure so a just-written success survives. Secret discard refuses active or unknown processes and removes only the stopped job's private credential directory; adjacent jobs remain intact.
+
+The registered package carries its README alongside the upstream license and
+image definition, so distribution checks pass at the plugin's introduction.
