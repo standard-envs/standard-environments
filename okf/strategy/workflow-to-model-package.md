@@ -75,7 +75,7 @@ The package documents more than one training route (continued pretraining, super
 
 - **The split comes first.** A model trained on the tasks it is scored on reports an inflated score. Fixing the held-out set at step 3 keeps every later score comparable.
 - **Search can reuse the classifier.** Jev already reads each task to label it. The same task record and labels can narrow the library before a model scores the remaining tasks against the description.
-- **Where the data lives.** Internal documents stay on the business's machines for pretraining, and a self-hosted model reaches the platform through the relay. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
+- **Where the data lives.** When training runs on the business's own hardware, internal documents stay on its machines, and a self-hosted model reaches the platform through the relay. A hosted trainer would receive those documents, so that route needs its own data terms. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
 - **Provider terms.** Using a closed frontier model to generate training tasks or training runs falls under that provider's terms on training with outputs. An open-weight generator, or the model's own graded attempts, avoids them. Closed models remain usable for the baseline. The clauses are in the [market landscape note](../research/market-landscape-2026-10.md).
 - **Library licences.** Forked benchmark tasks keep their source licences. Which licences allow training use has to be checked before step 8 uses library tasks.
 

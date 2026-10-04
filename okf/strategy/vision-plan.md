@@ -73,7 +73,7 @@ Harbor owns execution and grading. General Environments owns the browser product
 | Runs | One task or a benchmark selection against several harnesses, models and judges; 3,371 runs recorded | Built |
 | Model access | Subscriptions through the vendor's own CLI (Codex and Antigravity today) and API keys (OpenAI and DeepSeek today), held in a vault; a budgeted gateway with one key per job | Built; more providers being added |
 | Local models | LM Studio, Ollama, vLLM or a LiteLLM proxy on the user's hardware, joined through a platform relay | Built |
-| Execution | Local Docker and isolated cloud machines on GCP and AWS | Built |
+| Execution | Local Docker and isolated cloud machines on GCP; an AWS lane is implemented and awaits its first live acceptance run | Built on GCP |
 | Fork and extend | Fork tasks or a whole benchmark into a private custom benchmark, edit, save versions, run | Built |
 | Authoring workbench | Draft, validate, run the validity gate, submit for review | Built |
 | Command-line tool | The `ge` CLI creates, validates, runs and grades a task on the user's own machine | Built |
@@ -104,9 +104,9 @@ Each subscription runs only through the vendor's own unmodified CLI. For Claude 
 
 ## Compute and sandboxes
 
-Runs execute today on local Docker and on the platform's cloud machines on GCP and AWS. The platform bills that compute at cloud cost plus a margin. The rate is not set.
+Runs execute today on local Docker and on the platform's cloud machines on GCP. An AWS lane is implemented and has not yet had its first live acceptance run. The platform bills that compute at cloud cost plus a margin. The rate is not set.
 
-The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes of machine time, and nine in ten finished within 27 minutes. At Google's list price a median run costs about $0.06 on the machine the platform uses (n2-standard-4: 4 vCPU, 16 GiB). Counting the 1,020 failed and cancelled runs as well, machine time comes to about $215 in all, or about $0.09 per successful run. Billing a run at twice that would come to about $0.18. The owner's whole cloud bill for the period was about $300, which also covers the database and storage.
+The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes from start to finish, and nine in ten finished within 27 minutes. At Google's list price that is at most about $0.06 a run on the machine the platform uses (n2-standard-4: 4 vCPU, 16 GiB). Counting the 1,020 failed and cancelled runs as well, it comes to at most about $215 in all, or about $0.09 per successful run. These are upper estimates, because the recorded time includes waiting for machines to start. Billing a run at twice that would come to about $0.18. The owner's whole cloud bill for the period was about $300, which also covers the database and storage.
 
 Those runs are mostly short tasks: 1,394 of the 2,335 come from the apex-agents benchmarks. The library also holds tasks that run for many hours, and the longest recorded run took 19.9 hours. At list price a 20-hour run costs about $4 on the platform's machine and about $9 at E2B's or Daytona's rates, so the choice of compute matters most on long tasks.
 
@@ -227,7 +227,7 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 | Labs pay most for tasks nobody has seen, and an open community makes tasks public | Authored tasks are private by default today. Stage 3 keeps a private track with teasers beside the open library |
 | Review capacity limits supply. Terminal-Bench 2.0 kept 89 of 229 submitted tasks | The validity gate and the calibration views do part of a reviewer's work before a human looks |
 | Gated marketplaces already serve labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established |
-| Provider terms restrict training a model on frontier-model outputs. Anthropic's commercial terms say the customer "owns its Outputs", and its usage policy bars using outputs to train a model without its authorization | The platform exports a user's own runs to that user and restricts nothing. How a user trains on their own outputs is the user's decision |
+| Provider terms restrict training a model on frontier-model outputs. Anthropic's commercial terms say the customer "owns its Outputs", and its usage policy bars using outputs to train a model without its authorization | Result export, once built, hands a user their own runs and restricts nothing. How a user trains on their own outputs is the user's decision |
 | Subscription terms differ by provider. Anthropic allows a hosted, unmodified Claude Code with each user's own plan, says products built on its Agent SDK should use API keys, and says developers may not store Claude.ai session tokens. Google's Gemini CLI terms bar reaching its service with other software through the CLI's sign-in, and do not address an individual running the real CLI on a hosted platform | Run subscriptions only through the vendor's own unmodified CLI, never through another client. Before adding Claude subscriptions, ask Anthropic how a sign-in token held in the vault is treated |
 | Training on purchased books is unsettled law: district rulings were narrow and a September 2026 appeals ruling went against fair use | The platform hosts tasks and runs evaluations. A user's training data stays with the user, and the platform does not ingest books |
 | Demand from enterprises for community-built evaluations is unproven | Stage 3 starts with lab requests and task sales, where prices and buyers are documented |
@@ -242,7 +242,7 @@ Made on 4 October 2026:
 - **Package order:** trace-to-skill follows skill2env, then harness building.
 - **Stored sign-in tokens:** kept for now, while the owner is the only user. The question to Anthropic is settled before public launch, and stored tokens are purged then if required.
 - **Local creation:** a CLI route stays beside the browser, with publishing from it to the platform or Harbor Hub.
-- **Training data:** a user's runs are the user's data. The platform exports every run a user made and places no restriction on training with them.
+- **Training data:** a user's runs are the user's data. Result export is planned. Once built, it will hand a user every run they made, and the platform will place no restriction on training with them.
 
 Still open:
 

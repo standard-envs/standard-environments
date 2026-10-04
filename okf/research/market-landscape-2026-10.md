@@ -123,13 +123,15 @@ Two of these platforms changed recently. [OpenAI's Evals platform](https://devel
 | Surge AI revenue | $1.2B, 2024 | Reported | [TechCrunch](https://techcrunch.com/2025/09/21/silicon-valley-bets-big-on-environments-to-train-ai-agents/) |
 | micro1 run rate | $500M, August 2026 | Company claim | [Forbes Australia](https://www.forbes.com.au/news/uncategorized/this-25-year-old-raised-us100-million-for-his-ai-startup-at-a-us4-billion-valuation/) |
 | Snorkel run rate | $375M+, September 2026 | Company claim | [Techstrong](https://techstrong.ai/articles/snorkel-ai-secures-350m-for-more-complex-ai-training-and-evaluation-data/) |
+| AfterQuery run rate | $100M+, April 2026 | Company claim | [SiliconANGLE](https://siliconangle.com/2026/04/10/ai-training-data-startup-afterquery-nabs-30m-investment/) |
+| Fleet revenue | $60M+ annualised, 2026 | Reported; read from the headline and re-reports only | [The Information](https://www.theinformation.com/articles/reinforcement-learning-gym-startup-buoyed-labs-appetite-training-data-reaches-750-million-valuation) |
 | Anthropic environment budget | Leaders discussed over $1B in a year | Reported, September 2025 | [TechCrunch](https://techcrunch.com/2025/09/21/silicon-valley-bets-big-on-environments-to-train-ai-agents/) |
 | Price per task | $200 to $2,000 | 18 interviews | [Epoch AI](https://epoch.ai/gradient-updates/state-of-rl-envs) |
 | Price per environment | About $20,000 for a website replica, about $300,000 for a complex clone | Interviews | [Epoch AI](https://epoch.ai/gradient-updates/state-of-rl-envs) |
 | Exclusivity premium | 4 to 5 times | Two founders | [Epoch AI](https://epoch.ai/gradient-updates/state-of-rl-envs) |
 | Expert pay | Above $85 an hour on average at Mercor | Company claim | [TechCrunch](https://techcrunch.com/2025/10/27/mercor-quintuples-valuation-to-10b-with-350M-series-c/) |
 
-Summing the run rates of Mercor, Handshake, Surge, micro1, Snorkel, AfterQuery and Fleet gives about $5.2B gross a year. The dates span two years, the figures are before contractor pay, and they cover all human data. The share that is environments or agentic tasks is not published. Use it as an order of magnitude only. No lab budget figure newer than September 2025 was found.
+Summing the seven run rates above (2.0 + 1.0 + 1.2 + 0.5 + 0.375 + 0.1 + 0.06) gives about $5.2B gross a year. The dates span two years, the figures are before contractor pay, and they cover all human data. The share that is environments or agentic tasks is not published. Use it as an order of magnitude only. No lab budget figure newer than September 2025 was found.
 
 ## Legal facts the plan depends on
 
@@ -160,7 +162,7 @@ The platform's subscription route runs each vendor's own CLI as the harness, whi
 ### Training on purchased books
 
 - Two 2025 district rulings found training on books to be fair use on their facts. In Bartz v. Anthropic the purchased books were print copies scanned and destroyed. The [Kadrey v. Meta opinion](https://bpb-us-e2.wpmucdn.com/sites.uci.edu/dist/d/2220/files/2025/07/Kadrey-v-Meta-Platforms-Inc_Redacted.pdf) says the ruling "does not stand for the proposition that Meta's use of copyrighted materials to train its language models is lawful".
-- On 2026-09-29 the Third Circuit upheld the ruling against fair use in Thomson Reuters v. Ross, where the trained product competed with the source. Its reasoning is sealed.
+- On 2026-09-29 the Third Circuit upheld the ruling against fair use in Thomson Reuters v. Ross, where the trained product competed with the source.
 - Neither favourable ruling addressed purchased PDFs with licence terms or technical protection, or sharing a trained model.
 
 ### Regulation that creates demand
