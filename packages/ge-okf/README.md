@@ -53,7 +53,7 @@ reference time using the current checker. Its JSON contains `baseline`, `current
 `introduced`, `resolved`, and `is_current`. Existing warnings remain visible;
 new findings and all current errors fail. `--strict` (the CLI default) also fails
 on existing drift, passed `stale_after` dates and impending expiration warnings; use `--no-strict` for the
-warning ratchet. Without `--base`, the existing strict/non-strict behavior is unchanged. `--summary-file <path>` appends a readable
+warning ratchet. Without `--base`, a non-strict run fails only on errors and a strict run also fails on warnings; a passed `stale_after` date is a warning in both, and the report's `overall_status` is still `STALE`. `--summary-file <path>` appends a readable
 CI summary and requires `--base`.
 
 These checks prove structural coverage and detect drift signals, not semantic

@@ -16,12 +16,12 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/validator.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-09-04T11:50:00-04:00"
+  at: "2026-10-04T18:48:48Z"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:10Z"
-  details: "OKF sweep (2026-10-02): type unknown-value rule scoped to the ge-graph profile (VAL-S02), status list extended with superseded and archived, and the coverage-check CI claim now names the pre-push gate and the dispatch-only lint job."
-  method: "OKF sweep (2026-10-02): read the field template and coverage-check passages against validator.py (VAL-S02, VAL-S07 branch), models.py OKFStatus and ci.yml triggers. Earlier: automated-schema-check"
+  by: "claude/okf-expiry-warns"
+  at: "2026-10-04T18:48:48Z"
+  details: "Expiry warns (2026-10-04): attestation only, and the note's clock moves because its resource models.py changed. The change is one condition in FreshnessReport.overall_status; no frontmatter field, type or validation rule changed, and this note makes no statement about freshness severity or status. Earlier: OKF sweep (2026-10-02): type unknown-value rule scoped to the ge-graph profile (VAL-S02), status list extended with superseded and archived, and the coverage-check CI claim now names the pre-push gate and the dispatch-only lint job."
+  method: "Expiry warns (2026-10-04): read the models.py diff and searched this note for freshness, severity, overall_status and expiry: the only stale_after mentions are this note's own field and the field template, and neither describes what a passed date does. No other passage re-read. Earlier: OKF sweep (2026-10-02): read the field template and coverage-check passages against validator.py (VAL-S02, VAL-S07 branch), models.py OKFStatus and ci.yml triggers. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:

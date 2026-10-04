@@ -762,7 +762,8 @@ class FreshnessReport(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def overall_status(self) -> FreshnessStatus:
-        if self.summary_by_severity["ERROR"]:
+        # An expired note reads as stale although its date no longer fails the check.
+        if self.summary_by_severity["ERROR"] or self.stale_count:
             return FreshnessStatus.STALE
         if self.summary_by_severity["WARN"]:
             if self.expiring_soon_count:

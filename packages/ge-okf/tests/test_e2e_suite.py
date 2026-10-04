@@ -404,6 +404,8 @@ class TestTier1FeatureCoverage:
         assert report.is_fresh
         assert report.stale_count == 1
         assert report.expiring_soon_count == 1
+        # An expired note outranks one that is only close to its date.
+        assert report.overall_status == FreshnessStatus.STALE
         assert report.fresh_count >= 1
 
         reasons = {item.reason for item in report.items}
@@ -1347,7 +1349,7 @@ class TestTier3CrossFeatureIntegration:
 
         assert report.is_fresh
         assert not auditor.audit(kg, as_of=now, strict=True).is_fresh
-        assert report.overall_status == FreshnessStatus.DEGRADED
+        assert report.overall_status == FreshnessStatus.STALE
         assert report.stale_count == 1
 
         reasons = {item.reason for item in report.items}
