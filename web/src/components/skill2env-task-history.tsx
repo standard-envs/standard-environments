@@ -4,7 +4,7 @@ import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { queryKeys } from "@/data/hooks";
 import type { PlatformJob } from "@/data/client";
@@ -18,10 +18,19 @@ import {
   type SkillGeneration,
 } from "@/data/skill2env-client";
 
-
-
 /** Shows immutable Skill2Env history and explicitly previews selected owner-run deletion. */
-export function Skill2EnvTaskHistory({
+export function Skill2EnvTaskHistory(props: {
+  taskId: string;
+  userId: string;
+  onRunsDeleted?: (jobIds: string[]) => void;
+}) {
+  return (
+    <TaskHistoryScope key={JSON.stringify([props.taskId, props.userId])} {...props} />
+  );
+}
+
+/** Retains controls and pending action results only within one task and owner. */
+function TaskHistoryScope({
   taskId,
   userId,
   onRunsDeleted,
@@ -31,10 +40,22 @@ export function Skill2EnvTaskHistory({
   onRunsDeleted?: (jobIds: string[]) => void;
 }) {
   const client = useQueryClient();
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const history = useQuery({
     queryKey: ["skill2env", "history", userId, taskId],
     queryFn: ({ signal }) => fetchSkillTaskHistory(taskId, signal),
     retry: false,
+    refetchInterval: (query) =>
+      query.state.status !== "error" &&
+      query.state.data?.runs.some((run) => !TERMINAL_JOB_STATUSES.has(run.status))
+        ? 1000
+        : false,
   });
   const [selected, setSelected] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
@@ -82,7 +103,9 @@ export function Skill2EnvTaskHistory({
     setNotice(null);
     try {
       if (kind === "preview") {
-        setPreview(await previewOwnerRunDeletion(selected));
+        const result = await previewOwnerRunDeletion(selected);
+        if (!mounted.current) return;
+        setPreview(result);
         setExpanded(true);
       } else if (kind === "delete") {
         if (Date.parse(preview!.expires_at) <= Date.now())
@@ -121,7 +144,8 @@ export function Skill2EnvTaskHistory({
             client.removeQueries({ queryKey: key, exact: true });
           }
         }
-        if (deletedJobs.size) onRunsDeleted?.(result.deleted_job_ids);
+        if (mounted.current && deletedJobs.size)
+          onRunsDeleted?.(result.deleted_job_ids);
         /** Match only the selected owner's deleted job and retained-trial cache entries. */
         const removedQuery = ({ queryKey: key }: { queryKey: readonly unknown[] }) =>
           (key[0] === "job" && key[2] === userId &&
@@ -132,11 +156,13 @@ export function Skill2EnvTaskHistory({
             (key[2] === userId || key.at(-1) === userId));
         await client.cancelQueries({ predicate: removedQuery });
         client.removeQueries({ predicate: removedQuery });
-        setNotice(
-          `Deleted ${result.deleted_job_ids.length} selected runs.${result.failed_job_ids.length ? ` ${result.failed_job_ids.length} could not be deleted.` : ""}`,
-        );
-        setPreview(null);
-        setSelected(result.failed_job_ids);
+        if (mounted.current) {
+          setNotice(
+            `Deleted ${result.deleted_job_ids.length} selected runs.${result.failed_job_ids.length ? ` ${result.failed_job_ids.length} could not be deleted.` : ""}`,
+          );
+          setPreview(null);
+          setSelected(result.failed_job_ids);
+        }
         await client.invalidateQueries({
           queryKey: queryKeys.previewWorkspace(taskId, userId),
         });
@@ -152,9 +178,13 @@ export function Skill2EnvTaskHistory({
         await client.invalidateQueries({
           queryKey: ["skill2env", "sharing-trials", userId, taskId],
         });
-        await history.refetch();
+        if (mounted.current) await history.refetch();
+        else await client.invalidateQueries({
+          queryKey: ["skill2env", "history", userId, taskId],
+        });
       } else {
         const generation = await revalidateSkillTask(taskId);
+        if (!mounted.current) return;
         setValidation({ taskId, userId, generation });
         setExpanded(true);
         setNotice(
@@ -165,9 +195,10 @@ export function Skill2EnvTaskHistory({
         });
       }
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Request failed.");
+      if (mounted.current)
+        setError(failure instanceof Error ? failure.message : "Request failed.");
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -275,6 +306,7 @@ export function Skill2EnvTaskHistory({
           <legend className="mb-2 font-medium">
             Select completed runs to delete
           </legend>
+          <p className="text-faint">Select up to 200 runs per deletion.</p>
           {history.data.runs.length === 0 ? (
             <p className="text-faint">No runs yet.</p>
           ) : (
@@ -285,12 +317,17 @@ export function Skill2EnvTaskHistory({
                     <input
                       type="checkbox"
                       className="mt-1"
-                      disabled={!TERMINAL_JOB_STATUSES.has(run.status)}
+                      disabled={
+                        !TERMINAL_JOB_STATUSES.has(run.status) ||
+                        (selected.length >= 200 && !selected.includes(run.job_id))
+                      }
                       checked={selected.includes(run.job_id)}
                       onChange={(event) =>
                         setSelected(
                           event.target.checked
-                            ? [...selected, run.job_id]
+                            ? selected.length < 200
+                              ? [...selected, run.job_id]
+                              : selected
                             : selected.filter((id) => id !== run.job_id),
                         )
                       }
