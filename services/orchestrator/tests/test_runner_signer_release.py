@@ -157,3 +157,23 @@ def test_failed_rollback_records_rejection_and_removes_candidate(release_host):
     assert second.returncode == 0, second.stderr
     assert calls.read_text() == before
     assert not (pool / candidate).exists()
+
+
+def test_failed_rejection_write_still_restores_previous_signer(release_host):
+    """A full state device cannot prevent rollback and candidate cleanup."""
+    script, env, current, pool, base, candidate, calls = release_host
+    env["FAIL_CANDIDATE"] = "1"
+    state = script.parent / "state"
+    state.mkdir()
+    (state / "failed-revision").symlink_to("/dev/full")
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert current.resolve() == pool / base
+    assert not (pool / candidate).exists()
+    assert calls.read_text().splitlines() == [
+        "restart ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+    ]
+    assert "No space left on device" in result.stderr

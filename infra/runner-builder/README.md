@@ -52,7 +52,9 @@ trust. No PEM value appears in an environment variable or log.
 `ge-runner-release.timer` checks reviewed `main` every five minutes. It installs
 each changed revision with `uv sync --frozen` in a separate checkout, switches the
 release link and restarts the signer. Setup failure leaves the serving checkout;
-failed startup restores it and skips that failed revision until `main` moves. A candidate installed before this provisioner merges
+failed startup restores it and skips that failed revision until `main` moves.
+A rejection-marker write error is reported but cannot prevent rollback; repair
+its state storage before the timer retries that revision. A candidate installed before this provisioner merges
 stays pinned until `main` contains the provisioner. Only the serving and previous managed checkouts remain after a successful release.
 Boot removes replaced private-key generations. Unit or host-tool changes
 require rerunning `provision.sh`; routine Python releases use the timer.
@@ -67,14 +69,22 @@ Caller-selected runner source executes only in the managed Cloud Build worker.
 
 ## Activation record (2026-10-04)
 
-Release `0dab736ba` runs on `ge-dev-temporal`. Real workflow and activity pollers
-identify `35777@ge-dev-temporal`; receipt storage stays on Beast's dataset queue.
+Initial release `0dab736ba` activated on `ge-dev-temporal`. Its workflow and activity pollers
+identified `35777@ge-dev-temporal`; receipt storage stays on Beast's dataset queue.
 The service fetched the existing matching signer keys, renewed credentials from
 VM metadata, listed Cloud Build and inspected the private runner registry.
 The signer and release timer are enabled. The main API readiness check passed,
 and its worker was running with zero restarts. The Mac LaunchAgent is disabled.
 These checks started no trial or build; the earlier isolated GCP acceptance ran
 both agent and grader successfully with reward 1.0.
+
+Review update `b1e3c2fdb` activated on the same VM as `37512@ge-dev-temporal`.
+The notify service waited 41 seconds for Temporal worker startup. Both poller
+types, matching trust, metadata credential renewal, Cloud Build access and
+private registry inspection passed again, with zero service restarts.
+Nine isolated Linux release/provision checks passed, including an actual
+`/dev/full` rejection-marker write failure after its regression failed on prior code.
+No build or trial was submitted.
 
 ## Check or recover
 

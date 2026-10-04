@@ -30,7 +30,7 @@ git config --system --get-all safe.directory | grep -Fx "${release}" >/dev/null 
 ln -sfn "${release}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
 if systemctl restart ge-runner-image-builder; then
-  # A blocking restart already waits for ExecStartPre; check the main process afterward.
+  # Restart waits for trust fetch and Temporal readiness; check continued health.
   sleep 10
   if systemctl is-active --quiet ge-runner-image-builder; then
     rm -f "${state}/failed-revision"
@@ -43,9 +43,11 @@ if systemctl restart ge-runner-image-builder; then
     exit 0
   fi
 fi
-printf '%s\n' "${revision}" >"${state}/failed-revision"
 ln -sfn "${current}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+if ! printf '%s\n' "${revision}" >"${state}/failed-revision"; then
+  echo "runner signer rejection could not be recorded; continuing rollback" >&2
+fi
 if ! systemctl restart ge-runner-image-builder; then
   echo "runner signer rollback restart failed" >&2
 fi
