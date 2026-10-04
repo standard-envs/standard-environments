@@ -41,6 +41,7 @@ from ge_core.benchmark_agents.model import (
     DIRECT_MODEL_CONNECTION,
     Usage,
     scoped_model_kwargs,
+    with_run_sampling,
 )
 from ge_core.harbor.source_identity import (
     DirectPortSourceError,
@@ -141,6 +142,8 @@ class ApexSWEAgent(BaseAgent):
         system_prompt: str | None = None,
         agent_config_values: dict[str, Any] | None = None,
         orchestrator_extra_args: dict[str, Any] | None = None,
+        sampling_temperature: float | None = None,
+        sampling_top_p: float | None = None,
         extra_env: dict[str, str] | None = None,
         load_trajectory: str | Path | None = None,
         environment_logs_dir: PurePosixPath | None = None,
@@ -169,8 +172,14 @@ class ApexSWEAgent(BaseAgent):
             raise TypeError("system_prompt must be a string or None")
         self.system_prompt = system_prompt
         config = self._validate_config(agent_config_values)
+        # The run's sampling replaces the source's 0.1 and any configured value.
         self.orchestrator_extra_args = request_options(
-            self.model_name, orchestrator_extra_args
+            self.model_name,
+            with_run_sampling(
+                orchestrator_extra_args,
+                temperature=sampling_temperature,
+                top_p=sampling_top_p,
+            ),
         )
         self.max_steps = int(config["max_steps"])
         self.timeout = config["timeout"]

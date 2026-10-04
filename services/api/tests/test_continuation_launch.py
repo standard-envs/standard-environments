@@ -94,6 +94,29 @@ def test_an_unsupported_agent_launches_single_turn_and_is_recorded() -> None:
     assert single_turn["agents"] == [{"name": "codex"}]
 
 
+def test_the_runs_sampling_reaches_only_an_agent_that_sends_its_own() -> None:
+    """EnterpriseBench sends a built-in temperature, so it is handed the run's;
+    goose sends none and is left to the gateway deployment's values."""
+    subject = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
+    sampling = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+
+    config = task_job_config(
+        subject,
+        agents=["enterprisebench-react", "goose"],
+        model_sampling=sampling,
+    )
+
+    assert config["agents"] == [
+        {
+            "name": "enterprisebench-react",
+            "kwargs": {"sampling_temperature": 0.6, "sampling_top_p": 0.95},
+        },
+        {"name": "goose"},
+    ]
+    unset = task_job_config(subject, agents=["enterprisebench-react"])
+    assert unset["agents"] == [{"name": "enterprisebench-react"}]
+
+
 def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
     """RunRead.continuation mirrors the job record; a malformed one reads as absent."""
     record = {"requested": True, "applied": ["codex"], "unsupported": ["aider"]}

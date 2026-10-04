@@ -31,6 +31,9 @@ class CustomAgentBinding:
     gateway_channel: GatewayChannel
     admission_blocker: str | None
     routing_symbol: str
+    #: Sampling fields this agent sends on its own, so it takes the run's values
+    #: as `sampling_<field>` kwargs; an agent that sends none is left to the gateway.
+    run_sampling_fields: tuple[str, ...] = ()
 
 
 def _binding(
@@ -42,6 +45,7 @@ def _binding(
     operation: ModelAPIOperation = "chat_completions",
     *,
     extra_source_paths: tuple[str, ...] = (),
+    run_sampling_fields: tuple[str, ...] = (),
 ) -> CustomAgentBinding:
     return CustomAgentBinding(
         name=name,
@@ -56,6 +60,7 @@ def _binding(
         gateway_channel=gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE),
         admission_blocker=None,
         routing_symbol="scoped_model_kwargs",
+        run_sampling_fields=run_sampling_fields,
     )
 
 
@@ -64,6 +69,8 @@ _ENTERPRISEOPS_REVISION = "271f2c357f763376997dfd16807fcde2474ae41b"
 _TASK_TOOLS = ("exec_env", "task_tools", "mcp_stdio")
 _MCP_MESSAGES = ("mcp_messages", *_TASK_TOOLS)
 _ENTERPRISEOPS = ("enterpriseops_tools", *_TASK_TOOLS)
+#: The sampling fields a chat-completions port accepts (`completion_options`).
+_COMPLETION_SAMPLING = ("temperature", "top_p")
 CUSTOM_AGENT_BINDINGS: tuple[CustomAgentBinding, ...] = (
     _binding(
         "archipelago-loop",
@@ -143,6 +150,7 @@ CUSTOM_AGENT_BINDINGS: tuple[CustomAgentBinding, ...] = (
         "ApexSWEAgent",
         "7cfa580dd59704ff15cf558bda80257c23b6cb04",
         ("apex_swe_model", "apex_swe_policy", "apex_terminal", "exec_env"),
+        run_sampling_fields=_COMPLETION_SAMPLING,
     ),
     _binding(
         "enterprisebench-react",
@@ -150,6 +158,7 @@ CUSTOM_AGENT_BINDINGS: tuple[CustomAgentBinding, ...] = (
         "EnterpriseBenchAgent",
         "6b3c501763645cbe1d7f314c6481643f6cd0c52e",
         ("enterprisebench_policy", *_TASK_TOOLS),
+        run_sampling_fields=_COMPLETION_SAMPLING,
     ),
 )
 _INVALID_BINDING = "custom agent binding is invalid"

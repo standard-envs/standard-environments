@@ -133,6 +133,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
+from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
 from ge_core.models.credential import (
@@ -2493,6 +2494,7 @@ def task_job_config(
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
     continuation: ContinuationPlan | None = None,
+    model_sampling: SamplingValues | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2552,6 +2554,10 @@ def task_job_config(
         mapped = continuation.kwargs.get(entry["name"]) if continuation else None
         if mapped:
             entry.setdefault("kwargs", {}).update(mapped)
+        # An agent that sends its own sampling is handed the run's instead.
+        sampling = run_sampling_kwargs(entry["name"], model_sampling)
+        if sampling:
+            entry.setdefault("kwargs", {}).update(sampling)
         version = (harness_versions or {}).get(entry["name"])
         release = harness_release(entry["name"])
         if version is not None and release is not None:
@@ -3110,6 +3116,7 @@ async def submit_task_job(
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         agent_kwargs=agent_kwargs,
+        model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,
         release_digests=digests,
         continuation=plan_continuation(

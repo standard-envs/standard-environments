@@ -73,6 +73,7 @@ from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_opti
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -572,9 +573,14 @@ class LocalHarborRunner:
                     agent["name"], agent["kwargs"]
                 )
                 # Declared, policy-admitted options reach Harbor (2026-09-14), plus
-                # the continuation row's exact shape when the job recorded it.
+                # the continuation row's exact shape when the job recorded it, and
+                # the run's sampling for an agent whose row takes it.
                 try:
-                    agent["kwargs"] = admit_launch_options(agent["name"], other)
+                    other, sampling = split_sampling_kwargs(agent["name"], other)
+                    agent["kwargs"] = {
+                        **admit_launch_options(agent["name"], other),
+                        **sampling,
+                    }
                     if continuation:
                         if agent["name"] not in _continuation_applied(config):
                             raise LaunchOptionRefused(
