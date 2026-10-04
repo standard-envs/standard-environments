@@ -57,6 +57,17 @@ stays pinned until `main` contains the provisioner. Only the serving and previou
 Boot removes replaced private-key generations. Unit or host-tool changes
 require rerunning `provision.sh`; routine Python releases use the timer.
 
+## Activation record (2026-10-04)
+
+Release `0dab736ba` runs on `ge-dev-temporal`. Real workflow and activity pollers
+identify `35777@ge-dev-temporal`; receipt storage stays on Beast's dataset queue.
+The service fetched the existing matching signer keys, renewed credentials from
+VM metadata, listed Cloud Build and inspected the private runner registry.
+The signer and release timer are enabled. The main API readiness check passed,
+and its worker was running with zero restarts. The Mac LaunchAgent is disabled.
+These checks started no trial or build; the earlier isolated GCP acceptance ran
+both agent and grader successfully with reward 1.0.
+
 ## Check or recover
 
 ```sh
