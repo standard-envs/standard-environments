@@ -184,6 +184,11 @@ source. Retry authority, lineage and credential recovery are unchanged, and
 `test_run_groups_custom_source.py` pins the dataset request digest to its
 pre-change value.
 
+
+## Runner preparation (2026-10-01)
+
+Remote replacement jobs now check runner-image preparation before admission, in addition to any retained dataset-image hold. Preparation does not replace credential re-resolution: retry still uses the existing explicit credential selection and durable binding rules.
+
 ## Continue until budget (2026-10-02)
 
 An unset `continue_until_budget` is dropped from the run intent digest like an
