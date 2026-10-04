@@ -200,16 +200,18 @@ describe("fetchRuns", () => {
     expect(result?.items[0]?.evaluationConfigurationUnresolvedCount).toBe(1);
   });
 
-  it("maps a self-hosted run's frozen quant and reasoning", async () => {
+  it("maps a self-hosted run's frozen quant, reasoning and sampling", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
       models: ["openai/sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"],
       model_quantization: "UD-IQ1_M",
       model_reasoning: { supports: true, default_effort: null },
+      model_sampling: { temperature: 0.6, top_p: 0.95 },
     })])));
 
     const result = await fetchRuns();
 
     expect(result?.items[0]?.modelQuantization).toBe("UD-IQ1_M");
+    expect(result?.items[0]?.modelSampling).toEqual({ temperature: 0.6, top_p: 0.95 });
     expect(result?.items[0]?.modelReasoning).toEqual({
       supports: true,
       defaultEffort: null,

@@ -162,7 +162,7 @@ from ge_core.models.platform_gateway_providers import (
     normalize_platform_gateway_model,
 )
 from ge_core.models.review import ReviewState
-from ge_core.models.sampling import SamplingValues
+from ge_core.models.sampling import SamplingValues, carried_sampling
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -482,12 +482,16 @@ def _platform_gateway_intent(
                     f"load the model on {facts[model].endpoint_label} before launching"
                 )
             model_quantization = facts[model].quantization
-            model_sampling = facts[model].sampling
             reasoning = (
                 facts[model].supports_reasoning,
                 facts[model].default_reasoning_effort,
             )
             plan = registry.self_hosted_plan(harnesses, model)
+            # Only what the route's protocol carries is recorded: top-k set on
+            # the model never reaches the server on the Anthropic route.
+            model_sampling = carried_sampling(
+                facts[model].sampling, plan.protocol.value
+            )
         else:
             if not is_platform_gateway_model(model):
                 raise JobSubmissionRefused(
@@ -821,6 +825,7 @@ async def _readmit_self_hosted_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_sampling=source.model_sampling,
+        protocol=source.protocol,
         require_snapshot_match=True,
     )
     if reason is not None:
@@ -930,6 +935,14 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
+        # `model` is the judge here, so admission compares this to its sampling.
+        model_sampling=(
+            carried_sampling(
+                facts[judge_model].sampling, GatewayProtocol.OPENAI_COMPATIBLE.value
+            )
+            if judge_model in facts
+            else None
+        ),
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,

@@ -519,13 +519,13 @@ async def test_a_silent_connector_takes_its_models_off_the_run_surface(
 
 
 async def _failed_self_hosted_job(
-    client: httpx.AsyncClient, session, task, alias: str
+    client: httpx.AsyncClient, session, task, alias: str, *, harness: str = "goose"
 ) -> JobSubmission:
     created = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "targets": [{"harness": harness, "provider_model_id": alias}],
             "gateway": "litellm",
         },
         headers=as_user("dev-contributor"),
@@ -1171,6 +1171,7 @@ async def test_submission_freezes_the_models_reasoning_facts_on_the_route(
 async def _set_sampling(
     client: httpx.AsyncClient, endpoint: dict[str, Any], alias: str, sampling: dict
 ) -> httpx.Response:
+    """Save `sampling` on one of the endpoint's models through the API."""
     return await client.put(
         f"/settings/endpoints/{endpoint['endpoint_id']}/models/{alias}/sampling",
         json={"sampling": sampling},
@@ -1181,6 +1182,7 @@ async def _set_sampling(
 async def test_submission_freezes_the_models_sampling_and_a_retry_keeps_it(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """The route, the job read and a retry's route carry the values at submission."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     saved = await _set_sampling(
@@ -1207,6 +1209,7 @@ async def test_submission_freezes_the_models_sampling_and_a_retry_keeps_it(
 async def test_a_model_without_sampling_freezes_none_which_reads_as_the_default(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """No values set freezes none, and the job read returns null."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
 
@@ -1222,6 +1225,7 @@ async def test_a_model_without_sampling_freezes_none_which_reads_as_the_default(
 async def test_retry_refuses_when_the_models_sampling_changed_since_the_run(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """A retry is refused, naming both values, once the model's sampling differs."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     await _set_sampling(client, endpoint, alias, {"temperature": 0.6})
@@ -1242,6 +1246,7 @@ async def test_retry_refuses_when_the_models_sampling_changed_since_the_run(
 async def test_a_run_frozen_before_sampling_existed_refuses_a_retry_once_it_is_set(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """A route with no frozen values is refused once the model has some."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     source = await _failed_self_hosted_job(client, session, task, alias)
@@ -1258,6 +1263,8 @@ async def test_a_run_frozen_before_sampling_existed_refuses_a_retry_once_it_is_s
 async def test_sampling_cannot_change_while_a_run_on_the_model_is_unfinished(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """A pending run blocks a change, the same values are accepted, and a
+    finished run frees it."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     await _set_sampling(client, endpoint, alias, {"temperature": 0.6})
@@ -1285,3 +1292,104 @@ async def test_sampling_cannot_change_while_a_run_on_the_model_is_unfinished(
     await session.commit()
     allowed = await _set_sampling(client, endpoint, alias, {"temperature": 1.0})
     assert allowed.status_code == 200, allowed.text
+
+
+async def test_an_anthropic_route_records_only_the_sampling_its_protocol_carries(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Top-k never reaches the server on the Anthropic route, so a Claude Code
+    run does not record it, and its retry is not refused for the model's top-k."""
+    _registry(api_app, self_hosted_harness="claude-code")
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await _set_sampling(client, endpoint, alias, {"temperature": 0.6, "top_k": 20})
+
+    source = await _failed_self_hosted_job(
+        client, session, task, alias, harness="claude-code"
+    )
+
+    assert source.gateway_route.protocol == "anthropic_compatible"
+    assert source.gateway_route.model_sampling == {"temperature": 0.6}
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retried.status_code == 202, retried.text
+
+
+async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    """The judge-only route names the judge as its model, so it must freeze the
+    judge's sampling or admission would refuse it as changed."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+    from ge_api.services.jobs import _regrade_judge_route
+
+    endpoint = await _connected_endpoint(client, api_app)
+    judge_alias = endpoint["models"][0]["gateway_alias"]
+    await _set_sampling(client, endpoint, judge_alias, {"temperature": 0.2})
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    route = await _regrade_judge_route(
+        session,
+        None,
+        wired,
+        uuid4(),
+        user_id="dev-contributor",
+        judge_selector=f"openai/{judge_alias}",
+    )
+
+    assert route is not None and route.model == route.judge_model == judge_alias
+    assert route.model_sampling == {"temperature": 0.2}
+    refusal = await self_hosted_route_refusal(
+        session,
+        user_id="dev-contributor",
+        model=route.model,
+        judge_model=route.judge_model,
+        model_sampling=route.model_sampling,
+        protocol=route.protocol,
+        require_snapshot_match=True,
+    )
+    assert refusal is None
+
+
+async def test_sampling_cannot_change_while_a_run_uses_the_model_as_its_judge(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A judge's requests take the deployment's sampling too, so an unfinished
+    run grading with the model blocks a change like one running on it."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+
+    refused = await _set_sampling(client, endpoint, judge_alias, {"temperature": 0.2})
+
+    assert refused.status_code == 409, refused.text
+    assert "unfinished run" in refused.text

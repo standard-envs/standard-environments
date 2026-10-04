@@ -539,6 +539,100 @@ async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
     assert await session.scalar(sa.select(JobGatewayRoute.job_id)) == source_id
 
 
+@pytest.mark.parametrize(
+    ("current", "outcome"),
+    [
+        ({"temperature": 0.6}, (1, 0)),
+        ({"temperature": 1.0}, (0, 1)),
+    ],
+)
+async def test_automatic_retry_keeps_frozen_sampling_and_refuses_once_it_changed(
+    client, session, users, current: dict[str, float], outcome: tuple[int, int]
+) -> None:
+    """The clone copies the source route's sampling; a model whose values differ
+    from the frozen ones refuses the replacement."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key=f"automatic-retry-sampling-{outcome[0]}")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    now = datetime.now(UTC)
+    # The rows a refresh writes for a connected public endpoint and one model.
+    endpoint = ModelEndpoint(
+        user_id=USER,
+        label="studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://models.example.com",
+        status=EndpointStatus.CONNECTED,
+        last_seen_at=now,
+        last_probe_at=now,
+    )
+    session.add(endpoint)
+    await session.flush()
+    alias = f"sh-{endpoint.endpoint_id.hex[:8]}-model"
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id="model",
+            display_name="Model",
+            gateway_alias=alias,
+            seen_at=now,
+            sampling=current,
+        )
+    )
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source_id}",
+        model=alias,
+        model_sampling={"temperature": 0.6},
+        protocol="openai_compatible",
+        max_budget_usd=1.0,
+        token_id="predecessor-token",
+        secret_ref=f"secret://gateway/{source_id}",
+    )
+
+    result = await schedule_automatic_run_group_retries(
+        session,
+        now=now,
+        limit=10,
+        gateway_route_lifecycle=_RetryGatewayLifecycle(),
+    )
+
+    assert (result.created, result.refused) == outcome
+    if result.created:
+        current_execution = await session.scalar(
+            sa.select(RunGroupAttemptCurrentExecution)
+        )
+        assert current_execution is not None
+        route = await session.get(JobGatewayRoute, current_execution.job_id)
+        assert route is not None and route.model_sampling == {"temperature": 0.6}
+    else:
+        refused = await session.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.automatic_retry_decision
+                == "replacement_refused"
+            )
+        )
+        assert refused is not None
+        assert refused.automatic_retry_error == (
+            f"self-hosted model {alias} sampling changed from temperature 0.6 "
+            "to temperature 1; submit a new run"
+        )
+
+
 async def test_refused_automatic_candidate_does_not_block_a_sibling(
     client, session, users
 ) -> None:

@@ -16,6 +16,7 @@ RUN = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
 
 @pytest.mark.parametrize("harness", ["enterprisebench-react", "apex-swe-integration"])
 def test_an_agent_that_sends_its_own_sampling_takes_the_runs(harness: str) -> None:
+    """The two declaring agents get the fields their completion call accepts."""
     assert run_sampling_kwargs(harness, RUN) == {
         "sampling_temperature": 0.6,
         "sampling_top_p": 0.95,
@@ -26,10 +27,12 @@ def test_an_agent_that_sends_its_own_sampling_takes_the_runs(harness: str) -> No
 
 @pytest.mark.parametrize("harness", ["archipelago-loop", "goose", "claude-code"])
 def test_an_agent_that_sends_none_is_left_to_the_deployment(harness: str) -> None:
+    """An agent with no declared fields gets no sampling kwargs."""
     assert run_sampling_kwargs(harness, RUN) == {}
 
 
 def test_split_takes_only_the_declared_agents_sampling_kwargs() -> None:
+    """Only a declaring agent's sampling kwargs are split off from the rest."""
     kwargs = {"sampling_temperature": 0.6, "reasoning_effort": "high"}
     assert split_sampling_kwargs("enterprisebench-react", kwargs) == (
         {"reasoning_effort": "high"},
@@ -41,11 +44,13 @@ def test_split_takes_only_the_declared_agents_sampling_kwargs() -> None:
 
 @pytest.mark.parametrize("value", [2.5, -1, "0.6", True])
 def test_split_refuses_a_value_outside_the_registry(value: object) -> None:
+    """A sampling kwarg outside its range or type is refused by field name."""
     with pytest.raises(LaunchOptionRefused, match="temperature"):
         split_sampling_kwargs("enterprisebench-react", {"sampling_temperature": value})
 
 
 def test_the_runner_passes_a_declared_agents_sampling_to_harbor(tmp_path: Path) -> None:
+    """Rendered config keeps a declaring agent's sampling kwargs."""
     entry = {
         "name": "enterprisebench-react",
         "model_name": "openai/sh-1a2b3c4d-qwen",
@@ -64,6 +69,7 @@ def test_the_runner_passes_a_declared_agents_sampling_to_harbor(tmp_path: Path) 
 def test_the_runner_refuses_sampling_kwargs_on_an_agent_that_declares_none(
     tmp_path: Path,
 ) -> None:
+    """A sampling kwarg on any other agent is an unsafe route."""
     entry = {
         "name": "codex",
         "model_name": "openai/gpt-5.4-mini",
@@ -76,6 +82,7 @@ def test_the_runner_refuses_sampling_kwargs_on_an_agent_that_declares_none(
 
 
 def test_the_runner_refuses_an_out_of_range_sampling_kwarg(tmp_path: Path) -> None:
+    """An out-of-range value in a stored config refuses the launch."""
     entry = {
         "name": "enterprisebench-react",
         "model_name": "openai/sh-1a2b3c4d-qwen",

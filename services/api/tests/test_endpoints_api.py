@@ -3778,6 +3778,8 @@ def _registered_params(seen, alias: str) -> dict[str, Any]:
 async def test_setting_sampling_stores_it_and_re_registers_the_deployment(
     client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
 ) -> None:
+    """A save stores the values, registers them in `litellm_params` and keeps every
+    other param."""
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     before = _registered_params(relay_services, alias)
@@ -3804,6 +3806,7 @@ async def test_setting_sampling_stores_it_and_re_registers_the_deployment(
 async def test_a_model_read_lists_the_sampling_fields_the_registry_holds(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
+    """Every model read returns the registry rows the web renders fields from."""
     headers = as_user(users["contributor"])
     await _registered_studio_alias(client, api_app, headers)
     listed = await client.get("/settings/endpoints", headers=headers)
@@ -3821,6 +3824,7 @@ async def test_a_model_read_lists_the_sampling_fields_the_registry_holds(
 async def test_clearing_a_sampling_value_removes_it_from_the_next_registration(
     client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
 ) -> None:
+    """A null or omitted field is cleared in the row and in the next registration."""
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     url = f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling"
@@ -3858,6 +3862,7 @@ async def test_a_sampling_value_outside_the_registry_is_refused_by_name(
     sampling: dict[str, float],
     named: str,
 ) -> None:
+    """A bad value is a 422 naming the field: no gateway call, nothing stored."""
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     registrations = len(relay_services)
@@ -3878,6 +3883,7 @@ async def test_a_sampling_value_outside_the_registry_is_refused_by_name(
 async def test_sampling_is_refused_on_another_users_model_and_an_unknown_alias(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
+    """Another user's endpoint is 403 and an unknown alias is 404."""
     endpoint_id, alias = await _registered_studio_alias(
         client, api_app, as_user(users["contributor"])
     )
@@ -3898,6 +3904,7 @@ async def test_sampling_is_refused_on_another_users_model_and_an_unknown_alias(
 async def test_a_refresh_keeps_the_stored_sampling_and_registers_it_again(
     client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
 ) -> None:
+    """A refresh neither drops the stored values nor registers without them."""
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     await client.put(
@@ -3919,6 +3926,7 @@ async def test_a_refresh_keeps_the_stored_sampling_and_registers_it_again(
 async def test_sampling_is_not_stored_when_the_gateway_refuses_the_registration(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
+    """A gateway refusal is a 409 and leaves the model's sampling unset."""
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     services = _proxy_answering(api_app, lambda request: httpx.Response(500, json={}))
@@ -3938,6 +3946,7 @@ async def test_sampling_is_not_stored_when_the_gateway_refuses_the_registration(
 async def test_changed_sampling_voids_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
+    """Changing the values clears the certification like any served-model change."""
     from datetime import UTC, datetime
 
     from ge_api.db.tables import EndpointModel

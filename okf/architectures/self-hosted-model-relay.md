@@ -473,22 +473,25 @@ sampling is set per request and never at load.
 
 Three rules keep the recorded value the one that ran:
 
-- Submission freezes the model's values on `job_gateway_routes`, both retry
-  paths copy them, and `self_hosted_route_refusal` with
+- Submission freezes on `job_gateway_routes` the values the route's protocol
+  carries (`carried_sampling`: a Claude Code run does not record top-k), both
+  retry paths copy them, and `self_hosted_route_refusal` with
   `require_snapshot_match` refuses a retry or a queued job once the model's
-  values differ, as it does for quantization.
-- `set_model_sampling` refuses a change while a job on the model is pending or
-  running, registers with the gateway before it keeps the value, and voids the
-  judge certification when the values change.
+  carried values differ, as it does for quantization. A regrade's judge-only
+  route freezes the judge model's values the same way.
+- `set_model_sampling` refuses a change while a job using the model as agent or
+  judge is pending or running, registers with the gateway before it keeps the
+  value, and voids the judge certification when the values change.
 - A ported agent that sends its own sampling is handed the run's instead. Its
   `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
   both a built-in temperature of 0.1) makes submission write
   `sampling_<field>` into `agents[].kwargs`, and the runner admits those
   against the registry (`ge_core/harbor/sampling_kwargs.py`).
 
-Not covered: top-k for Anthropic-protocol agents, the sampling of a self-hosted
-judge (the route freezes the agent model's only), and sampling in the evaluation
-configuration identity.
+Not covered: top-k for Anthropic-protocol agents, and a record of the judge's
+sampling when a run's judge is a different self-hosted model from its agent. A
+self-hosted run resolves no evaluation configuration, so sampling has no
+comparable-configuration identity to join.
 
 ## Known shortcomings and follow-ups (2026-09-02)
 

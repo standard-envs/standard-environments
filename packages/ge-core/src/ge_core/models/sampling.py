@@ -14,6 +14,7 @@ __all__ = [
     "SAMPLING_FIELDS",
     "SamplingField",
     "SamplingValues",
+    "carried_sampling",
     "describe_sampling",
     "validate_sampling",
 ]
@@ -120,3 +121,16 @@ def describe_sampling(values: Mapping[str, float | int] | None) -> str:
         for field in SAMPLING_FIELDS
         if field.name in values
     )
+
+
+def carried_sampling(
+    values: Mapping[str, float | int] | None, protocol: str
+) -> SamplingValues | None:
+    """The set values a request on `protocol` carries to the server; a field
+    its protocol drops (top-k on the Anthropic route) is left out."""
+    carried = {
+        field.name: values[field.name]
+        for field in SAMPLING_FIELDS
+        if values and field.name in values and protocol in field.protocols
+    }
+    return carried or None

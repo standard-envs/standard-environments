@@ -1759,6 +1759,12 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
                 model_quantization=quant,
                 model_supports_reasoning=supports,
                 model_default_reasoning_effort=default,
+                # Distinct per column, so a swapped column order would show.
+                model_sampling=(
+                    {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+                    if model == alias
+                    else None
+                ),
                 protocol="openai_compatible",
                 max_budget_usd=Decimal("1.0"),
                 secret_ref=f"secret://gateway/{job.job_id}",
@@ -1771,6 +1777,12 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
     self_hosted = _row(page, jobs[alias])
     assert self_hosted["model_quantization"] == "UD-IQ1_M"
     assert self_hosted["model_reasoning"] == {"supports": True, "default_effort": None}
+    assert self_hosted["model_sampling"] == {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+    }
     platform = _row(page, jobs["openrouter/openai/gpt-4.1"])
+    assert platform["model_sampling"] is None
     assert platform["model_quantization"] is None
     assert platform["model_reasoning"] is None

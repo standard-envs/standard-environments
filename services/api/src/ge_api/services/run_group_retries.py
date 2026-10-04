@@ -1269,6 +1269,7 @@ async def _create_run_group_attempt_replacement(
             model_quantization=source.gateway_route.model_quantization,
             judge_model_quantization=(source.gateway_route.judge_model_quantization),
             model_sampling=source.gateway_route.model_sampling,
+            protocol=source.gateway_route.protocol,
             require_snapshot_match=True,
         )
         if reason is not None:

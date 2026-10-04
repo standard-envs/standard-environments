@@ -559,6 +559,9 @@ def _safe_options(
         candidate_kwargs, continuation = split_continuation_kwargs(
             harness, candidate_kwargs
         )
+        # `sampling_<field>` kwargs need no handling here: only a ported agent on a
+        # self-hosted model carries them, and that trial is already unresolved, by its
+        # `import_path` above and by its self-hosted model name (review, 2026-10-04).
         admitted = {option.name for option in user_facing_launch_options(harness)}
         if any(name not in admitted for name in candidate_kwargs):
             return None

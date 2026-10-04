@@ -54,7 +54,11 @@ from ge_core.adapters.self_hosted_probe import (
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import is_self_hosted_alias
-from ge_core.models.sampling import SamplingValues, describe_sampling
+from ge_core.models.sampling import (
+    SamplingValues,
+    carried_sampling,
+    describe_sampling,
+)
 from ge_core.models.self_hosted import (
     EndpointAccess,
     EndpointStatus,
@@ -66,6 +70,7 @@ from ge_core.models.self_hosted import (
     legacy_gateway_alias,
     validate_public_base_url,
 )
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -1483,14 +1488,17 @@ async def set_model_sampling(
 
 
 async def _unfinished_runs_on(session: AsyncSession, row: EndpointModel) -> int:
-    """How many jobs still queued or running froze a route on this model."""
+    """How many jobs still queued or running use this model as agent or judge."""
     return (
         await session.scalar(
             sa.select(sa.func.count())
             .select_from(JobGatewayRoute)
             .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
             .where(
-                JobGatewayRoute.model.in_(_deployment_names(row)),
+                sa.or_(
+                    JobGatewayRoute.model.in_(_deployment_names(row)),
+                    JobGatewayRoute.judge_model.in_(_deployment_names(row)),
+                ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
         )
@@ -1585,6 +1593,7 @@ async def self_hosted_route_refusal(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     model_sampling: SamplingValues | None = None,
+    protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
 ) -> str | None:
@@ -1648,14 +1657,14 @@ async def self_hosted_route_refusal(
                 )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
-        if is_self_hosted_alias(model) and (facts[model].sampling or {}) != (
-            model_sampling or {}
-        ):
-            return (
-                f"self-hosted model {model} sampling changed from "
-                f"{describe_sampling(model_sampling)} to "
-                f"{describe_sampling(facts[model].sampling)}; submit a new run"
-            )
+        if is_self_hosted_alias(model):
+            current = carried_sampling(facts[model].sampling, protocol)
+            if (current or {}) != (model_sampling or {}):
+                return (
+                    f"self-hosted model {model} sampling changed from "
+                    f"{describe_sampling(model_sampling)} to "
+                    f"{describe_sampling(current)}; submit a new run"
+                )
     return None
 
 

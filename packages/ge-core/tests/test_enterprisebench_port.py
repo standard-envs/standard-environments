@@ -205,6 +205,8 @@ def agent_run(tmp_path, monkeypatch):
 async def test_the_runs_temperature_replaces_the_built_in_one(
     agent_run, agent_kwargs, temperature
 ):
+    """The first request carries the run's temperature, or the source 0.1 when the run
+    sets none."""
     result = await agent_run(
         [
             _response('{"thought":"finish now"}'),
@@ -218,6 +220,7 @@ async def test_the_runs_temperature_replaces_the_built_in_one(
 
 
 async def test_the_runs_top_p_is_sent_beside_the_temperature(agent_run):
+    """Both run fields reach the request when both are set."""
     result = await agent_run(
         [
             _response('{"thought":"finish now"}'),

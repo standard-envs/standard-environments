@@ -756,9 +756,9 @@ by the name the frozen route asked for, so a retry frozen on a pre-quant alias
 still resolves.
 
 The same submission freezes the model's sampling (2026-10-04):
-`SelfHostedAliasFacts.sampling` goes to `job_gateway_routes.model_sampling_*`,
-both retry paths copy it, `JobRead.model_sampling` and `RunRead.model_sampling`
-return it, and `self_hosted_route_refusal` refuses a retry or a queued job whose
+the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
+go to `job_gateway_routes.model_sampling_*`, both retry paths copy them, `JobRead.model_sampling` and `RunRead.model_sampling`
+return them, and `self_hosted_route_refusal` refuses a retry or a queued job whose
 frozen values differ from the model's current ones. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
