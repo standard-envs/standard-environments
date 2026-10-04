@@ -15,7 +15,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:55:00Z"
-  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API; the machine type and boot disk size were read in infra/gcpbatch/variables.tf. The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
+  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API. The machine type was read from GE_GCPBATCH__MACHINE_TYPE in the root .env and the boot disk default from packages/ge-core/src/ge_core/config.py; an earlier revision wrongly used the Terraform defaults (e2-standard-4, 100 GiB). The Hugging Face section was read on huggingface.co/docs (jobs-pricing, the sandbox guide and concept pages, jobs-configuration), on Harbor's pre-integrated-sandboxes page and in the installed harbor 0.22.0 hf_sandbox.py. The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -36,8 +36,8 @@ This note supports the compute section of the [vision and plan](../strategy/visi
 
 1. **Hosted sandboxes cost more than plain cloud machines.** Of 19 hosted Linux sandbox products with public prices, 18 list above a Google e2 machine for the same reserved CPU and memory.
 2. **The gap is 2 to 7 times on demand.** Sandboxes that bill for reserved resources run from 2.09 times (Prime Intellect) to 6.86 times (Islo) the Google e2 on-demand price, and 3.5 to 11.4 times the Spot price. E2B, Daytona and Runta publish identical rates at 3.44 times.
-3. **One exception.** Hugging Face sandboxes bill as Jobs, and its smallest flavor (2 vCPU, 16 GB) lists at $0.01 an hour, below any machine here. The feature is marked experimental.
-4. **A run on the platform costs cents.** The owner reports about $300 of cloud spend for 2,335 successful runs, about $0.13 each. List price for the machine time of a median run is about $0.04.
+3. **One exception.** Hugging Face sandboxes bill as Jobs, and its smallest flavor (2 vCPU, 16 GB) lists at $0.01 an hour, below any machine here. The feature is marked experimental, and Harbor's adapter for it runs single-container tasks from a prebuilt public image only.
+4. **A run on the platform costs cents.** List price for the machine time of a median run is about $0.06 on the machine the deployment uses. Counting failed and cancelled runs, it comes to about $0.09 per successful run.
 5. **Google Cloud Batch adds no fee.** Its pricing page says "There is no additional cost for using Batch."
 
 ## What a run costs the platform
@@ -50,17 +50,17 @@ From the development deployment's run records on 2026-10-04:
 - 543 runs were cancelled and 477 failed.
 - The sample is mostly short tasks: 1,394 of the 2,335 runs come from the two apex-agents benchmarks. 26 runs took two hours or more, and the longest took 19.9 hours. The owner says the long-running tasks in the library have not been run yet.
 
-A trial on Google Cloud Batch runs on `e2-standard-4` (4 vCPU, 16 GiB) with a 100 GiB boot disk, the defaults in `infra/gcpbatch/variables.tf`. Its agent phase and grading phase run one after the other on separate machines.
+The deployment's Batch jobs run on `n2-standard-4` (4 vCPU, 16 GiB), set by `GE_GCPBATCH__MACHINE_TYPE` in the root `.env`, with `c2d-standard-4` as the fallback. The code default is `e2-standard-4`. The boot disk defaults to 50 GiB in `ge_core/config.py`. Each job names its own machine type and provisioning model, and the default is standard, not Spot. A trial's agent phase and grading phase run one after the other on separate machines.
 
-| Run length | Machine, on demand | Machine, Spot | 100 GiB disk at the balanced price | Total on demand |
+| Run length | n2-standard-4, on demand | n2-standard-4, Spot | 50 GiB disk at the balanced price | Total on demand |
 |---|---|---|---|---|
-| 16.8 minutes (median) | $0.038 | $0.023 | $0.004 | about $0.04 |
-| 27.0 minutes (90th percentile) | $0.060 | $0.036 | $0.006 | about $0.07 |
-| 20 hours | $2.68 | $1.61 | $0.27 | about $2.95 |
+| 16.8 minutes (median) | $0.054 | $0.033 | $0.002 | about $0.06 |
+| 27.0 minutes (90th percentile) | $0.087 | $0.052 | $0.003 | about $0.09 |
+| 20 hours | $3.88 | $2.33 | $0.14 | about $4.02 |
 
 These figures are list price multiplied by recorded run time. They assume every run used the cloud machine for its whole recorded duration. Some runs used local Docker, and machine boot time before a run starts is not in the record.
 
-Summed over all recorded run time, list price comes to about $110 for the successful runs (746 machine-hours) and about $158 for every run, failed and cancelled included (1,070 machine-hours), disk included in both. The owner reports the actual cloud spend as about $300, which is about $0.13 per successful run and about 1.9 times the list-price total. The remaining gap is not broken down. The sandbox comparisons below are list price against list price, so a sandbox bill would carry the same failed runs.
+Summed over all recorded run time, list price comes to about $150 for the successful runs (746 machine-hours) and about $215 for every run, failed and cancelled included (1,070 machine-hours), disk included in both. That is about $0.09 per successful run. The owner reports a whole cloud bill of about $300 and says Cloud SQL and Cloud Storage are a large part of it. The project's `billing_export` BigQuery dataset exists but holds no tables, so the bill could not be broken down by service. The sandbox comparisons below are list price against list price, so a sandbox bill would carry the same failed runs.
 
 ## Cloud baselines
 
@@ -107,15 +107,33 @@ The same 4 vCPU and 16 GiB held for 16.8 minutes:
 |---|---|
 | Google e2 Spot | $0.023 |
 | Google e2 on demand | $0.038 |
+| Google n2 on demand (the deployment's machine) | $0.054 |
 | AWS m7i.xlarge on demand | $0.056 |
 | Prime Intellect | $0.078 |
 | E2B, Daytona, Runta | $0.129 |
 | Modal Sandboxes | $0.187 |
 | Runloop | $0.234 |
 
-A 20-hour run on the same shape costs $2.68 on Google e2 on demand, $9.22 at E2B's, Daytona's and Runta's rates, $13.34 on Modal and $16.69 on Runloop.
+A 20-hour run on the same shape costs $2.68 on Google e2 on demand, $3.88 on n2, $9.22 at E2B's, Daytona's and Runta's rates, $13.34 on Modal and $16.69 on Runloop.
+
+Against the n2 machine the deployment runs, the reserved-resource sandboxes list at 1.4 times (Prime Intellect) to 4.7 times (Islo), with E2B, Daytona and Runta at 2.4 times.
 
 E2B lists 8 GiB as its largest memory size without contacting support, so the 16 GiB shape is above its published limit.
+
+## Hugging Face sandboxes
+
+A Hugging Face sandbox is a Job running a small server, billed per minute at the Jobs price for its flavor. `cpu-basic` (2 vCPU, 16 GB) lists at $0.01 an hour and `cpu-upgrade` (8 vCPU, 32 GB) at $0.03. The platform's median run would cost under $0.01 on either, and a 20-hour run $0.20 to $0.60.
+
+The limits, read in Hugging Face's docs and in the Harbor 0.22.0 adapter (`harbor/environments/hf_sandbox.py`) on 2026-10-04:
+
+- Hugging Face marks sandboxes experimental: "The API, defaults, and behavior may change without notice."
+- The adapter needs a prebuilt image named in the task's `docker_image`, pushed to a public registry. It does not build a task's Dockerfile.
+- The adapter declares no optional capabilities. Harbor's capability table leaves `hf-sandbox` out of Docker Compose, disabling internet access and hostname allow-lists.
+- A Job runs without the privileges for nested namespaces or new mounts, so a task cannot start containers inside it.
+- The job behind a sandbox is capped at 24 hours, and the adapter shuts an idle sandbox down after 10 minutes by default.
+- The adapter's default flavor is `cpu-basic`, and any Jobs flavor can be passed.
+
+Why the price is below a cloud machine's was not established.
 
 ## When a sandbox is cheaper
 
@@ -129,11 +147,11 @@ E2B lists 8 GiB as its largest memory size without contacting support, so the 16
 
 ## Not established
 
-- What makes up the owner's bill beyond list-price machine time. The $300 figure is the owner's and was not read from a billing export.
-- Machine boot and image-pull time on Google or AWS.
-- Prices for CoreWeave Sandbox, and for clusters on Alibaba, OpenShift and SkyPilot.
-- Spot interruption rates, network egress, and negotiated discounts.
-- Which Hugging Face Jobs flavors back a sandbox.
+- The owner's bill by service. The $300 figure is the owner's, and the billing export dataset is empty.
+- Machine boot and image-pull time. The owner says every image is stored on Google, so pulls stay inside one cloud; the time itself was not measured.
+- Prices for CoreWeave Sandbox, and cluster fees on Alibaba, OpenShift and SkyPilot. A second attempt on 2026-10-04 found no rate on CoreWeave's pricing page and could not read the Alibaba and Red Hat pages.
+- Spot interruption rates, network egress, and negotiated discounts. The owner has decided to stay on standard machines.
+- How many library tasks fit the Hugging Face limits: single container, prebuilt public image, no internet cut-off.
 
 ## Sources
 
