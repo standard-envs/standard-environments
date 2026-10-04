@@ -30,6 +30,7 @@ from ge_core.harbor.source_network import (
     BuildNetwork,
     BuildNetworkPolicy,
     read_build_network_policy,
+    registry_fetch_policy,
 )
 from ge_core.scrubber import scrub
 
@@ -66,9 +67,17 @@ class TaskImageBuilder:
             raise TaskImageBuildError(f"{role}: source approval has no task bundle")
         try:
             policy = read_build_network_policy(sources.task_root)
+            self.offline_runs = policy.mode == "none"
+            if self.offline_runs and any(r.frontend for r in sources.recipes):
+                raise ImageSourceError("offline builds cannot use external frontends")
             approved = approved_source_images(sources.task_root, sources)
             self.registry_images = approved_mirrors(
                 approved, approved if registry_images is None else registry_images
+            )
+            daemon_policy = (
+                registry_fetch_policy(self.registry_images)
+                if self.offline_runs
+                else policy
             )
         except ImageSourceError as exc:
             raise TaskImageBuildError(f"{role}: source image policy: {exc}") from exc
@@ -104,7 +113,11 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
-            self.network = BuildNetwork(self.name, self.root, policy)
+            self.network = BuildNetwork(
+                self.name,
+                self.root,
+                daemon_policy,
+            )
             self.journal = self.root / "state.json"
             self.save()
         except BaseException:
@@ -357,7 +370,10 @@ class TaskImageBuilder:
             args.extend(["--target", recipe.target])
         if recipe.platform:
             args.extend(["--platform", recipe.platform])
-        args.extend(self.network.build_args())
+        if self.offline_runs:
+            args.extend(["--network", "none"])
+        else:
+            args.extend(self.network.build_args())
         args.append(str(recipe.context))
         try:
             await self.command(*args, timeout=timeout)

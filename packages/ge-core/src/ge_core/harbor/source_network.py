@@ -62,6 +62,32 @@ def read_build_network_policy(root: TaskPath) -> BuildNetworkPolicy:
     return build_network_policy(policy)
 
 
+def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
+    """Allow only approved registries' public transport for immutable base fetches."""
+    docker_hub = (
+        "registry-1.docker.io",
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+    )
+    hosts = {
+        host
+        for reference in images.values()
+        for host in (
+            docker_hub
+            if reference.split("/", 1)[0] == "docker.io"
+            else (reference.split("/", 1)[0],)
+        )
+    }
+    return build_network_policy(
+        {
+            "mode": "allowlist" if hosts else "none",
+            "allowed_hosts": sorted(hosts),
+        }
+    )
+
+
 def _proxy_rules() -> str:
     return f"""table inet ge_build_proxy {{
  chain output {{

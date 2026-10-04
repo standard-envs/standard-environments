@@ -12,14 +12,15 @@ timestamp: "2026-10-03T18:32:42Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/harbor/source_client.py"
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "scripts/build_egress_sidecar_image.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
+  by: "codex/skill2env-local-build-fetch"
+  at: "2026-10-04T23:45:34Z"
   method: "Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
-  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
+  details: "Local Skill2Env follow-up (2026-10-04): reviewed registry_fetch_policy and TaskImageBuilder against the explicit RUN network option, withheld proxy arguments, exact immutable approvals and offline frontend refusal. Two real Docker cases passed: both role recipes fetch their pinned base and assert no external routes/public TCP; removing only --network none fails those same recipes. The original builder fails base resolution; the original unit contract fails two cases with its existing allowlist control passing. 190 non-Docker source/network/builder checks passed. This is local build evidence, not a completed app conversion. Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -30,6 +31,7 @@ depends_on: []
 covers:
   # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
   - "docs/source-build-network.md"
+  - "packages/ge-core/tests/test_task_image_build.py"
 implements: []
 supersedes: []
 ---
@@ -59,10 +61,14 @@ Private and special IP destinations remain forbidden even for an approved name.
 An approved package host is trusted to serve content; this is not TLS interception
 or a guarantee that a third-party package server itself has immutable content.
 
-Use `mode = "none"` with omitted or empty `allowed_hosts` for builds that need no
-network at all, including their base/frontend fetches. Missing and unsupported
-policies fail admission and builder startup. Image approval remains independently
-required; see [source image approval](source-image-approval.md).
+Use `mode = "none"` with omitted or empty `allowed_hosts` to keep Dockerfile
+`RUN` instructions offline. The daemon may fetch only approved immutable image
+references through a registry-only public-address allowlist. Docker Hub uses its
+exact registry, token and blob transport hosts; other approved registry names
+receive no implicit redirect permissions. External frontends are refused for
+offline builds. Missing and unsupported policies fail admission and builder
+startup. Image approval remains independently required; see
+[source image approval](source-image-approval.md).
 
 ## Enforcement boundary
 
@@ -72,7 +78,11 @@ rules are installed before network attachment; the allowlisted proxy is ready
 before BuildKit starts. The BuildKit daemon shares the restricted network
 namespace. Both its OUTPUT and its nested workers' FORWARD paths permit only the
 owned proxy socket. Proxy variables make supported downloads work; removing or
-replacing those variables does not grant a direct route.
+replacing those variables does not grant a direct route. For `none`, the builder
+also supplies `--network none` to every recipe and image-only import and withholds
+the daemon proxy from `RUN`. The pinned base fetch remains online while task
+commands have no external routes. No client grants host-network or insecure
+entitlements.
 
 GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
 reject private/special IPv4 ranges and non-public/transition IPv6 destinations at
@@ -81,8 +91,8 @@ the IP restriction. Every HTTP redirect is another checked destination. Proxy
 input is limited to the owned client and response traffic. Unsupported raw
 protocols, host-network/insecure build entitlements, and task-supplied Docker
 sockets are not granted. Leading Dockerfile syntax frontends require their own
-exact immutable `metadata.ge.source_images` approval; the builder selects that
-digest without changing the recipe. Task-supplied frontend overrides and remote
+exact immutable `metadata.ge.source_images` approval in allowlist builds; the
+builder selects that digest without changing the recipe. Task-supplied frontend overrides and remote
 HTTP/Git `ADD` sources remain unsupported. GE-265B constrains BuildKit to approved
 immutable image identities.
 
