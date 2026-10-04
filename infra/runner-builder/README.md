@@ -37,8 +37,8 @@ It does not grant signer-secret access to API, evaluator or managed-build accoun
    toolchain digest and runner destination. The current destination is
    `us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner:main`;
    the main worker uses the same path from `ge-main-control-plane-env`.
-5. Put the reviewed Git checkout at `/srv/ge-runner-releases/COMMIT` and run
-   `sudo RELEASE=/srv/ge-runner-releases/COMMIT bash provision.sh` there.
+5. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
+   `sudo RELEASE=/srv/ge-runner-seed bash provision.sh` there.
    The provisioner installs the frozen Python environment and pinned registry
    clients, then enables the signer and release timer. It leaves Temporal's
    server services unchanged.
@@ -52,8 +52,9 @@ trust. No PEM value appears in an environment variable or log.
 `ge-runner-release.timer` checks reviewed `main` every five minutes. It installs
 each changed revision with `uv sync --frozen` in a separate checkout, switches the
 release link and restarts the signer. Setup failure leaves the serving checkout;
-failed startup restores it. A candidate installed before this provisioner merges
-stays pinned until `main` contains the provisioner. Unit or host-tool changes
+failed startup restores it and skips that failed revision until `main` moves. A candidate installed before this provisioner merges
+stays pinned until `main` contains the provisioner. Only the serving and previous managed checkouts remain after a successful release.
+Boot removes replaced private-key generations. Unit or host-tool changes
 require rerunning `provision.sh`; routine Python releases use the timer.
 
 ## Check or recover
@@ -71,7 +72,8 @@ Cloud Build list access must work with the VM/controller identity. These checks
 do not launch a trial; completed GCP agent/grader acceptance remains separate.
 
 For rollback, restore `/srv/ge-runner-release` to the preceding reviewed checkout
-and restart the signer. Stop the release timer while investigating. IAM, Git keys,
+and restart the signer. Stop the release timer while investigating. After repairing a rejected release,
+remove `/var/lib/ge-runner-release/failed-revision` to allow an explicit retry. IAM, Git keys,
 mTLS files, environment and trust live on the VM or existing cloud services;
 shutting down the operator's Mac affects none of them.
 

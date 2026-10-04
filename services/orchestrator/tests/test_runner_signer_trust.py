@@ -65,6 +65,19 @@ def test_boot_fetches_and_validates_the_existing_signer_halves(tmp_path):
     assert all("/versions/latest:access" in url for url, _ in calls)
 
 
+def test_successful_key_rotation_removes_the_replaced_private_key(tmp_path):
+    """Repeated starts retain only the complete active generation."""
+    directory = tmp_path / "trust"
+    session, _, _, _ = secret_session()
+    module.install_trust(session, "project-test", directory)
+    previous = (directory / "current").resolve()
+    session, _, _, _ = secret_session()
+    module.install_trust(session, "project-test", directory)
+    assert (directory / "current").resolve() != previous
+    assert not previous.exists()
+    assert len(list(directory.glob("keys-*"))) == 1
+
+
 @pytest.mark.parametrize("failure", ["denied", "invalid"])
 def test_failed_boot_fetch_preserves_the_previous_pair(tmp_path, failure):
     """An inaccessible or malformed second half cannot advance the active pair."""

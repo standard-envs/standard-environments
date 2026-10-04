@@ -45,8 +45,8 @@ Host ge-runner-harbor
   IdentityFile ${config}/harbor-read-only
 EOF
 cat >"${config}/gitconfig" <<'EOF'
-[url "git@ge-runner-harbor:davidbzyk/harbor-patches.git"]
-    insteadOf = https://github.com/davidbzyk/harbor-patches.git
+[url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
+    insteadOf = https://github.com/davidbzyk/harbor-patches
 EOF
 chmod 0640 "${config}/sshconfig" "${config}/gitconfig"
 chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig"
@@ -61,6 +61,17 @@ export GIT_CONFIG_GLOBAL="${config}/gitconfig"
 export GIT_SSH_COMMAND="/usr/bin/ssh -F ${config}/sshconfig"
 export UV_CACHE_DIR="${cache}/uv" UV_PYTHON_INSTALL_DIR=/opt/ge-runner-python
 export UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
+revision=$(git -C "${RELEASE}" rev-parse HEAD)
+source=/srv/ge-runner-source.git
+if [[ ! -d "${source}" ]]; then
+  git clone --bare --quiet "${RELEASE}" "${source}"
+fi
+git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+RELEASE="/srv/ge-runner-releases/${revision}"
+if [[ ! -d "${RELEASE}" ]]; then
+  git -C "${source}" worktree add --quiet --detach "${RELEASE}" "${revision}"
+fi
 curl -fsSL --max-time 120 -o "${cache}/uv.tgz" \
   https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz
 echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}/uv.tgz" | sha256sum -c --quiet -
@@ -80,7 +91,6 @@ curl -fsSL --max-time 120 -o "${cache}/buildx" \
   "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"
 echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
 install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
-git -C "${RELEASE}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
 git config --system --add safe.directory "${RELEASE}"
 ln -sfn "${RELEASE}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release

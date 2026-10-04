@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -64,6 +65,9 @@ def install_trust(session: AuthorizedSession, project: str, directory: Path) -> 
             target.unlink()
         generation.rmdir()
         raise
+    for previous in directory.glob("keys-*"):
+        if previous != generation and previous.is_dir() and not previous.is_symlink():
+            shutil.rmtree(previous)
 
 
 def main() -> None:
