@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal
 from uuid import UUID
@@ -73,11 +73,19 @@ def _read_definition_license(
         )
         if not source_root.is_relative_to(root):
             return None
-        return read_bundle_license(
+        bundle = read_bundle_license(
             source_root, definition.catalog_dataset_id, tasks_path, limits
         )
     except (CurationRefused, ValueError):
         return None
+    # Reported by catalog path, so two bundles of one dataset stay distinguishable.
+    return replace(
+        bundle,
+        evidence=tuple(
+            (f"{definition.dataset_root}/{path}", digest)
+            for path, digest in bundle.evidence
+        ),
+    )
 
 
 def _action(current: str, bundle: BundleLicense) -> RefreshAction:
@@ -148,12 +156,14 @@ async def refresh_licenses(
         raise PublicationNotFound(missing)
     definitions: dict[str, list[DatasetPipelineDefinition]] = {}
     for definition in await session.scalars(
-        sa.select(DatasetPipelineDefinition).where(
+        sa.select(DatasetPipelineDefinition)
+        .where(
             DatasetPipelineDefinition.active.is_(True),
             DatasetPipelineDefinition.catalog_dataset_id.in_(
                 {publication.name for publication in publications}
             ),
         )
+        .order_by(DatasetPipelineDefinition.manifest_path)
     ):
         definitions.setdefault(definition.catalog_dataset_id, []).append(definition)
     bundles: dict[str, BundleLicense | RefreshAction] = {}
@@ -164,13 +174,15 @@ async def refresh_licenses(
                 for row in registered
             )
         )
-        stated = {(item.expression, item.source) for item in read if item is not None}
-        if None in read:
+        known = [item for item in read if item is not None]
+        if len(known) < len(read):
             bundles[name] = "unreadable"
-        elif len(stated) > 1:
+        elif len({(item.expression, item.source) for item in known}) > 1:
             bundles[name] = "ambiguous"
         else:
-            bundles[name] = next(item for item in read if item is not None)
+            # Every agreeing bundle's files are the evidence, not just the first's.
+            evidence = tuple(pair for item in known for pair in item.evidence)
+            bundles[name] = replace(known[0], evidence=evidence)
     if apply:
         await _lock_rows_to_write(session, publications, bundles)
     rows: list[LicenseRefreshRow] = []

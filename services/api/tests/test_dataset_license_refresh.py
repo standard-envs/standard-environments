@@ -3,6 +3,7 @@ with no pipeline run, no classification and no other row touched."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,12 +13,19 @@ from uuid import uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
-from harbor_dataset_test_support import PublisherFactory, valid_storage
+import test_z_harbor_dataset_concurrency as concurrency
+from harbor_dataset_test_support import (
+    PublisherFactory,
+    admin_principal,
+    valid_storage,
+    validated_import,
+    write_unique_fixture,
+)
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_harbor_dataset_license_update import _published_row, _revise_manifest
 
 from ge_api import cli
@@ -29,10 +37,20 @@ from ge_api.services.dataset_license_refresh import (
     refresh_licenses,
 )
 from ge_api.services.harbor_dataset_import import ImportLimits, ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    lock_publication_identity,
+)
 from ge_core.ports.storage import ObjectStorage
 
 _LICENSE_COLUMNS = {"license_expression", "license_source"}
 _BUNDLE = "fixture-bundle"
+
+#: The race suite's second database and its two real backends, re-exported so
+#: pytest resolves them here: rows that commit there never reach another test.
+race_database = concurrency.race_database
+race_engines = concurrency.race_engines
+race_admin = concurrency.race_admin
 _MIT_SOURCE = (
     "urn:ge:harbor-dataset-license:fixture/ticket116-minimal:"
     "readme.heading.license:README.md"
@@ -67,21 +85,25 @@ async def _licenses(session: AsyncSession) -> list[tuple[str, str, str | None]]:
 
 
 async def _bundle(
-    session: AsyncSession, tmp_path: Path, name: str, readme: str | None
+    session: AsyncSession,
+    tmp_path: Path,
+    name: str,
+    readme: str | None,
+    bundle: str = _BUNDLE,
 ) -> Path:
     """Register one bundle for `name` under a catalog root and write its README."""
     catalog_root = tmp_path / "catalog"
-    (catalog_root / _BUNDLE / "tasks").mkdir(parents=True, exist_ok=True)
+    (catalog_root / bundle / "tasks").mkdir(parents=True, exist_ok=True)
     if readme is not None:
-        (catalog_root / _BUNDLE / "README.md").write_text(readme)
+        (catalog_root / bundle / "README.md").write_text(readme)
     session.add(
         DatasetPipelineDefinition(
             definition_id=uuid4(),
             catalog_dataset_id=name,
-            dataset_root=_BUNDLE,
-            tasks_path=f"{_BUNDLE}/tasks",
-            manifest_path=f"{_BUNDLE}/tasks/dataset.toml",
-            task_index_path=f"{_BUNDLE}/task-index.json",
+            dataset_root=bundle,
+            tasks_path=f"{bundle}/tasks",
+            manifest_path=f"{bundle}/tasks/dataset.toml",
+            task_index_path=f"{bundle}/task-index.json",
             source_id="example/source",
             source_revision="r1",
             family="example",
@@ -134,7 +156,7 @@ async def test_apply_updates_only_the_license_columns(
     assert [(row.action, row.current, row.found) for row in rows] == [
         ("update", "UNKNOWN", "MIT")
     ]
-    assert rows[0].evidence[0][0] == "README.md"
+    assert rows[0].evidence[0][0] == f"{_BUNDLE}/README.md"
     assert await _snapshot(session) == before
     assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
 
@@ -587,7 +609,8 @@ async def test_apply_judges_the_locked_row_not_the_earlier_read(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A licence another writer fills between the read and the lock is kept."""
+    """The row is re-read under the lock: a licence that changed since the first
+    read is the one judged, and it is kept. One transaction; the race is below."""
     catalog_root = await _published(
         publisher_factory, canonical_import, session, tmp_path
     )
@@ -649,3 +672,85 @@ async def test_apply_takes_the_publishers_identity_lock_before_it_locks_a_row(
     await refresh_licenses(session, catalog_root, apply=True)
 
     assert log == [f"advisory {identity}", "row lock"]
+
+
+async def test_every_agreeing_bundle_is_named_in_the_evidence(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Two registered bundles that agree are both reported, by catalog path, in
+    one stable order."""
+    name = canonical_import.manifest.dataset.name
+    assert (
+        await publisher_factory(valid_storage()).publish(canonical_import)
+    ).status == "accepted"
+    catalog_root = await _bundle(session, tmp_path, name, "- License: MIT\n", "b")
+    await _bundle(session, tmp_path, name, "- License: MIT\n", "a")
+
+    rows = await refresh_licenses(session, catalog_root)
+
+    assert [row.action for row in rows] == ["update"]
+    assert [path for path, _ in rows[0].evidence] == ["a/README.md", "b/README.md"]
+
+
+async def test_apply_waits_for_a_concurrent_writer_and_keeps_its_license(
+    race_engines: tuple[AsyncEngine, AsyncEngine], race_admin: str, tmp_path: Path
+) -> None:
+    """Two real backends: a writer holding the publisher's identity lock fills the
+    licence; the refresh waits for its commit, then refuses to change it."""
+    validated = await validated_import(
+        write_unique_fixture(tmp_path / "dataset", uuid4().hex[:12]), tmp_path / "keep"
+    )
+    dataset = validated.manifest.dataset
+    revision = dataset.source_revision
+    first, second = (
+        async_sessionmaker(engine, expire_on_commit=False) for engine in race_engines
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(race_admin),
+        storage=valid_storage(),
+        session_scope=concurrency.committed_session_scope(race_engines[0]),
+        allow_legacy_unclassified=True,
+    )
+    assert (await publisher.publish(validated)).status == "accepted"
+    async with first() as setup:
+        catalog_root = await _bundle(setup, tmp_path, dataset.name, "- License: MIT\n")
+        await setup.commit()
+    mine = CanonicalDatasetPublication.name == dataset.name
+    writer, refresher = second(), first()
+    refresh = asyncio.create_task(asyncio.sleep(0, result=[]))
+    try:
+        await lock_publication_identity(
+            writer, dataset.name, dataset.version, revision.kind, revision.value
+        )
+        await writer.execute(
+            sa.update(CanonicalDatasetPublication)
+            .where(mine)
+            .values(license_expression="Apache-2.0", license_source="urn:other:writer")
+        )
+        refresh = asyncio.create_task(
+            refresh_licenses(refresher, catalog_root, names=[dataset.name], apply=True)
+        )
+        waiting = not (await asyncio.wait({refresh}, timeout=1.0))[0]
+        await writer.commit()
+        rows = await asyncio.wait_for(refresh, timeout=60)
+        await refresher.commit()
+    finally:
+        refresh.cancel()
+        await writer.close()
+        await refresher.close()
+
+    assert waiting
+    assert [(row.action, row.current) for row in rows] == [
+        ("relicense_refused", "Apache-2.0")
+    ]
+    async with first() as check:
+        stored = await check.execute(
+            sa.select(
+                CanonicalDatasetPublication.license_expression,
+                CanonicalDatasetPublication.license_source,
+            ).where(mine)
+        )
+        assert [tuple(row) for row in stored] == [("Apache-2.0", "urn:other:writer")]
