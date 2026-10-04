@@ -251,6 +251,9 @@ async def test_canonical_target_resolution_pins_the_selected_publication() -> No
         def all(self):
             return [(membership, task)]
 
+        def first(self):
+            return None
+
     class _ScalarResult:
         def all(self):
             return [membership.source_task_id]
@@ -275,6 +278,7 @@ async def test_canonical_target_resolution_pins_the_selected_publication() -> No
         catalog_dataset_id="example/a",
         task_name="example/task-a",
         source_task_id_hint="task-a",
+        source_trial_id=uuid4(),
         executed_task_digest="sha256:" + "a" * 64,
     )
 
