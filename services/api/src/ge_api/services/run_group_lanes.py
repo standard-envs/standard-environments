@@ -38,10 +38,6 @@ async def require_local_docker() -> None:
             "Local Docker is unavailable: Docker CLI is not installed; "
             "install and start Docker"
         )
-    cannot_start = JobSubmissionRefused(
-        "Local Docker is unavailable: cannot start Docker CLI; "
-        "reinstall or repair Docker"
-    )
     try:
         process = await asyncio.create_subprocess_exec(
             executable,
@@ -53,20 +49,30 @@ async def require_local_docker() -> None:
             env=environment,
         )
     except OSError as exc:
-        raise cannot_start from exc
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: cannot start Docker CLI; "
+            "reinstall or repair Docker"
+        ) from exc
     try:
         stdout, stderr = await asyncio.wait_for(
             process.communicate(), timeout=_DOCKER_TIMEOUT_SECONDS
         )
     # TimeoutError is an OSError, so the deadline is caught before it.
     except TimeoutError as exc:
-        process.kill()
+        if process.returncode is None:
+            process.kill()
         await process.communicate()
         raise JobSubmissionRefused(
             "Local Docker is unavailable: Docker daemon did not respond; start Docker"
         ) from exc
     except OSError as exc:
-        raise cannot_start from exc
+        # The CLI started, so this is an I/O failure mid-probe, not a missing CLI.
+        if process.returncode is None:
+            process.kill()
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: lost the Docker CLI while it checked "
+            "the daemon; try again"
+        ) from exc
     except asyncio.CancelledError:
         # A cancelled request must not leave its probe waiting on the daemon.
         if process.returncode is None:

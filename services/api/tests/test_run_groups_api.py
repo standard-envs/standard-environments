@@ -387,6 +387,25 @@ async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
     assert probe.killed
 
 
+async def test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable(
+    monkeypatch,
+) -> None:
+    """An I/O error after the CLI started is not a CLI that cannot be started."""
+    probe = _hang_the_docker_probe(monkeypatch)
+
+    async def broken_pipe() -> tuple[bytes, bytes]:
+        """Fail the way a pipe read error from a started CLI does."""
+        raise OSError("pipe read failed")
+
+    monkeypatch.setattr(probe, "communicate", broken_pipe)
+
+    with pytest.raises(JobSubmissionRefused) as refusal:
+        await _REAL_REQUIRE_LOCAL_DOCKER()
+    assert "cannot start Docker CLI" not in str(refusal.value)
+    assert "lost the Docker CLI" in str(refusal.value)
+    assert probe.killed
+
+
 async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
     """A readiness check cancelled mid-probe does not leave `docker info` running."""
     probe = _hang_the_docker_probe(monkeypatch)
