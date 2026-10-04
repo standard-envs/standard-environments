@@ -117,3 +117,5 @@ The fixed tests/public/ subtree permits duplicated public project tests and depe
 The hand-authored offline-build Harbor control passed answer 1 and separate 1 with no exceptions. Both image recipes assert that public TCP is unavailable during RUN, and their role checks verify the build marker. Agent and grader containers are distinct. The same two role recipes fail without the overlay with the expected unexpected-build-egress assertion. Evidence lives in offline-build-control-20261004/proof.json and negative-proof.json; these hand-authored controls do not establish fresh creator/model acceptance.
 
 The fake-login sandbox probe preserves job cleanup labels and resource limits while replacing supplied network flags with none. Three argument-shape cases failed before this correction and pass afterward; the preexisting local job-label assertion remains unchanged.
+
+Creator instructions keep unchanged scaffolding for reference variants under tests/public/ and privately store only changed reference files or a repair patch. Grading assembles the reference from those inputs; a second unchanged copy under a private path remains refused.

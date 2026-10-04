@@ -549,6 +549,9 @@ and COPY . /tests. The grader starts offline and runs /tests/test.sh; it cannot 
 agent container's live filesystem or processes. Never copy tests/, the rubric, or solution/
 into environment/. Public project tests and dependencies shared with environment/ must live
 under the fixed tests/public/ subtree; everything else in tests/ and all solution/ is private.
+Keep unchanged support files for private reference variants under tests/public/ too. Store
+only the changed reference files or a repair patch privately, then assemble the reference
+at grading time. A duplicate under a private path is refused even if tests/public/ also has it.
 Exact-copy checks do not prove secrecy of transformed or semantic disclosures.
 
 Harbor transfers only declared artifacts to the same absolute paths in the grader. Include
