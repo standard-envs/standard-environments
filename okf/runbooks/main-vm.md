@@ -471,6 +471,9 @@ contains no live key provisioning or deployment.
 
 The evaluator worker also mounts
 `/etc/ge/runner-admission/runner-admission-private.pem` read-only, mode 0600.
-Generate that separate pair with the key helper's `--purpose admission`; send
-only its public PEM to the signer. API and catalog containers receive neither
+Its private file and mode-0700 host directory belong to the worker's UID/GID
+65532:65532; a root-owned mode-0600 file remains unreadable through the mount.
+Follow the single [admission-key procedure](../../infra/beast/runner-publications.md#generate-and-distribute-trust)
+to generate that pair once or repair ownership of an existing pair; send only
+its public PEM to the signer. API and catalog containers receive neither
 admission key. The worker uses it to authorize a needed image build.
