@@ -160,6 +160,16 @@ export async function fetchSkillGenerations(
     .parse(await skillJson("/skill2env/generations", { signal })).items;
 }
 
+/** Reads one owned generation so exact-version validation can report durable progress. */
+export async function fetchSkillGeneration(
+  id: string,
+  signal?: AbortSignal,
+): Promise<SkillGeneration> {
+  return generationSchema.parse(
+    await skillJson(`/skill2env/generations/${encodeURIComponent(id)}`, { signal }),
+  );
+}
+
 /** Submits the same immutable request key on retries after an uncertain response. */
 export async function generateSkill(
   input: GenerationSubmission,

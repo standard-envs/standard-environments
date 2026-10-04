@@ -109,9 +109,18 @@ describe("Skill2Env task history", () => {
   });
 
   it("revalidates the displayed exact version without changing history", async () => {
-    const validate = vi
-      .spyOn(api, "revalidateSkillTask")
-      .mockResolvedValue({} as api.SkillGeneration);
+    const generation: api.SkillGeneration = {
+        generation_id: "validation", job_id: "validation-job", status: "pending", stage: "queued",
+        source: { source_id: "source", source_kind: "upload", source_url: null, source_revision: null,
+          skill_path: "review", name: "review", description: "", license: "unknown",
+          manifest_digest: "a".repeat(64), bundle_digest: "b".repeat(64), file_count: 1, size_bytes: 10 },
+        options: { model: "gpt-5.6-sol", reasoning_effort: "high", max_tasks_per_skill: 1 },
+        candidates: [], created_at: "2026-10-01T12:00:00Z", updated_at: "2026-10-01T12:00:00Z", error: null,
+    };
+    const validate = vi.spyOn(api, "revalidateSkillTask").mockResolvedValue(generation);
+    vi.spyOn(api, "fetchSkillGeneration").mockResolvedValue({
+      ...generation, status: "succeeded", stage: "completed",
+    });
     const user = userEvent.setup();
     renderHistory();
     await user.click(
@@ -121,9 +130,7 @@ describe("Skill2Env task history", () => {
       screen.getByRole("button", { name: "Revalidate this version" }),
     );
     expect(validate).toHaveBeenCalledWith("current");
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Validation queued for this task version.",
-    );
+    expect(await screen.findByText("Validation queued for this task version.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Version 1" })).toBeVisible();
   });
 });

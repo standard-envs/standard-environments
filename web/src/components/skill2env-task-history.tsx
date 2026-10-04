@@ -4,15 +4,18 @@ import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { queryKeys } from "@/data/hooks";
+import type { PlatformJob } from "@/data/client";
 import { Skill2EnvTaskActions } from "./skill2env-task-actions";
 import {
   deleteOwnerRuns,
+  fetchSkillGeneration,
   fetchSkillTaskHistory,
   previewOwnerRunDeletion,
   revalidateSkillTask,
+  type SkillGeneration,
 } from "@/data/skill2env-client";
 
 
@@ -21,9 +24,11 @@ import {
 export function Skill2EnvTaskHistory({
   taskId,
   userId,
+  onRunsDeleted,
 }: {
   taskId: string;
   userId: string;
+  onRunsDeleted?: (jobIds: string[]) => void;
 }) {
   const client = useQueryClient();
   const history = useQuery({
@@ -39,6 +44,35 @@ export function Skill2EnvTaskHistory({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [validationContext, setValidation] = useState<{
+    taskId: string;
+    userId: string;
+    generation: SkillGeneration;
+  } | null>(null);
+  const validation = validationContext?.taskId === taskId &&
+    validationContext.userId === userId ? validationContext.generation : null;
+  const validationQuery = useQuery({
+    queryKey: ["skill2env", "generation", userId, validation?.generation_id],
+    queryFn: ({ signal }) =>
+      fetchSkillGeneration(validation!.generation_id, signal),
+    enabled: !!validation?.generation_id,
+    initialData: validation ?? undefined,
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.status === "error" ||
+      TERMINAL_JOB_STATUSES.has(query.state.data?.status ?? "")
+        ? false
+        : 1000,
+  });
+  const validationId = validationQuery.data?.generation_id;
+  const validationStatus = validationQuery.data?.status;
+  useEffect(() => {
+    if (validationId && TERMINAL_JOB_STATUSES.has(validationStatus ?? "")) {
+      void client.invalidateQueries({
+        queryKey: ["skill2env", "history", userId, taskId],
+      });
+    }
+  }, [client, taskId, userId, validationId, validationStatus]);
 
   /** Performs a reviewed owner action and refreshes history without rewriting past run results. */
   async function act(kind: "preview" | "delete" | "validate") {
@@ -56,6 +90,48 @@ export function Skill2EnvTaskHistory({
             "The deletion preview expired. Keep runs, then preview your selection again.",
           );
         const result = await deleteOwnerRuns(preview!.preview_token);
+        const deletedJobs = new Set(result.deleted_job_ids);
+        const deletedTrials = new Set<string>();
+        for (const [key, job] of client.getQueriesData<PlatformJob>({
+          queryKey: ["job"],
+        })) {
+          if (key[2] === userId && job && deletedJobs.has(job.id)) {
+            for (const trial of [...job.trialIds, ...job.liveTrialIds]) {
+              deletedTrials.add(trial);
+            }
+          }
+        }
+        for (const [key, state] of client.getQueriesData<{
+          active?: PlatformJob;
+          latestSeen?: PlatformJob;
+          trackedJobId?: string;
+        }>({ queryKey: ["active-run"] })) {
+          if (key[2] !== userId || !state) continue;
+          for (const job of [state.active, state.latestSeen]) {
+            if (job && deletedJobs.has(job.id)) {
+              for (const trial of [...job.trialIds, ...job.liveTrialIds]) {
+                deletedTrials.add(trial);
+              }
+            }
+          }
+          if (
+            deletedJobs.has(state.trackedJobId ?? "") ||
+            (state.active && deletedJobs.has(state.active.id))
+          ) {
+            client.removeQueries({ queryKey: key, exact: true });
+          }
+        }
+        if (deletedJobs.size) onRunsDeleted?.(result.deleted_job_ids);
+        /** Match only the selected owner's deleted job and retained-trial cache entries. */
+        const removedQuery = ({ queryKey: key }: { queryKey: readonly unknown[] }) =>
+          (key[0] === "job" && key[2] === userId &&
+            deletedJobs.has(String(key[1]))) ||
+          (key[0] === "job-logs" && key[1] === userId &&
+            deletedJobs.has(String(key[2]))) ||
+          (key[0] === "trial" && deletedTrials.has(String(key[1])) &&
+            (key[2] === userId || key.at(-1) === userId));
+        await client.cancelQueries({ predicate: removedQuery });
+        client.removeQueries({ predicate: removedQuery });
         setNotice(
           `Deleted ${result.deleted_job_ids.length} selected runs.${result.failed_job_ids.length ? ` ${result.failed_job_ids.length} could not be deleted.` : ""}`,
         );
@@ -67,11 +143,22 @@ export function Skill2EnvTaskHistory({
         await client.invalidateQueries({
           queryKey: queryKeys.taskRuns(taskId, userId),
         });
+        await client.invalidateQueries({
+          queryKey: queryKeys.activeRun(taskId, userId),
+        });
+        await client.invalidateQueries({
+          queryKey: [...queryKeys.trials(taskId), userId],
+        });
+        await client.invalidateQueries({
+          queryKey: ["skill2env", "sharing-trials", userId, taskId],
+        });
         await history.refetch();
       } else {
-        await revalidateSkillTask(taskId);
+        const generation = await revalidateSkillTask(taskId);
+        setValidation({ taskId, userId, generation });
+        setExpanded(true);
         setNotice(
-          "Validation queued for this task version. Track progress in My Tasks → Skill2Env.",
+          "Validation queued for this task version.",
         );
         await client.invalidateQueries({
           queryKey: ["skill2env", "generations", userId],
@@ -84,7 +171,18 @@ export function Skill2EnvTaskHistory({
     }
   }
 
-  if (!history.data) return null;
+  if (history.isPending) return (
+    <p role="status" className="m-3 text-[12px]">Loading Skill2Env history…</p>
+  );
+  if (history.isError) return (
+    <div role="alert" className="m-3 text-[12px] text-danger">
+      Could not load Skill2Env history.{" "}
+      <button className="underline" onClick={() => void history.refetch()}>
+        Retry history
+      </button>
+    </div>
+  );
+  if (history.data === null) return null;
   return (
     <details
       className="m-3 rounded-lg border border-border-soft text-[12px]"
@@ -116,6 +214,33 @@ export function Skill2EnvTaskHistory({
         >
           Revalidate this version
         </button>
+        {validationQuery.data ? (
+          <div className="grid gap-1">
+            <p role="status" aria-label="Validation progress">
+              Validation {validationQuery.data.status}
+              {validationQuery.data.stage ? ` · ${validationQuery.data.stage}` : ""}
+            </p>
+            {validationQuery.data.error ? (
+              <p role="alert" className="text-danger">{validationQuery.data.error}</p>
+            ) : null}
+            <ul>
+              {validationQuery.data.candidates.map((candidate) => (
+                <li key={candidate.variant}>
+                  {candidate.task_name} · {candidate.status}
+                  {candidate.reason ? ` · ${candidate.reason}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {validationQuery.isError ? (
+          <p role="alert" className="text-danger">
+            Could not read validation progress.{" "}
+            <button className="underline" onClick={() => void validationQuery.refetch()}>
+              Retry validation status
+            </button>
+          </p>
+        ) : null}
         {history.data.versions.find((version) => version.task_id === taskId) ? (
           <Skill2EnvTaskActions
             taskId={taskId}

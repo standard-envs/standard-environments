@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -35,7 +35,16 @@ export function Skill2EnvTaskActions({
   const [benchmarkId, setBenchmarkId] = useState("");
   const [sharingOpen, setSharingOpen] = useState(false);
   const [includeTrials, setIncludeTrials] = useState(false);
-  const [trialIds, setTrialIds] = useState<string[]>([]);
+  const identity = JSON.stringify([userId, taskId, digest]);
+  const [selection, setSelection] = useState({ identity, ids: [] as string[] });
+  const trialIds = selection.identity === identity ? selection.ids : [];
+  /** Keeps selection scoped to the exact owner and task version. */
+  function setTrialIds(update: (ids: string[]) => string[]) {
+    setSelection((current) => ({
+      identity,
+      ids: update(current.identity === identity ? current.ids : []),
+    }));
+  }
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,11 +56,25 @@ export function Skill2EnvTaskActions({
   const pendingRequest = requests.data?.find(
     (request) => request.status === "pending",
   );
-  const runs = useQuery({
-    queryKey: ["skill2env", "sharing-trials", userId, taskId],
-    queryFn: ({ signal }) => fetchTaskRuns(taskId, digest, signal),
+  const runs = useInfiniteQuery({
+    queryKey: ["skill2env", "sharing-trials", userId, taskId, digest],
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) =>
+      fetchTaskRuns(taskId, digest, signal, { offset: pageParam }),
+    getNextPageParam: (page) => {
+      const next = page.offset + page.limit;
+      return next < page.total ? next : undefined;
+    },
     enabled: sharingOpen && includeTrials && !!taskId,
   });
+  const completedTrials = [
+    ...new Map(
+      runs.data?.pages
+        .flatMap((page) => page.items)
+        .filter((run) => run.finishedAt && run.source === "api")
+        .map((run) => [run.trialId, run]),
+    ).values(),
+  ];
   const retained = !!taskId && !!digest;
   /** Applies one owner action and reports its actual API outcome. */
   async function act(kind: "append" | "share" | "withdraw") {
@@ -198,7 +221,7 @@ export function Skill2EnvTaskActions({
                   checked={includeTrials}
                   onChange={(event) => {
                     setIncludeTrials(event.target.checked);
-                    setTrialIds([]);
+                    setTrialIds(() => []);
                   }}
                 />
                 Include selected completed trials
@@ -206,7 +229,7 @@ export function Skill2EnvTaskActions({
               {includeTrials ? (
                 runs.isPending ? (
                   <p>Loading trials…</p>
-                ) : runs.error ? (
+                ) : runs.error && !runs.data ? (
                   <p role="alert" className="text-danger">
                     Could not load trials.{" "}
                     <button
@@ -219,35 +242,61 @@ export function Skill2EnvTaskActions({
                 ) : (
                   <>
                     <ul>
-                      {runs.data?.items
-                        .filter((run) => run.finishedAt && run.source === "api")
-                        .map((run) => (
-                          <li key={run.trialId}>
-                            <label className="flex gap-2">
-                              <input
-                                type="checkbox"
-                                checked={trialIds.includes(run.trialId)}
-                                onChange={(event) =>
-                                  setTrialIds(
-                                    event.target.checked
-                                      ? [...trialIds, run.trialId]
-                                      : trialIds.filter(
-                                          (id) => id !== run.trialId,
-                                        ),
-                                  )
-                                }
-                              />
-                              {run.agent} · {run.model} ·{" "}
-                              {run.reward ?? "unscored"}
-                            </label>
-                          </li>
-                        ))}
+                      {completedTrials.map((run) => (
+                        <li key={run.trialId}>
+                          <label className="flex gap-2">
+                            <input
+                              type="checkbox"
+                              checked={trialIds.includes(run.trialId)}
+                              disabled={
+                                !trialIds.includes(run.trialId) && trialIds.length >= 1000
+                              }
+                              onChange={(event) => {
+                                const checked = event.target.checked;
+                                setTrialIds((ids) =>
+                                  checked
+                                    ? ids.length < 1000 && !ids.includes(run.trialId)
+                                      ? [...ids, run.trialId]
+                                      : ids
+                                    : ids.filter((id) => id !== run.trialId),
+                                );
+                              }}
+                            />
+                            {run.agent} · {run.model} ·{" "}
+                            {run.reward ?? "unscored"}
+                          </label>
+                        </li>
+                      ))}
                     </ul>
-                    {runs.data?.items.filter(
-                      (run) => run.finishedAt && run.source === "api",
-                    ).length === 0 ? (
+                    {completedTrials.length === 0 ? (
                       <p>No completed trials for this version.</p>
                     ) : null}
+                    {runs.error ? (
+                      <p role="alert" className="text-danger">
+                        Could not load trials.{" "}
+                        <button
+                          className="underline"
+                          onClick={() => void (
+                            runs.isFetchNextPageError
+                              ? runs.fetchNextPage()
+                              : runs.refetch()
+                          )}
+                        >
+                          Retry trials
+                        </button>
+                      </p>
+                    ) : runs.hasNextPage ? (
+                      <button
+                        className="button-secondary justify-self-start"
+                        disabled={runs.isFetching}
+                        onClick={() => void runs.fetchNextPage()}
+                      >
+                        {runs.isFetchingNextPage
+                          ? "Loading trials…"
+                          : "Load more trials"}
+                      </button>
+                    ) : null}
+                    <p>{trialIds.length} of 1000 trials selected.</p>
                   </>
                 )
               ) : (

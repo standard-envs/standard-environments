@@ -1468,8 +1468,16 @@ export interface TaskRun {
   readonly href: string;
 }
 
+/** One merged default listing of visible task runs. */
 export interface TaskRuns {
   readonly items: readonly TaskRun[];
+}
+
+/** One bounded API page; cursor metadata remains independent of eligible rows. */
+export interface TaskRunsPage extends TaskRuns {
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
 }
 
 function millisBetween(startedAt: string | null, finishedAt: string | null) {
@@ -1477,32 +1485,28 @@ function millisBetween(startedAt: string | null, finishedAt: string | null) {
   return Date.parse(finishedAt) - Date.parse(startedAt);
 }
 
-/**
- * Every run of one task that this viewer can see, from both sources.
- *
- * The bundled corpus (`data/real`) holds recorded trials whose trajectories
- * actually render at `/bench/{id}`; the API half serves every trial this
- * viewer may see and links to `/trials/{id}`. They are merged but each row
- * keeps its `source`, because a row that opens a real trajectory and a row
- * that opens an empty one are different things and blending them silently
- * would hide that.
- *
- * The API half is **not** own-trials-only. `GET /trials` has been
- * own-OR-benchmark since the visibility projection landed
- * (`services/visibility.py`, `services/trial_projection.py`), which is the
- * rule the principal restated on 2026-08-27: own runs always, plus everyone's
- * runs on a PUBLIC task — benchmark or published — at any status, and nothing
- * from a private or unpublished one. An empty list here therefore means what
- * it says. The inference that once read it as "hidden rows" is gone with it —
- * `apiListingIsOwnTrialsOnly` conflated "no rows" with "rows withheld", and
- * an empty list has never been able to tell those apart.
- */
+/** Reads one API-only page for manual sharing selection. */
+export function fetchTaskRuns(
+  taskId: string,
+  taskDigest: string | null,
+  signal: AbortSignal | undefined,
+  page: { offset: number },
+): Promise<TaskRunsPage>;
+/** Preserves the existing corpus merge for callers without explicit pagination. */
+export function fetchTaskRuns(
+  taskId: string,
+  taskDigest: string | null,
+  signal?: AbortSignal,
+): Promise<TaskRuns>;
+/** Reads validated visible runs, keeping default corpus callers unchanged. */
 export async function fetchTaskRuns(
   taskId: string,
   taskDigest: string | null,
   signal?: AbortSignal,
-): Promise<TaskRuns> {
-  const corpus: TaskRun[] = listCorpusTrials()
+  page?: { offset: number },
+): Promise<TaskRuns | TaskRunsPage> {
+  const offset = page ? z.number().int().nonnegative().parse(page.offset) : 0;
+  const corpus: TaskRun[] = (page ? [] : listCorpusTrials())
     .filter(
       (entry) =>
         (entry.taskId !== null && entry.taskId === taskId) ||
@@ -1529,10 +1533,19 @@ export async function fetchTaskRuns(
 
   const wire = trialPageWireSchema.parse(
     await datasetJson(
-      `/trials?task_id=${encodeURIComponent(taskId)}&limit=50&offset=0`,
+      `/trials?task_id=${encodeURIComponent(taskId)}&limit=50&offset=${offset}`,
       signal,
     ),
   );
+  if (
+    page &&
+    (wire.offset !== offset ||
+      wire.limit > 50 ||
+      wire.items.length > wire.limit ||
+      wire.items.some((trial) => trial.task_id !== taskId))
+  ) {
+    throw new Error("Invalid task trial page");
+  }
   const seen = new Set(corpus.map((run) => run.trialId));
   const api: TaskRun[] = wire.items
     .filter((trial) => !seen.has(trial.trial_id))
@@ -1558,7 +1571,8 @@ export async function fetchTaskRuns(
       href: `/trials/${trial.trial_id}`,
     }));
 
-  return {
-    items: [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent)),
-  };
+  const items = [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent));
+  return page
+    ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
+    : { items };
 }
