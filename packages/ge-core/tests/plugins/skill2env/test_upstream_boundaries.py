@@ -39,7 +39,7 @@ def test_pinned_registry_mismatch_is_not_retried(monkeypatch):
 
     monkeypatch.setattr(buildaudit, "_docker", inspect)
     monkeypatch.setattr(buildaudit.time, "sleep", lambda _: None)
-    with pytest.raises(buildaudit.RegistryResolutionError):
+    with pytest.raises(buildaudit.BuildAuditError):
         buildaudit.BuildAuditor(registry_attempts=5)._resolve_base(
             "python:3.12@sha256:" + "a" * 64
         )

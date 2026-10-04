@@ -456,6 +456,7 @@ solution/. The host adds task.toml later.
   {task_name}/instruction.md
   {task_name}/environment/Dockerfile
   {task_name}/environment/... optional fixtures and setup files
+  {task_name}/tests/Dockerfile
   {task_name}/tests/test.sh
   {task_name}/tests/rubric.md
   {task_name}/tests/... optional verifier helpers
@@ -482,7 +483,7 @@ solution/. The host adds task.toml later.
   credentials, and mutable remote data.
 - Put programs, documents, datasets, and fixtures in normal files under environment/ and COPY them
   from the Dockerfile. Do not hide substantial programs or fixture data in Dockerfile or shell
-  heredocs. Install every tool needed by both a solver and the verifier.
+  heredocs. Install the solver tools in environment/Dockerfile and grading tools in tests/Dockerfile.
 - environment/ is the Docker build context. It must not contain or ingest instruction.md,
   tests/rubric.md, tests/, solution/, or creator-result.json, and must not reference credentials or
   host paths. Use only static public base-image references from Docker Hub, ghcr.io, quay.io,
@@ -496,7 +497,7 @@ solution/. The host adds task.toml later.
   unnecessary links and record any source adaptation only in private creator diagnostics.
 - Install the project itself when its imports require distribution metadata; adding source to
   PYTHONPATH alone does not install package metadata or dependencies. Install the minimal runtime
-  dependency closure needed by the solver, verifier, and their subprocesses.
+  dependency closure needed by each role and its subprocesses in that role's image.
 - When retaining project tests, inspect their configuration, fixtures, imports, and declared extras.
   Install the pinned dependencies needed to collect and run those tests, including CLI extras used
   by shared fixtures. Include an offline test-collection smoke check in the image build; collecting
@@ -536,6 +537,21 @@ observed reader semantics, or verify each permitted alternative. Do not silently
 interpolating reader against a non-interpolating oracle and invalidate unrelated passing cases.
 
 ## Deterministic verifier and graded reward
+
+Harbor runs the agent/world and private grader in separate containers. tests/ is the grader
+build context: write tests/Dockerfile with a public tagged base, pinned grading dependencies,
+and COPY . /tests. The grader starts offline and runs /tests/test.sh; it cannot access the
+agent container's live filesystem or processes. Never copy tests/, the rubric, or solution/
+into environment/. Normal upstream project tests may remain visible in environment/.
+
+Harbor transfers only declared artifacts to the same absolute paths in the grader. Include
+all changed repository files, outputs, and state needed for grading in expected_artifacts;
+all artifact paths must be inside /workspace.
+Create their output directories in the pristine world so NOP collection succeeds. Put any
+immutable private reference inputs needed by grading under tests/ and bake them into its image.
+Grade transferred files or launch their programs inside the grader; do not depend on services
+still running in the agent/world container. The /workspace transfer boundary keeps solver outputs
+away from private grader code and image executables.
 
 tests/test.sh is the authoritative reward. On completed grading, write exactly one of
 /logs/verifier/reward.txt or /logs/verifier/reward.json. Write useful diagnostic output elsewhere

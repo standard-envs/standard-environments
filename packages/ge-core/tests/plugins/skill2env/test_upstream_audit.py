@@ -143,6 +143,8 @@ def _audit_nop(tmp_path, monkeypatch, reward, threshold):
     task = tmp_path / "candidate"
     (task / "environment").mkdir(parents=True)
     (task / "environment" / "Dockerfile").write_text("FROM python:3.12-slim\n")
+    (task / "tests").mkdir()
+    (task / "tests/Dockerfile").write_text("FROM python:3.12-slim\n")
     (task / "task.toml").write_text(HarborTaskConfig().model_dump_toml())
 
     class Runner:

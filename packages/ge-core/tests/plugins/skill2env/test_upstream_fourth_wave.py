@@ -47,6 +47,7 @@ def test_changed_source_regenerates_with_a_fresh_published_task(tmp_path):
         workspace = tmp_path / "creator" / task_name
         result = _result(axes)
         task = _task(workspace / "task", source, result)
+        (task / "environment/Dockerfile").write_text("FROM python:3.12-slim\n")
         return CreationRun(workspace, task, result, "", "")
 
     def audit(task, *, audit_dir):

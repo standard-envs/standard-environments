@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T19:00:10Z"
-  method: "Reviewed generator dependency notices, environment-context COPY checks and per-image resolution locks. Ten new regressions passed; their original-HEAD run had four failures and six passing controls. No model, Docker, database, cloud or remote actions ran."
+  at: "2026-10-04T19:48:11Z"
+  method: "Reviewed ADD source operands, default-target image dependencies, pin policy, relative credential paths, private grading copies and both image roles. New targeted regressions and original-module controls verify these boundaries with fake registry and trial calls. A hand-authored local Harbor control verifies separate containers; fresh model conversion remains pending."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -27,6 +27,10 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_third_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_fourth_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_fifth_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_sixth_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_separate_grader.py"
+  - "packages/ge-core/tests/test_image_sources.py"
+  - "packages/ge-core/src/ge_core/harbor/image_sources.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
@@ -84,8 +88,16 @@ Public-task privacy scans include invalid UTF-8 and binary assets, preserve case
 
 Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 139 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
 
-The standalone audit refuses variable-expanded ADD declarations as well as literal remote sources before registry resolution. Local ADD and heredoc text remain supported. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.
+The standalone audit refuses variable-expanded or literal remote ADD source operands before registry resolution. Local ADD destinations and flags may contain variables; shell and JSON forms preserve heredoc file bodies. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.
 
 Dependency notices identify the exact Node 22.19.0 multiarch index, fixed `20260920T000000Z` Debian repository snapshots and npm integrity lock for Codex 0.146.0. A different CLI version requires a trusted operator-supplied image. SkillHub links point to NVIDIA’s separately maintained upstream inventory; no corpus or collection license archive is bundled.
 
 Task privacy checks accept project tests inside the environment build context, including tests in a COPY destination. Parent-path references, actual credential files and private source provenance remain refused. Registry resolution uses one lock per casefolded cache key; its shared cache lock is held only for short map operations. Unrelated and already-cached bases progress while another key is resolving, same-key callers share one lookup, and a failed lookup remains retryable.
+
+The auditor uses GE’s existing Docker dependency parser for the default final-stage closure. External COPY and RUN mount references outside audited FROM images are refused before registry or trial calls; stage aliases and indices remain supported. Quoted RUN flag values are normalized without parsing shell commands. This check does not attest an unspecified alternate build target. Unsupported pins and returned manifest bytes that differ from a valid pin are candidate policy refusals; genuine registry failures retain their infrastructure status.
+
+Credential-directory checks use casefolded task-relative paths, so a workspace under .codex does not make ordinary task assets credentials. Privacy checks hash nonempty private tests and solution files in 64 KiB chunks and refuse byte-identical environment assets even after renaming. Only equality between the exact tests/Dockerfile and environment/Dockerfile recipe paths is exempt; unrelated project tests remain allowed. This static check detects exact copies, not transformed or semantic disclosure. A deeper security review remains deferred.
+
+Generated tasks use Harbor’s existing separate-grader protocol. The host authors an independent offline verifier environment and requires tests/Dockerfile; static revalidation refuses shared mode. Harbor builds the grader from tests/, keeps it out of the solving container, and transfers declared artifacts to their original paths. Host validation restricts transferred paths to /workspace so they cannot replace private grader code or image executables. Creator prompts specify both role recipes and the artifact contract. The auditor applies the public-image policy to each role, pins both Dockerfiles before trials and resolves shared references once. These local fake-boundary checks do not replace a real conversion and solver trial.
+
+A hand-authored local Harbor control passed Oracle 1 and NOP 0 with no trial exceptions and separate verifier mode. The Oracle agent and grader had distinct hostnames; world-only data was absent from the grader, its private rubric was present, and the Oracle asserted that private tests were absent from the agent. Owned containers were removed. The private proof is in separate-grader-control-20261004/proof.json; this control verifies the protocol, not a fresh creator/model conversion.

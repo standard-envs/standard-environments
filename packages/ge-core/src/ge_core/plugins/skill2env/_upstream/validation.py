@@ -14,6 +14,7 @@ Small imperfections in generated data are tolerated by design.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import re
@@ -21,6 +22,9 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Sequence
+
+from harbor.models.task.config import VerifierEnvironmentMode
+from harbor.models.task.verifier_mode import resolve_task_verifier_mode
 
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
@@ -32,6 +36,7 @@ REQUIRED_FILES = (
     "task.toml",
     "environment/Dockerfile",
     "tests/rubric.md",
+    "tests/Dockerfile",
     "tests/test.sh",
     "solution/solve.sh",
 )
@@ -157,9 +162,12 @@ class TaskPostChecker:
             errors.append(f"cannot read task.toml: {exc}")
             return
         try:
-            validate_harbor_task_toml(text)
+            config = validate_harbor_task_toml(text)
         except HarborTaskConfigError as exc:
             errors.append(str(exc))
+            return
+        if resolve_task_verifier_mode(config) != VerifierEnvironmentMode.SEPARATE:
+            errors.append("Skill2Env requires a separate verifier environment")
 
     @staticmethod
     def _check_shell(path: Path, errors: List[str]) -> None:
@@ -189,6 +197,8 @@ class TaskPostChecker:
             if ".." in line:
                 errors.append("Dockerfile COPY/ADD cannot use parent paths")
 
+        _check_grading_copies(task_dir, errors)
+
         private_patterns = [
             (token, re.compile(re.escape(token), re.I))
             for token in (bundle.source_path, bundle.digest)
@@ -198,7 +208,9 @@ class TaskPostChecker:
             if not path.is_file() or path.is_symlink():
                 continue
             relative = path.relative_to(task_dir)
-            if path.name.casefold() == "auth.json" or ".codex" in path.parts:
+            if path.name.casefold() == "auth.json" or any(
+                part.casefold() == ".codex" for part in relative.parts
+            ):
                 errors.append(f"task may contain Codex credentials: {relative}")
                 continue
             # task.toml legitimately records the bundle digest in its metadata.
@@ -212,6 +224,42 @@ class TaskPostChecker:
                     if matched:
                         errors.append(f"task contains private source provenance: {relative}")
                         break
+
+
+def _file_fingerprint(path: Path) -> tuple[int, bytes] | None:
+    """Hash nonempty file bytes with fixed-size reads, independent of its filename."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(64 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return (size, digest.digest()) if size else None
+
+
+def _check_grading_copies(task_dir: Path, errors: List[str]) -> None:
+    """Refuse exact private grading copies inside the solver's environment context."""
+    private: dict[tuple[int, bytes], set[Path]] = {}
+    for directory in ("tests", "solution", "environment"):
+        for path in (task_dir / directory).rglob("*"):
+            if not path.is_file() or path.is_symlink():
+                continue
+            relative = path.relative_to(task_dir)
+            try:
+                fingerprint = _file_fingerprint(path)
+            except OSError as exc:
+                errors.append(f"cannot scan private grading copies for {relative}: {exc}")
+                continue
+            if fingerprint is None:
+                continue
+            if directory == "environment":
+                matches = private.get(fingerprint, set())
+                if relative == Path("environment/Dockerfile"):
+                    matches = matches - {Path("tests/Dockerfile")}
+                if matches:
+                    errors.append(f"environment contains private grading file bytes: {relative}")
+            else:
+                private.setdefault(fingerprint, set()).add(relative)
 
 
 def completed_task_size_bytes(task_dir: Path) -> int:

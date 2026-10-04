@@ -63,7 +63,11 @@ def _task(root, bundle, result):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            "#!/bin/sh\nexit 0\n" if relative.endswith(".sh") else "fixture\n"
+            "FROM python:3.12-slim\n"
+            if relative.endswith("/Dockerfile")
+            else "#!/bin/sh\nexit 0\n"
+            if relative.endswith(".sh")
+            else "fixture\n"
         )
     write_authoritative_task_toml(
         root,

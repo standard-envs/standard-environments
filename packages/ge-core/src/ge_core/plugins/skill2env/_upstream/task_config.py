@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Iterable, Mapping
 
 from harbor.models.task.config import (
@@ -22,13 +22,15 @@ from harbor.models.task.config import (
 )
 from pydantic import ValidationError
 
+from ge_core.harbor.scaffold import HARBOR_SCHEMA_VERSION
+
 from ..contracts import validate_regular_tree
 
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
 
 
-TASK_SCHEMA_VERSION = "1.3"
+TASK_SCHEMA_VERSION = HARBOR_SCHEMA_VERSION
 TASK_PACKAGE_ORG = "skill2env"
 TASK_AUTHOR_NAME = "skill2env"
 
@@ -62,6 +64,8 @@ def build_authoritative_task_config(
     if creator_result.status != "created":
         raise HarborTaskConfigError("task config requires a created result")
 
+    _validate_artifact_paths(creator_result.expected_artifacts)
+
     metadata = {
         "source_skill": f"{bundle.provider}/{bundle.id}",
         "source_bundle_digest": bundle.digest,
@@ -86,6 +90,15 @@ def build_authoritative_task_config(
             allowed_hosts=[],
         ),
         verifier=VerifierConfig(
+            environment_mode="separate",
+            environment=EnvironmentConfig(
+                build_timeout_sec=ENVIRONMENT_BUILD_TIMEOUT_SEC,
+                cpus=ENVIRONMENT_CPUS,
+                memory_mb=ENVIRONMENT_MEMORY_MB,
+                storage_mb=ENVIRONMENT_STORAGE_MB,
+                network_mode=TASK_NETWORK_MODE,
+                allowed_hosts=[],
+            ),
             timeout_sec=VERIFIER_TIMEOUT_SEC,
             network_mode=TASK_NETWORK_MODE,
             allowed_hosts=[],
@@ -147,10 +160,22 @@ def write_authoritative_task_toml(
 def validate_harbor_task_toml(text: str) -> TaskConfig:
     """Parse task TOML with Harbor's real TaskConfig model."""
     try:
-        return TaskConfig.model_validate_toml(text)
+        config = TaskConfig.model_validate_toml(text)
+        _validate_artifact_paths(
+            item if isinstance(item, str) else item.source for item in config.artifacts
+        )
+        return config
     except (ValidationError, ValueError, TypeError) as exc:
         detail = " | ".join(part.strip() for part in str(exc).splitlines() if part.strip())
         raise HarborTaskConfigError(f"Harbor TaskConfig rejected task.toml: {detail}") from exc
+
+
+def _validate_artifact_paths(values: Iterable[str]) -> None:
+    """Keep transferred solver state away from grader code and image executables."""
+    for value in values:
+        path = PurePosixPath(value)
+        if ".." in path.parts or not path.is_relative_to("/workspace"):
+            raise HarborTaskConfigError("expected artifacts must stay inside /workspace")
 
 
 def _task_keywords(

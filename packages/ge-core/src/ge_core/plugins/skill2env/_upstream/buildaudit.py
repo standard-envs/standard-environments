@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
@@ -34,7 +35,6 @@ _FROM = re.compile(
     re.IGNORECASE,
 )
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-_HEREDOC = re.compile(r"<<-?\s*(?P<quote>['\"]?)(?P<word>[A-Za-z0-9_.-]+)(?P=quote)")
 APPROVED_REGISTRIES = {
     "docker.io",
     "ghcr.io",
@@ -94,17 +94,15 @@ def external_base_images(dockerfile: str) -> list[str]:
     """Return static external FROM references, excluding scratch and prior stages."""
     from ge_core.harbor.image_sources import (
         ImageSourceError,
+        dockerfile_dependencies,
         dockerfile_frontend,
         _dockerfile_instructions as source_instructions,
     )
 
     try:
-        if any(
-            instruction.split(None, 1)[0].upper() == "ADD"
-            and ("$" in instruction or re.search(r"(?:https?://|git://|git@)", instruction))
-            for instruction in source_instructions(dockerfile)
-        ):
-            raise BuildAuditError("remote or variable-expanded ADD sources are not supported")
+        for instruction in source_instructions(dockerfile):
+            if instruction.split(None, 1)[0].upper() == "ADD":
+                _check_add_sources(instruction)
         if dockerfile_frontend(dockerfile) is not None:
             raise BuildAuditError("external Dockerfile frontends are not supported")
     except ImageSourceError as exc:
@@ -127,7 +125,45 @@ def external_base_images(dockerfile: str) -> list[str]:
             seen.add(key)
         if alias:
             aliases.add(alias.casefold())
+    try:
+        dependencies = dockerfile_dependencies(dockerfile, {})
+    except (ImageSourceError, ValueError) as exc:
+        raise BuildAuditError(str(exc)) from exc
+    for reference in dependencies:
+        if reference.casefold() not in seen:
+            raise BuildAuditError(
+                f"external image reference outside FROM is not supported: {reference}"
+            )
     return bases
+
+
+def _check_add_sources(instruction: str) -> None:
+    """Refuse remote or expanded ADD sources without inspecting flags or destinations."""
+    from ge_core.harbor.image_sources import _raw_words
+
+    parts = instruction.split(None, 1)
+    words = list(_raw_words(parts[1] if len(parts) > 1 else ""))
+    while words and words[0].startswith("--"):
+        words.pop(0)
+    try:
+        operands = (
+            json.loads(" ".join(words))
+            if words and words[0].startswith("[")
+            else shlex.split(" ".join(words))
+        )
+    except (ValueError, TypeError) as exc:
+        raise BuildAuditError("unsupported ADD operands") from exc
+    if (
+        not isinstance(operands, list)
+        or len(operands) < 2
+        or any(not isinstance(word, str) for word in operands)
+    ):
+        raise BuildAuditError("ADD requires source and destination operands")
+    if any(
+        "$" in source or re.search(r"(?:https?://|git://|git@)", source)
+        for source in operands[:-1]
+    ):
+        raise BuildAuditError("remote or variable-expanded ADD sources are not supported")
 
 
 def _dockerfile_instructions(dockerfile: str) -> list[str]:
@@ -137,6 +173,8 @@ def _dockerfile_instructions(dockerfile: str) -> list[str]:
 
 def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]:
     """Locate logical instructions without treating heredoc file bodies as code."""
+    from ge_core.harbor.image_sources import _HEREDOC_WORD, _json_form, _raw_words
+
     instructions: list[tuple[str, int, int]] = []
     start = 0
     current = ""
@@ -154,9 +192,17 @@ def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]
         if stripped.endswith("\\"):
             continue
         instructions.append((current, start, index))
-        heredoc_terminators = [
-            match.group("word") for match in _HEREDOC.finditer(current)
-        ]
+        parts = current.split(None, 1)
+        words = list(_raw_words(parts[1] if len(parts) > 1 else ""))
+        operands = list(words)
+        while operands and operands[0].startswith("--"):
+            operands.pop(0)
+        if parts and parts[0].upper() in ("RUN", "COPY", "ADD") and not _json_form(operands):
+            heredoc_terminators = [
+                shlex.split(match[2])[0]
+                for word in words
+                if (match := _HEREDOC_WORD.fullmatch(word)) is not None
+            ]
         current = ""
     if current:
         instructions.append((current, start, len(raw_lines) - 1))
@@ -248,7 +294,7 @@ class BuildAuditor:
         self._base_image_key_locks: dict[str, Lock] = {}
 
     def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport:
-        """Pin public bases and require complete valid Oracle and NOP grades."""
+        """Pin solver and grader bases before requiring valid Oracle and NOP grades."""
         task_dir = task_dir.resolve()
         audit_dir.mkdir(parents=True, exist_ok=True)
         report = BuildAuditReport(
@@ -257,11 +303,13 @@ class BuildAuditor:
             harbor_version=importlib.metadata.version("harbor"),
         )
         try:
-            dockerfile = (task_dir / "environment" / "Dockerfile").read_text(
-                encoding="utf-8"
-            )
-            bases = external_base_images(dockerfile)
-            self._check_base_policy(bases)
+            dockerfiles = [task_dir / role / "Dockerfile" for role in ("environment", "tests")]
+            bases = []
+            for dockerfile in dockerfiles:
+                role_bases = external_base_images(dockerfile.read_text(encoding="utf-8"))
+                self._check_base_policy(role_bases)
+                bases.extend(role_bases)
+            bases = list(dict.fromkeys(bases))
         except (BuildAuditError, OSError, UnicodeDecodeError) as exc:
             report.reason_code = "base_image_policy"
             report.errors.append(str(exc))
@@ -269,6 +317,10 @@ class BuildAuditor:
 
         try:
             report.base_image_digests = self._resolve_bases(bases)
+        except BuildAuditError as exc:
+            report.reason_code = "base_image_policy"
+            report.errors.append(str(exc))
+            return report
         except RegistryResolutionError as exc:
             report.status = "infra_failed"
             report.reason_code = "registry_unavailable"
@@ -276,9 +328,8 @@ class BuildAuditor:
             return report
 
         try:
-            pin_dockerfile_digests(
-                task_dir / "environment" / "Dockerfile", report.base_image_digests
-            )
+            for dockerfile in dockerfiles:
+                pin_dockerfile_digests(dockerfile, report.base_image_digests)
             record_task_base_image_pins(
                 task_dir / "task.toml", report.base_image_digests
             )
@@ -358,6 +409,8 @@ class BuildAuditor:
         """Resolve tags or verify pinned OCI manifest bytes through Buildx."""
         last_error = "no output"
         pinned = base.rsplit("@", 1)[1] if "@" in base else None
+        if pinned is not None and _DIGEST.fullmatch(pinned) is None:
+            raise BuildAuditError("unsupported immutable base image pin")
         for attempt in range(1, self.registry_attempts + 1):
             try:
                 result = _docker(
@@ -375,7 +428,7 @@ class BuildAuditor:
                 if result.returncode == 0 and digest is not None:
                     return digest
                 if pinned and result.returncode == 0:
-                    raise RegistryResolutionError("registry manifest bytes differ from the immutable pin")
+                    raise BuildAuditError("registry manifest bytes differ from the immutable pin")
                 last_error = _tail(result)
             if attempt < self.registry_attempts:
                 # Exponential backoff: Docker Hub's unauthenticated pull
