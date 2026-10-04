@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T05:17:54Z"
-  method: "Read against the intake feedback fixes; local ZIP, mocked GitHub and materialized snapshot regressions passed. Hosted acceptance is deferred."
+  at: "2026-10-04T16:52:18Z"
+  method: "Read every source-intake paragraph against sources.py and its three regression suites; 95 targeted tests passed. New failures reproduced host normalization, final license file count, unbounded ref probes, selected/license blob substitution and license spool I/O. Live GitHub intake pinned the suggested code-review repository and cleaned its spools. Hosted acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -20,6 +20,7 @@ covers:
   - "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
   - "packages/ge-core/tests/plugins/skill2env/test_sources.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_feedback.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_intake_second_wave.py"
 ---
 
 Source intake reads skill contents without executing them. GitHub selections freeze a commit and ZIP intake rejects traversal, links, special files and expanded-size violations. SkillHub discovery reads a cached GitHub index and downloads only the selected skill and its license assets.
@@ -28,8 +29,14 @@ Intake refuses file/directory collisions, corrupt compression and YAML nesting b
 
 GitHub refusal tests verify that truncated inventories, declared-size mismatches and local spool failure write no source object. Local and stored snapshots retain the repository's execute bits. Discovery's ten-minute advisory cache and commit refresh are tested separately from immutable source admission.
 
-GitHub import resolves the longest existing ref before selecting the folder, preserving slash-containing branch and tag names. Selected submodules fail admission instead of disappearing. License remapping refuses collisions with selected assets, and downloaded licenses preserve their execute bits.
+GitHub import resolves slash-containing branches and tags through two bounded matching-ref inventories and one commit request. Default and immutable commit refs use one commit request. HTTPS hostname casing and explicit port 443 are accepted; credentials and other origins are refused. Selected submodules fail admission instead of disappearing. License remapping refuses exact, ancestor and descendant file conflicts before snapshot copying or storage; compatible layouts retain the original license and asset bytes. Downloaded licenses preserve their execute bits. Selected blobs and ancestor licenses must match their Git blob identifiers before persistence; license download and permission I/O failures map to the same actionable intake refusal.
 
 Canonical source paths are limited to 255 UTF-8 bytes per component, 512 bytes overall and 32 components before host staging. GitHub JSON decoding and metadata spool cleanup run off the event loop. Unsupported ZIP compression already maps to the existing actionable refusal because `NotImplementedError` inherits `RuntimeError`; a real unsupported-method archive covers that behavior.
 
 Multi-skill intake prepares and validates every snapshot before its first storage write. A valid first skill followed by invalid frontmatter writes no source object. Content-addressed storage has no batch transaction: a later storage failure can leave unreferenced content, and intake does not delete blobs that may be shared with other references.
+
+Each final selected mapping, including injected license assets, must satisfy the 10,000-file and 128 MiB source limits before copying. Retained snapshot copies collectively stay within 128 MiB. Each selected file
+mapping, including license copies, must fit the remaining allowance before
+copying starts. A staging-budget refusal removes earlier prepared spools without
+writing a source object. Recursive parent assets and separately selectable
+descendant skills remain intact when their combined snapshots fit.

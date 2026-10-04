@@ -465,6 +465,18 @@ def github_transport(
 
     def handle(request):
         """Serve pinned metadata while refusing nonexistent fixture refs."""
+        if "/git/matching-refs/" in request.url.path:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "ref": "refs/heads/main",
+                        "object": {"type": "commit", "sha": revision},
+                    }
+                ]
+                if "/heads/" in request.url.path
+                else [],
+            )
         if "/commits/" in request.url.path:
             ref = request.url.path.partition("/commits/")[2]
             return (
@@ -483,6 +495,10 @@ def github_transport(
                             "type": "blob",
                             "mode": mode,
                             "size": len(data) + size_delta,
+                            "sha": hashlib.sha1(
+                                f"blob {len(data)}\0".encode() + data,
+                                usedforsecurity=False,
+                            ).hexdigest(),
                         }
                         for path, data in blobs.items()
                     ],

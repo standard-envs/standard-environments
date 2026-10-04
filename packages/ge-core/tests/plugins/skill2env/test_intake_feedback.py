@@ -1,6 +1,7 @@
 """Intake feedback regressions preserve complete bounded immutable skill snapshots."""
 
 import asyncio
+import hashlib
 import io
 import json
 import struct
@@ -24,7 +25,9 @@ def archive_bytes(files):
     return buffer.getvalue()
 
 
-def github_fixture(monkeypatch, files, *, ref="main", extra_entries=(), modes=None):
+def github_fixture(
+    monkeypatch, files, *, ref="main", extra_entries=(), modes=None, namespace="heads"
+):
     """Serve real-shaped pinned commit, tree and raw-file responses."""
     original = httpx.AsyncClient
     revision = "a" * 40
@@ -34,6 +37,21 @@ def github_fixture(monkeypatch, files, *, ref="main", extra_entries=(), modes=No
     def handle(request):
         """Refuse nonexistent refs instead of accepting arbitrary commit paths."""
         requests.append(str(request.url))
+        if "/git/matching-refs/" in request.url.path:
+            requested_namespace, prefix = unquote(
+                request.url.path.partition("/git/matching-refs/")[2]
+            ).split("/", 1)
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "ref": f"refs/{namespace}/{ref}",
+                        "object": {"type": "commit", "sha": revision},
+                    }
+                ]
+                if requested_namespace == namespace and ref.startswith(prefix)
+                else [],
+            )
         if "/commits/" in request.url.path:
             candidate = unquote(request.url.path.partition("/commits/")[2])
             return (
@@ -48,6 +66,10 @@ def github_fixture(monkeypatch, files, *, ref="main", extra_entries=(), modes=No
                     "type": "blob",
                     "mode": modes.get(name, "100644"),
                     "size": len(content),
+                    "sha": hashlib.sha1(
+                        f"blob {len(content)}\0".encode() + content,
+                        usedforsecurity=False,
+                    ).hexdigest(),
                 }
                 for name, content in files.items()
             ]

@@ -77,9 +77,14 @@ def safe_path(value: str) -> PurePosixPath:
 def github_location(url: str) -> tuple[str, str, str, str]:
     """Parse a credential-free GitHub repository, tree, or SKILL.md URL."""
     parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError("use a public HTTPS GitHub URL without credentials") from None
     if (
         parsed.scheme != "https"
-        or parsed.netloc != "github.com"
+        or parsed.hostname != "github.com"
+        or port not in {None, 443}
         or parsed.username
         or parsed.password
         or parsed.query
@@ -165,42 +170,91 @@ async def _json_url(client: httpx.AsyncClient, url: str) -> dict:
     async with _intake_directory() as temporary:
         path = temporary / "metadata.json"
         await _read_url(client, url, MAX_UPLOAD_BYTES, path)
-        return await asyncio.to_thread(_load_json_metadata, path)
+        payload = await asyncio.to_thread(_load_json_metadata, path)
+        if not isinstance(payload, dict):
+            raise ValueError("GitHub returned invalid repository metadata")
+        return payload
 
 
-def _load_json_metadata(path: Path) -> dict:
+def _load_json_metadata(path: Path) -> dict | list:
     """Decode a bounded metadata spool outside the API event loop."""
     try:
         with path.open(encoding="utf-8") as handle:
             payload = json.load(handle)
     except (ValueError, UnicodeError):
         raise ValueError("GitHub returned invalid repository metadata") from None
-    if not isinstance(payload, dict):
+    if not isinstance(payload, (dict, list)):
         raise ValueError("GitHub returned invalid repository metadata")
     return payload
+
+
+async def _matching_refs(client: httpx.AsyncClient, url: str) -> list[str]:
+    """Decode a byte- and count-bounded inventory of branch or tag names."""
+    async with _intake_directory() as temporary:
+        path = temporary / "refs.json"
+        await _read_url(client, url, MAX_UPLOAD_BYTES, path)
+        payload = await asyncio.to_thread(_load_json_metadata, path)
+    if not isinstance(payload, list) or len(payload) > MAX_SOURCE_FILES:
+        raise ValueError("GitHub returned an oversized or invalid ref inventory")
+    if any(
+        not isinstance(item, dict) or not isinstance(item.get("ref"), str)
+        for item in payload
+    ):
+        raise ValueError("GitHub returned invalid ref metadata")
+    return [item["ref"] for item in payload]
 
 
 async def _resolve_github_ref(
     client: httpx.AsyncClient, origin: str, ref: str, folder: str
 ) -> tuple[dict, str]:
-    """Resolve the longest existing commit ref before choosing its remaining path."""
-    parts = [ref, *folder.split("/")] if folder else [ref]
-    for boundary in range(len(parts), 0, -1):
-        candidate = "/".join(parts[:boundary])
-        try:
-            commit = await _json_url(
-                client, f"{origin}/commits/{quote(candidate, safe='')}"
+    """Resolve slash refs with bounded inventories before one commit read."""
+    combined = "/".join(part for part in (ref, folder) if part)
+    candidate = ref
+    if ref != "HEAD" and re.fullmatch(r"[0-9a-fA-F]{40}", ref) is None:
+        inventories = [
+            await _matching_refs(
+                client,
+                f"{origin}/git/matching-refs/{namespace}/{quote(ref, safe='')}",
             )
-        except _GitHubNotFound:
-            continue
-        return commit, "/".join(parts[boundary:])
-    raise _GitHubNotFound("repository, ref or path not found or not public")
+            for namespace in ("heads", "tags")
+        ]
+        matches = [
+            name.removeprefix(f"refs/{namespace}/")
+            for namespace, inventory in zip(("heads", "tags"), inventories, strict=True)
+            for name in inventory
+            if name.startswith(f"refs/{namespace}/")
+            and (
+                combined == name.removeprefix(f"refs/{namespace}/")
+                or combined.startswith(name.removeprefix(f"refs/{namespace}/") + "/")
+            )
+        ]
+        if matches:
+            candidate = max(matches, key=len)
+    commit = await _json_url(client, f"{origin}/commits/{quote(candidate, safe='')}")
+    return commit, combined[len(candidate) :].lstrip("/")
+
+
+def _verify_blob(path: Path, entry: dict, size: int) -> None:
+    """Verify streamed bytes against GitHub's immutable Git blob identity."""
+    expected = entry.get("sha")
+    if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{40}", expected) is None:
+        raise ValueError("GitHub returned invalid blob inventory")
+    digest = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise ValueError("GitHub blob differs from its inventory")
 
 
 def _include_license(files: dict[str, Path], name: str, content: Path) -> None:
     """Keep generated license paths from replacing selected source assets."""
-    safe_path(name)
-    if name in files and files[name] != content:
+    path = safe_path(name)
+    if (name in files and files[name] != content) or any(
+        path in PurePosixPath(existing).parents
+        or PurePosixPath(existing) in path.parents
+        for existing in files
+    ):
         raise ValueError("source license path collides with a selected skill file")
     files[name] = content
 
@@ -312,6 +366,7 @@ async def preview_github(
                     )
                     if size != int(entry.get("size", size)):
                         raise ValueError("GitHub file size differs from its inventory")
+                    await asyncio.to_thread(_verify_blob, path, entry, size)
                     budget -= size
                     if budget < 0:
                         raise ValueError("skill folder exceeds 128 MiB")
@@ -326,25 +381,31 @@ async def preview_github(
                 raise ValueError(str(errors.exceptions[0])) from None
             except* OSError:
                 raise ValueError("GitHub source could not be spooled") from None
-            for entry in license_entries:
-                if (
-                    entry.get("mode") not in {"100644", "100755"}
-                    or int(entry.get("size", 0)) > 1024**2
-                ):
-                    raise ValueError("unsupported source license file")
-                remote = (
-                    f"https://raw.githubusercontent.com/{owner}/{repository}/{revision}/"
-                    + quote(entry["path"], safe="/")
-                )
-                path = Path(temporary) / ("license-" + str(id(entry)))
-                size = await _read_url(client, remote, 1024**2, path)
-                budget -= size
-                if budget < 0:
-                    raise ValueError("skill folder exceeds 128 MiB")
-                path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
-                _include_license(
-                    files, "source-licenses/" + str(safe_path(entry["path"])), path
-                )
+            try:
+                for entry in license_entries:
+                    if (
+                        entry.get("mode") not in {"100644", "100755"}
+                        or int(entry.get("size", 0)) > 1024**2
+                    ):
+                        raise ValueError("unsupported source license file")
+                    remote = (
+                        f"https://raw.githubusercontent.com/{owner}/{repository}/{revision}/"
+                        + quote(entry["path"], safe="/")
+                    )
+                    path = Path(temporary) / ("license-" + str(id(entry)))
+                    size = await _read_url(client, remote, 1024**2, path)
+                    if size != int(entry.get("size", size)):
+                        raise ValueError("GitHub file size differs from its inventory")
+                    await asyncio.to_thread(_verify_blob, path, entry, size)
+                    budget -= size
+                    if budget < 0:
+                        raise ValueError("skill folder exceeds 128 MiB")
+                    path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
+                    _include_license(
+                        files, "source-licenses/" + str(safe_path(entry["path"])), path
+                    )
+            except OSError:
+                raise ValueError("GitHub source could not be spooled") from None
         if (
             sum(path.stat().st_size for path in files.values()) > MAX_SOURCE_BYTES
             or len(files) > MAX_SOURCE_FILES
@@ -499,11 +560,17 @@ def _snapshot_roots(files: dict[str, Path]) -> list[PurePosixPath]:
 
 
 def _prepare_snapshot(
-    root: PurePosixPath, files: dict[str, Path], directory: Path
+    root: PurePosixPath,
+    files: dict[str, Path],
+    directory: Path,
+    *,
+    remaining_staging_bytes: int,
 ) -> tuple[dict[str, str], str, int, int]:
-    """Copy one bounded skill and inspect its bundle away from the API event loop."""
+    """Copy one skill within the remaining staging budget away from the event loop."""
     from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
 
+    # Keep recursive assets the parent can reference; nested skills remain selectable.
+    # Upstream load_skill_bundle uses this same complete directory inventory.
     selected = {
         str(PurePosixPath(name).relative_to(root)): content
         for name, content in files.items()
@@ -520,6 +587,11 @@ def _prepare_snapshot(
             and license_path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
         ):
             _include_license(selected, f"source-licenses/{name}", content)
+    size_bytes = sum(path.stat().st_size for path in selected.values())
+    if len(selected) > MAX_SOURCE_FILES or size_bytes > MAX_SOURCE_BYTES:
+        raise ValueError("skill folder exceeds its source limits")
+    if size_bytes > remaining_staging_bytes:
+        raise ValueError("source exceeds the aggregate snapshot staging byte limit")
     metadata = _metadata(selected["SKILL.md"])
     for name, content in selected.items():
         path = directory.joinpath(*safe_path(name).parts)
@@ -530,7 +602,7 @@ def _prepare_snapshot(
         metadata,
         bundle.digest,
         len(selected),
-        sum(path.stat().st_size for path in selected.values()),
+        size_bytes,
     )
 
 
@@ -547,11 +619,17 @@ async def _snapshots(
     sources: list[SkillSource] = []
     async with AsyncExitStack() as stack:
         prepared = []
+        staged_bytes = 0
         for root in roots:
             directory = await stack.enter_async_context(_intake_directory())
             metadata, digest, file_count, size_bytes = await asyncio.to_thread(
-                _prepare_snapshot, root, files, directory
+                _prepare_snapshot,
+                root,
+                files,
+                directory,
+                remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
             )
+            staged_bytes += size_bytes
             prepared.append((root, directory, metadata, digest, file_count, size_bytes))
         for root, directory, metadata, digest, file_count, size_bytes in prepared:
             stored = await storage.put_dir_layered(directory)
