@@ -256,7 +256,13 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
     candidates: list[LicenseCandidate] = []
     unresolved = False
     for path in sorted(readmes):
+        fence = ""
         for line in readmes[path].splitlines():
+            # A fenced block is an example, so no line inside one is a marker.
+            opener = line[:6].lstrip()[:3]
+            if fence or opener in ("```", "~~~"):
+                fence = "" if opener == fence else fence or opener
+                continue
             if len(line) > _MAX_MARKER_LINE_CHARS:
                 # Too long to read, but a licence line all the same.
                 unresolved = unresolved or bool(_MARKER_START.match(line[:64]))

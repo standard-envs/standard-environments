@@ -4,6 +4,8 @@ with no pipeline run, no classification and no other row touched."""
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +34,7 @@ from ge_api import cli
 from ge_api.db.base import Base
 from ge_api.db.tables import CanonicalDatasetPublication, User
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+from ge_api.services import dataset_license_refresh
 from ge_api.services.dataset_license_refresh import (
     LicenseRefreshRow,
     refresh_licenses,
@@ -801,3 +804,44 @@ async def test_apply_waits_for_a_concurrent_writer_and_keeps_its_license(
             ).where(mine)
         )
         assert [tuple(row) for row in stored] == [("Apache-2.0", "urn:other:writer")]
+
+
+async def test_bundles_of_one_dataset_are_read_one_at_a_time(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """However many bundles a name has, one file read is in flight, so the
+    evidence byte limit bounds the whole command."""
+    name = canonical_import.manifest.dataset.name
+    assert (
+        await publisher_factory(valid_storage()).publish(canonical_import)
+    ).status == "accepted"
+    for bundle in ("a", "b", "c"):
+        catalog_root = await _bundle(
+            session, tmp_path, name, "- License: MIT\n", bundle
+        )
+    seen: list[int] = []
+    readers = 0
+    guard = threading.Lock()
+    read = dataset_license_refresh._read_definition_license
+
+    def slow_read(*args: Any) -> Any:
+        """Count the readers at work, then read as usual."""
+        nonlocal readers
+        with guard:
+            readers += 1
+        time.sleep(0.05)
+        with guard:
+            seen.append(readers)
+            readers -= 1
+        return read(*args)
+
+    monkeypatch.setattr(dataset_license_refresh, "_read_definition_license", slow_read)
+
+    rows = await refresh_licenses(session, catalog_root)
+
+    assert [row.action for row in rows] == ["update"]
+    assert seen == [1, 1, 1]

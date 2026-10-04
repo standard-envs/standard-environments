@@ -684,3 +684,17 @@ def test_a_locator_that_names_a_license_inside_a_part_is_not_a_citation() -> Non
         assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
     summit = "- License: MIT (upstream `github.com/summit-org/repo`)\n"
     assert extract_license({"README.md": summit}, {}) is not None
+
+
+def test_a_marker_inside_a_fenced_block_is_an_example_not_a_declaration() -> None:
+    """Fenced text shows what a licence line looks like; it declares nothing."""
+    fenced = (
+        "# Bundle\n\n```yaml\n- License: MIT\nlicense: mit\n| License | MIT |\n```\n"
+    )
+    assert extract_license({"README.md": fenced}, {}) is None
+    tilde = "~~~\n- License: MIT\n```\n- License: MIT\n~~~\n"
+    assert extract_license({"README.md": tilde}, {}) is None
+    beside = "```\n- License: GPL-3.0\n```\n\n- License: MIT\n"
+    assert extract_license({"README.md": beside}, {}) == LicenseCandidate(
+        "MIT", "readme.heading.license:README.md"
+    )

@@ -175,12 +175,11 @@ async def refresh_licenses(
         definitions.setdefault(definition.catalog_dataset_id, []).append(definition)
     bundles: dict[str, BundleLicense | RefreshAction] = {}
     for name, registered in definitions.items():
-        read = await asyncio.gather(
-            *(
-                asyncio.to_thread(_read_definition_license, catalog_root, row, limits)
-                for row in registered
-            )
-        )
+        # One at a time, so the evidence byte limit bounds the whole command.
+        read = [
+            await asyncio.to_thread(_read_definition_license, catalog_root, row, limits)
+            for row in registered
+        ]
         known = [item for item in read if item is not None]
         if len(known) < len(read):
             bundles[name] = "unreadable"
