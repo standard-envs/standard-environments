@@ -410,6 +410,10 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         "dockerfile",
         "build_network_widened",
         "build_network_allowed",
+        "base_approval_mismatch",
+        "copy_approval_mismatch",
+        "unpinned_alias",
+        "equal_digest_mirror",
     ],
 )
 async def test_exact_revalidation_preserves_archive_and_network_policy(
@@ -458,13 +462,44 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             "allowed_hosts": hosts,
         }
         (root / "task.toml").write_text(config.model_dump_toml())
+    elif fault in {
+        "base_approval_mismatch",
+        "copy_approval_mismatch",
+        "unpinned_alias",
+        "equal_digest_mirror",
+    }:
+        approvals = config.metadata["ge"]["source_images"]
+        reference = next(iter(approvals))
+        if fault == "copy_approval_mismatch":
+            external = "ghcr.io/example/asset@sha256:" + "c" * 64
+            with (root / "environment/Dockerfile").open("a") as dockerfile:
+                dockerfile.write(f"COPY --from={external} /asset /asset\n")
+            approvals[external] = "ghcr.io/example/asset@sha256:" + "d" * 64
+        elif fault == "unpinned_alias":
+            (root / "environment/Dockerfile").write_text("FROM alpine:3.20\n")
+            approvals["alpine:3.20"] = approvals.pop(reference)
+        else:
+            approvals[reference] = (
+                "ghcr.io/example/mirror@sha256:"
+                + ("c" if fault == "base_approval_mismatch" else "b") * 64
+            )
+        (root / "task.toml").write_text(config.model_dump_toml())
     storage = LocalFileStorage(tmp_path / "store")
     archive = await storage.put_dir_layered(root)
+    writes = []
+    original_store = storage.put_dir_layered
+
+    async def observed_store(task):
+        """Record whether revalidation reaches archive persistence."""
+        writes.append(task)
+        return await original_store(task)
+
     digest = engine.task_digest(root)
     if fault == "executable_mode":
         (root / "solution/solve.sh").chmod(0o755)
         assert engine.task_digest(root) == digest
         assert (await storage.put_dir_layered(root)).digest != archive.digest
+    monkeypatch.setattr(storage, "put_dir_layered", observed_store)
     pinned = request.model_copy(
         update={
             "job_id": uuid4(),
@@ -499,7 +534,7 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
         build_allowed_hosts=("pypi.org", "files.pythonhosted.org"),
     )
     retained = result.candidates[0]
-    if fault in {None, "build_network_allowed"}:
+    if fault in {None, "build_network_allowed", "equal_digest_mirror"}:
         assert retained.status == "retained"
         assert retained.task_digest == digest
         assert retained.archive_digest == archive.digest
@@ -508,7 +543,11 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             retained.status == "failed" and retained.reason_code == "validation_failed"
         )
         assert retained.archive_digest is None and retained.evidence_digest is None
-    assert bool(calls) == (fault in {None, "build_network_allowed"})
+    assert (
+        bool(calls)
+        == bool(writes)
+        == (fault in {None, "build_network_allowed", "equal_digest_mirror"})
+    )
 
 
 def test_revalidation_requires_all_exact_references(tmp_path):
@@ -606,3 +645,111 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
     assert not workspace.exists()
     if outcome == "created":
         assert (output / inventory["attempts"][0]["path"] / "task.toml").is_file()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "individual_bytes",
+        "valid_count",
+        "individual_count",
+        "parent_bytes",
+        "parent_count",
+        "inventory",
+        "link",
+        "fifo",
+    ],
+)
+async def test_multi_variant_handoff_keeps_individual_and_parent_bounds(
+    tmp_path, monkeypatch, fault
+):
+    """Audit bounded variants and refuse malformed or oversized handoffs."""
+    import os
+    import shutil
+    from types import SimpleNamespace
+
+    from ge_core.plugins.skill2env import contracts
+
+    request, candidates, root = handoff(
+        tmp_path,
+        variants=[
+            {"variant": 0, "status": "candidate", "path": "task"},
+            {"variant": 1, "status": "candidate", "path": "second"},
+        ],
+    )
+    second = candidates / "second"
+    shutil.copytree(root, second)
+    for task in (root, second):
+        with (task / "payload").open("wb") as payload:
+            payload.truncate(
+                80 * 1024**2
+                if fault in {None, "individual_bytes", "parent_bytes"}
+                else 1
+            )
+    if fault == "individual_bytes":
+        with (root / "payload").open("r+b") as payload:
+            payload.truncate(contracts.MAX_CANDIDATE_BYTES + 1)
+    elif fault == "parent_bytes":
+        with (candidates / "excess").open("wb") as payload:
+            payload.truncate(contracts.MAX_CANDIDATE_BYTES * contracts.MAX_VARIANTS)
+    elif fault in {"valid_count", "individual_count", "parent_count"}:
+        monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 12)
+        monkeypatch.setattr(engine, "MAX_CANDIDATE_FILES", 12, raising=False)
+        if fault == "individual_count":
+            for index in range(3):
+                (root / f"extra-{index}").touch()
+        elif fault == "parent_count":
+            for index in range(
+                12 * contracts.MAX_VARIANTS + contracts.MAX_VARIANTS + 1
+            ):
+                (candidates / f"extra-{index}").touch()
+    elif fault == "inventory":
+        inventory = candidates / "inventory.json"
+        inventory.write_bytes(inventory.read_bytes() + b" " * 64 * 1024)
+    elif fault == "link":
+        (candidates / "link").symlink_to(root, target_is_directory=True)
+    elif fault == "fifo":
+        os.mkfifo(candidates / "pipe")
+    calls, writes = [], []
+
+    class ObservedAuditor(Auditor):
+        """Expose which candidates cross the audit boundary."""
+
+        def audit(self, task_dir, *, audit_dir):
+            """Record the checked path before returning controlled rewards."""
+            calls.append(task_dir)
+            return super().audit(task_dir, audit_dir=audit_dir)
+
+    class Storage:
+        """Observe persistence without reading sparse size-boundary fixtures."""
+
+        async def put_dir_layered(self, task):
+            """Record archives only after validation has admitted the candidate."""
+            writes.append(task)
+            return SimpleNamespace(digest="sha256:" + "d" * 64)
+
+        async def put_bytes(self, data):
+            """Return a controlled receipt for an already validated archive."""
+            return SimpleNamespace(digest="sha256:" + "e" * 64)
+
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    monkeypatch.setattr(engine, "task_digest", lambda task: "sha256:" + "c" * 64)
+    if fault in {"parent_bytes", "parent_count", "inventory", "link", "fifo"}:
+        with pytest.raises(ValueError):
+            await engine.validate_candidates(
+                request, tmp_path, candidates, Storage(), auditor=ObservedAuditor()
+            )
+        assert calls == writes == []
+    else:
+        result = await engine.validate_candidates(
+            request, tmp_path, candidates, Storage(), auditor=ObservedAuditor()
+        )
+        individual_failure = fault in {"individual_bytes", "individual_count"}
+        expected = [second] if individual_failure else [root, second]
+        assert calls == writes == expected
+        assert [item.status for item in result.candidates] == (
+            ["failed", "retained"] if individual_failure else ["retained", "retained"]
+        )
+        if individual_failure:
+            assert result.candidates[0].evidence_digest is None

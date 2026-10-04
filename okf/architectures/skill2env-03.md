@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-03T03:42:26Z"
-  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  at: "2026-10-04T16:55:55Z"
+  method: "Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -18,6 +18,7 @@ depends_on: []
 covers:
   - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/contracts.py"
   - "packages/ge-core/tests/plugins/skill2env/test_buildaudit.py"
   - "packages/ge-core/tests/plugins/skill2env/test_engine.py"
 ---
@@ -31,3 +32,7 @@ Progress notifications are advisory: an unavailable observer logs a bounded warn
 Accepted evidence uses the shared validation summary after the actual Oracle/NOP and quality checks pass.
 
 Revalidation reads the edited task’s build policy and refuses hosts outside the operator allowlist before calling Harbor. Approved subsets retain their exact task and archive digests.
+
+The parent handoff permits up to eight independently bounded task trees plus a 64 KiB inventory, with aggregate entry and byte limits scaled to that count. Each task keeps the 10,000-entry and 128 MiB limits; links, special files and an oversized inventory are refused before audit. Sparse-file and reduced-count regression fixtures exercise these limits without running Harbor.
+
+Revalidation requires every inspected base and external image reference to carry the same content digest as its approval before calling the auditor or storing an archive. Registry mirrors with equal digests remain accepted; different base or external COPY digests and unpinned aliases are refused. These refusal tests use controlled audit rewards and local storage; they do not establish cloud or live Harbor acceptance.

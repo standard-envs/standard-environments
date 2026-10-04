@@ -58,17 +58,21 @@ PASSING_VALIDATION_SUMMARY = MappingProxyType(
 )
 
 
-def iter_regular_tree(root: Path) -> Iterator[Path]:
+def iter_regular_tree(
+    root: Path, *, max_files: int | None = None, max_bytes: int | None = None
+) -> Iterator[Path]:
     """Yield regular candidate entries while enforcing shared count and byte limits."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError("invalid candidate tree")
+    max_files = MAX_CANDIDATE_FILES if max_files is None else max_files
+    max_bytes = MAX_CANDIDATE_BYTES if max_bytes is None else max_bytes
     count, total = 0, 0
     pending = [root]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
                 count += 1
-                if count > MAX_CANDIDATE_FILES:
+                if count > max_files:
                     raise ValueError("candidate exceeds file count limit")
                 path = Path(entry.path)
                 if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
@@ -80,14 +84,16 @@ def iter_regular_tree(root: Path) -> Iterator[Path]:
                     total += info.st_size
                 else:
                     pending.append(path)
-                if total > MAX_CANDIDATE_BYTES:
+                if total > max_bytes:
                     raise ValueError("candidate exceeds byte limit")
                 yield path
 
 
-def validate_regular_tree(root: Path) -> None:
+def validate_regular_tree(
+    root: Path, *, max_files: int | None = None, max_bytes: int | None = None
+) -> None:
     """Check a candidate tree without accumulating all entries in memory."""
-    for _path in iter_regular_tree(root):
+    for _path in iter_regular_tree(root, max_files=max_files, max_bytes=max_bytes):
         pass
 
 

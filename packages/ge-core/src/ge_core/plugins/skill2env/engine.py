@@ -15,7 +15,11 @@ from harbor.models.task.config import NetworkMode, TaskConfig
 from harbor.publisher.packager import Packager
 
 from ge_core.harbor.image_sources import inspect_image_sources
-from ge_core.harbor.source_approval import approved_source_images, normalized_image
+from ge_core.harbor.source_approval import (
+    approved_source_images,
+    image_digest,
+    normalized_image,
+)
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
 from ge_core.plugins.skill2env._upstream.axes import sample_axes
@@ -41,6 +45,8 @@ from ge_core.plugins.skill2env._upstream.validation import (
     reward_passes,
 )
 from ge_core.plugins.skill2env.contracts import (
+    MAX_CANDIDATE_BYTES,
+    MAX_CANDIDATE_FILES,
     MAX_VARIANTS,
     PASSING_VALIDATION_SUMMARY,
     CandidateResult,
@@ -52,6 +58,7 @@ from ge_core.plugins.skill2env.sources import safe_path
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
+MAX_INVENTORY_BYTES = 64 * 1024
 
 
 def task_digest(root: Path) -> str:
@@ -264,8 +271,15 @@ async def validate_candidates(
     """Retain exact bytes passing credential-free Oracle and NOP trials."""
     if auditor is None:
         raise ValueError("a secured Harbor auditor is required")
-    validate_regular_tree(candidate_root)
-    inventory = json.loads((candidate_root / "inventory.json").read_text())
+    validate_regular_tree(
+        candidate_root,
+        max_files=MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1,
+        max_bytes=MAX_VARIANTS * MAX_CANDIDATE_BYTES + MAX_INVENTORY_BYTES,
+    )
+    inventory_path = candidate_root / "inventory.json"
+    if inventory_path.stat().st_size > MAX_INVENTORY_BYTES:
+        raise ValueError("candidate inventory exceeds byte limit")
+    inventory = json.loads(inventory_path.read_text())
     if any(
         inventory.get(key) != value
         for key, value in {
@@ -331,7 +345,14 @@ async def validate_candidates(
                     raise ValueError(
                         "revalidation task must deny runtime network access"
                     )
-                approved_source_images(root, sources)
+                approvals = approved_source_images(root, sources)
+                for reference, approved in approvals.items():
+                    name, _, digest = reference.partition("@")
+                    pinned = normalized_image(name).rsplit(":", 1)[0] + "@" + digest
+                    if image_digest(pinned) != image_digest(approved):
+                        raise ValueError(
+                            "revalidation source image differs from approval"
+                        )
                 build_policy = read_build_network_policy(root)
                 if not set(build_policy.allowed_hosts).issubset(build_allowed_hosts):
                     raise ValueError(
