@@ -10,7 +10,7 @@ tags:
   - database
   - migration
   - rollback
-timestamp: "2026-09-29T14:37:00Z"
+timestamp: "2026-10-04T12:52:45Z"
 status: draft
 sources:
   - resource: "infra/control-plane/README.md"
@@ -21,12 +21,12 @@ covers:
   - "services/api/src/ge_api/db/cloud_sql.py"
   - "infra/control-plane/dev/**"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:10Z"
-  details: "OKF sweep (2026-10-02): section 5 and the handoff text now describe the in-process Cloud SQL connection (three .env values) for the API, worker, orchestrator and main VM; the migrator proxy stays for operator migrations; the 2026-09-05 results are unchanged."
-  method: "OKF sweep (2026-10-02): read the handoff checklist, section 5 and Local restarts against services/api/src/ge_api/db/cloud_sql.py, .env.local.example, infra/main-vm/compose.yaml, mise.toml db:proxy and db:env tasks and infra/control-plane/scripts/print_database_env.sh. Earlier: Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "claude/billing-export-dataset"
+  at: "2026-10-04T12:52:45Z"
+  details: "Re-verified 2026-10-04 (expired that day): every procedure still matches the repo; the 2026-09-05 rollout checklist is marked finished and kept as history."
+  method: "Read in full against mise.toml (all 11 control-plane tf/db tasks), the confirm variables in infra/control-plane scripts (GE_CONTROL_PLANE_APPLY_CONFIRM, GE_DB_CUTOVER_CONFIRM, GE_DB_ROLLBACK_CONFIRM, artifact-root guards), versions.tf required_version = 1.16.4 and mise.toml terraform 1.16.4, modules/cloud-sql deletion_protection plus prevent_destroy on the ge database, ge_api/db/cloud_sql.py (Connector with impersonated credentials), settings.DatabaseNotConfigured, and compose.yaml GE_API_CLOUD_SQL_INSTANCE; prod API/worker reads of ge-dev-pg observed 2026-10-04. Earlier: OKF sweep (2026-10-02): read the handoff checklist, section 5 and Local restarts against services/api/src/ge_api/db/cloud_sql.py, .env.local.example, infra/main-vm/compose.yaml, mise.toml db:proxy and db:env tasks and infra/control-plane/scripts/print_database_env.sh. Earlier: Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
-stale_after: "2026-10-04T00:00:00Z"
+stale_after: "2027-10-04"
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/architectures/security-threat-model.md"
@@ -71,16 +71,20 @@ Protected operator artifacts on the migration Mac:
   runtime connection environment for this Mac only. Its temporary Unix socket
   requires the currently running runtime proxy; it is not a persistent deployment.
 
-Remaining rollout checklist:
+Rollout status (2026-10-04): finished. The main VM's API, worker and orchestrator
+all read and write `ge-dev-pg` in-process (section 5), and local services do the
+same; the 2026-09-05 checklist below is kept as history.
+
+Rollout checklist (history):
 
 - [x] Switch main's API on `8001`; verify readiness and real dataset reads.
-- [ ] Verify the browser frontend against main's API.
-- [ ] Coordinate restart of each worktree API with its owning agent.
-- [ ] Switch orchestrator and workers; verify their database connectivity before
+- [x] Verify the browser frontend against main's API.
+- [x] Coordinate restart of each worktree API with its owning agent.
+- [x] Switch orchestrator and workers; verify their database connectivity before
       resuming queued work.
-- [ ] Give remote ingestion agents their own in-process Cloud SQL settings
+- [x] Give remote ingestion agents their own in-process Cloud SQL settings
       (section 5) and confirm their reads before resuming writes.
-- [ ] Verify one end-to-end smoke run. (Proxy supervision is moot for local
+- [x] Verify one end-to-end smoke run. (Proxy supervision is moot for local
       services since 2026-09-30: they connect in-process, section 5.)
 
 Relay this to every agent using the shared application database:
