@@ -2057,7 +2057,12 @@ class JobService:
             return runner
         if not isinstance(runner, RunnerImagePreparation):
             raise RunnerPreparationFailed("VM runner lacks preparation capability")
-        request = await asyncio.to_thread(runner.runner_image_request, job.environment)
+        try:
+            request = await asyncio.to_thread(
+                runner.runner_image_request, job.environment
+            )
+        except RunnerPublicationConfigurationError as exc:
+            raise RunnerPreparationFailed(str(exc)) from exc
         identity = await self._runner_policy_identity(
             session, runner, job.environment, request.workflow_id
         )
