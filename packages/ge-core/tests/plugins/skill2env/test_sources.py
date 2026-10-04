@@ -464,9 +464,14 @@ def github_transport(
     original = httpx.AsyncClient
 
     def handle(request):
-        """Serve immutable repository metadata and matching fixture blobs."""
+        """Serve pinned metadata while refusing nonexistent fixture refs."""
         if "/commits/" in request.url.path:
-            return httpx.Response(200, json={"sha": revision})
+            ref = request.url.path.partition("/commits/")[2]
+            return (
+                httpx.Response(200, json={"sha": revision})
+                if ref in {"main", "HEAD", revision}
+                else httpx.Response(404)
+            )
         if "/git/trees/" in request.url.path:
             return httpx.Response(
                 200,

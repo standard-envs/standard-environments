@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 import zlib
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Literal
@@ -38,7 +38,14 @@ _catalog_cache: tuple[float, list[dict]] | None = None
 _catalog_lock = asyncio.Lock()
 _MAX_SKILLS = 32
 _MAX_YAML_DEPTH = 64
+_MAX_PATH_BYTES = 512
+_MAX_PATH_COMPONENT_BYTES = 255
+_MAX_PATH_DEPTH = 32
 _GITHUB_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+class _GitHubNotFound(ValueError):
+    """Distinguish absent public refs from rate limits and transport failures."""
 
 
 def safe_path(value: str) -> PurePosixPath:
@@ -53,6 +60,17 @@ def safe_path(value: str) -> PurePosixPath:
         or ":" in path.parts[0]
     ):
         raise ValueError("skill path must be a canonical relative path")
+    try:
+        encoded = value.encode("utf-8")
+        components = [part.encode("utf-8") for part in path.parts]
+    except UnicodeError:
+        raise ValueError("skill path must contain valid UTF-8") from None
+    if (
+        len(encoded) > _MAX_PATH_BYTES
+        or len(components) > _MAX_PATH_DEPTH
+        or any(len(part) > _MAX_PATH_COMPONENT_BYTES for part in components)
+    ):
+        raise ValueError("skill path exceeds its component, length or depth limit")
     return path
 
 
@@ -127,7 +145,9 @@ async def _read_url(
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status == 404:
-            message = "repository, ref or path not found or not public"
+            raise _GitHubNotFound(
+                "repository, ref or path not found or not public"
+            ) from None
         elif status in {403, 429}:
             message = "GitHub rate limit reached; upload the skill ZIP instead"
         else:
@@ -142,17 +162,47 @@ async def _read_url(
 
 async def _json_url(client: httpx.AsyncClient, url: str) -> dict:
     """Parse bounded GitHub inventory metadata from its temporary disk spool."""
-    with tempfile.TemporaryDirectory(dir=intake_root()) as temporary:
-        path = Path(temporary) / "metadata.json"
+    async with _intake_directory() as temporary:
+        path = temporary / "metadata.json"
         await _read_url(client, url, MAX_UPLOAD_BYTES, path)
-        try:
-            with path.open(encoding="utf-8") as handle:
-                payload = json.load(handle)
-        except (ValueError, UnicodeError):
-            raise ValueError("GitHub returned invalid repository metadata") from None
+        return await asyncio.to_thread(_load_json_metadata, path)
+
+
+def _load_json_metadata(path: Path) -> dict:
+    """Decode a bounded metadata spool outside the API event loop."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (ValueError, UnicodeError):
+        raise ValueError("GitHub returned invalid repository metadata") from None
     if not isinstance(payload, dict):
         raise ValueError("GitHub returned invalid repository metadata")
     return payload
+
+
+async def _resolve_github_ref(
+    client: httpx.AsyncClient, origin: str, ref: str, folder: str
+) -> tuple[dict, str]:
+    """Resolve the longest existing commit ref before choosing its remaining path."""
+    parts = [ref, *folder.split("/")] if folder else [ref]
+    for boundary in range(len(parts), 0, -1):
+        candidate = "/".join(parts[:boundary])
+        try:
+            commit = await _json_url(
+                client, f"{origin}/commits/{quote(candidate, safe='')}"
+            )
+        except _GitHubNotFound:
+            continue
+        return commit, "/".join(parts[boundary:])
+    raise _GitHubNotFound("repository, ref or path not found or not public")
+
+
+def _include_license(files: dict[str, Path], name: str, content: Path) -> None:
+    """Keep generated license paths from replacing selected source assets."""
+    safe_path(name)
+    if name in files and files[name] != content:
+        raise ValueError("source license path collides with a selected skill file")
+    files[name] = content
 
 
 async def preview_github(
@@ -164,18 +214,18 @@ async def preview_github(
 ) -> list[SkillSource]:
     """Snapshot selected GitHub skill folders at one immutable repository commit."""
     owner, repository, ref, folder = github_location(url)
-    if skill_path is not None:
-        folder = str(safe_path(skill_path)) if skill_path else ""
-    if folder.endswith("/SKILL.md") or folder == "SKILL.md":
-        folder = str(PurePosixPath(folder).parent)
-        if folder == ".":
-            folder = ""
     origin = f"https://api.github.com/repos/{owner}/{repository}"
     async with _intake_directory() as temporary:
         async with httpx.AsyncClient(
             timeout=30, follow_redirects=False, trust_env=False
         ) as client:
-            commit = await _json_url(client, f"{origin}/commits/{quote(ref, safe='')}")
+            commit, folder = await _resolve_github_ref(client, origin, ref, folder)
+            if skill_path is not None:
+                folder = str(safe_path(skill_path)) if skill_path else ""
+            if folder.endswith("/SKILL.md") or folder == "SKILL.md":
+                folder = str(PurePosixPath(folder).parent)
+                if folder == ".":
+                    folder = ""
             revision = commit.get("sha")
             if (
                 not isinstance(revision, str)
@@ -188,6 +238,15 @@ async def preview_github(
                     "repository inventory is too large; upload the skill ZIP"
                 )
             prefix = folder + "/" if folder else ""
+            if any(
+                isinstance(entry, dict)
+                and str(entry.get("path", "")).startswith(prefix)
+                and (entry.get("type") == "commit" or entry.get("mode") == "160000")
+                for entry in tree.get("tree", [])
+            ):
+                raise ValueError(
+                    "GitHub skill folders cannot contain submodule file modes"
+                )
             entries = [
                 entry
                 for entry in tree.get("tree", [])
@@ -282,7 +341,10 @@ async def preview_github(
                 budget -= size
                 if budget < 0:
                     raise ValueError("skill folder exceeds 128 MiB")
-                files["source-licenses/" + str(safe_path(entry["path"]))] = path
+                path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
+                _include_license(
+                    files, "source-licenses/" + str(safe_path(entry["path"])), path
+                )
         if (
             sum(path.stat().st_size for path in files.values()) > MAX_SOURCE_BYTES
             or len(files) > MAX_SOURCE_FILES
@@ -343,6 +405,8 @@ def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
                     raise ValueError("skill ZIP file size differs from its inventory")
                 path.chmod(0o755 if mode & 0o111 else 0o644)
                 files[relative] = path
+    # NotImplementedError subclasses RuntimeError; unsupported ZIP method 99
+    # already becomes this actionable ValueError, as the real-archive test proves.
     except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, zlib.error) as exc:
         raise ValueError("upload a valid unencrypted skill ZIP") from exc
     return files
@@ -445,13 +509,9 @@ def _prepare_snapshot(
         for name, content in files.items()
         if PurePosixPath(name).is_relative_to(root)
     }
-    selected.update(
-        {
-            name: data
-            for name, data in files.items()
-            if name.startswith("source-licenses/")
-        }
-    )
+    for name, data in files.items():
+        if name.startswith("source-licenses/"):
+            _include_license(selected, name, data)
     for name, content in files.items():
         license_path = PurePosixPath(name)
         if (
@@ -459,7 +519,7 @@ def _prepare_snapshot(
             and root.is_relative_to(license_path.parent)
             and license_path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
         ):
-            selected[f"source-licenses/{name}"] = content
+            _include_license(selected, f"source-licenses/{name}", content)
     metadata = _metadata(selected["SKILL.md"])
     for name, content in selected.items():
         path = directory.joinpath(*safe_path(name).parts)
@@ -482,14 +542,18 @@ async def _snapshots(
     revision: str | None,
     folder: str,
 ) -> list[SkillSource]:
-    """Store each discovered skill's own subtree as an immutable layered snapshot."""
+    """Validate every discovered skill before beginning immutable persistence."""
     roots = await asyncio.to_thread(_snapshot_roots, files)
     sources: list[SkillSource] = []
-    for root in roots:
-        async with _intake_directory() as directory:
+    async with AsyncExitStack() as stack:
+        prepared = []
+        for root in roots:
+            directory = await stack.enter_async_context(_intake_directory())
             metadata, digest, file_count, size_bytes = await asyncio.to_thread(
                 _prepare_snapshot, root, files, directory
             )
+            prepared.append((root, directory, metadata, digest, file_count, size_bytes))
+        for root, directory, metadata, digest, file_count, size_bytes in prepared:
             stored = await storage.put_dir_layered(directory)
             relative = "/".join(
                 part for part in (folder, root.as_posix()) if part and part != "."
