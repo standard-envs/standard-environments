@@ -286,6 +286,7 @@ def dest(tmp_path: Path) -> Path:
 
 
 def _untouched(dest: Path) -> bool:
+    """Whether last night's dump and manifest are all the folder holds, unchanged."""
     return (dest / "ge.dump").read_bytes() == b"last night" and sorted(
         p.name for p in dest.iterdir()
     ) == ["ge.dump", "ge.json"]
@@ -443,7 +444,9 @@ def test_it_connects_through_the_proxy_as_the_impersonated_dump_user(
         "exec sleep 60\n"
     )
     (fake / "cloud-sql-proxy").chmod(0o755)
-    sockets = Path(tempfile.mkdtemp(prefix="gesk", dir=Path.home() / ".cache"))
+    # A short slug folder: libpq refuses socket paths over 103 bytes.
+    sockets = Path.home() / ".cache" / "gedd"
+    sockets.mkdir(parents=True, exist_ok=True)
     env = _env(
         cluster,
         database,
@@ -456,14 +459,12 @@ def test_it_connects_through_the_proxy_as_the_impersonated_dump_user(
     )
     del env["PGHOST"], env["PGUSER"]
 
-    try:
-        done = _run(env)
-    finally:
-        shutil.rmtree(sockets, ignore_errors=True)
+    done = _run(env)
 
     assert done.returncode == 0, done.stderr
     argv = calls.read_text().split()
     assert argv[1].startswith(f"{sockets}/ge-sql.")
+    assert not Path(argv[1]).exists()  # dump.sh removes its own socket folder
     assert argv[2:] == [
         "--auto-iam-authn",
         "--impersonate-service-account",

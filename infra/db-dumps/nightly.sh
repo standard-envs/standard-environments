@@ -11,6 +11,8 @@ log() {
   printf '%s ge-backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
 
+# Review (2026-10-04): no separate stale-backup alarm; the Mac runs always-on, every failed
+# run notifies here and logs, and a missed night shows as an old dumped_at in ge.json.
 notify() {
   # A notification is best-effort: a headless session has no Notification Center.
   osascript -e "display notification \"$1\" with title \"GE backup failed\"" 2>/dev/null || true

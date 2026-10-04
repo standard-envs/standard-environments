@@ -81,8 +81,9 @@ Cloud SQL rejects direct database connections. Every client uses a Cloud SQL
 connector, which encrypts transport and authorizes connection through IAM.
 Automatic IAM database authentication removes long-lived database passwords.
 The declared operator receives Token Creator only on the two database service
-accounts. Terraform outputs are resolved before impersonation, so neither
-database identity can read the remote state backend. Developer proxies expose
+accounts (migrator, runtime) and the read-only dump account (`ge-dev-db-dump`, SELECT
+only), which the operator's Mac uses for the nightly local dump. Terraform outputs are
+resolved before impersonation, so no database identity can read the remote state backend. Developer proxies expose
 only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener.
 
 The migration service account owns schema changes and receives

@@ -18,6 +18,8 @@ sources:
   - resource: "infra/db-dumps/install-backup-agent.sh"
 covers:
   - "infra/db-dumps/**"
+  # Kept on review (2026-10-04): the OKF impact gate treats dropped coverage as orphaning a
+  # changed path, and this runbook's History section records both removals.
   - "images/db-dump/**"
   - "scripts/build_hosted_image.py"
   - "mise.toml"

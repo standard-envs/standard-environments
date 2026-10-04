@@ -40,10 +40,13 @@ esac
 
 @dataclass
 class Mac:
+    """A throwaway HOME plus the fake tools on its PATH."""
+
     root: Path
     env: dict[str, str]
 
     def calls(self) -> list[str]:
+        """The argv lines the fakes recorded, in order."""
         path = self.root / "calls"
         return path.read_text().splitlines() if path.exists() else []
 
@@ -60,12 +63,14 @@ class Mac:
 
 
 def _fake(directory: Path, name: str, body: str = RECORDER) -> None:
+    """Write an executable fake tool *name* into *directory*."""
     (directory / name).write_text(body)
     (directory / name).chmod(0o755)
 
 
 @pytest.fixture
 def mac(tmp_path: Path) -> Mac:
+    """Every tool faked, and nightly.sh copied next to a fake dump.sh."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool in ("gcloud", "osascript", "launchctl", "cloud-sql-proxy"):
@@ -146,6 +151,7 @@ def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
 
 
 def _agent(mac: Mac) -> dict:
+    """The launchd plist the installer wrote."""
     plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
     return plistlib.loads(plist.read_bytes())
 
