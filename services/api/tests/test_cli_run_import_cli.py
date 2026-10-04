@@ -19,7 +19,11 @@ from ge_api.services.cli_run_artifacts import (
     DatasetPublicationTarget,
     DatasetRunInventory,
 )
-from ge_api.services.cli_run_import import CliRunArtifactError, CliRunImportReport
+from ge_api.services.cli_run_import import (
+    CliRunArtifactError,
+    CliRunImportIssue,
+    CliRunImportReport,
+)
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
@@ -306,6 +310,169 @@ async def test_concurrent_projection_race_is_reported_as_an_idempotent_replay(
     assert report["already_present"] == 6
     assert report["conflicts"] == 0
     assert report["quarantined"] == []
+
+
+async def _race_with_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    skipped: int,
+    code: str = "task_not_published",
+    codes: tuple[str, ...] = (),
+) -> int:
+    """Run the apply race for a three-trial dataset whose plan skips `skipped`."""
+    dataset = _dataset("example/a")
+    target = DatasetPublicationTarget(
+        "example/a", UUID("11111111-1111-4111-8111-111111111111")
+    )
+    issues = tuple(
+        CliRunImportIssue(
+            codes[n % len(codes)] if codes else code, f"task {n} is not published"
+        )
+        for n in range(skipped)
+    )
+    kept = 3 - skipped
+
+    @asynccontextmanager
+    async def scope():
+        """One shared fake session scope."""
+        yield object()
+
+    async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        """Select the one pinned publication."""
+        return (target,)
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Return the single sentinel dataset."""
+        return CliRunInventory((dataset,), ())
+
+    async def apply(*args: object, **kwargs: object):
+        """Lose the insert race."""
+        raise sa.exc.IntegrityError("INSERT", {}, RuntimeError("concurrent insert"))
+
+    async def plan(session, selected, actor):
+        """Report the replay plan with its skipped runs."""
+        return replace(
+            _report(selected.catalog_dataset_id, dry_run=True),
+            candidate_runs=kept,
+            candidate_analyses=kept,
+            would_create_runs=0,
+            would_create_analyses=0,
+            already_present=kept * 2,
+            observed_task_run_count=kept,
+            skipped=issues,
+        )
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "list_cli_run_followup_candidates", candidates)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+    return await cli._run_cli_runs(args)
+
+
+async def test_race_recovery_counts_only_the_trials_the_plan_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skipped task is not expected in the replay, so the race still converges."""
+    assert await _race_with_skipped(tmp_path, monkeypatch, skipped=1) == 0
+    document = json.loads((tmp_path / "report.json").read_text())
+    [report] = document["datasets"]
+    assert report["already_present"] == 4
+    assert len(report["skipped"]) == 1
+
+
+async def test_race_recovery_converges_when_every_run_sits_in_another_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent importer that won every run leaves the safe end state."""
+    assert (
+        await _race_with_skipped(
+            tmp_path, monkeypatch, skipped=3, code="attached_to_other_publication"
+        )
+        == 0
+    )
+
+
+async def test_race_recovery_converges_on_a_mix_of_elsewhere_and_unpublished_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs a rival import won plus unpublished tasks still end in a report."""
+    exit_code = await _race_with_skipped(
+        tmp_path,
+        monkeypatch,
+        skipped=3,
+        codes=("attached_to_other_publication", "task_not_published"),
+    )
+
+    # The unpublished tasks keep the exit code non-zero; the report is still written.
+    assert exit_code == 1
+    assert (tmp_path / "report.json").exists()
+
+
+async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing imported because no task name is published is not a success."""
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+
+    @asynccontextmanager
+    async def scope():
+        """One shared fake session scope."""
+        yield object()
+
+    async def plan(session, selected, actor):
+        """Report the replay plan with its skipped runs."""
+        return replace(
+            _report(selected.catalog_dataset_id, dry_run=True),
+            candidate_runs=0,
+            candidate_analyses=0,
+            would_create_runs=0,
+            would_create_analyses=0,
+            skipped=(CliRunImportIssue("task_not_published", "task a"),),
+        )
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Return the single sentinel dataset."""
+        return CliRunInventory((_dataset("example/a"),), ())
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 1
+
+
+async def test_race_recovery_does_not_converge_when_every_task_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nothing to import, an integrity error is real and is not hidden."""
+    with pytest.raises(sa.exc.IntegrityError):
+        await _race_with_skipped(tmp_path, monkeypatch, skipped=3)
 
 
 async def test_unrelated_integrity_error_is_not_hidden_by_race_recovery(

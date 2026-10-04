@@ -3468,9 +3468,15 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             )
                     except Exception as verification_error:
                         raise integrity_error from verification_error
-                    expected = len(dataset.trials)
+                    expected = len(dataset.trials) - len(converged.skipped)
+                    # Every publishable run sits in another publication: a rival
+                    # importer finished the work, which is the safe end state.
+                    all_elsewhere = expected == 0 and any(
+                        issue.code == "attached_to_other_publication"
+                        for issue in converged.skipped
+                    )
                     if (
-                        expected > 0
+                        (expected > 0 or all_elsewhere)
                         and converged.candidate_runs == expected
                         and converged.candidate_analyses == expected
                         and converged.would_create_runs == 0
@@ -3525,9 +3531,19 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
     print(f"mode               {'apply' if args.apply else 'dry-run'}")
     print(f"datasets           {len(reports)}")
     print(f"inventory issues   {len(inventory.issues)}")
+    print(
+        f"attached by name   {sum(report.attached_by_name for report in reports)} runs"
+    )
+    print(f"skipped tasks      {sum(len(report.skipped) for report in reports)}")
     print(f"report             {args.report}")
     failed = bool(inventory.issues) or any(
-        report.conflicts or report.quarantined for report in reports
+        report.conflicts
+        or report.quarantined
+        or (
+            report.candidate_runs == 0
+            and any(issue.code == "task_not_published" for issue in report.skipped)
+        )
+        for report in reports
     )
     return 1 if failed else 0
 

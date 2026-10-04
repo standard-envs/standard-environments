@@ -356,6 +356,8 @@ async def dataset_leaderboard(
             sa.and_(
                 CanonicalDatasetTask.dataset_id == dataset_id,
                 CanonicalDatasetTask.task_id == Trial.task_id,
+                # Exact on purpose: a run attached by name ran another task revision,
+                # so its score is not comparable and stays off the leaderboard.
                 CanonicalDatasetTask.task_digest == Trial.task_digest,
             ),
         )
