@@ -20,7 +20,9 @@ from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import Ec2Settings, RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.runner_images import repairable
 
 logger = logging.getLogger(__name__)
 
@@ -215,8 +217,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
 async def remote_lane_reasons(
     provider: str, services: Services, session: AsyncSession
 ) -> list[str]:
-    """Why a non-Docker lane cannot take work now, from its registered readiness;
-    run groups and single jobs both refuse on it before writing any job row."""
+    """Submission refusals exclude image repairs that the worker can prepare."""
     # gke has no lane row: the docker runner serves it and it reports no readiness.
     if provider == RunnerEnvironment.DOCKER.value or provider not in lane_providers():
         return []
@@ -228,7 +229,7 @@ async def remote_lane_reasons(
         lane.provider,
         round((time.monotonic() - started) * 1000),
     )
-    return reasons
+    return [] if LaneStatus(lane, reasons).can_prepare else reasons
 
 
 def lane_providers() -> tuple[str, ...]:
@@ -250,6 +251,11 @@ class LaneStatus:
     @property
     def ready(self) -> bool:
         return not self.reasons
+
+    @property
+    def can_prepare(self) -> bool:
+        """Only runner-image refusals allow the worker's preparation hold."""
+        return self.lane.provider in RUNNER_IMAGE_LANES and repairable(self.reasons)
 
 
 async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:

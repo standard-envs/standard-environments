@@ -590,20 +590,18 @@ A worker with neither fails the phase `runner_code_unavailable`, non-retryable,
 before any Batch job exists.
 
 The worker and VM therefore always agree on the manifest. The image contract
-(`ge_core.runner_contract`) covers the toolchain only: Harbor commit, the digest of
-ge-core's exported requirements, and the bootstrap's digest, baked as the
-`ge.harbor.commit`, `ge.requirements` and `ge.bootstrap` labels. A code change does
-not move it; a Harbor, dependency or bootstrap change does. Readiness then reports
-`runner_image_behind_contract`, and every phase launch refuses the image
-(`runner_image_stale`) until `make build-batch-runner` pushes a new one from
-beast. An image without those labels still bakes code and is refused the same way
-("predates per-job runner code"). An unreadable registry fails open, as before.
+(`ge_core.runner_contract`) covers the toolchain: Harbor commit, exported
+requirements, bootstrap bytes and the batch-runner Dockerfile recipe. The image
+records them as `ge.harbor.commit`, `ge.requirements`, `ge.bootstrap` and
+`ge.recipe`. Code-only changes ship per job without rebuilding the image.
+Readiness reports a missing or incompatible image as automatically preparable;
+launches wait for the verified publication before consuming capacity, as described
+below. Registry inspection failure does not request a build.
 
-The on-demand rebuild queue (233c-2: `runner_image_builds`, the worker's build
-poller and adoption, `job_submissions.runner_contract_digest`, `rebuild_required`
-and the launch notice) is gone; migration `63a252230ed3` drops its table and
-column. The `catalogsync` target, a Cloud Run Job with no worker to ship its code,
-is the one image that still bakes ge-core.
+Migration `63a252230ed3` removed the old `runner_image_builds` table and worker
+poller. `RunnerImageWorkflow` now supplies demand-driven preparation without
+restoring that poller. The `catalogsync` target, a Cloud Run Job with no worker to
+ship its code, still bakes ge-core.
 
 ## Platform provider routing — 2026-09-10
 
@@ -615,6 +613,109 @@ focused runner and gateway admission tests; no cloud worker run is claimed.
 ## Per-recipe native build options
 
 For explicit `on_demand` tasks, the source inspector retains Compose `build.no_cache` and the leading Dockerfile frontend reference. The builder applies `--no-cache` only to the requesting recipe and selects a frontend only from the task's exact immutable source approvals (including digest-preserving provider mirrors). FROM dependencies remain independently approved. Existing prebuilt behavior and the source build cleanup/evidence lifecycle are unchanged.
+
+
+## Automatic runner image preparation (2026-10-01)
+
+GCP records each pending publication hold in the phase handle and pauses both
+placement and quota clocks until it ends; the returned handle also persists the
+hold in the job row for host replacement. Preparation retains its own 45-minute
+deadline. Sidecar manifest failures retain their configuration refusal and
+never request a runner build. If cancelling after a permanent preparation
+failure raises, polling retries cancellation while preserving the original
+preparation error on the job row. The durable preparation error also converts
+a later provider cancellation acknowledgement into a preparation failure.
+Fresh GCP launch probes HEAD the selected tag or digest without registry caches. Each placement pass keeps its freshly checked immutable image through Batch creation; TTL expiry or another task's probe cannot change that selection. The next preparation still checks the configured reference.
+Replacement contract tags and digests receive the same availability check;
+immutable metadata remains cached only after availability is proven.
+Missing images remain repairable; ordinary readiness retains its cached policy. Matching persisted verified digests and exact publication runs survive registry holds. Current-request identity changes clear prior preparation results; a terminal error for the same request cannot be erased by fresh readiness. Registry recovery and workflow assignment preserve the original 45-minute deadline.
+The signer accepts its deployed revision or trusted-main ancestry before bundling authorized GE and private Harbor Git objects for a fresh managed Cloud Build worker. Controller Git credentials stay on the signer. An existing trusted receipt for the same contract remains reusable across code revisions.
+
+Live GCP acceptance on source `fc1b6581f` rebuilt the configured stale `c68304dd`
+runner into `ad3148c3`, retained the preparation hold across a worker restart,
+and reused that digest for both phases of corrected NOP trial `0cc20e47`.
+Both VMs succeeded, the trial scored 1.0, the secret was deleted, and both
+reservations were released. The first fixture lacked `/tests/test.sh`; its
+test-only image was corrected before this trial. This is GCP evidence; no AWS
+VM trial was run. This acceptance predates signed v2 receipts.
+
+
+Launches prepare missing or incompatible GCP toolchain images automatically.
+Readiness requests do not start builds. The evaluation worker waits on
+`RunnerImageWorkflow`, served by the dedicated `ge_orchestrator.runner_main`
+worker on `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage remains on the
+dataset queue. The job's `runner_image_workflow_id`, `runner_image_run_id`, and
+`runner_image_started_at` preserve the wait through restarts. A cancelled waiter
+leaves the shared build available to other jobs. Existing VMs continue to be
+status-polled without preparation. Only an adapter's new-phase boundary invokes
+the preparation guard before requesting its next VM; a pending build preserves
+the phase wait, and a permanent failure requires confirmed runtime cleanup.
+Fresh preparation requires uncached digest resolution; an unavailable resolver
+keeps the hold. When a completed build returns a digest that is still missing,
+the worker retries that same run within the original preparation deadline.
+Probe faults retain that hold; proven incompatibility fails preparation.
+VM rows already waiting on capacity or concurrency pass through preparation
+again before admission. Launch guards refresh image probes independently of
+the readiness cache. A successful hold clears its deadline, so a later phase starts a fresh bounded wait; an existing terminal preparation error remains terminal. Phase preparation configuration errors
+cancel and terminalize the job after its runtime confirms that it stopped.
+GCP recovers an already-accepted intended Batch job before guarding new creates.
+Runner holds retain the durable handle's agent or grader phase in progress.
+An idle phase commits a shared VM slot under the admission lock before resuming. The claim remains counted across quota and image holds, and the worker checks the exact committed handle before allocation. Confirmed no-allocation waits release the claim without resetting clocks; uncertain creates retain it for recovery.
+
+`RunnerImageActivities` first inspects the provider's contract-specific tag in
+the configured repository. It resolves the tag to a digest, then verifies that
+immutable image's linux/amd64 platform, toolchain labels, and provider bootstrap
+entrypoint. A registry outage or permission error retries inspection; it does
+not count as a missing image. A compatible publication is reused.
+Only manifest-specific absence diagnostics trigger a build; unrelated HTTP 404s
+remain registry faults.
+
+When publication is absent, the controller stages generation-pinned GE and Harbor Git bundles and generates the Cloud Build configuration from deployed code. The fresh worker has an immutable toolchain, fresh HOME, TMPDIR, uv cache and Docker daemon. A trusted bootstrap obtains a short-lived token for the dedicated build service account before selected source executes. The worker checks out the exact revision, verifies its contract and runs `build_batch_runner_image.py --no-push`.
+
+Cloud Build pushes the configured contract tag and returns its immutable digest. The signer independently inspects that digest before signing; source stdout cannot select the result. A durable, generation-fenced submission intent lets retries rejoin an accepted build after a lost acknowledgement. Queueing is capped at two minutes and execution at 25 minutes, clipped to the remaining activity deadline. Each activity attempt has a 30-minute limit; three attempts with five-minute backoff must fit inside 45 minutes. Polling heartbeats and cancellation targets the exact accepted build ID. Managed teardown removes worker state; source-object cleanup names only the accepted storage generation.
+
+Uncommitted toolchain changes cannot be published under a commit's identity. The contract-specific tag does not overwrite another branch's toolchain.
+
+Hosted control-plane images carry `/opt/ge/runner-code/runner-contract.json`,
+selected by `GE_RUNNER_METADATA`. It records the build's source commit and
+expected toolchain even though the runtime has no repository checkout. The
+descriptor must contain a nonempty string contract; incomplete metadata raises
+a configuration error before image compatibility checks can be skipped. The
+contract includes `ge.recipe` over provider Docker instructions, bootstrap, the
+build script's static local Python import closure and selected backend settings
+and hooks, alongside Harbor and dependency labels. Leading docstrings, comments
+and formatting do not change it. Other job code still ships per job.
+Signed v2 publications require the runtime public PEM and the builder's separate
+private PEM, configured once as described in
+[runner-build setup](../../infra/beast/runner-publications.md). Missing or mismatched
+keys refuse preparation before evaluation attempts. The public key fingerprint
+scopes both workflow IDs, so legacy unsigned results and old signing authorities
+cannot block a new build. Both completed build results and queried publications
+must verify against runtime trust outside Temporal. Runner builds now route to
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage remains on the dataset
+queue. Run `ge_orchestrator.runner_main` with the private PEM on a dedicated
+trusted controller. It requires explicit `GE_RUNNER_PUBLICATION__CLOUD_BUILD__*` settings for the project, location, source bucket, dedicated build account and immutable toolchain image. The controller has no source-execution Docker daemon; fresh managed workers use restricted runner-repository credentials. The catalog worker refuses signing configuration and uses a separate dataset registry. Provision and verify the managed toolchain and IAM boundaries before enabling signing.
+The first launch after this contract extension needs a new publication unless
+one already exists. Manual `make build-batch-runner` remains an operator tool,
+not a required launch step.
+
+Apply migration `c81a9e20f601` and deploy API, evaluation worker, catalog orchestrator, dedicated runner builder
+and web together. Before enabling signing, complete the managed-build setup and verify that catalog and build accounts cannot read the private key or obtain controller authority. Downgrade clears preparation holds on finished jobs and refuses while
+unfinished jobs still hold them. An orchestrator still running the old code cannot serve the new workflow.
+
+
+### Live preparation validation before receipt signing (2026-10-01)
+
+Against the existing local Temporal server on an isolated dataset queue, three
+concurrent callers per provider joined one workflow run. The activities built
+clean commit `8a0be9238f2609c0d88ac3d4e1fcf1f3100b406f` on Beast and verified
+contract `6742b33d06af5928`. GCP published digest
+`122e3177588b70642a93721e60d7bf37f0aa04de7850d936dfdf3a35baa82fe5`;
+AWS published `436a58a98c53a033aa7619c1acb1dea5bb3855395aa1b94cc2ca0271969b38e5`.
+A second workflow per provider reused the same digest without rebuilding.
+The isolated feature app discovered both publications and changed readiness to
+ready. This validates publication and discovery, not a paid evaluation launch,
+AWS job-definition registration, production IAM application or deployment.
 
 ## Continuation kwargs at render (2026-10-02)
 

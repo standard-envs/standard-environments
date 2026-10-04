@@ -155,6 +155,9 @@ each judge source the picked credential can enumerate with that credential
 (`selected_account_catalog`, the roster's rule), so another key picked for the
 whole path, or refused by the provider, never hides the judge's own list.
 
+API `get_services` binds trusted Temporal publication verification to capable runner adapters before readiness checks.
+It preserves an already supplied verifier; [runner preparation](../runbooks/worker-loop.md) owns toolchain publication.
+
 API dependency wiring separates cold imported-trial artifact recovery from the
 primary object-storage adapter. Both point at the configured CAS, while their
 independent materialization semaphores keep trace browsing from occupying the

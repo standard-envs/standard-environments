@@ -454,12 +454,11 @@ def runner_contract_digest() -> str | None:
     requirements = requirements_ingredient()
     if requirements is None:
         return None
-    # Layer 7 adds the recipe to worker and image formulas together; its new
-    # contract rejects receipts retained under these early rollout formulas.
     return contract_digest(
         harbor_commit=harbor_commit_ingredient(),
         requirements=requirements,
         bootstrap=bootstrap_ingredient(),
+        recipe=recipe_ingredient(),
     )
 
 
@@ -477,6 +476,7 @@ def image_contract_digest(labels: Mapping[str, object]) -> str | None:
         harbor_commit=harbor_commit,
         requirements=requirements,
         bootstrap=bootstrap,
+        recipe=str(labels.get(RECIPE_LABEL) or ""),
     )
 
 
@@ -499,8 +499,8 @@ def contract_mismatch_reason(
     configured_reference: str | None = None,
     reference_setting: str | None = None,
 ) -> str | None:
-    """`runner_image_behind_contract`, or `None`; a digest-pinned reference
-    also names the setting to repoint, since a rebuild alone won't repair it."""
+    """Describe the toolchain refusal; launches prepare a replacement automatically."""
+    # Reference arguments stay accepted for callers that deploy independently.
     if worker_contract is None or image_contract == worker_contract:
         return None
     found = (
@@ -512,12 +512,7 @@ def contract_mismatch_reason(
         f"runner_image_behind_contract: {image_digest} {found} (commit "
         f"{source_commit or 'unknown'}, built {built_at or 'unknown'}), "
         f"worker wants {worker_contract}; "
-        "rebuild with `make build-batch-runner`"
-        + (
-            f"; then point {reference_setting} at the newly pushed image"
-            if configured_reference and "@sha256:" in configured_reference
-            else ""
-        )
+        "a compatible runner image is required"
     )
 
 

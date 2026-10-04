@@ -105,6 +105,9 @@ in the KMS vault instead of the file vault on a snapshotted disk.
 
 ## Consequences
 
+The API service dependency binds trusted Temporal publication verification to capable runner adapters.
+Runner-publication signing stays on the dedicated controller described in the [worker loop](../runbooks/worker-loop.md).
+
 - A dev sees and may cancel any user's runs, the owner's included; that is the
   admin reach this decision grants (principal, 2026-09-27). Spend stays apart:
   outside `local` a dev never retries another user's run group. A dev never

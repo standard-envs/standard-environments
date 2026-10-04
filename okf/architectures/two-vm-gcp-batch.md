@@ -348,11 +348,14 @@ launching worker's ge-core wheels from the shared CAS bucket (`-cas`, U9) before
 `ge_core.gcp_batch.runner` starts. `_create` ships them (`_code_env`) and puts
 `GE_CODE_STORE`/`GE_CODE_WHEELS` in the job's plain environment beside
 `GE_RUNNER_IMAGE`. `_runner_image` refuses, at submit and at every phase, an image
-whose toolchain contract differs or that has none (`runner_image_stale`), and one whose
-OCI entrypoint starts another provider's runner (`runner_image_wrong_provider`, read by
-`RegistryImageResolver.entrypoint_for` against the module in
-`expected_entrypoint("gcpbatch")`, derived from `LANES`); the
-manifest-schema label check (187) and the rebuild queue are gone. On 2026-09-30 an
+whose toolchain contract differs or that has none (`runner_image_stale`). The shared
+`provider_reason` refuses a readable OCI Entrypoint unless it exactly matches
+`expected_entrypoint("gcpbatch")` (`runner_image_wrong_provider`):
+`["python", "/opt/ge/runner_bootstrap.py", "ge_core.gcp_batch.runner"]`.
+Ordinary provider checks tolerate registry metadata read failures; fresh preparation holds
+on transport faults and requests repair for a missing manifest. The
+legacy manifest-schema label check (187) and its old rebuild queue are gone;
+current toolchain preparation uses Temporal as described below. On 2026-09-30 an
 `awsbatch` build pushed as `batch-runner:main` ran 15 graders into argparse exit 2;
 `build_batch_runner_image.py` now publishes each provider under its own repository
 (`PROVIDER_REPOSITORIES`: `gcpbatch` and `catalogsync` since the AWS lane's retirement). A deployed
@@ -537,9 +540,22 @@ The Batch job sets `install_gpu_drivers`, and a host script runs before the meta
 
 ## Verified runner adoption
 
-When publication verification is configured, mutable runner tags and retained digests differing from the configured immutable pin require the existing signed receipt before acceptance. Exact-digest inspection retains that verifier and cannot substitute a different publication. An explicitly configured immutable pin remains operator authority. An unsigned tag can recover a trusted compatible publication or enter automatic preparation through `runner_image_unverified`.
+## Runner preparation (2026-10-01)
 
-The GCP adapter can select an externally authenticated publication with fresh digest and provider-bootstrap validation. Before each new phase it invokes a preparation callback; accepted cloud jobs are recovered without rebuilding. The caller binds its callback through `runner_launch_preparation`. Original phase deadlines, reservation ownership and shutdown evidence remain intact.
+Before submitting either phase, the worker can prepare a provider-specific runner toolchain through Temporal. `GcpBatchRunner` selects a compatible configured digest or a signed replacement from the configured repository without editing the configured image reference. Per-job wheels still supply execution code; agent/grader VM isolation and retained-output grading remain in the phase protocol.
+
+Fresh launch probes verify availability of the selected tag or digest and any
+replacement publication without registry caches. Missing resolver, fresh digest resolution, labels or
+entrypoint inspection capability keeps preparation held. Each placement pass captures its
+fresh immutable digest and passes it to Batch creation, even if placement outlasts
+the tag cache or another job probes a repointed tag. New preparations still read
+the configured reference. Automatic replacement adoption requires
+an Ed25519 signed v2 receipt verified against a public key outside Temporal;
+namespace access alone cannot mint provenance. The build worker alone holds the
+private key, and workflow identities include its public fingerprint.
+See [signing setup](../../infra/beast/runner-publications.md).
+
+When publication verification is configured, mutable runner tags and retained digests differing from the configured immutable pin require the existing signed receipt before acceptance. Exact-digest inspection retains that verifier and cannot substitute a different publication. An explicitly configured immutable pin remains operator authority. An unsigned tag can recover a trusted compatible publication or enter automatic preparation through `runner_image_unverified`.
 
 A preparation wait releases both a recorded reservation retained for a cancelled quota retry and an unrecorded deterministic reservation recovered after a crash between reserve and create. After releasing a retained hold, it clears the skip-quota and old capacity-acquired state so resume acquires a new reservation. A timed-out recorded release stays durable and is retried before new placement; unresolved cleanup retains reservation accounting and creates no replacement. An unavailable reservation client also retains the recorded hold and its placement grant, even after `reserve_first` is disabled; preparation resume performs no allocation quota probes while cleanup is unresolved. Cancellation keeps the named hold for a later cleanup attempt when the client is restored. Accepted intended jobs are adopted before cleanup, and confirmed deletion clears old grant metadata before capacity is reacquired. The worker durably reacquires a shared VM slot before an idle phase resumes; the adapter carries that marker through placement copies and clears it on another no-allocation image or confirmed quota wait. Accepted intended jobs still bypass preparation and retain their live reservation.
 

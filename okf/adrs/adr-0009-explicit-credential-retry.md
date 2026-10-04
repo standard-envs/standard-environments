@@ -62,6 +62,9 @@ roles. Inferred retry reason codes change failure selection, not credential iden
 
 ## Enforcement and recovery
 
+A contract-only GCP readiness refusal admits a job into `runner_image` preparation with no attempt charged.
+Run-group children report `preparing_runner` for this hold and `checking_images` for deferred sandbox preflight.
+
 `reresolve_for_retry` validates the original bindings without querying candidate
 credentials. Run-group retry admission runs this check before constructing a
 replacement job, cloning gateway intent or reserving retry lineage. Existing

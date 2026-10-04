@@ -294,3 +294,27 @@ def test_a_held_job_reports_its_hold_through_the_phase_aware_stage_too() -> None
             "gcpbatch", status, None, publish_pending=True
         ) == ("agent", SandboxStage.PUBLISHING)
     assert run_group_phase_stage("gcpbatch", RunStatus.PENDING, None) is None
+
+
+@pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.RUNNING])
+def test_runner_preparation_precedes_capacity_and_has_a_visible_stage(status) -> None:
+    """A build wait cannot look like placement or a running VM."""
+    assert (
+        sandbox_stage("gcpbatch", status, None, runner_pending=True)
+        is SandboxStage.PREPARING_RUNNER
+    )
+    assert run_group_phase_stage("gcpbatch", status, None, runner_pending=True) == (
+        "agent",
+        SandboxStage.PREPARING_RUNNER,
+    )
+    assert (
+        sandbox_stage("gcpbatch", RunStatus.FAILED, None, runner_pending=True) is None
+    )
+
+
+def test_runner_preparation_preserves_the_grader_phase() -> None:
+    """Preparing a GCP grader image retains its durable handle phase."""
+    ref = _handle(phase=BatchPhase.GRADER, grader=None)
+    assert run_group_phase_stage(
+        "gcpbatch", RunStatus.RUNNING, ref, runner_pending=True
+    ) == ("grader", SandboxStage.PREPARING_RUNNER)
