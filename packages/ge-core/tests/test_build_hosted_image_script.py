@@ -30,20 +30,9 @@ def _load():
 
 def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
     mod = _load()
-    assert sorted(mod.IMAGES) == ["control-plane", "db-dump", "web"]
+    assert sorted(mod.IMAGES) == ["control-plane", "web"]
     for image in mod.IMAGES.values():
         assert image.dockerfile.is_file(), image.dockerfile
-
-
-def test_the_db_dump_image_carries_its_script_and_a_matching_client(tmp_path) -> None:
-    mod = _load()
-    mod.IMAGES["db-dump"].stage(tmp_path)
-    assert (tmp_path / "infra" / "db-dumps" / "dump.sh").is_file()
-    dockerfile = mod.IMAGES["db-dump"].dockerfile.read_text()
-    assert "POSTGRESQL_CLIENT_VERSION=18." in dockerfile
-    assert (
-        "docker.io" not in dockerfile and "FROM us-east1-docker.pkg.dev/" in dockerfile
-    )
 
 
 def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:

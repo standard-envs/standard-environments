@@ -429,8 +429,7 @@ def test_a_rerun_migration_never_starts_a_deploy() -> None:
 
 
 def test_every_file_a_released_image_archives_is_deployable() -> None:
-    """PR 527 review: what Deploy's images archive must deploy; db-dump rolls out
-    through Terraform's db_dump_image instead, like infra/main-vm."""
+    """PR 527 review: what Deploy's images archive must deploy."""
     mod = _load()
     tree = ast.parse((ROOT / "scripts" / "build_hosted_image.py").read_text())
     (rows,) = [

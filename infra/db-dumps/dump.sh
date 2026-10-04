@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# One logical dump of the GE database into the dump bucket: the nightly Cloud Run job.
-# It checks the dump before uploading and never replaces an object that already exists.
+# One logical dump of the GE database into GE_DB_DUMP_DEST/ge.dump on this Mac: the nightly
+# backup. A dump replaces last night's file only after it passes every check below.
 set -euo pipefail
+umask 077 # the dump holds user emails
 
-bucket="${GE_DB_DUMP_BUCKET:?GE_DB_DUMP_BUCKET is required}"
+dest="${GE_DB_DUMP_DEST:?GE_DB_DUMP_DEST is required}"
 database="${GE_DB_DUMP_DATABASE:-ge}"
 min_tables="${GE_DB_DUMP_MIN_TABLES:-100}"
 min_bytes="${GE_DB_DUMP_MIN_BYTES:-10000000}"
-storage_api="${GE_DB_DUMP_STORAGE_API:-https://storage.googleapis.com}"
-token_url="${GE_DB_DUMP_TOKEN_URL:-http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token}"
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/ge-db-dump.XXXXXX")"
+fail() {
+  echo "ge-db-dump: $*" >&2
+  exit 1
+}
+
+# An unmounted external drive must not become a folder on the boot disk.
+[[ -d "${dest}" ]] || fail "destination ${dest} is missing (drive not mounted?)"
+# Beside the destination, so the final rename is atomic and nothing lands under /tmp.
+work="$(mktemp -d "${dest}/.ge-db-dump.XXXXXX")"
 sockets=""
 proxy_pid=""
 cleanup() {
@@ -21,18 +28,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-fail() {
-  echo "ge-db-dump: $*" >&2
-  exit 1
-}
-
-# In the job, the pinned proxy logs in as the job's own IAM database user.
+# The pinned proxy logs in as the dump account's IAM database user, impersonated by the operator.
 if [[ -n "${GE_DB_DUMP_INSTANCE:-}" ]]; then
   PGUSER="${GE_DB_DUMP_USER:?GE_DB_DUMP_USER is required with GE_DB_DUMP_INSTANCE}"
-  # Short and outside TMPDIR: libpq refuses socket paths over 103 bytes.
-  sockets="$(mktemp -d /tmp/ge-sql.XXXXXX)"
-  cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn "${GE_DB_DUMP_INSTANCE}" \
-    >"${work}/proxy.log" 2>&1 &
+  impersonate=()
+  if [[ -n "${GE_DB_DUMP_IMPERSONATE:-}" ]]; then
+    impersonate=(--impersonate-service-account "${GE_DB_DUMP_IMPERSONATE}")
+  fi
+  # Short and outside /tmp: libpq refuses socket paths over 103 bytes.
+  socket_root="${GE_DB_DUMP_SOCKET_ROOT:-${HOME}/.cache}"
+  mkdir -p "${socket_root}"
+  sockets="$(mktemp -d "${socket_root}/ge-sql.XXXXXX")"
+  cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn ${impersonate[@]+"${impersonate[@]}"} \
+    "${GE_DB_DUMP_INSTANCE}" >"${work}/proxy.log" 2>&1 &
   proxy_pid=$!
   PGHOST="${sockets}/${GE_DB_DUMP_INSTANCE}"
   for _ in $(seq 1 60); do
@@ -63,7 +71,6 @@ pg_dump --format=custom --no-owner --no-acl --file="${dump}"
 head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |
   awk '/^COPY /{copy=1; next} copy && !seen && $0 != "\\." {print; seen=1}')"
 [[ "${head}" =~ ^[A-Za-z0-9_]+$ ]] || fail "unexpected Alembic head: ${head}"
-object="ge/${stamp:0:4}/${stamp:4:2}/ge-${stamp}-${head}"
 
 bytes="$(wc -c <"${dump}" | tr -d ' ')"
 ((bytes >= min_bytes)) || fail "dump is ${bytes} bytes, under the ${min_bytes}-byte floor"
@@ -73,64 +80,29 @@ grep -q ' TABLE DATA public alembic_version ' "${work}/toc" ||
   fail "the dump has no alembic_version data"
 ((tables >= min_tables)) || fail "dump holds ${tables} tables, under the floor of ${min_tables}"
 
-python3 - "${dump}" "${work}/manifest.json" "${object}" "${bytes}" "${tables}" "${head}" \
+python3 - "${dump}" "${work}/manifest.json" "${stamp}" "${bytes}" "${tables}" "${head}" \
   "${server_num}" "${client_version}" <<'PY'
-import base64, hashlib, json, os, sys
+import hashlib, json, sys
 
-dump, out, object_name, size, tables, head, server, client = sys.argv[1:]
-md5, sha256 = hashlib.md5(), hashlib.sha256()
+dump, out, stamp, size, tables, head, server, client = sys.argv[1:]
+sha256 = hashlib.sha256()
 with open(dump, "rb") as handle:
     for block in iter(lambda: handle.read(1 << 20), b""):
-        md5.update(block)
         sha256.update(block)
 manifest = {
-    "object": f"{object_name}.dump",
+    "dumped_at": stamp,
     "bytes": int(size),
-    "md5": base64.b64encode(md5.digest()).decode(),
     "sha256": sha256.hexdigest(),
     "table_data_entries": int(tables),
     "alembic_head": head,
     "server_version_num": int(server),
     "pg_dump_version": client,
-    "execution": os.environ.get("CLOUD_RUN_EXECUTION", ""),
 }
 with open(out, "w") as handle:
     json.dump(manifest, handle, indent=2)
 PY
 
-token="$(curl -fsS -H 'Metadata-Flavor: Google' "${token_url}" |
-  python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')"
-
-md5_of() {
-  python3 - "$1" <<'PY'
-import base64, hashlib, sys
-
-digest = hashlib.md5()
-with open(sys.argv[1], "rb") as handle:
-    for block in iter(lambda: handle.read(1 << 20), b""):
-        digest.update(block)
-print(base64.b64encode(digest.digest()).decode())
-PY
-}
-
-# ifGenerationMatch=0 refuses to replace an existing object; GCS's size and md5 must match.
-upload() {
-  local file="$1" name="$2" content_type="$3" encoded status
-  encoded="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${name}")"
-  status="$(curl -sS -o "${work}/response" -w '%{http_code}' -X POST -T "${file}" \
-    -H "Authorization: Bearer ${token}" -H "Content-Type: ${content_type}" \
-    "${storage_api}/upload/storage/v1/b/${bucket}/o?uploadType=media&ifGenerationMatch=0&name=${encoded}")"
-  [[ "${status}" == 200 ]] || fail "upload of ${name} answered ${status}: $(head -c 500 "${work}/response")"
-  if ! python3 - "${work}/response" "$(wc -c <"${file}" | tr -d ' ')" "$(md5_of "${file}")" <<'PY'; then
-import json, sys
-
-stored = json.load(open(sys.argv[1]))
-sys.exit(0 if (str(stored.get("size")), stored.get("md5Hash")) == (sys.argv[2], sys.argv[3]) else 1)
-PY
-    fail "GCS stored ${name} with a different size or md5"
-  fi
-}
-
-upload "${dump}" "${object}.dump" application/octet-stream
-upload "${work}/manifest.json" "${object}.json" application/json
-echo "ge-db-dump: wrote gs://${bucket}/${object}.dump (${bytes} bytes, ${tables} tables, head ${head})"
+# Only a dump that passed every check replaces last night's; rename is atomic on one disk.
+mv -f "${dump}" "${dest}/ge.dump"
+mv -f "${work}/manifest.json" "${dest}/ge.json"
+echo "ge-db-dump: wrote ${dest}/ge.dump (${bytes} bytes, ${tables} tables, head ${head})"

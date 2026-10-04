@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Nightly Database Dumps"
-description: "Turn on, check, restore from, and copy to a Mac the nightly pg_dump of the ge database, which no rule ever deletes."
+description: "Install, check and restore from the nightly local backup: a verified pg_dump of ge plus a copy of new CAS objects, kept on the operator's Mac."
 resource: "infra/db-dumps/dump.sh"
 tags:
   - runbook
@@ -9,26 +9,26 @@ tags:
   - cloud-sql
   - database
   - backup
-timestamp: "2026-09-30T21:17:48Z"
+timestamp: "2026-10-04T20:41:19Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/db_dumps.tf"
   - resource: "infra/control-plane/scripts/grant_db_dump.sql"
-  - resource: "images/db-dump/Dockerfile"
-  - resource: "infra/db-dumps/pull.sh"
-  - resource: "infra/db-dumps/install-pull-agent.sh"
+  - resource: "infra/db-dumps/nightly.sh"
+  - resource: "infra/db-dumps/install-backup-agent.sh"
 covers:
   - "infra/db-dumps/**"
   - "images/db-dump/**"
+  - "scripts/build_hosted_image.py"
+  - "mise.toml"
   - "infra/control-plane/dev/db_dumps.tf"
   - "infra/control-plane/scripts/grant_db_dump.sql"
-  - "scripts/build_hosted_image.py"
 verified:
-  by: "parity-lane-c"
-  at: "2026-09-30T21:17:48Z"
-  method: "Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
+  by: "claude/local-db-backups"
+  at: "2026-10-04T20:41:19Z"
+  method: "Read against infra/db-dumps/{dump,nightly,install-backup-agent,restore}.sh, db_dumps.tf, grant_db_dump.sql and mise.toml db-dumps tasks; test_db_dump_script (10, real PostgreSQL 18 cluster; 7 red on the old script) and test_db_backup_agent_script (8) green; terraform test 12 passed; live plan 1 add, 2 destroy (empty bucket and its IAM); live check: the dump role exists but grant_db_dump.sql was never applied (no SELECT). Earlier: Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
   status: pass
-stale_after: "2027-03-29"
+stale_after: "2027-10-04"
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/cloud-sql-database-cutover.md"
@@ -40,63 +40,42 @@ supersedes: []
 
 # Nightly Database Dumps
 
-Every night at 05:30 UTC a Cloud Run job, `ge-dev-db-dump`, runs `pg_dump --format=custom`
-against `ge` on `ge-dev-pg` and writes the dump and a JSON manifest to
-`gs://general-envs-poc-20260824-db-dumps/ge/YYYY/MM/ge-<UTC stamp>-<Alembic head>.{dump,json}`;
-the head is read from the dump itself, so a migration committing mid-night cannot mislabel it.
-Cloud SQL's own backups (seven, plus seven days of point-in-time recovery) go when the
-instance or project goes; these dumps are kept until someone deletes them by hand.
+Every night at 04:00 local time a launchd agent on the operator's Mac runs
+`infra/db-dumps/nightly.sh`. It does two things, and always tries both:
+
+1. **Database:** `dump.sh` runs `pg_dump --format=custom` against `ge` on `ge-dev-pg` and keeps
+   one file, `~/Backups/ge-db/ge.dump`, with its manifest `ge.json` (size, SHA-256, table count,
+   Alembic head read from the dump itself). A new dump replaces last night's only after it
+   passes every check, by an atomic rename on the same disk; a failed night leaves the previous
+   good dump in place.
+2. **Run data:** `gcloud storage rsync --recursive --no-clobber` copies objects in
+   `gs://<project>-cas` that `~/Backups/ge-cas` lacks. It never deletes a local copy, so a
+   mistaken delete in the cloud stays recoverable here; CAS objects are named by their content,
+   so nothing is stored twice.
+
+Any failure raises a macOS notification ("GE backup failed") and is logged to
+`~/Library/Logs/ge-backup.log`. There is no cloud copy of the dumps: Cloud SQL's own backups
+(seven, plus seven days of point-in-time recovery) cover the cloud side and go with the project;
+this Mac is the copy that survives that.
 
 ## What protects a dump
 
-- No lifecycle rule deletes anything, and there is no retention policy or lock: a person can
-  still delete a dump on purpose.
-- Versioning is on and soft delete keeps a deleted object for 90 days, so a mistaken delete
-  or overwrite by an owner can be undone for that long.
-- The job's account, `ge-dev-db-dump`, holds only `roles/storage.objectCreator` on the bucket
-  and uploads with `ifGenerationMatch=0`: it can add dumps, never read, replace or delete one.
-- In Postgres the same account is an IAM user with `SELECT` only (`grant_db_dump.sql`, plus
-  default privileges on tables the migrator creates later).
-- The bucket is ARCHIVE class, private, uniform access; Terraform has `prevent_destroy` on it.
-- Deleting the whole project would take the bucket with it; the Mac pull below is the copy
-  that survives that.
+- Before replacing anything, `dump.sh` refuses a `pg_dump` whose major differs from the
+  server's, a dump under 10 MB, a table-of-contents with fewer than 100 `TABLE DATA` entries or
+  without `alembic_version`.
+- It logs in as `ge-dev-db-dump`, an IAM database user with `SELECT` only
+  (`grant_db_dump.sql`, plus default privileges on tables the migrator creates later). The Mac
+  reaches it through the pinned `cloud-sql-proxy` with `--impersonate-service-account`; only
+  `operator_impersonator_member` holds Token Creator on that account (`db_dumps.tf`).
+- The dump is written mode 0600 (it holds user emails), and its work files sit beside the
+  destination, never under `/tmp`; the proxy socket lives under `~/.cache` for the run only.
+- A destination folder that does not exist (an unmounted external drive) is never created:
+  the run logs `destination ... is missing` and fails without writing to the boot disk.
 
-Before uploading, `dump.sh` refuses a `pg_dump` whose major differs from the server's, a dump
-under 10 MB, a table-of-contents with fewer than 100 `TABLE DATA` entries or without
-`alembic_version`. GCS's reported size and md5 must match the file.
+## Install
 
-## Alerts
-
-`alert_email` feeds the one notification channel, shared with the main VM's connection alert.
-The address is never committed: put `alert_email = "<address>"` in
-`infra/control-plane/dev/local.auto.tfvars` (gitignored, loaded automatically), or export
-`TF_VAR_alert_email`, for every plan and apply. A plan without it plans to delete the channel,
-and once `db_dump_image` is set the plan refuses to run without it.
-
-Two policies email it once the job exists: `ge-dev-db-dump failed` (any failed execution) and
-`ge-dev-db-dump stale` (no successful execution in 26 hours: two hours without one, held for
-24, so a new job with no history also gets a full day before it counts as stale; this also
-catches a scheduler that never fires). On either, read the execution:
-
-```sh
-gcloud run jobs executions list --job ge-dev-db-dump --region us-east1 --limit 5
-gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="ge-dev-db-dump"' --limit 50 --freshness 2d
-```
-
-The `ge-db-dump:` line says which check failed. When the dump nears 1 GB, raise the job's
-2 GiB memory in `db_dumps.tf`: Cloud Run keeps `/tmp` in memory.
-
-## Turn it on
-
-1. Build and push the image from a clean `main` on beast:
-   `uv run python scripts/build_hosted_image.py db-dump` prints `pushed .../db-dump@sha256:...`.
-   It builds on the control-plane image's base mirrored in Artifact Registry, with the PGDG
-   `postgresql-client-18` pinned in the Dockerfile to the server's minor.
-2. With `alert_email` set as above, `mise run control-plane:tf:plan`, check it adds the bucket,
-   the dump account, the SQL user and the IAM bindings, then apply. The scheduler's account
-   arrives with the job in step 4.
-3. Grant the dump user as the migrator: open the migrator connection as in section 2 of the
-   [cutover runbook](cloud-sql-database-cutover.md) (`control-plane:db:prepare`, impersonate
+1. Grant the dump user as the migrator, once: open the migrator connection as in section 2 of
+   the [cutover runbook](cloud-sql-database-cutover.md) (`control-plane:db:prepare`, impersonate
    the migrator, `control-plane:db:proxy`), then in another terminal:
 
    ```sh
@@ -106,14 +85,18 @@ The `ge-db-dump:` line says which check failed. When the dump nears 1 GB, raise 
      -v migrator_user=ge-dev-migrator@general-envs-poc-20260824.iam \
      -f infra/control-plane/scripts/grant_db_dump.sql
    ```
-4. Set `db_dump_image` to the pushed digest in `dev.auto.tfvars`, plan and apply: the job, its
-   scheduler account and schedule, and both alerts appear.
-5. Run it once and check the result:
-   `gcloud run jobs execute ge-dev-db-dump --region us-east1 --wait`, then
-   `gcloud storage ls -l gs://general-envs-poc-20260824-db-dumps/ge/**`.
-6. Prove the alert reaches you: execute once with
-   `--update-env-vars GE_DB_DUMP_MIN_TABLES=100000` (it fails and uploads nothing), wait for the
-   email, then run step 5 again. `--update-env-vars` on `execute` affects that execution only.
+2. `mise run db-dumps:install` reads the instance, dump account and database user from
+   `terraform output`, copies `dump.sh` and `nightly.sh` to
+   `~/Library/Application Support/ge-backup/` (a branch switch does not change what runs; rerun
+   the install after either script changes), creates `~/Backups/ge-db` and `~/Backups/ge-cas`,
+   and loads `com.general-environments.ge-backup`. It needs `gcloud`, `cloud-sql-proxy` (from
+   mise), `pg_dump`, `pg_restore` and `psql` on PATH and refuses otherwise.
+3. Run it once now with `mise run db-dumps:run`, then read `~/Library/Logs/ge-backup.log`.
+   The first CAS copy downloads the whole bucket; later nights copy only new objects.
+
+For an external drive, install with `GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db` and
+`GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-cas`; `GE_BACKUP_HOUR` moves the schedule. Remove the
+agent with `launchctl bootout gui/$(id -u)/com.general-environments.ge-backup`.
 
 ## Restore a dump
 
@@ -121,38 +104,24 @@ Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
 `restore.sh` refuses any other name, and any server but this machine's:
 
 ```sh
-gcloud storage cp gs://"$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)"/ge/2026/10/<name>.dump /tmp/
-mise run db-dumps:restore /tmp/<name>.dump ge_test_restore
+mise run db-dumps:restore ~/Backups/ge-db/ge.dump ge_test_restore
 ```
 
-It prints the restored database's Alembic head. That head must equal the manifest's `alembic_head`. Reading an ARCHIVE object costs a small
-per-GB fee. Putting a restored copy back into production is a cutover, done with the
-[cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
-
-## Copy dumps to the Mac
-
-`mise run db-dumps:pull-install` installs a launchd agent that runs `infra/db-dumps/pull.sh`
-daily at 08:00 local time (or on wake, if the Mac slept through it) with your own `gcloud`
-login. It copies every dump and manifest the destination does not have yet, keeping the
-bucket's `ge/YYYY/MM/` layout, and never deletes or replaces a local or remote copy.
-
-- The destination is `GE_DB_DUMP_DEST`, default `~/Backups/ge-db-dumps` (created at install).
-  For an external drive, install with `GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db-dumps`; that
-  folder is never created by the agent, so while the drive is unmounted each run logs
-  `destination ... is missing` and exits 1 without writing to the boot disk.
-- Log: `~/Library/Logs/ge-db-dumps-pull.log`. Run it by hand with `mise run db-dumps:pull`.
-- The installer copies the script to `~/Library/Application Support/ge-db-dumps/`, so a branch
-  switch in the checkout does not change what runs; rerun the install after `pull.sh` changes.
-- Remove it with `launchctl bootout gui/$(id -u)/com.general-environments.ge-db-dumps-pull`.
+It prints the restored database's Alembic head, which must equal `alembic_head` in
+`~/Backups/ge-db/ge.json`. Putting a restored copy back into production is a cutover, done
+with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
 
 ## Cost
 
-About 50 MB a night today, growing with the database (roughly 5.5 MB a day of database, so
-~380 MB a night in a year, an estimate). In ARCHIVE that stays under a dollar for the first
-year; the nightly job fits Cloud Run's and Cloud Scheduler's free tiers (list prices, not
-checked against a bill).
+The database was 841 MB on 2026-10-04; a compressed custom-format dump was about 50 MB in
+September. Downloading it nightly is internet egress of cents a day. The first CAS copy is about
+350 GiB of egress (roughly $40 at list price, once); later nights copy only new objects (list
+prices, not checked against a bill).
 
+## History
 
-## Runner preparation (2026-10-01)
-
-`build_hosted_image.py` now stages runner-contract metadata when building the control-plane image. The `db-dump` image still stages its own dump script and PostgreSQL client; runner preparation neither schedules dumps nor changes their image or database identity.
+Until 2026-10-04 (#533) the plan was a Cloud Run job uploading to an ARCHIVE bucket
+(`<project>-db-dumps`) that the Mac pulled from. It was never switched on (no image was ever
+set), and the operator chose local-only backups instead: a second cloud copy in the same
+project is not a backup. The bucket, its job, scheduler and alerts, and the `db-dump` image
+were removed.
