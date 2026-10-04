@@ -677,7 +677,7 @@ and terminal-recovery tests cover these boundaries; cloud provisioning and deplo
 
 ## Skill2Env conversion boundary
 
-Imported skills are untrusted data, including their instructions and scripts. Skill2Env generation uses an owner-scoped native credential in bounded no-socket containers; a separate credential-free process performs local Harbor validation. Intake limits and immutable source snapshots, isolated source builds, denied task networks, and owner-scoped receipts are implemented local controls. A runtime-quality receipt does not grant publication: generated lineage has a database security-approval guard. Hosted enablement and cloud IAM acceptance are deferred; publication review is a later workflow. See [the conversion contract](skill2env.md).
+Imported skills are untrusted data, including their instructions and scripts. Skill2Env generation uses an owner-scoped native credential in bounded no-socket containers; a separate credential-free process performs local Harbor validation. Intake limits and immutable source snapshots, isolated source builds, denied task networks, and owner-scoped receipts are implemented local controls. A runtime-quality receipt does not grant publication: generated lineage has a database security-approval guard. Hosted enablement and cloud IAM acceptance are deferred; publication review is a later workflow. See [the privacy and lifecycle contract](skill2env-08.md).
 
 API intake streams downloads and archive members to bounded temporary files,
 rejects YAML aliases before upstream parsing, and bounds long-line inventory
