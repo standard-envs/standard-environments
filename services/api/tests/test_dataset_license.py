@@ -524,3 +524,17 @@ def test_markdown_link_marker_keeps_its_target_when_a_note_follows() -> None:
 
         assert candidate is not None, value
         assert candidate.expression == "MIT", value
+
+
+def test_note_that_names_a_license_is_not_a_match() -> None:
+    """A source note may say where the id was read, never name a licence itself."""
+    lines = (
+        "- License: MIT (dual-licensed with GPL-3.0)",
+        "- License: MIT (not MIT; see LICENSE)",
+        "- License: Apache-2.0 (MIT-licensed code inside).",
+        "- License: CC-BY-4.0 (code under the Apache License 2.0)",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line

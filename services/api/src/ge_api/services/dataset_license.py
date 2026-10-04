@@ -16,7 +16,7 @@ _LICENSE_MARKER = re.compile(
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
 # One closed note after the id, as in "MIT (upstream LICENSE)". Text after the
 # note is never dropped, so a marker that says more stays unresolved.
-_TRAILING_NOTE = re.compile(r"\s+\([^()]*\)$")
+_TRAILING_NOTE = re.compile(r"\s+\(([^()]*)\)$")
 
 #: The candidate filenames this extractor reads, shared with the admission
 #: side (ticket 134 P2-a) so both name the same evidence in one place.
@@ -70,6 +70,12 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-nc-4.0": "CC-BY-NC-4.0",
     "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
 }
+
+# Any alias spelled inside a source note: "MIT (dual-licensed with GPL-3.0)" names
+# a second licence, so the marker is no longer one id and stays unresolved.
+_ALIAS_IN_NOTE = re.compile(
+    r"(?<!\w)(?:" + "|".join(re.escape(alias) for alias in _SPDX_ALIASES) + r")(?!\w)"
+)
 
 # Checked only against a LICENSE file's own canonical grant text, never a
 # title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
@@ -248,8 +254,13 @@ def _signature_license(text: str) -> str | _Ambiguous | None:
 
 def _resolve_alias(value: str) -> str | None:
     """Resolve one SPDX id, optionally backticked and followed by one closed note.
-    Anything else, including text after the note, is no match."""
-    stripped = _TRAILING_NOTE.sub("", value.strip().rstrip(".")).strip()
+    Text after the note, or a note that itself names a licence, is no match."""
+    stripped = value.strip().rstrip(".")
+    note = _TRAILING_NOTE.search(stripped)
+    if note is not None:
+        if _ALIAS_IN_NOTE.search(note.group(1).casefold()):
+            return None
+        stripped = stripped[: note.start()].strip()
     link = _MARKDOWN_LINK.fullmatch(stripped)
     if link is not None:
         stripped = link.group(1).strip()
