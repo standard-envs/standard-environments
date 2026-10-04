@@ -561,3 +561,88 @@ async def test_two_worker_sequence_cannot_flip_selected_generation(session, chan
     assert len(new_runner.inspections) == 2
     policy = await current._selected_runner_policy(session, "gcpbatch")
     assert policy.preparation_identity == before[0]
+
+
+@pytest.mark.parametrize("retained", [False, True])
+async def test_publication_configuration_error_isolates_policy_lane(
+    database_url, engine, session, monkeypatch, retained
+):
+    """Bad lane configuration preserves its selection and removes unserved lanes."""
+    from uuid import uuid4
+
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+    from ge_worker.control_lease import acquire_control_lease
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    service, bad = worker(session, request, request.repository + ":new")
+    deployment = "policy-config-" + uuid4().hex
+    service._services = replace(
+        service._services,
+        settings=service._services.settings.model_copy(
+            update={"deployment_name": deployment}
+        ),
+    )
+    lease = await acquire_control_lease(
+        database_url, deployment, on_lost=lambda _: None, watch_seconds=60
+    )
+    service._control_lease = lease
+
+    def missing_key(*args):
+        """Exercise the production trust-loader error through policy publication."""
+        raise RunnerPublicationConfigurationError("PUBLIC_KEY_FILE is unset")
+
+    monkeypatch.setattr(bad, "runner_image_request", missing_key)
+    try:
+        initial = {"retired": (request.workflow_id, request.repository + ":retired")}
+        if retained:
+            initial["gcpbatch"] = (request.workflow_id, request.repository + ":old")
+        await lease.publish_runner_policy(deployment, initial)
+        before = await lease.connection.fetchrow(
+            "SELECT * FROM runner_preparation_policies "
+            "WHERE deployment = $1 AND environment = 'gcpbatch'",
+            deployment,
+        )
+        await service.publish_runner_policy()
+        after = await lease.connection.fetchrow(
+            "SELECT * FROM runner_preparation_policies "
+            "WHERE deployment = $1 AND environment = 'gcpbatch'",
+            deployment,
+        )
+        assert before == after
+        rows = await lease.connection.fetch(
+            "SELECT environment, configured_reference FROM "
+            "runner_preparation_policies WHERE deployment = $1",
+            deployment,
+        )
+        assert {r["environment"]: r["configured_reference"] for r in rows} == {
+            **({"gcpbatch": request.repository + ":old"} if retained else {}),
+        }
+    finally:
+        await lease.connection.execute(
+            "DELETE FROM runner_preparation_policies WHERE deployment = $1", deployment
+        )
+        await lease.release()
+
+
+async def test_unexpected_policy_error_still_refuses_startup(session, monkeypatch):
+    """Only operator configuration faults are isolated at policy publication."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    service, runner = worker(session, request, request.repository + ":main")
+    lease = SimpleNamespace(publish_runner_policy=AsyncMock())
+    service._control_lease = lease
+
+    def unexpected(*args):
+        """Programming faults must remain visible instead of being treated as config."""
+        raise RuntimeError("unexpected request failure")
+
+    monkeypatch.setattr(runner, "runner_image_request", unexpected)
+    with pytest.raises(RuntimeError, match="unexpected request failure"):
+        await service.publish_runner_policy()
+    lease.publish_runner_policy.assert_not_awaited()

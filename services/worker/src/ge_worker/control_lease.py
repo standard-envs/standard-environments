@@ -9,7 +9,7 @@ import hashlib
 import logging
 import os
 import socket
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import asyncpg
@@ -67,7 +67,11 @@ class ControlLease:
     _session_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     async def publish_runner_policy(
-        self, deployment: str, requests: Mapping[str, tuple[str, str]]
+        self,
+        deployment: str,
+        requests: Mapping[str, tuple[str, str]],
+        *,
+        retain: Sequence[str] = (),
     ) -> None:
         """Publish on the live SQL session holding this deployment lease."""
         async with self._session_lock:
@@ -119,7 +123,7 @@ class ControlLease:
                     "DELETE FROM runner_preparation_policies WHERE deployment = $1 "
                     "AND NOT (environment = ANY($2::text[]))",
                     deployment,
-                    list(requests),
+                    [*requests, *retain],
                 )
 
     async def release(self) -> None:

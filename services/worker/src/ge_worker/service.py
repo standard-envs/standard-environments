@@ -219,6 +219,7 @@ from ge_core.runner_images import (
     repository_of,
     runner_launch_preparation,
 )
+from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
@@ -2092,19 +2093,30 @@ class JobService:
         """Only this deployment's control holder selects identities before admission."""
         if self._control_lease is None:
             return
-        requests = {}
+        requests: dict[str, tuple[str, str]] = {}
+        retained: list[str] = []
         for environment, runner in self._services.runners.items():
             if environment in RUNNER_IMAGE_LANES and isinstance(
                 runner, RunnerImagePreparation
             ):
-                request = await asyncio.to_thread(
-                    runner.runner_image_request, environment
-                )
+                try:
+                    request = await asyncio.to_thread(
+                        runner.runner_image_request, environment
+                    )
+                except RunnerPublicationConfigurationError:
+                    logger.exception(
+                        "runner policy for %s not published; keeping selection",
+                        environment,
+                    )
+                    retained.append(environment)
+                    continue
                 requests[environment] = (
                     request.workflow_id,
                     runner.runner_image_reference,
                 )
-        await self._control_lease.publish_runner_policy(self.deployment, requests)
+        await self._control_lease.publish_runner_policy(
+            self.deployment, requests, retain=retained
+        )
 
     async def _selected_runner_policy(
         self, session: AsyncSession, environment: str
