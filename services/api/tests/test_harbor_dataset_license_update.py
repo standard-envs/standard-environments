@@ -11,7 +11,11 @@ everywhere else, and a dataset-field edit is genuinely not.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
@@ -25,11 +29,14 @@ from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.exceptions import ApplicationError
 
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import PublicationPrecheck
 from ge_core.layer_manifest import digest_bytes
+from ge_orchestrator.dataset_activities import DatasetActivities
+from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
 
 
 def _revise_manifest(
@@ -242,3 +249,157 @@ async def test_metadata_update_is_idempotent(
     row = await _published_row(session, first_update.dataset_identity)
     assert row.license_expression == "MIT"
     assert row.manifest_digest == canonical_import.manifest_digest
+
+
+async def _verify_stage(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    manifest_digest: str,
+    publication_dataset_id: UUID | None,
+    task_total: int,
+) -> dict[str, object]:
+    """Run the pipeline's verify activity for one run row over the test session."""
+    activities = DatasetActivities(settings=SimpleNamespace())  # type: ignore[arg-type]
+    run = SimpleNamespace(
+        manifest_digest=manifest_digest,
+        publication_dataset_id=publication_dataset_id,
+        task_total=task_total,
+    )
+    recorded: dict[str, object] = {}
+
+    async def load_context(request: DatasetWorkflowInput) -> SimpleNamespace:
+        """The run row verify reads, without a pipeline registry behind it."""
+        del request
+        return SimpleNamespace(run=run)
+
+    async def record_update(run_id: str, **values: object) -> None:
+        """Keep what verify would have written to the run row."""
+        del run_id
+        recorded.update(values)
+
+    @asynccontextmanager
+    async def test_session_scope(settings: object) -> AsyncIterator[AsyncSession]:
+        """Hand verify the suite's own rolled-back session."""
+        del settings
+        yield session
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.session_scope", test_session_scope
+    )
+    await activities.verify(
+        DatasetWorkflowInput(run_id="run", definition_id="definition", definition={})
+    )
+    return recorded
+
+
+async def test_verify_finds_the_publication_a_license_only_update_kept(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row keeps its first manifest digest, so the run's own digest misses it;
+    the dataset id the publish stage recorded on the run names it instead."""
+    publisher = publisher_factory(valid_storage())
+    await publisher.publish(canonical_import)
+    relicensed = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "MIT",
+            "license_source": "urn:ge:test:ticket134:license",
+        },
+    )
+    updated = await publisher.publish(relicensed)
+    assert [item.code for item in updated.diagnostics] == ["license_metadata_updated"]
+    row = await _published_row(session, updated.dataset_identity)
+    assert row.manifest_digest != relicensed.manifest_digest
+
+    recorded = await _verify_stage(
+        session,
+        monkeypatch,
+        manifest_digest=relicensed.manifest_digest,
+        publication_dataset_id=row.dataset_id,
+        task_total=len(relicensed.manifest.tasks),
+    )
+
+    assert recorded == {"stage": "verify"}
+
+
+async def test_verify_still_finds_a_normal_publication_by_its_manifest_digest(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first publish is found by digest alone, before the run names a dataset."""
+    publisher = publisher_factory(valid_storage())
+    first = await publisher.publish(canonical_import)
+    assert first.status == "accepted"
+
+    recorded = await _verify_stage(
+        session,
+        monkeypatch,
+        manifest_digest=canonical_import.manifest_digest,
+        publication_dataset_id=None,
+        task_total=len(canonical_import.manifest.tasks),
+    )
+
+    assert recorded == {"stage": "verify"}
+
+
+@pytest.mark.parametrize("names_a_dataset", [False, True])
+async def test_verify_refuses_a_run_whose_publication_never_landed(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    names_a_dataset: bool,
+) -> None:
+    """Neither the digest nor a dataset id that names no row counts as published."""
+    publisher = publisher_factory(valid_storage())
+    await publisher.publish(canonical_import)
+
+    with pytest.raises(ApplicationError) as caught:
+        await _verify_stage(
+            session,
+            monkeypatch,
+            manifest_digest="sha256:" + "0" * 64,
+            publication_dataset_id=uuid4() if names_a_dataset else None,
+            task_total=len(canonical_import.manifest.tasks),
+        )
+
+    assert caught.value.type == "publication_missing"
+
+
+async def test_verify_checks_the_task_count_of_a_license_only_update(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding the row by dataset id does not skip the membership count check."""
+    publisher = publisher_factory(valid_storage())
+    await publisher.publish(canonical_import)
+    relicensed = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": "MIT",
+            "license_source": "urn:ge:test:ticket134:license",
+        },
+    )
+    updated = await publisher.publish(relicensed)
+    row = await _published_row(session, updated.dataset_identity)
+
+    with pytest.raises(ApplicationError) as caught:
+        await _verify_stage(
+            session,
+            monkeypatch,
+            manifest_digest=relicensed.manifest_digest,
+            publication_dataset_id=row.dataset_id,
+            task_total=len(relicensed.manifest.tasks) + 1,
+        )
+
+    assert caught.value.type == "publication_count_mismatch"

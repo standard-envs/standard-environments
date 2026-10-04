@@ -66,7 +66,11 @@ from ge_api.services.bundles import (
     infer_dataset_summary,
     parse_bundle,
 )
-from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES, extract_license
+from ge_api.services.dataset_license import (
+    LICENSE_EVIDENCE_FILENAMES,
+    LicenseCandidate,
+    extract_license,
+)
 
 # The private names below are imported rather than reimplemented on purpose.
 # Every one of them is an algorithm the importer re-derives and compares against
@@ -116,10 +120,12 @@ __all__ = [
     "MANIFEST_NAME",
     "CuratedEnvelope",
     "CurationMetrics",
+    "BundleLicense",
     "CurationRefused",
     "curate_dataset",
     "digest_bytes",
     "prune_pool",
+    "read_bundle_license",
     "write_manifest",
     "write_object",
 ]
@@ -927,13 +933,6 @@ def _dataset_readme_taxonomy(
     )
 
 
-#: LICENSE_EVIDENCE_FILENAMES minus README.md, which the taxonomy reader
-#: already covers separately below.
-_LICENSE_FILENAMES: tuple[str, ...] = tuple(
-    name for name in LICENSE_EVIDENCE_FILENAMES if name != "README.md"
-)
-
-
 def _check_license_evidence(
     path: PurePosixPath, content: bytes, evidence: Mapping[str, str]
 ) -> None:
@@ -965,7 +964,8 @@ def _dataset_readme_license(
         return "UNKNOWN", None
     read_paths: set[str] = set()
     readmes: dict[str, str] = {}
-    for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
+    license_files: dict[str, str] = {}
+    for path, is_readme in _license_candidates(source_tasks_path):
         try:
             content = reader.read_manifest(root_fd, path, limits)
         except _Refusal as exc:
@@ -973,26 +973,82 @@ def _dataset_readme_license(
             continue
         read_paths.add(path.as_posix())
         _check_license_evidence(path, content, license_evidence)
-        readmes[path.as_posix()] = content.decode("utf-8", errors="replace")
-    license_files: dict[str, str] = {}
-    for name in _LICENSE_FILENAMES:
-        for path in (PurePosixPath(name), source_tasks_path / name):
-            try:
-                content = reader.read_manifest(root_fd, path, limits)
-            except _Refusal as exc:
-                _check_undeclared_candidate_refusal(path, exc, license_evidence)
-                continue
-            read_paths.add(path.as_posix())
-            _check_license_evidence(path, content, license_evidence)
-            license_files[path.as_posix()] = content.decode("utf-8", errors="replace")
+        texts = readmes if is_readme else license_files
+        texts[path.as_posix()] = content.decode("utf-8", errors="replace")
     _check_no_evidence_file_disappeared(license_evidence, read_paths)
-    candidate = extract_license(readmes, license_files)
+    return _license_fields(dataset.name, extract_license(readmes, license_files))
+
+
+def _license_candidates(
+    source_tasks_path: PurePosixPath,
+) -> tuple[tuple[PurePosixPath, bool], ...]:
+    """Every path a dataset's licence may be read from, once each, flagged when a
+    README; a tasks path that is the bundle root names the same four files."""
+    return tuple(
+        (path, name == "README.md")
+        for name in LICENSE_EVIDENCE_FILENAMES
+        for path in dict.fromkeys((PurePosixPath(name), source_tasks_path / name))
+    )
+
+
+def _license_fields(
+    dataset_name: str, candidate: LicenseCandidate | None
+) -> tuple[str, str | None]:
+    """The `license_expression` and `license_source` a publication records."""
     if candidate is None:
         return "UNKNOWN", None
     return (
         candidate.expression,
-        f"urn:ge:harbor-dataset-license:{dataset.name}:{candidate.source}",
+        f"urn:ge:harbor-dataset-license:{dataset_name}:{candidate.source}",
     )
+
+
+@dataclass(frozen=True, slots=True)
+class BundleLicense:
+    """What a bundle's own README/LICENSE files state, with a digest per file read."""
+
+    expression: str
+    source: str | None
+    evidence: tuple[tuple[str, str], ...]
+
+
+def read_bundle_license(
+    source_root: Path | str,
+    dataset_name: str,
+    source_tasks_path: PurePosixPath,
+    limits: ImportLimits | None = None,
+) -> BundleLicense:
+    """Read a bundle's licence with no receipt, for the operator's licence refresh.
+    Curation never calls this: it reads only the evidence a receipt pinned (134)."""
+    limits = limits or ImportLimits()
+    reader = LocalManifestReader()
+    with _refusals(str(source_root)):
+        root_fd = reader.open_root(Path(source_root))
+    readmes: dict[str, str] = {}
+    license_files: dict[str, str] = {}
+    evidence: list[tuple[str, str]] = []
+    evidence_bytes = 0
+    try:
+        for path, is_readme in _license_candidates(source_tasks_path):
+            try:
+                content = reader.read_manifest(root_fd, path, limits)
+            except _Refusal as exc:
+                if isinstance(exc.__cause__, FileNotFoundError):
+                    continue
+                raise CurationRefused(exc.code, path.as_posix()) from exc
+            # The aggregate bound admission holds declared evidence to (134).
+            evidence_bytes += len(content)
+            if evidence_bytes > limits.max_license_evidence_bytes:
+                raise CurationRefused("license_evidence_too_large", path.as_posix())
+            evidence.append((path.as_posix(), digest_bytes(content)))
+            texts = readmes if is_readme else license_files
+            texts[path.as_posix()] = content.decode("utf-8", errors="replace")
+    finally:
+        os.close(root_fd)
+    expression, source = _license_fields(
+        dataset_name, extract_license(readmes, license_files)
+    )
+    return BundleLicense(expression, source, tuple(evidence))
 
 
 def _check_no_evidence_file_disappeared(

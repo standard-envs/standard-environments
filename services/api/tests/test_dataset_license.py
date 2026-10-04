@@ -1,5 +1,7 @@
 """Unit tests for `dataset_license.extract_license` (ticket 134)."""
 
+import time
+
 from ge_api.services.dataset_license import LicenseCandidate, extract_license
 
 
@@ -454,3 +456,257 @@ def test_accepts_gpl_and_lgpl_only_and_or_later_forms() -> None:
 
         assert candidate is not None
         assert candidate.expression == expected, written
+
+
+def test_extracts_spdx_from_readme_list_item_markers() -> None:
+    """Bundle READMEs state the licence as a list item, often with a source note."""
+    cases = {
+        "- License: CC-BY-4.0 (dataset card)": "CC-BY-4.0",
+        "- License: MIT (upstream `github.com/yiyihum/da-code`).": "MIT",
+        "- License: Apache-2.0 (upstream repo LICENSE).": "Apache-2.0",
+        "- License: `cc-by-nc-4.0` (dataset card)": "CC-BY-NC-4.0",
+        "- License: CC-BY-NC-ND-4.0 (per the HF dataset card).": "CC-BY-NC-ND-4.0",
+        "* License: MIT": "MIT",
+        "+ License: MIT": "MIT",
+    }
+    for line, expected in cases.items():
+        readmes = {"README.md": f"# Bundle\n\n## Provenance\n\n{line}\n"}
+
+        candidate = extract_license(readmes, {})
+
+        assert candidate == LicenseCandidate(
+            expected, "readme.heading.license:README.md"
+        ), line
+
+
+def test_marker_with_text_beyond_one_closed_note_is_not_a_match() -> None:
+    """Only one id plus one closed note resolves; real lines that say more do not."""
+    lines = (
+        "- License: MIT (FeatBench benchmark); Apache 2.0 (Harbor adapter).",
+        "- License: MIT (source README frontmatter). The source asks that the data not",
+        "- License: MIT (both upstream sources; see the HF dataset's `ATTRIBUTION.md`/",
+        "- License: Apache-2.0, no redistribution restriction; nothing gated.",
+        "- License: MIT (code) (data differs)",
+        "- License: MIT (see (the) card)",
+        "- License: the dataset is CC-BY-NC-4.0",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line
+
+
+def test_list_item_marker_conflicting_with_a_heading_marker_returns_none() -> None:
+    """The list-item form joins the same conflict rule as every other marker."""
+    readmes = {"README.md": "## License: MIT\n\n- License: CC-BY-4.0 (dataset card)\n"}
+
+    assert extract_license(readmes, {}) is None
+
+
+def test_list_item_marker_conflicting_with_a_license_file_returns_none() -> None:
+    """A list-item marker never outvotes a LICENSE file that says otherwise."""
+    readmes = {"README.md": "- License: Apache-2.0 (upstream repo LICENSE).\n"}
+    license_files = {
+        "LICENSE": (
+            "Permission is hereby granted, free of charge, to any person "
+            "obtaining a copy of this software.\n"
+        )
+    }
+
+    assert extract_license(readmes, license_files) is None
+
+
+def test_markdown_link_marker_keeps_its_target_when_a_note_follows() -> None:
+    """A link target is not a source note, and a note after a link still strips."""
+    for value in ("[MIT](LICENSE)", "[MIT](LICENSE) (upstream)"):
+        readmes = {"README.md": f"- License: {value}\n"}
+
+        candidate = extract_license(readmes, {})
+
+        assert candidate is not None, value
+        assert candidate.expression == "MIT", value
+
+
+def test_note_that_names_a_license_is_not_a_match() -> None:
+    """A source note may say where the id was read, never name a licence itself."""
+    lines = (
+        "- License: MIT (dual-licensed with GPL-3.0)",
+        "- License: MIT (not MIT; see LICENSE)",
+        "- License: Apache-2.0 (MIT-licensed code inside).",
+        "- License: CC-BY-4.0 (code under the Apache License 2.0)",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line
+
+
+def test_note_that_is_not_a_source_citation_is_not_a_match() -> None:
+    """A note may only say where the id was read; a qualification is never dropped."""
+    lines = (
+        "- License: CC-BY-4.0 (non-commercial use only)",
+        "- License: MIT (modified to forbid redistribution)",
+        "- License: MIT (or a proprietary license)",
+        "- License: MIT (see MIT-README.md)",
+        "- License: `cc-by-nc-4.0` (declared on the dataset card, non-commercial use).",
+    )
+    for line in lines:
+        readmes = {"README.md": f"{line}\n"}
+
+        assert extract_license(readmes, {}) is None, line
+
+
+def test_unbalanced_backticks_around_the_id_are_not_a_match() -> None:
+    """One matching pair of backticks is a code span; anything else is malformed."""
+    for value in ("`MIT", "MIT`", "``MIT``", "`MIT``", "`MIT` `"):
+        readmes = {"README.md": f"- License: {value}\n"}
+
+        assert extract_license(readmes, {}) is None, value
+
+
+def test_an_oversized_marker_line_is_not_parsed_and_costs_linear_time() -> None:
+    """A megabyte of padding in a marker or a table cell must not stall the read;
+    the unread licence line still counts against the MIT beside it."""
+    padding = " " * 1_000_000
+    padded = f"License: x{padding}y\n| License | x{padding}y |\n"
+    readmes = {"README.md": f"{padded}- License: MIT\n"}
+
+    started = time.monotonic()
+    candidate = extract_license(readmes, {})
+
+    assert time.monotonic() - started < 2.0
+    assert candidate is None
+
+
+def test_code_span_in_a_note_must_cite_a_source_too() -> None:
+    """A code span is a path or source words; it cannot smuggle in another licence."""
+    lines = (
+        "- License: MIT (upstream `GPL-3.0`)",
+        "- License: MIT (dataset `CC-BY-NC`)",
+        "- License: CC-BY-4.0 (`non-commercial`)",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    for line in (
+        "- License: CC-BY-SA-4.0 (`data/futurehouse/lab-bench/LICENSE`)",
+        "- License: MIT (upstream `LICENSE`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line
+
+
+def test_note_text_outside_the_source_words_is_never_skipped() -> None:
+    """Another script, a digit, a symbol or nothing at all is not a source citation."""
+    lines = (
+        "- License: MIT (仅供非商业用途)",
+        "- License: MIT (только для исследований)",
+        "- License: MIT (upstream, 仅供研究)",
+        "- License: MIT (2024)",
+        "- License: MIT (🚫)",
+        "- License: MIT ()",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+
+
+def test_a_path_span_must_point_at_a_readme_or_license_file() -> None:
+    """A slash does not make a span a citation: it must end in an evidence file
+    name or sit under a known host, with no licence id among its parts."""
+    lines = (
+        "- License: MIT (`non-commercial/research`)",
+        "- License: MIT (`non.commercial/use`)",
+        "- License: MIT (`GPL-3.0/LICENSE`)",
+        "- License: MIT (`github.com/owner/GPL-3.0`)",
+        "- License: MIT (`no resale/LICENSE`)",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    for line in (
+        "- License: MIT (see `README.md`)",
+        "- License: MIT (`upstream/repo/LICENSE.txt`)",
+        "- License: MIT (upstream `huggingface.co/datasets/owner/name`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line
+
+
+def test_a_symbol_inside_a_source_word_span_is_not_a_citation() -> None:
+    """A code span is held to the same characters as the note around it."""
+    for line in ("- License: MIT (`source🚫`)", "- License: MIT (`upstream ≠ data`)"):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+
+
+def test_an_unresolved_marker_beside_a_resolved_one_is_ambiguous() -> None:
+    """A second licence line the extractor cannot read may contradict the first."""
+    for second in (
+        "- License: Proprietary",
+        "- License: GPL-3.0 with exception",
+        "License: see the data terms",
+        "| License | research use only |",
+    ):
+        readmes = {"README.md": f"- License: MIT\n{second}\n"}
+        assert extract_license(readmes, {}) is None, second
+    split = {"README.md": "- License: MIT\n", "tasks/README.md": "- License: custom\n"}
+    assert extract_license(split, {}) is None
+
+
+def test_a_note_of_punctuation_alone_cites_nothing() -> None:
+    """A note has to hold a source word or a locator; punctuation is neither."""
+    for line in (
+        "- License: MIT (-)",
+        "- License: MIT (...)",
+        "- License: MIT (`-`)",
+        "- License: MIT (upstream `...`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    listed = "- License: MIT (`a/LICENSE`, `b/LICENSE`)\n"
+    assert extract_license({"README.md": listed}, {}) is not None
+
+
+def test_an_oversized_marker_beside_a_resolved_one_is_ambiguous() -> None:
+    """A licence line too long to read still counts as one that could not be read."""
+    for long_line in (
+        "- License: GPL-3.0" + " " * 500,
+        "## License: GPL-3.0" + " " * 500,
+        "| License | GPL-3.0" + " " * 500 + "|",
+    ):
+        readmes = {"README.md": f"- License: MIT\n{long_line}\n"}
+        assert extract_license(readmes, {}) is None, long_line[:24]
+    prose = {"README.md": "- License: MIT\n" + "x" * 600 + "\n"}
+    assert extract_license(prose, {}) is not None
+
+
+def test_a_locator_that_names_a_license_inside_a_part_is_not_a_citation() -> None:
+    """An extension or a prefix around the id does not hide it; a longer word does."""
+    for line in (
+        "- License: MIT (see `github.com/org/GPL-3.0.txt`)",
+        "- License: MIT (`docs/LICENSE-GPL-3.0/LICENSE`)",
+        "- License: MIT (`github.com/org/repo-apache-2.0`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    summit = "- License: MIT (upstream `github.com/summit-org/repo`)\n"
+    assert extract_license({"README.md": summit}, {}) is not None
+
+
+def test_a_marker_inside_a_fenced_block_is_an_example_not_a_declaration() -> None:
+    """Fenced text shows what a licence line looks like; it declares nothing."""
+    fenced = (
+        "# Bundle\n\n```yaml\n- License: MIT\nlicense: mit\n| License | MIT |\n```\n"
+    )
+    assert extract_license({"README.md": fenced}, {}) is None
+    tilde = "~~~\n- License: MIT\n```\n- License: MIT\n~~~\n"
+    assert extract_license({"README.md": tilde}, {}) is None
+    beside = "```\n- License: GPL-3.0\n```\n\n- License: MIT\n"
+    assert extract_license({"README.md": beside}, {}) == LicenseCandidate(
+        "MIT", "readme.heading.license:README.md"
+    )
+
+
+def test_a_fence_closes_only_on_a_bare_run_at_least_as_long() -> None:
+    """A shorter run, or one carrying an info string, is still inside the block."""
+    for readme in (
+        "````markdown\n```yaml\n- License: MIT\n```\n- License: MIT\n````\n",
+        "~~~~\n~~~\n- License: MIT\n~~~~\n",
+        "```\n```python\n- License: MIT\n```\n",
+    ):
+        assert extract_license({"README.md": readme}, {}) is None, readme
+    longer = "```\n- License: GPL-3.0\n`````\n- License: MIT\n"
+    assert extract_license({"README.md": longer}, {}) is not None

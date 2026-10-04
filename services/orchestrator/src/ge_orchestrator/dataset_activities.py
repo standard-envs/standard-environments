@@ -1122,6 +1122,15 @@ class DatasetActivities:
                     == context.run.manifest_digest
                 )
             )
+            if publication is None and context.run.publication_dataset_id is not None:
+                # A licence-only update keeps the row's first manifest digest (134),
+                # so the dataset id the publish stage recorded names the row.
+                publication = await session.scalar(
+                    sa.select(CanonicalDatasetPublication).where(
+                        CanonicalDatasetPublication.dataset_id
+                        == context.run.publication_dataset_id
+                    )
+                )
             if publication is None:
                 raise ApplicationError(
                     "publication_missing", type="publication_missing"
