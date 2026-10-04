@@ -15,9 +15,9 @@ generated:
   at: "2026-09-03T18:47:09-04:00"
 verified:
   by: "claude/okf-graph-html"
-  at: "2026-10-03T22:41:03Z"
-  details: "HTML graph page (2026-10-03): the Diagrams section links the committed interactive graph page and gives the command that refreshes it. Earlier: Diagram redrawn (2026-10-03): the Diagrams entry gains one sentence on what the drawing shows. Earlier: Docs guard (2026-10-03): the opening paragraph names the gate test that fails on a tracked file under docs/. Docs folded into okf (2026-10-03): this index now says okf/ is the documentation (the docs/ tree was folded in and deleted), lists the three ADRs and seventeen other notes it had not linked, adds a Diagrams entry for okf/diagrams/, and drops its three docs/ sources. Earlier: Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
-  method: "HTML graph page (2026-10-03): the Diagrams entry for okf/diagrams/graph.html read against graph.py export_html and graph_viewer.html; the regenerated page was opened from disk offline and search, both filters and node details were exercised. Earlier: Diagram redrawn (2026-10-03): the Diagrams entry describes what the redrawn canvas covers; checked each topic named here is a section of okf/diagrams/ge-okf-architecture.excalidraw and that the rendered PNG was read at full size and in crops. Earlier: Docs guard (2026-10-03): read the added sentence against cli/tests/test_repo_tooling.py::test_no_file_is_tracked_under_docs, which failed with a probe file added under docs/ and passes without it. A review then showed the hook skipped docs-only pushes as metadata; read scripts/run_touched_tests.py (_is_metadata, touched_surfaces), which now sends a docs/ path to cli/tests, and test_pre_push_runs_the_tooling_suite_for_a_file_under_docs went red then green. Docs folded into okf (2026-10-03): listed every Markdown file under okf/ that has frontmatter (nested folders included) whose path the index body did not link and added each with its frontmatter title; a review found the first pass had missed okf/research/wheel-104d81c8-evidence/README.md, now linked, and the recheck lists none; Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
+  at: "2026-10-04T16:05:00Z"
+  details: "Strategy section (2026-10-04): the index gains a Strategy domain linking the vision and plan and the workflow-to-model package, and the research list links the October 2026 market landscape and sandbox pricing notes. Earlier: HTML graph page (2026-10-03): the Diagrams section links the committed interactive graph page and gives the command that refreshes it. Earlier: Diagram redrawn (2026-10-03): the Diagrams entry gains one sentence on what the drawing shows. Earlier: Docs guard (2026-10-03): the opening paragraph names the gate test that fails on a tracked file under docs/. Docs folded into okf (2026-10-03): this index now says okf/ is the documentation (the docs/ tree was folded in and deleted), lists the three ADRs and seventeen other notes it had not linked, adds a Diagrams entry for okf/diagrams/, and drops its three docs/ sources. Earlier: Checksum runbook removed (2026-10-03): the runbook index drops the archipelago skills checksum entry; that note pinned plugin skills from another repository by laptop path and is deleted."
+  method: "Strategy section (2026-10-04): checked the four new links resolve to notes whose frontmatter titles match the link text, and that ge-okf validate under the ge-graph strict profile passes with them. Earlier: HTML graph page (2026-10-03): the Diagrams entry for okf/diagrams/graph.html read against graph.py export_html and graph_viewer.html; the regenerated page was opened from disk offline and search, both filters and node details were exercised. Earlier: Diagram redrawn (2026-10-03): the Diagrams entry describes what the redrawn canvas covers; checked each topic named here is a section of okf/diagrams/ge-okf-architecture.excalidraw and that the rendered PNG was read at full size and in crops. Earlier: Docs guard (2026-10-03): read the added sentence against cli/tests/test_repo_tooling.py::test_no_file_is_tracked_under_docs, which failed with a probe file added under docs/ and passes without it. A review then showed the hook skipped docs-only pushes as metadata; read scripts/run_touched_tests.py (_is_metadata, touched_surfaces), which now sends a docs/ path to cli/tests, and test_pre_push_runs_the_tooling_suite_for_a_file_under_docs went red then green. Docs folded into okf (2026-10-03): listed every Markdown file under okf/ that has frontmatter (nested folders included) whose path the index body did not link and added each with its frontmatter title; a review found the first pass had missed okf/research/wheel-104d81c8-evidence/README.md, now linked, and the recheck lists none; Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Checksum runbook removed (2026-10-03): checked that no other note, script or policy file links okf/runbooks/archipelago-checksum-validation.md and that validate and impact pass without it. Earlier: AWS Batch retired (2026-10-02): checked the index line against okf/architectures/aws-batch.md, now a deprecated tombstone. Earlier: automated-schema-and-graph-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -41,6 +41,10 @@ related:
   - "okf/datasets/harbor-task-shape.md"
   - "okf/research/sandbox-providers-and-byok.md"
   - "okf/schemas/okf-frontmatter-v02.md"
+  - "okf/strategy/vision-plan.md"
+  - "okf/strategy/workflow-to-model-package.md"
+  - "okf/research/market-landscape-2026-10.md"
+  - "okf/research/sandbox-pricing-2026-10.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -164,6 +168,8 @@ Empirical findings, provider evaluations, probe matrices, and audit records:
 - [Harbor gateway route matrix (Ticket 152)](research/harbor-gateway-route-matrix.md)
 - [LiteLLM 1.97.0 Runtime Route Inventory](research/litellm-runtime-route-inventory.md)
 - [Reviewed Harbor wheel acceptance at 104d81c8](research/wheel-104d81c8-evidence/README.md)
+- [Research: Market Landscape for Agent Tasks and Evaluation (October 2026)](research/market-landscape-2026-10.md)
+- [Research: Sandbox and Cloud Compute Prices (October 2026)](research/sandbox-pricing-2026-10.md)
 
 ### 6. [Schemas](schemas/)
 Formal JSON and TOML contracts, data models, and specification standards:
@@ -179,6 +185,11 @@ Drawings of the system, kept beside the notes they are drawn from:
 - [Platform architecture](diagrams/ge-okf-architecture.png), rendered from its Excalidraw source [`ge-okf-architecture.excalidraw`](diagrams/ge-okf-architecture.excalidraw).
   It shows where each part runs, the dataset, submission, model-access and storage paths, and the twelve ADRs, with a caption on every component saying what it does (redrawn 2026-10-03).
 - [Interactive knowledge graph](diagrams/graph.html), a dated page written by `uv run ge-okf graph okf/ -o okf/diagrams --format html`. Open it from disk: pan, zoom, search, filter by domain and relation, and click a node for its record and edges.
+
+### 8. [Strategy](strategy/)
+What the platform is for and where it is going:
+- [General Environments: Vision and Plan](strategy/vision-plan.md), with the market evidence in the research note above.
+- [Workflow-to-Model Package](strategy/workflow-to-model-package.md), a proposed package for a business training an open model on one workflow.
 
 ## Tooling & Validation
 
