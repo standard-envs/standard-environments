@@ -127,6 +127,7 @@ function renderModule(
   const refresh = actions["endpoints.refresh"] ?? vi.fn(async () => {});
   const certify = actions["endpoints.certifyJudge"] ?? vi.fn(async () => {});
   const declare = actions["endpoints.declareQuantization"] ?? vi.fn(async () => {});
+  const setSampling = actions["endpoints.setSampling"] ?? vi.fn(async () => {});
   const load =
     actions["endpoints.load"] ??
     vi.fn(async () => ({
@@ -162,6 +163,7 @@ function renderModule(
         "endpoints.refresh": refresh,
         "endpoints.certifyJudge": certify,
         "endpoints.declareQuantization": declare,
+        "endpoints.setSampling": setSampling,
         "endpoints.load": load,
         "endpoints.unload": unload,
         "endpoints.loadProgress": loadProgress,
@@ -177,6 +179,7 @@ function renderModule(
     refresh,
     certify,
     declare,
+    setSampling,
     load,
     unload,
     loadProgress,
@@ -523,6 +526,41 @@ describe("declared quantization and server kinds", () => {
       ...overrides,
     };
   }
+
+  it("saves a model's sampling through the sampling action", async () => {
+    const user = userEvent.setup();
+    const { setSampling } = renderModule([
+      endpoint({
+        models: [
+          ggufModel({
+            samplingFields: [
+              {
+                name: "temperature",
+                label: "Temperature",
+                description: "Randomness of each token choice.",
+                kind: "float",
+                minimum: 0,
+                maximum: 2,
+                exclusiveMinimum: false,
+                protocols: ["openai_compatible", "anthropic_compatible"],
+              },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    const form = screen.getByRole("form", {
+      name: "Sampling for Muse-Glimmer-30B-GGUF",
+    });
+    await user.type(within(form).getByLabelText(/Temperature/), "0.6");
+    await user.click(within(form).getByRole("button", { name: "Save sampling" }));
+    expect(setSampling).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringMatching(/^sh-/),
+      { temperature: 0.6 },
+    );
+  });
 
   it("declares a quantization for a bare GGUF model through the declared action", async () => {
     const user = userEvent.setup();

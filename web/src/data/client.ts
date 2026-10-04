@@ -1772,6 +1772,21 @@ const endpointModelWireSchema = z.object({
   seen_at: z.string(),
   disappeared_at: z.string().nullable(),
   load_options: studioLoadOptionsWireSchema.nullable().default(null),
+  sampling: z.record(z.string(), z.number()).nullable().default(null),
+  sampling_fields: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        label: z.string(),
+        description: z.string(),
+        kind: z.enum(["float", "int"]),
+        minimum: z.number(),
+        maximum: z.number().nullable(),
+        exclusive_minimum: z.boolean(),
+        protocols: z.array(z.string()),
+      }),
+    )
+    .default([]),
 });
 const endpointWireSchema = z.object({
   endpoint_id: z.string().uuid(),
@@ -1879,6 +1894,17 @@ function endpointFromWire(
               serverBuild: model.load_options.server_build,
             }
           : null,
+        sampling: model.sampling,
+        samplingFields: model.sampling_fields.map((field) => ({
+          name: field.name,
+          label: field.label,
+          description: field.description,
+          kind: field.kind,
+          minimum: field.minimum,
+          maximum: field.maximum,
+          exclusiveMinimum: field.exclusive_minimum,
+          protocols: field.protocols,
+        })),
       })),
   };
 }
@@ -1995,6 +2021,23 @@ export async function declareEndpointModelQuantization(
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ declared_quantization: declaredQuantization }),
+    },
+  );
+  await endpointResponse(response);
+}
+
+/** Replace a model's sampling: a field left out or null uses the server default. */
+export async function setEndpointModelSampling(
+  endpointId: string,
+  gatewayAlias: string,
+  sampling: Readonly<Record<string, number | null>>,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/sampling`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sampling }),
     },
   );
   await endpointResponse(response);

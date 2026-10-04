@@ -2299,6 +2299,14 @@ export function useVault(
         );
         await invalidatePrivateMetadata();
       },
+      "endpoints.setSampling": async (
+        endpointId: string,
+        gatewayAlias: string,
+        sampling: Readonly<Record<string, number | null>>,
+      ) => {
+        await api.setEndpointModelSampling(endpointId, gatewayAlias, sampling);
+        await invalidatePrivateMetadata();
+      },
       "endpoints.load": async (
         endpointId: string,
         gatewayAlias: string,

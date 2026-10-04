@@ -673,6 +673,7 @@ function BenchmarkRunLauncherIntent({
           onUnloadStudioModel={vault.actions["endpoints.unload"]}
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
+          onSetModelSampling={vault.actions["endpoints.setSampling"]}
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
           pickHarnessVersions
