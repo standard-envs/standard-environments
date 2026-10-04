@@ -76,6 +76,8 @@ def release_host(tmp_path):
         f'echo "$*" >> "{calls}"\n'
         f'if [ "$1" = restart ] && [ "${{FAIL_CANDIDATE:-0}}" = 1 ] && '
         f'[ "$(readlink "{current}")" = "{pool / candidate}" ]; then exit 1; fi\n'
+        f'if [ "$1" = restart ] && [ "${{FAIL_RESTORED:-0}}" = 1 ] && '
+        f'[ "$(readlink "{current}")" = "{pool / base}" ]; then exit 1; fi\n'
         "exit 0\n"
     )
     (bindir / "sleep").write_text("#!/bin/sh\nexit 0\n")
@@ -131,3 +133,27 @@ def test_failed_setup_removes_the_candidate_without_restarting(release_host):
     assert current.resolve() == pool / base
     assert not (pool / candidate).exists()
     assert not calls.exists()
+
+
+def test_failed_rollback_records_rejection_and_removes_candidate(release_host):
+    """A failed restored restart cannot retry the rejected revision on every tick."""
+    script, env, current, pool, base, candidate, calls = release_host
+    env.update(FAIL_CANDIDATE="1", FAIL_RESTORED="1")
+    first = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True
+    )
+    assert first.returncode == 1
+    assert current.resolve() == pool / base
+    assert calls.read_text().splitlines() == [
+        "restart ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+    ]
+    assert (script.parent / "state/failed-revision").read_text().strip() == candidate
+    assert not (pool / candidate).exists()
+    before = calls.read_text()
+    second = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True
+    )
+    assert second.returncode == 0, second.stderr
+    assert calls.read_text() == before
+    assert not (pool / candidate).exists()

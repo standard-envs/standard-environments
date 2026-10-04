@@ -66,6 +66,7 @@ source=/srv/ge-runner-source.git
 if [[ ! -d "${source}" ]]; then
   git clone --bare --quiet "${RELEASE}" "${source}"
 fi
+git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
 git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
 git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
 RELEASE="/srv/ge-runner-releases/${revision}"
@@ -98,5 +99,7 @@ for unit in ge-runner-image-builder.service ge-runner-release.service ge-runner-
   install -m 0644 "${here}/${unit}" "/etc/systemd/system/${unit}"
 done
 systemctl daemon-reload
-systemctl enable --now ge-runner-image-builder ge-runner-release.timer
+systemctl enable ge-runner-image-builder
+systemctl restart ge-runner-image-builder
+systemctl enable --now ge-runner-release.timer
 echo 'runner signer installed on the existing Temporal VM'

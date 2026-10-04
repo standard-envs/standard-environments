@@ -92,3 +92,56 @@ def test_failed_boot_fetch_preserves_the_previous_pair(tmp_path, failure):
         module.install_trust(session, "project-test", directory)
     assert (directory / "current").readlink() == previous
     assert len(list(directory.glob("keys-*"))) == 1
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_interrupted_pointer_commit_preserves_complete_trust(
+    tmp_path, monkeypatch, committed
+):
+    """Interrupted pointer replacement preserves active trust and cleans candidates."""
+    directory = tmp_path / "trust"
+    session, previous_publication, previous_admission, _ = secret_session()
+    module.install_trust(session, "project-test", directory)
+    previous = (directory / "current").resolve()
+    session, publication, admission, _ = secret_session()
+    replace = Path.replace
+
+    def interrupted_replace(path, target):
+        """Perform the actual rename before interrupting only the committed case."""
+        assert path == directory / "current.new"
+        assert target == directory / "current"
+        if committed:
+            replace(path, target)
+        raise KeyboardInterrupt("trust pointer commit interrupted")
+
+    monkeypatch.setattr(Path, "replace", interrupted_replace)
+    with pytest.raises(KeyboardInterrupt, match="trust pointer commit interrupted"):
+        module.install_trust(session, "project-test", directory)
+    current = directory / "current"
+    assert current.is_dir()
+    if committed:
+        assert current.resolve() != previous
+        expected_publication, expected_admission = publication, admission
+        assert len(list(directory.glob("keys-*"))) == 2
+    else:
+        assert current.resolve() == previous
+        expected_publication, expected_admission = (
+            previous_publication,
+            previous_admission,
+        )
+        assert list(directory.glob("keys-*")) == [previous]
+    assert previous.is_dir()
+    assert not (directory / "current.new").is_symlink()
+    private = serialization.load_pem_private_key(
+        (current / "runner-publication-private.pem").read_bytes(), password=None
+    )
+    assert (
+        private.public_key().public_bytes_raw()
+        == expected_publication.public_bytes_raw()
+    )
+    for filename, expected in (
+        ("runner-publication-public.pem", expected_publication),
+        ("runner-admission-public.pem", expected_admission),
+    ):
+        actual = serialization.load_pem_public_key((current / filename).read_bytes())
+        assert actual.public_bytes_raw() == expected.public_bytes_raw()

@@ -43,10 +43,12 @@ if systemctl restart ge-runner-image-builder; then
     exit 0
   fi
 fi
+printf '%s\n' "${revision}" >"${state}/failed-revision"
 ln -sfn "${current}" /srv/ge-runner-release.new
 mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
-systemctl restart ge-runner-image-builder
-printf '%s\n' "${revision}" >"${state}/failed-revision"
+if ! systemctl restart ge-runner-image-builder; then
+  echo "runner signer rollback restart failed" >&2
+fi
 git -C "${current}" worktree remove --force "${release}"
 echo "runner signer release failed; restored previous checkout" >&2
 exit 1

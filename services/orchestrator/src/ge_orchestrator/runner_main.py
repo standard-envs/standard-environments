@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
+import socket
 
 from temporalio.worker import Worker
 
@@ -18,6 +20,18 @@ from .runner_image_activities import RunnerImageActivities
 from .runner_image_workflow import RunnerImageWorkflow
 
 logger = logging.getLogger("ge_runner_image_worker")
+
+
+def notify_ready() -> None:
+    """Tell systemd the Temporal worker has started; skip this in local development."""
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
+        notification.connect(address)
+        notification.sendall(b"READY=1")
 
 
 async def run() -> None:
@@ -49,6 +63,7 @@ async def run() -> None:
         settings.runner_image_task_queue,
     )
     async with worker:
+        notify_ready()
         await stop.wait()
 
 

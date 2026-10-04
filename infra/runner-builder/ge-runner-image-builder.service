@@ -4,6 +4,8 @@ Description=GE trusted runner image builder
 After=network-online.target
 
 [Service]
+Type=notify
+TimeoutStartSec=120
 User=ge-runner-builder
 Group=ge-runner-builder
 StateDirectory=ge-runner-builder

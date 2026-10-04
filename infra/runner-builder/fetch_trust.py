@@ -50,20 +50,23 @@ def install_trust(session: AuthorizedSession, project: str, directory: Path) -> 
     )
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     generation = Path(tempfile.mkdtemp(prefix="keys-", dir=directory))
+    pending = directory / "current.new"
     try:
         for filename, value in values.items():
             target = generation / filename
             with target.open("xb") as output:
                 os.chmod(target, 0o600)
                 output.write(value)
-        pending = directory / "current.new"
         pending.unlink(missing_ok=True)
         pending.symlink_to(generation.name, target_is_directory=True)
         pending.replace(directory / "current")
     except BaseException:
-        for target in generation.iterdir():
-            target.unlink()
-        generation.rmdir()
+        if (directory / "current").resolve() != generation.resolve():
+            if pending.resolve() == generation.resolve():
+                pending.unlink(missing_ok=True)
+            for target in generation.iterdir():
+                target.unlink()
+            generation.rmdir()
         raise
     for previous in directory.glob("keys-*"):
         if previous != generation and previous.is_dir() and not previous.is_symlink():

@@ -40,7 +40,7 @@ It does not grant signer-secret access to API, evaluator or managed-build accoun
 5. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
    `sudo RELEASE=/srv/ge-runner-seed bash provision.sh` there.
    The provisioner installs the frozen Python environment and pinned registry
-   clients, then enables the signer and release timer. It leaves Temporal's
+clients, then enables the signer and release timer. It leaves Temporal's
    server services unchanged.
 
 Boot fetches `ge-runner-publication-private` and `ge-runner-admission-public`
@@ -56,6 +56,14 @@ failed startup restores it and skips that failed revision until `main` moves. A 
 stays pinned until `main` contains the provisioner. Only the serving and previous managed checkouts remain after a successful release.
 Boot removes replaced private-key generations. Unit or host-tool changes
 require rerunning `provision.sh`; routine Python releases use the timer.
+Setup restarts the signer after installing its units. Systemd waits for the
+Temporal worker to start before declaring it ready, with a 120-second deadline.
+Failed rollback records the rejected revision even when the old service cannot start.
+
+Reviewed `main` is trusted host deployment code. Its frozen installer runs as
+root; a malicious merged dependency or build backend can compromise this host,
+Temporal and signer trust. The updater does not claim to sandbox that compromise.
+Caller-selected runner source executes only in the managed Cloud Build worker.
 
 ## Activation record (2026-10-04)
 
