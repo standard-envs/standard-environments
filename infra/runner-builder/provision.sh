@@ -5,11 +5,12 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 config=/etc/ge/runner-builder
 cache=/var/cache/ge-runner-release
+releases=/srv/ge-runner-releases
 install -d -m 0700 "${cache}"
 id ge-runner-builder >/dev/null 2>&1 || \
   useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
 install -d -m 0750 -o root -g ge-runner-builder "${config}"
-install -d -m 0755 /opt/ge-runner/bin /opt/ge-runner-python /srv/ge-runner-releases
+install -d -m 0755 /opt/ge-runner/bin /opt/ge-runner-python "${releases}"
 if ! command -v git >/dev/null; then
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq git ca-certificates
@@ -76,7 +77,7 @@ fi
 git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
 git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
 git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
-RELEASE="/srv/ge-runner-releases/${revision}"
+RELEASE="${releases}/${revision}"
 if [[ ! -d "${RELEASE}" ]]; then
   git -C "${source}" worktree add --quiet --detach "${RELEASE}" "${revision}"
 fi
@@ -135,6 +136,20 @@ if ! systemctl restart ge-runner-image-builder; then
   fi
   echo "runner signer provision failed; restored previous configuration" >&2
   exit 1
+fi
+if worktrees=$(git -C "${source}" worktree list --porcelain); then
+  while IFS= read -r entry; do
+    [[ "${entry}" == "worktree "* ]] || continue
+    checkout="${entry#worktree }"
+    [[ "${checkout}" =~ ^"${releases}"/[0-9a-f]{40}$ &&
+       "${checkout}" != "${RELEASE}" && "${checkout}" != "${previous_release}" &&
+       "${checkout}" != "${source}" && ! -L "${checkout}" && ! -L "${releases}" ]] || continue
+    if ! git -C "${source}" worktree remove --force -- "${checkout}"; then
+      echo "runner signer activated; worktree cleanup failed: ${checkout}" >&2
+    fi
+  done <<< "${worktrees}"
+else
+  echo 'runner signer activated; worktree cleanup failed: registry unavailable' >&2
 fi
 if ! /opt/ge-runner/bin/uv cache prune; then
   echo 'runner signer activated; uv cache prune failed' >&2

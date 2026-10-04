@@ -116,7 +116,12 @@ def test_existing_source_imports_new_reviewed_seed_revision(tmp_path):
     setup = setup.replace("/srv/ge-runner-releases", str(pool))
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + setup],
-        env={**os.environ, "RELEASE": str(seed), "GIT_CONFIG_NOSYSTEM": "1"},
+        env={
+            **os.environ,
+            "RELEASE": str(seed),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "releases": str(pool),
+        },
         capture_output=True,
         text=True,
     )
@@ -190,7 +195,7 @@ def provision_activation_host(tmp_path):
         f'echo "$*" >> "{calls}"\n'
         'if [ "$1" = restart ]; then\n'
         '  if [ "${FAIL_CANDIDATE:-1}" = 1 ] && '
-        f'[ "$(readlink "{current}")" = "{candidate}" ]; then\n'
+        f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
         f'    echo stopped > "{active}"; exit 1\n'
         "  fi\n"
         f'  cp "{installed}/ge-runner-image-builder.service" "{active}"\n'
@@ -209,8 +214,12 @@ def provision_activation_host(tmp_path):
     activation = activation.replace("/opt/ge-runner/bin/uv", str(uv))
     executable = tmp_path / "activate.sh"
     executable.write_text("set -euo pipefail\n" + activation)
+    source = tmp_path / "source.git"
+    _git(tmp_path, "init", "--bare", "-q", str(source))
     env = {
         **os.environ,
+        "source": str(source),
+        "releases": str(tmp_path / "releases"),
         "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
         "RELEASE": str(candidate),
         "here": str(units),
@@ -351,3 +360,105 @@ def test_provision_quiesces_legacy_release_timer_before_git_setup(tmp_path):
         "disable --now ge-runner-release.service",
         "daemon-reload",
     ]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "none",
+        pytest.param(
+            "readiness",
+            marks=pytest.mark.skipif(
+                os.uname().sysname != "Linux", reason="Linux rollback host"
+            ),
+        ),
+        "cleanup",
+        "registry",
+    ],
+)
+def test_provision_retains_only_current_and_previous_managed_worktrees(
+    provision_activation_host, tmp_path, failure
+):
+    """Registered generations prune after readiness while protecting other paths."""
+    executable, env, current, _, installed, active, _, _ = provision_activation_host
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    _git(seed, "config", "user.email", "test@example.test")
+    _git(seed, "config", "user.name", "Test")
+    revisions = []
+    for index in range(3):
+        (seed / "reviewed").write_text(str(index))
+        _git(seed, "add", ".")
+        _git(seed, "commit", "-qm", f"release {index}")
+        revisions.append(_git(seed, "rev-parse", "HEAD"))
+    source = Path(env["source"])
+    _git(source, "fetch", "-q", str(seed), "HEAD")
+    releases = Path(env["releases"])
+    generations = [releases / revision for revision in revisions]
+    outside, custom = tmp_path / "outside", releases / "operator-checkout"
+    link = releases / ("d" * 40)
+    for checkout in [*generations, outside, custom, link]:
+        _git(
+            source,
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            str(checkout),
+            checkout.name if checkout in generations else revisions[0],
+        )
+        (checkout / ".venv").mkdir()
+        (checkout / ".venv/marker").write_text(checkout.name)
+    target = tmp_path / "symlink-target"
+    link.rename(target)
+    link.symlink_to(target, target_is_directory=True)
+    unmanaged = releases / ("e" * 40)
+    unmanaged.mkdir()
+    (unmanaged / "marker").write_text("unregistered")
+    oldest, previous, candidate = generations
+    current.unlink()
+    current.symlink_to(candidate)
+    env["RELEASE"] = str(candidate)
+    env["FAIL_CANDIDATE"] = "1" if failure == "readiness" else "0"
+    if failure == "cleanup":
+        _git(source, "worktree", "lock", str(oldest))
+    if failure == "registry":
+        env["source"] = str(tmp_path / "missing-source")
+    backup = tmp_path / "previous-unit"
+    backup.write_text((installed / "ge-runner-image-builder.service").read_text())
+    boundary = "if ! systemctl restart ge-runner-image-builder; then"
+    tail = boundary + executable.read_text().split(boundary, 1)[1]
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\nhad_unit=1\n"
+            f'previous_release="{previous}"\nunit="{installed}/ge-runner-image-builder.service"\n'
+            f'backup="{backup}"\n' + tail,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(failure == "readiness"), result.stderr
+    assert current.resolve() == (previous if failure == "readiness" else candidate)
+    for checkout in (previous, candidate, outside, custom, link):
+        assert (checkout / ".venv/marker").read_text() == checkout.name
+    assert link.is_symlink()
+    assert (unmanaged / "marker").read_text() == "unregistered"
+    assert _git(source, "rev-parse", "--is-bare-repository") == "true"
+    if failure == "none":
+        assert not oldest.exists()
+        assert str(oldest) not in _git(source, "worktree", "list", "--porcelain")
+        assert result.stderr == ""
+    else:
+        assert (oldest / ".venv/marker").read_text() == oldest.name
+        if failure != "readiness":
+            assert "runner signer activated; worktree cleanup failed" in result.stderr
+    if failure != "readiness":
+        assert "runner signer installed on the existing Temporal VM" in result.stdout
+        assert (
+            active.read_text()
+            == (installed / "ge-runner-image-builder.service").read_text()
+        )

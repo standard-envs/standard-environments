@@ -59,8 +59,10 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
    for its Temporal worker to start, with a 120-second deadline. Startup failure
    restores the prior release link and service unit, then attempts to restart it.
    The operator must repair a failed rollback restart; setup reports failure.
-   Successful activation prunes the configured uv cache. Cleanup failure warns
-   without changing activation success.
+   Successful activation retains the current and preceding managed checkouts,
+   removes older registered revision worktrees, then prunes the configured uv
+   cache. External, custom, symlinked and unregistered paths stay untouched.
+   Cleanup failure warns without changing activation success.
 
 Boot fetches the configured numeric versions of `ge-runner-publication-private`
 and `ge-runner-admission-public` from Secret Manager. Missing, `latest` or malformed
