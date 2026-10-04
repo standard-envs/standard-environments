@@ -83,7 +83,7 @@ These are authoring instructions; strict intake and Harbor runs enforce acceptan
 
 A conversion uses the owner's saved native Codex credential and its live model
 catalog. The default is `gpt-5.6-sol` with `xhigh` reasoning; an unavailable default
-is refused. The planner chooses up to eight workflows, optionally capped by the
+model is refused. The planner chooses up to eight workflows, optionally capped by the
 owner. At most four creators run concurrently. One active conversion per owner
 is admitted under the owner lock, with idempotency for uncertain HTTP responses.
 
@@ -122,8 +122,9 @@ Successful siblings survive failures; rejected candidates never mint tasks.
 Source snapshots, validated request/options documents, and result manifests are
 retained contracts. The source manifest has a promoted digest column for CAS GC.
 
-Imported tasks start as owned private drafts. A runtime receipt enables only the
-exact owned version on GCP Batch; it never constitutes security approval.
+Imported tasks start as owned private drafts. A runtime receipt permits the
+exact owned version's local Docker trial; it never constitutes security approval.
+Direct and grouped GCP admission refuse this unreviewed-task exception.
 Admission batches lineage lookup once and checks each task ID and digest against
 both trusted receipt references; a receipt for an older version is refused. Owners
 can run the task, edit it, or append it to an owned custom benchmark. Edits and
@@ -272,6 +273,14 @@ been proven tamper-resistant. Prefer trusted replay of data-only cases; executab
 probes require isolation from private grader files and writable audit state.
 
 The task tool derives its default model, effort and ZIP limit from the API.
+Changing a GitHub URL clears the earlier preview and selection; switching source
+kinds clears a retained ZIP. Native models with no effort restriction use the
+converter's configured efforts. Restricted models use the intersection. The form
+reconciles effort after a model or catalog change and submits the displayed value.
+Retry persistence is best-effort: blocked storage leaves the frozen request and
+idempotency key available in the mounted form, including through collapse/reopen.
+Recovery across navigation requires working storage. See the scoped
+[task-tool review validation](skill2env-12.md) for these UI checks.
 A pending source preview disables history reuse so its late response cannot
 replace a reused selection. UI regressions exercise configured defaults, an
 oversized upload and preview completion before reuse.

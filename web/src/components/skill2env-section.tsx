@@ -26,7 +26,7 @@ import {
 import { Skill2EnvTaskActions } from "./skill2env-task-actions";
 
 
-/** Persists only a secret-free retry envelope so navigation cannot create a duplicate request. */
+/** Restores a secret-free retry envelope when session storage is available. */
 function storedSubmission(userId: string): GenerationSubmission | null {
   if (typeof window === "undefined") return null;
   try {
@@ -35,6 +35,19 @@ function storedSubmission(userId: string): GenerationSubmission | null {
     ) as GenerationSubmission | null;
   } catch {
     return null;
+  }
+}
+
+/** Attempts persistence while keeping the current form's retry envelope authoritative. */
+function persistSubmission(userId: string, request: GenerationSubmission | null) {
+  try {
+    if (request) {
+      sessionStorage.setItem(`skill2env:${userId}`, JSON.stringify(request));
+    } else {
+      sessionStorage.removeItem(`skill2env:${userId}`);
+    }
+  } catch {
+    // Blocked storage must not interrupt submission or its cleanup.
   }
 }
 
@@ -174,12 +187,18 @@ function Skill2EnvWorkflow({
   const [modelChoice, setModel] = useState("");
   const [effortChoice, setEffort] = useState("");
   const model = modelChoice || defaultModel;
-  const effort = effortChoice || defaultEffort;
   const modelEntry = codexCatalog?.models.find((item) => item.slug === model);
-  const acceptedEfforts =
-    modelEntry?.efforts.filter((item) =>
-      config.data?.reasoning_efforts.includes(item),
-    ) ?? [];
+  const configuredEfforts = config.data?.reasoning_efforts ?? [];
+  const acceptedEfforts = modelEntry
+    ? (modelEntry.efforts.length ? modelEntry.efforts : configuredEfforts).filter(
+        (item) => configuredEfforts.includes(item),
+      )
+    : [];
+  const effort = acceptedEfforts.includes(effortChoice)
+    ? effortChoice
+    : acceptedEfforts.includes(defaultEffort)
+      ? defaultEffort
+      : acceptedEfforts[0] ?? defaultEffort;
   const availableModel =
     codexCatalog?.state === "live" &&
     !!modelEntry &&
@@ -248,7 +267,7 @@ function Skill2EnvWorkflow({
     }
   }
 
-  /** Freezes inputs and reuses the request after an uncertain response, including across navigation. */
+  /** Reuses uncertain requests in memory and across navigation when storage is available. */
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (
@@ -269,10 +288,10 @@ function Skill2EnvWorkflow({
     setSubmitting(true);
     setError(null);
     setPending(request);
-    sessionStorage.setItem(`skill2env:${userId}`, JSON.stringify(request));
     try {
+      persistSubmission(userId, request);
       await generateSkill(request);
-      sessionStorage.removeItem(`skill2env:${userId}`);
+      persistSubmission(userId, null);
       setPending(null);
       await refresh();
     } catch (failure) {
@@ -281,7 +300,7 @@ function Skill2EnvWorkflow({
         failure.status >= 400 &&
         failure.status < 500;
       if (refused) {
-        sessionStorage.removeItem(`skill2env:${userId}`);
+        persistSubmission(userId, null);
         setPending(null);
       }
       setError(
@@ -322,8 +341,10 @@ function Skill2EnvWorkflow({
                   value={sourceKind}
                   onChange={(event) => {
                     setSourceKind(event.target.value as typeof sourceKind);
+                    setFile(null);
                     setSources([]);
                     setSourceId("");
+                    setError(null);
                   }}
                 >
                   <option value="skillhub">SkillHub collection</option>
@@ -438,7 +459,12 @@ function Skill2EnvWorkflow({
                     className="input"
                     type="url"
                     value={url}
-                    onChange={(event) => setUrl(event.target.value)}
+                    onChange={(event) => {
+                      setUrl(event.target.value);
+                      setSources([]);
+                      setSourceId("");
+                      setError(null);
+                    }}
                     placeholder="https://github.com/owner/repo/tree/main/skills/example"
                   />
                 </label>
@@ -551,7 +577,10 @@ function Skill2EnvWorkflow({
                   <select
                     className="input"
                     value={model}
-                    onChange={(event) => setModel(event.target.value)}
+                    onChange={(event) => {
+                      setModel(event.target.value);
+                      setEffort("");
+                    }}
                     disabled={
                       !credential?.usable || models.isPending || !!models.error
                     }
@@ -578,14 +607,11 @@ function Skill2EnvWorkflow({
                     value={effort}
                     onChange={(event) => setEffort(event.target.value)}
                   >
-                    <option value={defaultEffort}>{defaultEffort}</option>
-                    {acceptedEfforts
-                      .filter((item) => item !== defaultEffort)
-                      .map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
+                    {acceptedEfforts.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="grid gap-1 text-[12px]">
