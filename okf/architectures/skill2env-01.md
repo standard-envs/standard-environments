@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T20:42:29Z"
-  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing and pass all 79 after fixes; combined package, image-source and task-build checks pass 506. A hand-authored Harbor control confirms both offline role builds, not fresh model conversion."
+  at: "2026-10-04T22:44:00Z"
+  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases now pass and combined package, image-source and task-build checks pass 509. A fresh native Codex standalone conversion was retained automatically after Oracle 1 and NOP 0; a real Codex solver scored 1 on all five checks without changing its accepted digest."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -82,13 +82,13 @@ Failed creator setup removes its allocated workspace. Native stdout, stderr and 
 
 Task checks refuse absolute asset symlinks before relocation. Org rewrites use non-following, nonblocking descriptors and require a regular file with one link. The standalone auditor refuses external Dockerfile frontends and remote ADD before registry or Harbor calls, preserving local ADD and heredoc content. Oracle acceptance requires each reward dimension to equal one.
 
-The earlier fake-login probe demonstrates its tested filesystem denial. Docker outer-profile exceptions allow the nested Codex sandbox to start; neither that probe nor this follow-up proves resistance to every sandbox bypass. Fresh end-to-end conversion and real solver validation remain required before publishing the changed source.
+The earlier fake-login probe demonstrates its tested filesystem denial. Docker outer-profile exceptions allow the nested Codex sandbox to start; neither that probe nor this follow-up proves resistance to every sandbox bypass. Current standalone conversion and solver evidence is recorded below; it does not establish the later GE runtime adapter or hosted launch path.
 
 Resume requires the existing marker to bind accepted task bytes to the pipeline's admitted source digest. Fresh source inventory binds bytes, canonical executable modes and file-link targets; directory links are refused. Edited, added or removed files and older unbound markers invalidate resume; structural task discovery cannot substitute for acceptance. The marker retains complete accepted attempt metadata so a crash before the final manifest can resume without losing task names, axes or counts.
 
 Public-task privacy scans include invalid UTF-8 and binary assets, preserve case-insensitive provenance matching and keep overlap for the complete token length. Unreadable assets fail the privacy check. Source metadata uses bounded descriptor reads with a 64 KiB byte cap; complete large skill bodies and assets remain supported. Axis classification reads only its 20,000-character prefix.
 
-Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 139 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
+Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 246 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
 
 The standalone audit refuses variable-expanded or literal remote ADD source operands before registry resolution. Local ADD destinations and flags may contain variables; shell and JSON forms preserve heredoc file bodies. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.
 
@@ -119,3 +119,7 @@ The hand-authored offline-build Harbor control passed answer 1 and separate 1 wi
 The fake-login sandbox probe preserves job cleanup labels and resource limits while replacing supplied network flags with none. Three argument-shape cases failed before this correction and pass afterward; the preexisting local job-label assertion remains unchanged.
 
 Creator instructions keep unchanged scaffolding for reference variants under tests/public/ and privately store only changed reference files or a repair patch. Grading assembles the reference from those inputs; a second unchanged copy under a private path remains refused.
+
+A fresh standalone CLI conversion on 2026-10-04 used native Codex 0.146.0 and gpt-5.6-sol with high reasoning to generate a CSV invoice repair task. One creator invocation produced one automatically retained task. Oracle scored 1 on all five dimensions and NOP scored 0; a real Codex Harbor solver then scored 1 on all five with no trial exception. The accepted task digest stayed 569d90693be31b0afdb789e378bc6704ba841d43ab08d7051b60ad8279f810c7. Private evidence is under ~/.cache/ce-review-skill2env/standalone-678-functional/; no cloud resources were created.
+
+The solver run supplied explicit public installer hosts through Harbor's run configuration without editing the task. Earlier installer attempts failed before model execution and remain recorded. The separate combined GE runtime adapter still fails its pinned base lookup under its offline builder policy; its failure is outside this standalone layer and is preserved for that layer's validation. This local development evidence creates no Mac dependency for production.
