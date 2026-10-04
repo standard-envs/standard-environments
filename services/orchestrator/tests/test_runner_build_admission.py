@@ -225,7 +225,8 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
 
 
 @pytest.mark.parametrize(
-    "runtime_limit,build_limit,allowed", [(4500, 2, 2), (1500, 3, 1)]
+    "runtime_limit,build_limit,allowed",
+    [(4500, 2, 2), (1500, 3, 1), (None, 2, 2), (1500, None, 1)],
 )
 async def test_rolling_allowance_counts_failures_and_reuses_exact_intent(
     runtime_limit, build_limit, allowed
@@ -352,7 +353,7 @@ async def test_independent_controllers_race_generation_fenced_global_slot():
     ],
 )
 def test_build_allowances_require_finite_positive_limits(field, value):
-    """Configuration cannot silently disable the aggregate spending bound."""
+    """Explicit daily limits must be finite and positive."""
     from ge_core.config import RunnerCloudBuildSettings
 
     with pytest.raises(ValueError):
@@ -518,10 +519,11 @@ async def test_stopped_controller_slot_recovers_only_exact_provider_terminal_pro
         client.get.assert_not_awaited()
 
 
-async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("daily_limits", [False, True])
+async def test_distinct_builds_follow_optional_aggregate_allowance(
+    monkeypatch, tmp_path, daily_limits
 ):
-    """Fresh successful workflow runs still share the rolling repository budget."""
+    """Defaults allow a fourth build; configured daily limits still refuse it."""
     from datetime import timedelta
 
     from test_runner_build_executor import ManagedService, no_command
@@ -536,6 +538,11 @@ async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(
         source_bucket="runner-source",
         toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
         service_account="build@runner-project.iam.gserviceaccount.com",
+        **(
+            {"max_builds_per_day": 3, "max_reserved_runtime_seconds_per_day": 4500}
+            if daily_limits
+            else {}
+        ),
     )
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
@@ -571,7 +578,7 @@ async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(
     for index in range(4):
         info.workflow_run_id = "run-" + str(index)
         client.intent = None
-        if index == 3:
+        if daily_limits and index == 3:
             with pytest.raises(ValueError, match="rolling runtime allowance"):
                 await executor.remote_build(
                     request, tmp_path, {}, no_command, client=client
@@ -580,9 +587,10 @@ async def test_four_distinct_builds_cannot_bypass_aggregate_allowance(
             await executor.remote_build(
                 request, tmp_path, {}, no_command, client=client
             )
-    assert len(client.builds) == 3
-    assert len(client.archives) == 3
-    assert len(client.ledger.data["entries"]) == 3
+    expected = 3 if daily_limits else 4
+    assert len(client.builds) == expected
+    assert len(client.archives) == expected
+    assert len(client.ledger.data["entries"]) == expected
 
 
 async def test_direct_cloud_helper_rejects_unsigned_before_cloud_configuration(

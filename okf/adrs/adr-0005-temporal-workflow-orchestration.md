@@ -20,9 +20,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "runner-preparation-timers"
-  at: "2026-10-02T19:36:02Z"
-  method: "Preparation timers (2026-10-02): read the patched PREPARE branch and activity registration against this note. New histories use one-look activities plus workflow timers, while the recorded pre-patch history replays with job_prepare. Earlier: gRPC log noise (2026-09-30): ge_orchestrator/__init__.py gained the GRPC_VERBOSITY default only; the decision and its consequences are unchanged; re-read against __init__.py. Earlier: Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
+  by: "codex/optional-runner-build-limits"
+  at: "2026-10-04T18:29:12Z"
+  method: "Optional daily build limits (2026-10-04): read only the added builder-limit passage against RunnerCloudBuildSettings and claim_build_budget. Three regression cases failed before the change; 188 focused admission, executor, activity and Cloud Build checks passed afterward. Default configuration permits a fourth distinct successful build; explicit count-only, runtime-only and combined limits still refuse exhaustion. No new cloud build, trial or whole-note verification is attested. Earlier: Preparation timers (2026-10-02): read the patched PREPARE branch and activity registration against this note. New histories use one-look activities plus workflow timers, while the recorded pre-patch history replays with job_prepare. Earlier: gRPC log noise (2026-09-30): ge_orchestrator/__init__.py gained the GRPC_VERBOSITY default only; the decision and its consequences are unchanged; re-read against __init__.py. Earlier: Temporal job execution (2026-09-25): resource moved from the deleted run_workflow.py stub to ge_worker/workflows/job_workflow.py and a 2026-09-25 implementation status added (job workflows, dispatcher admission, Schedules, lease loop deleted, self-hosted server); written against ge_worker/workflows/*.py, activities.py and schedules.py; the decision text is unchanged. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -72,6 +72,9 @@ We adopt **Temporal** (`services/orchestrator/`) as the central durable workflow
 ## Runner preparation waits — 2026-10-02
 
 New job histories execute one `job_prepare_once` look and wait on a durable workflow timer when it returns a delay, releasing the activity slot between looks. The replay-safe `runner-preparation-single-look-v1` patch retains `job_prepare` for histories recorded before this change; both paths preserve row ownership and the preparation deadline.
+
+Runner publication uses a shared build slot and per-build deadlines. Optional daily
+cost ceilings belong to the [builder configuration](../../infra/beast/runner-publications.md#build-admission-and-aggregate-limits), not evaluation-job admission.
 
 ## Implementation status — 2026-09-25
 

@@ -113,8 +113,11 @@ async def claim_build_budget(
         if existing is None:
             own = [entry for entry in entries if entry["repository"] == repository]
             if (
-                len(own) >= config.max_builds_per_day
-                or sum(entry["runtime_seconds"] for entry in own)
+                config.max_builds_per_day is not None
+                and len(own) >= config.max_builds_per_day
+            ) or (
+                config.max_reserved_runtime_seconds_per_day is not None
+                and sum(entry["runtime_seconds"] for entry in own)
                 + config.timeout_seconds
                 > config.max_reserved_runtime_seconds_per_day
             ):

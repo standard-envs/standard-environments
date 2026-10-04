@@ -117,12 +117,13 @@ Temporal credentials cannot mint build permission. Authorization fields do not
 change the singleton workflow identity or the existing v2 receipt payload.
 
 A generation-fenced object at `runner-build-admission/admission.json` allows one
-globally active build across controller processes. Each repository defaults to
-three new build attempts and 4,500 reserved execution seconds in a rolling 24-hour
-window. Every attempt reserves its configured maximum execution time (at most
-25 minutes), including failures; an exact intent retry/rejoin adds no charge.
-The window advances automatically. These are submission and runtime resource
-bounds, not an exact billing guarantee. Configure only finite positive limits.
+globally active build across controller processes. Daily build-count and reserved
+runtime limits are opt-in; neither caps builds by default. When configured, each
+limit applies to a runner image repository in a rolling 24-hour window, shared
+across its datasets. Every attempt records its configured maximum execution time
+(at most 25 minutes), including failures; an exact intent retry/rejoin adds no
+charge. The window advances automatically. Configured limits must be finite and
+positive; they bound submissions and reserved runtime, not exact billing.
 
 A terminal provider response releases the active slot. A later controller can
 reconcile an abandoned accepted build or find an unacknowledged submission by its trusted tag only when one exact ID, trusted config,
@@ -256,8 +257,9 @@ private secrets.
 Only the main-VM `worker` service mounts the admission private directory, read-only
 with host-path creation disabled. Complete both key distributions before starting
 the signer: startup checks both public authorities before connecting to Temporal.
-Configure its limits with `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_BUILDS_PER_DAY=3`
-and `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_RESERVED_RUNTIME_SECONDS_PER_DAY=4500`.
+Set `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_BUILDS_PER_DAY` or
+`GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_RESERVED_RUNTIME_SECONDS_PER_DAY` only
+when a daily cost ceiling is wanted; omit both for uncapped daily builds.
 Provision these files and restart the roles together before enabling preparation.
 
 Missing, malformed, mismatched or permissive private key files refuse runner

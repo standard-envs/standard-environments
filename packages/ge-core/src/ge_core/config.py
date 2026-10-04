@@ -819,13 +819,18 @@ class RunnerCloudBuildSettings(BaseModel):
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
-    max_builds_per_day: int = Field(default=3, ge=1, le=100)
-    max_reserved_runtime_seconds_per_day: int = Field(default=4500, ge=60, le=150000)
+    max_builds_per_day: int | None = Field(default=None, ge=1, le=100)
+    max_reserved_runtime_seconds_per_day: int | None = Field(
+        default=None, ge=60, le=150000
+    )
 
     @model_validator(mode="after")
     def _runtime_allows_one_build(self) -> RunnerCloudBuildSettings:
         """Every enabled daily allowance must admit at least one full build."""
-        if self.max_reserved_runtime_seconds_per_day < self.timeout_seconds:
+        if (
+            self.max_reserved_runtime_seconds_per_day is not None
+            and self.max_reserved_runtime_seconds_per_day < self.timeout_seconds
+        ):
             raise ValueError("daily reserved runtime must allow at least one build")
         return self
 
