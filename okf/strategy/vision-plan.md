@@ -139,12 +139,12 @@ A hobbyist wants a local model that is good at home repair. An accounting firm w
 | Step | Hobbyist | Business | Status |
 |---|---|---|---|
 | Assemble a benchmark | Fork `mercor/ace-diy` and add tasks from planned repairs | Describe the workflow; search gathers matching tasks, such as those in `apex-accounting`, into a private benchmark | Forking and private benchmarks built; workflow search planned |
-| Fix the evaluation set | The forked tasks and the added repair tasks are the test and are never trained on | The matching library tasks are the evaluation set and are never trained on | Private benchmarks built; marking tasks evaluation-only planned |
+| Split train and test | Split the private benchmark once; the test part is never trained on | Split the private benchmark once; the test part is the evaluation set | Private benchmarks built; split planned |
 | Baseline | Run frontier models and the local model | Run candidate open models on the held-out set | Built |
 | Teach the domain | Continue pretraining on purchased DIY books | Continue pretraining on internal documents and data | Runs on the user's hardware; recipe planned as a package |
-| Build the training tasks | Generate about 2,000 tasks from the books | Generate tasks from internal documents and from the firm's own agent traces | Planned package |
-| Post-train and measure | Train on runs of the generated tasks, then run the test again | Train on graded runs of its own tasks, then run the evaluation set again | Runs are recorded; export and training handoff planned |
-| Keep using it | Run the benchmark after each change to the model | The held-out set becomes the release check, run from the CLI before each deploy | Deploy check planned |
+| Add training tasks | Generate about 2,000 tasks from the books | Generate tasks from internal documents and from the firm's own agent traces | Planned package |
+| Post-train and measure | Train on runs of the training tasks, then run the test set again | Train on graded runs of the training tasks, then run the test set again | Runs are recorded; export and training handoff planned |
+| Keep using it | Run the benchmark after each change to the model | The test set becomes the release check, run from the CLI before each deploy | Deploy check planned |
 
 The business column is the [workflow-to-model package](workflow-to-model-package.md). No product found today joins these steps. Unsloth trains and runs models on the user's own hardware and is the planned route for on-device training. Prime Intellect covers most of the loop for researchers from a CLI.
 
