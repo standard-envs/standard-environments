@@ -1526,3 +1526,38 @@ async def test_trees_outside_this_estate_close_the_client_they_opened(
         await phase_storage(_u9_settings(), _u9_job("someone-elses-cas"), "agent")
 
     client.close.assert_called_once()
+
+
+async def test_a_migrated_estate_opens_legacy_trees_only_in_the_cas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once `legacy_trees_migrated` records a complete copy, the CAS is the one source:
+    the batch bucket is not probed even though its original is still there."""
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
+    )
+    client = Mock()
+    buckets: dict[str, Mock] = {}
+    client.bucket.side_effect = lambda name: buckets.setdefault(name, Mock())
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
+
+    async def present(self, digest: str) -> bool:
+        """The batch bucket keeps every original after the `cp -n` copy."""
+        return True
+
+    monkeypatch.setattr("ge_core.adapters.gcs_storage.GcsStorage.exists", present)
+    job = _u9_job(None)
+    reference = json.loads(job.external_ref)
+    reference["agent"]["output_digest"] = "sha256:" + "a" * 64
+    job.external_ref = json.dumps(reference)
+
+    storage = await phase_storage(_u9_settings(migrated=True), job, "agent")
+
+    assert storage._bucket is buckets["project-cas"]  # noqa: SLF001
+    assert "project-batch" not in buckets
+    await storage.close()

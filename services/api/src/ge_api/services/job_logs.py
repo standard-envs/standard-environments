@@ -325,9 +325,9 @@ async def phase_storage(
             credentials=located.credentials,
         )
         digest = (reference.get(phase) or {}).get("output_digest")
-        if location == cas and digest:
-            # A pre-U9 source tree is whole in the batch bucket, while a mid-copy CAS
-            # may hold only its root, so that bucket is read first; one shared client.
+        if location == cas and digest and not settings.gcpbatch.legacy_trees_migrated:
+            # Until the copy is recorded complete, a pre-U9 tree is whole only in the
+            # batch bucket, so that bucket is read first; afterwards the CAS is the one.
             batch = GcsStorage(
                 located.bucket,
                 project=located.project,
