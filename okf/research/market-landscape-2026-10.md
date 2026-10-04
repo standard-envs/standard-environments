@@ -90,6 +90,7 @@ Two directories size the field: [rl-list.com](https://www.rl-list.com/) tracked 
 - Vendors are organisations that pass HUD review and sign an NDA. Access to briefs is tiered. Vendors cannot see each other's listings and buyers see redacted previews.
 - The research session read a 20% share of each transaction and guidance of $500 to $1,500 per task in the site's help pages. Volume ("millions a month", 50+ businesses) is a company claim.
 - Not found there: a public catalogue with visible prices, individual sellers, enterprises commissioning evaluations from a community, or authoring and run-compare tools.
+- Read first-hand on 2026-10-04: its home page is headed "Monetize your data supply" and leads with private codebases, with example cards priced from $68k to $220k. Publishing is a five-step form (intent, domain, assets, description, review) for assets a vendor already holds. It is a brokerage for finished assets. It has no tools to build, run or compare a task, so it overlaps with the plan's later market stage and not with the product.
 
 ### Open and community platforms
 

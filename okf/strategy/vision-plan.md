@@ -14,7 +14,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:30:00Z"
-  method: "Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on general-environments.ai that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository."
+  method: "Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on general-environments.ai that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token and CLI decisions are the owner's."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -25,6 +25,7 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
   - "okf/datasets/harbor-task-shape.md"
   - "okf/strategy/workflow-to-model-package.md"
+  - "okf/research/sandbox-pricing-2026-10.md"
   - "okf/architectures/harness-release-catalog.md"
   - "okf/architectures/run-submission.md"
 depends_on: []
@@ -34,7 +35,7 @@ supersedes: []
 
 # General Environments: Vision and Plan
 
-Version 3.2, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
+Version 4, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
 
 ## Summary
 
@@ -57,7 +58,7 @@ A task is four parts: an environment, a goal, verifiers that check what the agen
 
 - **Learn.** Every published benchmark is split into its tasks. Each task opens to show its instruction, environment, grading criteria and every run recorded against it.
 - **Run.** Pick tasks, harnesses and models, and run them on isolated machines. Model calls use the user's own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from their own hardware.
-- **Build.** Fork a task or a whole benchmark into a private benchmark, edit it, or write a new task in the workbench. A validity gate checks that a task is solvable and is not passed by doing nothing.
+- **Build.** Fork a task or a whole benchmark into a private benchmark, edit it, or write a new task in the workbench. People who prefer a terminal can build a task locally with the CLI. A validity gate checks that a task is solvable and is not passed by doing nothing.
 - **Experiment with harnesses.** Run the same tasks under different harnesses and harness versions side by side. Building a custom harness with the user's own coding CLI is planned.
 - **Compare.** Trajectories, per-criterion grades, failure-mode views and leaderboards show what a run did and how models differ on a task.
 
@@ -75,6 +76,7 @@ Harbor owns execution and grading. General Environments owns the browser product
 | Execution | Local Docker and isolated cloud machines on GCP and AWS | Built |
 | Fork and extend | Fork tasks or a whole benchmark into a private custom benchmark, edit, save versions, run | Built |
 | Authoring workbench | Draft, validate, run the validity gate, submit for review | Built |
+| Command-line tool | The `ge` CLI creates, validates, runs and grades a task on the user's own machine | Built |
 | Harness comparison | Two to four launches side by side on the same tasks, with a pinned release per harness CLI | Built |
 | Diagnostics | Live trajectories, per-criterion grades, failure modes, hint ladder, fork comparison | Built |
 | Skill to task (skill2env) | Turn an existing agent skill into private Harbor tasks | In review |
@@ -82,6 +84,7 @@ Harbor owns execution and grading. General Environments owns the browser product
 | Workflow search | Describe a workflow and get a benchmark assembled from matching tasks | Planned |
 | Bring your own sandbox | Enter a key for one of the remote sandbox providers Harbor supports and run there | Planned |
 | Publish to Harbor Hub | An option per task, for tasks the user has run; off by default | Planned |
+| Publish from the CLI | Send a task built locally to the platform or to Harbor Hub | Planned |
 | Component registry | One publishing flow for apps, reward functions, harnesses and interface modules | Preview |
 | Public sharing of custom benchmarks | Custom benchmarks are private to their owner | Planned |
 | Shared-cost runs, result export, training handoff | Named on the public coming-soon page; not built | Planned |
@@ -101,9 +104,13 @@ Each subscription runs only through the vendor's own unmodified CLI. For Claude 
 
 ## Compute and sandboxes
 
-Runs execute today on local Docker and on the platform's cloud machines on GCP and AWS. The platform bills that compute at cloud cost plus a small margin. As an illustration, a run that costs $1 in cloud compute might be billed at $2. The rate is not set.
+Runs execute today on local Docker and on the platform's cloud machines on GCP and AWS. The platform bills that compute at cloud cost plus a margin. The rate is not set.
 
-Bringing your own sandbox is planned. It is one more thing a user can supply themselves, after model credentials and a local model. A user enters their own key for a sandbox provider and runs there, onboarded the way Harbor onboards them. Sandbox providers charge their own rates, usually higher than plain cloud machines, so this suits users who already pay for one, and it keeps the platform's own costs low.
+The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes, and nine in ten finished within 27 minutes. On the default machine (4 vCPU, 16 GiB) at Google's list price, a median run costs about $0.04 in compute and a 27-minute run about $0.07. Billing a median run at twice its cost would come to about $0.08. These are list price times recorded run time, not figures from a cloud bill.
+
+Bringing your own sandbox is planned. It is one more thing a user can supply themselves, after model credentials and a local model. A user enters their own key for a sandbox provider and runs there, onboarded the way Harbor onboards them.
+
+Hosted sandboxes cost more than plain cloud machines. For the same reserved CPU and memory, the providers with public prices list at 2 to 7 times a Google machine on demand and 3.5 to 11 times Spot. The platform's median run would cost $0.13 on E2B or Daytona, $0.19 on Modal and $0.23 on Runloop, against $0.04. Hugging Face's experimental sandboxes are the one cheaper exception. So this route suits users who already pay for a sandbox, and the platform's own machines stay the low-cost default. The [pricing note](../research/sandbox-pricing-2026-10.md) has every figure and source.
 
 Harbor's supported targets are the list to onboard:
 
@@ -164,7 +171,7 @@ Harbor's September 2026 docs expose an MCP server for coding agents, so its own 
 | Paid tasks and buyer requests | None | Bounties from Prime Intellect | Yes: listings and buyer briefs, vendors reviewed and under NDA | Planned |
 | Audience | Benchmark authors, agent builders, labs | Researchers, startups, enterprises training models | Vendor organisations and lab buyers | Newcomers first, then builders, labs and enterprises |
 
-**Harbor** owns the format and runtime General Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own.
+**Harbor** owns the format and runtime General Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own. General Environments treats Harbor as its base and aims at a broader group than Harbor's benchmark authors and labs, with more built around the task: learning, forking, model access, comparison and training.
 
 **Prime Intellect** owns the training side. Its `verifiers` library loads Harbor datasets by registry name, so a task written in General Environments can already be used on its training stack.
 
@@ -201,7 +208,7 @@ The research note gives the source and date for each figure and the full Kotler 
 
 ## How it makes money
 
-- **Now:** users pay for their own model calls with their own credentials. The platform bills the compute a run uses at cloud cost plus a small margin.
+- **Now:** users pay for their own model calls with their own credentials. The platform bills the compute a run uses at cloud cost plus a margin. A median run costs about $0.04 in compute.
 - **Stage 2:** the workflow-to-model package, sold to businesses. Its price and form are undecided.
 - **Stage 3:** if the opportunity works out, data and task sales to labs, filled requests and commissioned evaluations, with the platform keeping a share.
 - **Later:** private evaluation runs for labs on held-out tasks, curated task sets chosen from run data, and a paid tier for components and harnesses.
@@ -228,12 +235,14 @@ Made on 4 October 2026:
 
 - **HUD DataVendor:** no involvement, as a channel or as a rival.
 - **Harbor Hub:** publishing is an option per task, for tasks the user has run, and is off by default.
-- **Compute:** billed at cloud cost plus a small margin, with bring-your-own sandbox keys as an alternative.
+- **Compute:** billed at cloud cost plus a margin, with bring-your-own sandbox keys as an alternative.
 - **Package order:** trace-to-skill follows skill2env, then harness building.
+- **Stored sign-in tokens:** kept for now, while the owner is the only user. The question to Anthropic is settled before public launch, and stored tokens are purged then if required.
+- **Local creation:** a CLI route stays beside the browser, with publishing from it to the platform or Harbor Hub.
 
 Still open:
 
 1. **Open source:** whether the whole platform is opened or only its core tools, and how.
 2. **Compute margin:** the rate, and whether shared-cost runs carry a fee.
 3. **Workflow-to-model package:** its price and form, and whether training runs with a partner.
-4. **Training step:** which teacher models the handoff supports, given provider terms, and whether to seek Anthropic's authorization for training on outputs.
+4. **Training data:** which recorded runs a user may train a model on. Runs from open-weight models and the model's own graded attempts carry no provider restriction. Runs from closed models fall under each provider's terms, and Anthropic's require its authorization. The choice is whether the training handoff accepts closed-model runs at all, leaves it to the user with the terms shown, or seeks that authorization.
