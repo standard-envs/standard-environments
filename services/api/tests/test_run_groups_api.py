@@ -333,30 +333,29 @@ async def test_broken_docker_cli_refuses_readiness_and_submission(
     assert groups.json()["items"] == []
 
 
-async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
-    client, monkeypatch
-) -> None:
-    """A probe that outlives its deadline is a slow daemon, not a broken CLI."""
+class _HangingProbe:
+    """`docker info` that answers only once it has been killed."""
 
-    class _HangingProbe:
-        """`docker info` that answers only once it has been killed."""
+    returncode = None
+    killed = False
 
-        returncode = None
-        killed = False
+    async def communicate(self) -> tuple[bytes, bytes]:
+        """Block until killed, as a probe waiting on an unresponsive daemon does."""
+        while not self.killed:
+            await asyncio.sleep(0.001)
+        return b"", b""
 
-        async def communicate(self) -> tuple[bytes, bytes]:
-            """Block until killed, as a probe waiting on a sleeping engine does."""
-            while not self.killed:
-                await asyncio.sleep(0.001)
-            return b"", b""
+    def kill(self) -> None:
+        """Record the kill and let communicate return."""
+        self.killed = True
 
-        def kill(self) -> None:
-            """Record the kill and let communicate return."""
-            self.killed = True
 
+def _hang_the_docker_probe(monkeypatch) -> _HangingProbe:
+    """Make the Docker CLI resolve and start a probe that never answers."""
     probe = _HangingProbe()
 
     async def hanging_cli(*_args, **_kwargs) -> _HangingProbe:
+        """Stand in for create_subprocess_exec and hand back the hanging probe."""
         return probe
 
     monkeypatch.setattr(
@@ -366,6 +365,14 @@ async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", hanging_cli
     )
+    return probe
+
+
+async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
+    client, monkeypatch
+) -> None:
+    """A probe that outlives its deadline is a slow daemon, not a broken CLI."""
+    probe = _hang_the_docker_probe(monkeypatch)
     monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
     # The autouse fixture stubbed the probe; put the real one back for this test.
     monkeypatch.setattr(
@@ -377,6 +384,18 @@ async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
     assert readiness.status_code == 200
     assert _lanes(readiness)["docker"]["ready"] is False
     assert "Docker daemon did not respond" in _lanes(readiness)["docker"]["reason"]
+    assert probe.killed
+
+
+async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
+    """A readiness check cancelled mid-probe does not leave `docker info` running."""
+    probe = _hang_the_docker_probe(monkeypatch)
+    check = asyncio.create_task(_REAL_REQUIRE_LOCAL_DOCKER())
+    await asyncio.sleep(0.01)
+    check.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await check
     assert probe.killed
 
 

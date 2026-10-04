@@ -67,6 +67,11 @@ async def require_local_docker() -> None:
         ) from exc
     except OSError as exc:
         raise cannot_start from exc
+    except asyncio.CancelledError:
+        # A cancelled request must not leave its probe waiting on the daemon.
+        if process.returncode is None:
+            process.kill()
+        raise
     if process.returncode != 0 or not stdout.strip():
         detail = stderr.decode(errors="replace").strip().splitlines()
         suffix = f" ({detail[-1][:160]})" if detail else ""
