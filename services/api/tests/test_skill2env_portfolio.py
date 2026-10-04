@@ -318,7 +318,8 @@ async def conversion_fixture(session, users, bundle_dir, bundle_storage):
         "oracle_exceptions": 0,
         "nop_exceptions": 0,
         "schema_valid": True,
-        "quality_check_passed": True,
+        "quality_check_passed": False,
+        "deterministic_checks_passed": True,
     }
     evidence_object = await bundle_storage.put_bytes(
         json.dumps(evidence).encode(), content_type="application/json"
