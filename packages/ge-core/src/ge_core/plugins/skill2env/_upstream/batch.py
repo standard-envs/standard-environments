@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..contracts import validate_regular_tree
+from ..contracts import MAX_CANDIDATE_BYTES, validate_regular_tree
 from .buildaudit import BuildAuditor, task_digest
 from .bundle import BundleError, load_skill_bundle
 from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner
@@ -33,6 +33,7 @@ FINISHED_STATUSES = {"retained", "retained_partial", "skipped"}
 @dataclass(frozen=True)
 class BatchConfig:
     """Paths, creator limits and resume policy for a standalone skill batch."""
+
     input_root: Path
     output_root: Path
     run_dir: Path
@@ -45,6 +46,11 @@ class BatchConfig:
     max_task_size_mib: int = DEFAULT_MAX_TASK_SIZE_MIB
     resume: bool = False
 
+    def __post_init__(self) -> None:
+        """Refuse task limits above the shared candidate admission ceiling."""
+        if not 1 <= self.max_task_size_mib <= MAX_CANDIDATE_BYTES // 1024**2:
+            raise ValueError("max_task_size_mib exceeds candidate byte limit")
+
     def task_slots(self) -> int:
         """Tracker slots pre-registered per skill (planner decides actual count)."""
         if self.max_tasks_per_skill is None:
@@ -55,6 +61,7 @@ class BatchConfig:
 @dataclass(frozen=True)
 class SkillSpec:
     """One discovered skill with its output and private tracker locations."""
+
     key: str
     source: Path
     output: Path
@@ -62,7 +69,9 @@ class SkillSpec:
     relative: str
 
 
-def discover_skills(input_root: Path, output_root: Path, run_dir: Path) -> List[SkillSpec]:
+def discover_skills(
+    input_root: Path, output_root: Path, run_dir: Path
+) -> List[SkillSpec]:
     """Find nested SKILL.md entries and assign stable ordered batch paths."""
     input_root = input_root.expanduser().resolve()
     output_root = output_root.expanduser().resolve()
@@ -76,6 +85,7 @@ def discover_skills(input_root: Path, output_root: Path, run_dir: Path) -> List[
         key_part = "root" if relative == "." else safe_name(relative)
         key = f"{index:04d}-{key_part}"
         output = output_root if relative == "." else output_root / relative_path
+        _check_output_path(output, output_root)
         specs.append(
             SkillSpec(
                 key=key,
@@ -88,8 +98,20 @@ def discover_skills(input_root: Path, output_root: Path, run_dir: Path) -> List[
     return specs
 
 
+def _check_output_path(output: Path, root: Path) -> None:
+    """Refuse linked existing descendants before creating tracker or task state."""
+    relative = output.absolute().relative_to(root)
+    current = root
+    for part in relative.parts:
+        current /= part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            raise ValueError("skill output contains a linked or nondirectory component")
+
+
 def create_batch_tracker(config: BatchConfig, specs: List[SkillSpec]) -> RunTracker:
     """Pre-register creator slots and private log locations for discovered skills."""
+    for spec in specs:
+        _check_output_path(spec.output, config.output_root.expanduser().resolve())
     slots = config.task_slots()
     jobs = []
     for spec in specs:
@@ -193,10 +215,14 @@ class BatchRunner:
             unfinished = len(self.specs) - len(summaries)
             if unfinished:
                 status_counts = summary["status_counts"]
-                status_counts["cancelled"] = status_counts.get("cancelled", 0) + unfinished
+                status_counts["cancelled"] = (
+                    status_counts.get("cancelled", 0) + unfinished
+                )
                 summary["terminal_records"] = len(self.specs)
             summary["interrupted"] = True
-            self.tracker.finish("cancelled", message="Batch generation interrupted", summary=summary)
+            self.tracker.finish(
+                "cancelled", message="Batch generation interrupted", summary=summary
+            )
             raise KeyboardInterrupt
 
         summary = _aggregate_summaries(summaries, requested=len(self.specs))
@@ -210,7 +236,9 @@ class BatchRunner:
         passed = bool(summary["acceptance_gate"]["passed"])
         self.tracker.finish(
             "succeeded" if passed else "failed",
-            message="Batch generation completed" if passed else "Batch generation had failures",
+            message="Batch generation completed"
+            if passed
+            else "Batch generation had failures",
             summary=summary,
         )
         return summary
@@ -258,19 +286,22 @@ class BatchRunner:
             if attempt.get("status") != "retained":
                 continue
             try:
-                relative = Path(attempt["path"]).resolve().relative_to(spec.output.resolve())
+                relative = (
+                    Path(attempt["path"]).resolve().relative_to(spec.output.resolve())
+                )
             except (KeyError, TypeError, ValueError, OSError):
                 return
             attempts.append({**attempt, "path": relative.as_posix()})
         payload = {
-            "schema_version": "1.2",
+            "schema_version": "1.3",
             "bundle_digest": bundle_digest,
             "skill": spec.relative,
             "status": status,
             "retained_tasks": int(summary.get("retained_tasks", 0)),
             "attempts": attempts,
             "acceptance_gate": summary.get(
-                "acceptance_gate", {"no_generation_failures": status != "retained_partial"}
+                "acceptance_gate",
+                {"no_generation_failures": status != "retained_partial"},
             ),
             "run_id": self.config.run_dir.name,
             "completed_at": utc_now(),
@@ -358,7 +389,7 @@ def _load_finished_state(spec: SkillSpec) -> Optional[Dict[str, Any]]:
             return None
         if not isinstance(data, dict) or data.get("status") not in FINISHED_STATUSES:
             return None
-        if data.get("schema_version") != "1.2":
+        if data.get("schema_version") != "1.3":
             return None
         # Changed sources rerun the pipeline with fresh random task names.
         # Earlier accepted versions retain their exact digests in the corpus.
@@ -432,7 +463,10 @@ def _resumed_summary(
     gate = finished.get("acceptance_gate", {})
     no_failures = (
         isinstance(gate, dict)
-        and gate.get("no_generation_failures", finished.get("status") != "retained_partial") is True
+        and gate.get(
+            "no_generation_failures", finished.get("status") != "retained_partial"
+        )
+        is True
     )
     return {
         "schema_version": "3.0",
@@ -444,7 +478,9 @@ def _resumed_summary(
         "attempts": [
             {
                 **attempt,
-                "path": str(output / attempt["path"]) if output is not None else attempt["path"],
+                "path": str(output / attempt["path"])
+                if output is not None
+                else attempt["path"],
             }
             for attempt in finished.get("attempts", [])
         ],
@@ -466,7 +502,9 @@ def _merge_prior_manifest(
     except (OSError, json.JSONDecodeError):
         return attempts
     new_names = {
-        str(attempt.get("task_name")) for attempt in attempts if attempt.get("task_name")
+        str(attempt.get("task_name"))
+        for attempt in attempts
+        if attempt.get("task_name")
     }
     merged: List[Dict[str, object]] = []
     for entry in prior.get("attempts", []) if isinstance(prior, dict) else []:

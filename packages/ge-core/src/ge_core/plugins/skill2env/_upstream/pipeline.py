@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .axes import AxisPreference, TaskAxes, sample_axes
-from .buildaudit import TaskAuditor
+from .buildaudit import TaskAuditor, task_digest
 from .bundle import BundleError, load_skill_bundle
 from .generator import AgentRunner, GeneratorError
 from .models import ContractError, GenerationRecord
@@ -39,6 +39,7 @@ from .validation import (
 @dataclass
 class PipelineConfig:
     """Paths, authoring limits and manifest policy for one admitted skill."""
+
     skill_path: Path
     output_dir: Path
     state_dir: Path
@@ -139,7 +140,9 @@ class SkillPipeline:
         attempts: Dict[int, Dict[str, object]] = {}
         if self.show_progress:
             detail = f", {len(workflows)} workflow(s)" if workflows else ""
-            print(f"  -> running {count} creator(s) with up to {workers} worker(s){detail}")
+            print(
+                f"  -> running {count} creator(s) with up to {workers} worker(s){detail}"
+            )
 
         executor = ThreadPoolExecutor(
             max_workers=workers,
@@ -164,8 +167,18 @@ class SkillPipeline:
                 variant = futures[future]
                 try:
                     attempt = future.result()
-                except (GeneratorError, ContractError, RuntimeError, OSError, ValueError) as exc:
-                    code = exc.code if isinstance(exc, GeneratorError) else "creation_failed"
+                except (
+                    GeneratorError,
+                    ContractError,
+                    RuntimeError,
+                    OSError,
+                    ValueError,
+                ) as exc:
+                    code = (
+                        exc.code
+                        if isinstance(exc, GeneratorError)
+                        else "creation_failed"
+                    )
                     attempt = {
                         "task_name": task_names[variant],
                         "variant": variant,
@@ -369,7 +382,9 @@ class SkillPipeline:
                 return {
                     "task_name": task_name,
                     "variant": variant,
-                    "status": "infra_failed" if audit.status == "infra_failed" else "failed",
+                    "status": "infra_failed"
+                    if audit.status == "infra_failed"
+                    else "failed",
                     "reason_code": audit.reason_code,
                     "reason": reason,
                     "path": None,
@@ -377,7 +392,9 @@ class SkillPipeline:
                     "axes": effective_axes.to_dict(),
                 }
 
-            self._update_job(variant, "running", "publishing", "Publishing retained task")
+            self._update_job(
+                variant, "running", "publishing", "Publishing retained task"
+            )
             self._check_cancelled()
             published = publish_task(
                 candidate=run.task_dir,
@@ -386,6 +403,11 @@ class SkillPipeline:
             )
             try:
                 self._check_cancelled()
+                if task_digest(published) != audit.task_digest:
+                    raise GeneratorError(
+                        "published_task_changed",
+                        "published bytes or executable modes differ from audited task",
+                    )
             except GeneratorError:
                 shutil.rmtree(published)
                 raise
@@ -429,9 +451,7 @@ class SkillPipeline:
             return None
         return self.tracker.job_id_for(self.config.state_dir, "creator", variant)
 
-    def _update_job(
-        self, variant: int, status: str, stage: str, message: str
-    ) -> None:
+    def _update_job(self, variant: int, status: str, stage: str, message: str) -> None:
         """Update the matching creator slot when durable run tracking is present."""
         job_id = self._job_id(variant)
         if self.tracker is not None and job_id is not None:
@@ -467,7 +487,9 @@ class SkillPipeline:
             variant += 1
 
 
-def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dict[str, object]:
+def summarize_records(
+    records: List[GenerationRecord], *, requested: int
+) -> Dict[str, object]:
     """Count accepted variants and keep skill or attempt failures in the acceptance
     gate."""
     counts: Dict[str, int] = {}
@@ -481,9 +503,7 @@ def summarize_records(records: List[GenerationRecord], *, requested: int) -> Dic
     failed = sum(
         record.status in {"failed", "infra_failed"} for record in records
     ) + sum(
-        1
-        for attempt in attempts
-        if attempt.get("status") in {"failed", "infra_failed"}
+        1 for attempt in attempts if attempt.get("status") in {"failed", "infra_failed"}
     )
     return {
         "schema_version": "3.0",

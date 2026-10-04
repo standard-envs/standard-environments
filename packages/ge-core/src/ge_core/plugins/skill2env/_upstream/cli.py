@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional
 
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn
 
+from ..contracts import DEFAULT_GENERATION_HOSTS, MAX_CANDIDATE_BYTES
+
 from .batch import BatchConfig, BatchRunner, create_batch_tracker, discover_skills
 from .generator import (
     DEFAULT_CODEX_VERSION,
@@ -45,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help="Directory scanned recursively for SKILL.md (a directory with one SKILL.md works too)",
+    )
+    generate.add_argument(
+        "--generation-allowed-host",
+        action="append",
+        help="Exact public host allowed for creator egress; replaces defaults when supplied",
     )
     generate.add_argument("--out", type=Path, required=True)
     generate.add_argument(
@@ -188,7 +195,7 @@ def _run_generate(args: argparse.Namespace) -> None:
     if any(
         left.is_relative_to(right) or right.is_relative_to(left)
         for index, left in enumerate(roots)
-        for right in roots[index + 1:]
+        for right in roots[index + 1 :]
     ):
         raise SystemExit(
             "input, output and private run paths overlap; "
@@ -200,7 +207,9 @@ def _run_generate(args: argparse.Namespace) -> None:
         auth_path.absolute().is_relative_to(root) or auth_resolved.is_relative_to(root)
         for root in roots
     ):
-        raise SystemExit("--auth-json must be outside input, output and private run paths")
+        raise SystemExit(
+            "--auth-json must be outside input, output and private run paths"
+        )
     if auth_resolved.is_file():
         for root in roots:
             for candidate in root.rglob("*"):
@@ -236,7 +245,9 @@ def _run_generate(args: argparse.Namespace) -> None:
         try:
             runner.prepare()
         except GeneratorError as exc:
-            _finish_setup_failure(tracker, f"generator setup failed [{exc.code}]: {exc}")
+            _finish_setup_failure(
+                tracker, f"generator setup failed [{exc.code}]: {exc}"
+            )
             raise SystemExit(f"generator setup failed [{exc.code}]: {exc}") from exc
         except KeyboardInterrupt:
             _finish_interrupted(tracker, "Generation interrupted during setup")
@@ -320,7 +331,9 @@ def _run_submit(args: argparse.Namespace) -> None:
         raise SystemExit(returncode)
 
 
-def _make_runner(args: argparse.Namespace, tracker: RunTracker) -> ContainerizedCodexRunner:
+def _make_runner(
+    args: argparse.Namespace, tracker: RunTracker
+) -> ContainerizedCodexRunner:
     """Apply CLI model, credential, timeout and retry settings to the creator runner."""
     return ContainerizedCodexRunner(
         model=args.model,
@@ -333,6 +346,7 @@ def _make_runner(args: argparse.Namespace, tracker: RunTracker) -> Containerized
         max_parallel_workers=args.max_parallel_workers,
         max_codex_attempts=args.codex_max_attempts,
         retry_base_delay_sec=args.codex_retry_base_sec,
+        allowed_hosts=tuple(args.generation_allowed_host or DEFAULT_GENERATION_HOSTS),
     )
 
 
@@ -342,8 +356,10 @@ def _validate_generation_args(args: argparse.Namespace) -> None:
         raise SystemExit("--max-tasks-per-skill must be a positive integer")
     if args.max_parallel_workers < 1 or args.creator_timeout_sec < 1:
         raise SystemExit("numeric limits must be positive")
-    if args.max_task_size_mib < 1:
-        raise SystemExit("--max-task-size-mib must be a positive integer")
+    if not 1 <= args.max_task_size_mib <= MAX_CANDIDATE_BYTES // 1024**2:
+        raise SystemExit(
+            f"--max-task-size-mib must be between 1 and {MAX_CANDIDATE_BYTES // 1024**2}"
+        )
     if args.codex_max_attempts < 1 or args.codex_retry_base_sec <= 0:
         raise SystemExit("retry settings must be positive")
 

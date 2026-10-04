@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
@@ -57,12 +59,20 @@ def publish_task(*, candidate: Path, output_dir: Path, task_name: str) -> Path:
 
 def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) -> Path:
     """Write the one compact public manifest for this corpus root."""
-    root = output_dir.expanduser().resolve()
+    root = output_dir.expanduser().absolute()
     entries = []
     for raw in attempts:
         entry = {
             key: raw.get(key)
-            for key in ("task_name", "variant", "status", "reason_code", "path", "digest", "axes")
+            for key in (
+                "task_name",
+                "variant",
+                "status",
+                "reason_code",
+                "path",
+                "digest",
+                "axes",
+            )
         }
         path = raw.get("path")
         if isinstance(path, str) and path:
@@ -73,7 +83,37 @@ def write_corpus_manifest(output_dir: Path, attempts: Iterable[Dict[str, Any]]) 
                 entry["path"] = None
         entries.append(entry)
     path = root / "_corpus_manifest.json"
-    _write_json(path, {"schema_version": "1.0", "attempts": entries})
+    descriptor = os.open(root.anchor, os.O_RDONLY | os.O_DIRECTORY)
+    temporary = f".corpus-{secrets.token_hex(16)}.tmp"
+    try:
+        for part in root.parts[1:]:
+            child = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor
+            )
+            os.close(descriptor)
+            descriptor = child
+        fd = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=descriptor,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(
+                {"schema_version": "1.0", "attempts": entries},
+                handle,
+                indent=2,
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            handle.write("\n")
+        os.replace(temporary, path.name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=descriptor)
+        except FileNotFoundError:
+            pass
+        os.close(descriptor)
     return path
 
 
@@ -86,12 +126,19 @@ def append_jsonl(path: Path, payload: Dict[str, Any]) -> None:
 
 def safe_name(value: str) -> str:
     """Normalize a skill path or identifier for a lowercase corpus key."""
-    return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-") or "skill"
+    normalized = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-") or "skill"
+    if len(normalized) > 100:
+        normalized = (
+            normalized[:80] + "-" + hashlib.sha256(value.encode()).hexdigest()[:16]
+        )
+    return normalized
 
 
 def format_task_name(skill_id: str) -> str:
     """Return a unique task directory / package short name for a Skill."""
-    suffix = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8))
+    suffix = "".join(
+        secrets.choice(string.ascii_lowercase + string.digits) for _ in range(8)
+    )
     return f"task_{safe_name(skill_id)}_{suffix}"
 
 

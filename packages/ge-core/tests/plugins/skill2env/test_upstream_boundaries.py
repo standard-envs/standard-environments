@@ -56,7 +56,11 @@ def test_retry_classification_ignores_agent_messages(
     """Only native error events and stderr can classify a provider retry."""
     auth = tmp_path / "auth.json"
     auth.write_text("{}")
-    runner = generator.ContainerizedCodexRunner(auth_json=auth, image="pinned-image")
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="pinned-image",
+        container_args=("--network", "container:fake-enforced"),
+    )
     event = {"type": event_type, "message": "HTTP 429 rate limit"}
     if event_type == "item.completed":
         event = {

@@ -14,7 +14,9 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -25,6 +27,7 @@ from harbor.models.job.config import DatasetConfig, JobConfig
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig
 
 from ge_core.harbor.reward_errors import collect_reward_errors
+from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 
 from .task_config import validate_harbor_task_toml
 from .validation import reward_max, reward_passes
@@ -55,6 +58,7 @@ class RegistryResolutionError(RuntimeError):
 @dataclass
 class BuildAuditReport:
     """Host acceptance outcome with exact task, image and Harbor reward evidence."""
+
     status: str
     reason_code: str | None = None
     errors: list[str] = field(default_factory=list)
@@ -77,6 +81,7 @@ class BuildAuditReport:
 
 class TaskAuditor(Protocol):
     """Host boundary that admits task bytes using build and grading evidence."""
+
     def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport:
         """Audit candidate task bytes and persist evidence outside the public task
         tree."""
@@ -85,7 +90,10 @@ class TaskAuditor(Protocol):
 
 class TrialRunner(Protocol):
     """Harbor execution boundary used for Oracle and NOP acceptance trials."""
-    def run(self, task_dir: Path, *, agent: str, jobs_dir: Path) -> dict[str, float | int]:
+
+    def run(
+        self, task_dir: Path, *, agent: str, jobs_dir: Path
+    ) -> dict[str, float | int]:
         """Execute one Harbor agent and return its numeric reward dimensions."""
         ...
 
@@ -97,12 +105,26 @@ def external_base_images(dockerfile: str) -> list[str]:
         dockerfile_dependencies,
         dockerfile_frontend,
         _dockerfile_instructions as source_instructions,
+        _leading_flags,
     )
 
     try:
         for instruction in source_instructions(dockerfile):
-            if instruction.split(None, 1)[0].upper() == "ADD":
-                _check_add_sources(instruction)
+            parts = instruction.split(None, 1)
+            command, body = parts[0], parts[1] if len(parts) > 1 else ""
+            if command.upper() == "ONBUILD":
+                nested = body.split(None, 1)
+                command, body = nested[0], nested[1] if len(nested) > 1 else ""
+            if command.upper() == "ADD":
+                _check_add_sources(command + " " + body)
+            if command.upper() == "RUN":
+                for flag in _leading_flags(body):
+                    if flag.startswith("--network") and flag != "--network=none":
+                        raise BuildAuditError("RUN network overrides must be none")
+                    if flag.startswith("--security") and flag != "--security=sandbox":
+                        raise BuildAuditError(
+                            "RUN security entitlements are not supported"
+                        )
         if dockerfile_frontend(dockerfile) is not None:
             raise BuildAuditError("external Dockerfile frontends are not supported")
     except ImageSourceError as exc:
@@ -120,9 +142,9 @@ def external_base_images(dockerfile: str) -> list[str]:
         if "$" in reference:
             raise BuildAuditError(f"non-static FROM cannot be audited: {line.strip()}")
         key = reference.casefold()
-        if key != "scratch" and key not in aliases and key not in seen:
+        if key != "scratch" and key not in aliases and reference not in seen:
             bases.append(reference)
-            seen.add(key)
+            seen.add(reference)
         if alias:
             aliases.add(alias.casefold())
     try:
@@ -130,7 +152,7 @@ def external_base_images(dockerfile: str) -> list[str]:
     except (ImageSourceError, ValueError) as exc:
         raise BuildAuditError(str(exc)) from exc
     for reference in dependencies:
-        if reference.casefold() not in seen:
+        if reference not in seen:
             raise BuildAuditError(
                 f"external image reference outside FROM is not supported: {reference}"
             )
@@ -163,7 +185,9 @@ def _check_add_sources(instruction: str) -> None:
         "$" in source or re.search(r"(?:https?://|git://|git@)", source)
         for source in operands[:-1]
     ):
-        raise BuildAuditError("remote or variable-expanded ADD sources are not supported")
+        raise BuildAuditError(
+            "remote or variable-expanded ADD sources are not supported"
+        )
 
 
 def _dockerfile_instructions(dockerfile: str) -> list[str]:
@@ -173,41 +197,68 @@ def _dockerfile_instructions(dockerfile: str) -> list[str]:
 
 def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]:
     """Locate logical instructions without treating heredoc file bodies as code."""
-    from ge_core.harbor.image_sources import _HEREDOC_WORD, _json_form, _raw_words
+    from ge_core.harbor.image_sources import (
+        _DIRECTIVE,
+        _HEREDOC_WORD,
+        _json_form,
+        _raw_words,
+    )
 
     instructions: list[tuple[str, int, int]] = []
-    start = 0
-    current = ""
-    heredoc_terminators: list[str] = []
-    raw_lines = dockerfile.splitlines()
-    for index, raw_line in enumerate(raw_lines):
-        if heredoc_terminators:
-            if raw_line.strip() == heredoc_terminators[0]:
-                heredoc_terminators.pop(0)
+    lines = iter(enumerate(dockerfile.lstrip("\ufeff").splitlines()))
+    escape = "\\"
+    directives = True
+    seen_directives: set[str] = set()
+    for start, raw_line in lines:
+        line = raw_line.lstrip()
+        directive = _DIRECTIVE.fullmatch(line) if directives else None
+        if directive:
+            key, value = directive[1].lower(), directive[2]
+            if key in seen_directives:
+                raise BuildAuditError(f"duplicate Dockerfile {key} directive")
+            seen_directives.add(key)
+            if key == "escape":
+                escape = value
+                if escape not in ("\\", "`"):
+                    raise BuildAuditError("invalid Dockerfile escape directive")
             continue
-        if not current:
-            start = index
-        stripped = raw_line.rstrip()
-        current += stripped[:-1] + " " if stripped.endswith("\\") else stripped
-        if stripped.endswith("\\"):
+        directives = False
+        if not line or line.startswith("#"):
             continue
-        instructions.append((current, start, index))
-        parts = current.split(None, 1)
-        words = list(_raw_words(parts[1] if len(parts) > 1 else ""))
+        end = start
+        while line.rstrip().endswith(escape) and not line.rstrip().endswith(escape * 2):
+            line = line.rstrip()[:-1]
+            for end, continuation in lines:
+                if continuation.strip() and not continuation.lstrip().startswith("#"):
+                    line += continuation
+                    break
+            else:
+                raise BuildAuditError("unterminated Dockerfile continuation")
+        instructions.append((line, start, end))
+        parts = line.split(None, 1)
+        command, body = parts[0].upper(), parts[1] if len(parts) > 1 else ""
+        if command == "ONBUILD":
+            nested = body.split(None, 1)
+            if not nested:
+                raise BuildAuditError("ONBUILD requires an instruction")
+            command, body = nested[0].upper(), nested[1] if len(nested) > 1 else ""
+        words = list(_raw_words(body))
         operands = list(words)
         while operands and operands[0].startswith("--"):
             operands.pop(0)
-        if parts and parts[0].upper() in ("RUN", "COPY", "ADD") and not _json_form(operands):
-            heredoc_terminators = [
-                shlex.split(match[2])[0]
-                for word in words
-                if (match := _HEREDOC_WORD.fullmatch(word)) is not None
-            ]
-        current = ""
-    if current:
-        instructions.append((current, start, len(raw_lines) - 1))
-    if heredoc_terminators:
-        raise BuildAuditError(f"unterminated Dockerfile heredoc: {heredoc_terminators[0]}")
+        if command in ("RUN", "COPY", "ADD") and not _json_form(operands):
+            for word in words:
+                match = _HEREDOC_WORD.fullmatch(word)
+                if not match:
+                    continue
+                names = shlex.split(match[2])
+                if len(names) != 1:
+                    continue
+                for _, content in lines:
+                    if (content.lstrip("\t") if match[1] else content) == names[0]:
+                        break
+                else:
+                    raise BuildAuditError("unterminated Dockerfile heredoc")
     return instructions
 
 
@@ -222,6 +273,7 @@ class HarborTrialRunner:
         jobs_dir: Path,
     ) -> dict[str, float | int]:
         """Return one complete Harbor grade, rejecting terminal verifier errors."""
+
         async def execute() -> dict[str, float | int]:
             """Read the result and its root or step error evidence from the job."""
             config = JobConfig(
@@ -237,7 +289,11 @@ class HarborTrialRunner:
                         task_names=[task_dir.name],
                     )
                 ],
-                environment=EnvironmentConfig(force_build=True, delete=True),
+                environment=EnvironmentConfig(
+                    force_build=True,
+                    delete=True,
+                    kwargs={"extra_docker_compose": [overlay]},
+                ),
             )
             job = await Job.create(config)
             result = await job.run()
@@ -261,7 +317,15 @@ class HarborTrialRunner:
                 )
             return trial.verifier_result.rewards
 
-        return asyncio.run(execute())
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="offline-build-", dir=jobs_dir
+        ) as temporary:
+            overlay = Path(temporary) / "compose.json"
+            overlay.write_text(
+                json.dumps({"services": {"main": {"build": {"network": "none"}}}})
+            )
+            return asyncio.run(execute())
 
 
 class BuildAuditor:
@@ -303,10 +367,26 @@ class BuildAuditor:
             harbor_version=importlib.metadata.version("harbor"),
         )
         try:
-            dockerfiles = [task_dir / role / "Dockerfile" for role in ("environment", "tests")]
+            for role in ("environment", "tests"):
+                for name in (
+                    "docker-compose.yaml",
+                    "docker-compose.yml",
+                    "compose.yaml",
+                    "compose.yml",
+                ):
+                    recipe = task_dir / role / name
+                    if recipe.exists() or recipe.is_symlink():
+                        raise BuildAuditError(
+                            "task-authored Compose recipes are not supported"
+                        )
+            dockerfiles = [
+                task_dir / role / "Dockerfile" for role in ("environment", "tests")
+            ]
             bases = []
             for dockerfile in dockerfiles:
-                role_bases = external_base_images(dockerfile.read_text(encoding="utf-8"))
+                role_bases = external_base_images(
+                    dockerfile.read_text(encoding="utf-8")
+                )
                 self._check_base_policy(role_bases)
                 bases.extend(role_bases)
             bases = list(dict.fromkeys(bases))
@@ -334,7 +414,13 @@ class BuildAuditor:
                 task_dir / "task.toml", report.base_image_digests
             )
             report.task_digest = task_digest(task_dir)
-        except (BuildAuditError, OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
+        except (
+            BuildAuditError,
+            OSError,
+            UnicodeDecodeError,
+            ValueError,
+            TypeError,
+        ) as exc:
             report.reason_code = "base_image_policy"
             report.errors.append(str(exc))
             return report
@@ -381,18 +467,22 @@ class BuildAuditor:
         for reference in bases:
             registry = _registry_for(reference)
             if registry not in APPROVED_REGISTRIES:
-                raise BuildAuditError(f"base image registry is not approved: {reference}")
+                raise BuildAuditError(
+                    f"base image registry is not approved: {reference}"
+                )
             lowered = reference.casefold()
             if "skill2env" in lowered or any(
                 part.startswith("task_") for part in lowered.split("/")
             ):
-                raise BuildAuditError(f"local/generated base image is forbidden: {reference}")
+                raise BuildAuditError(
+                    f"local/generated base image is forbidden: {reference}"
+                )
 
     def _resolve_bases(self, bases: Sequence[str]) -> dict[str, str]:
         """Resolve each key once without holding the shared lock across registry I/O."""
         resolved: dict[str, str] = {}
         for base in bases:
-            cache_key = base.casefold()
+            cache_key = base
             with self._base_image_cache_lock:
                 key_lock = self._base_image_key_locks.setdefault(cache_key, Lock())
             with key_lock:
@@ -413,10 +503,12 @@ class BuildAuditor:
             raise BuildAuditError("unsupported immutable base image pin")
         for attempt in range(1, self.registry_attempts + 1):
             try:
-                result = _docker(
-                    ["buildx", "imagetools", "inspect", "--raw", base],
-                    timeout=self.registry_timeout_sec,
-                )
+                with _anonymous_docker_environment() as env:
+                    result = _docker(
+                        ["buildx", "imagetools", "inspect", "--raw", base],
+                        timeout=self.registry_timeout_sec,
+                        env=env,
+                    )
             except RegistryResolutionError as exc:
                 last_error = str(exc)
             else:
@@ -428,7 +520,9 @@ class BuildAuditor:
                 if result.returncode == 0 and digest is not None:
                     return digest
                 if pinned and result.returncode == 0:
-                    raise BuildAuditError("registry manifest bytes differ from the immutable pin")
+                    raise BuildAuditError(
+                        "registry manifest bytes differ from the immutable pin"
+                    )
                 last_error = _tail(result)
             if attempt < self.registry_attempts:
                 # Exponential backoff: Docker Hub's unauthenticated pull
@@ -474,8 +568,15 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
             continue
         reference, alias = match.group(1), match.group(2)
         key = reference.casefold()
-        if key != "scratch" and key not in aliases and reference in digests and "@sha256:" not in reference:
-            lines[start] = line.replace(reference, f"{reference}@{digests[reference]}", 1)
+        if (
+            key != "scratch"
+            and key not in aliases
+            and reference in digests
+            and "@sha256:" not in reference
+        ):
+            lines[start] = line.replace(
+                reference, f"{reference}@{digests[reference]}", 1
+            )
             for index in range(start + 1, end + 1):
                 lines[index] = ""
         if alias:
@@ -500,12 +601,15 @@ def task_digest(task_dir: Path) -> str:
     """Hash a task tree deterministically, including paths and symlink targets."""
     digest = hashlib.sha256()
     root = task_dir.resolve()
-    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
+    for path in sorted(
+        root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()
+    ):
         relative = path.relative_to(root).as_posix()
         if path.is_symlink():
             digest.update(f"L\0{relative}\0{os.readlink(path)}\0".encode())
         elif path.is_file():
-            digest.update(f"F\0{relative}\0".encode())
+            mode = EXECUTABLE_MODE if path.stat().st_mode & 0o111 else REGULAR_MODE
+            digest.update(f"F\0{relative}\0{mode:o}\0".encode())
             with path.open("rb") as handle:
                 while chunk := handle.read(1024 * 1024):
                     digest.update(chunk)
@@ -513,6 +617,43 @@ def task_digest(task_dir: Path) -> str:
         elif path.is_dir():
             digest.update(f"D\0{relative}\0".encode())
     return digest.hexdigest()
+
+
+@contextmanager
+def _anonymous_docker_environment():
+    """Isolate registry authentication while retaining trusted Buildx discovery."""
+    operator = Path(os.environ.get("DOCKER_CONFIG", str(Path.home() / ".docker")))
+    extra_dirs = []
+    try:
+        configured = json.loads((operator / "config.json").read_text())
+        extra_dirs = configured.get("cliPluginsExtraDirs", [])
+    except (OSError, ValueError, AttributeError):
+        pass
+    if not isinstance(extra_dirs, list):
+        extra_dirs = []
+    with tempfile.TemporaryDirectory(prefix="skill2env-public-registry-") as temporary:
+        root = Path(temporary)
+        plugin_dir = root / "cli-plugins"
+        plugin_dir.mkdir()
+        candidates = [Path(item) for item in extra_dirs if isinstance(item, str)]
+        candidates.append(operator / "cli-plugins")
+        for directory in candidates:
+            plugin = directory / "docker-buildx"
+            if plugin.is_file() and os.access(plugin, os.X_OK):
+                (plugin_dir / "docker-buildx").symlink_to(plugin.resolve())
+                break
+        (root / "config.json").write_text("{}\n")
+        env = dict(os.environ)
+        for name in (
+            "DOCKER_AUTH_CONFIG",
+            "DOCKER_CONTEXT",
+            "DOCKER_HOST",
+            "DOCKER_TLS_VERIFY",
+            "DOCKER_CERT_PATH",
+        ):
+            env.pop(name, None)
+        env["DOCKER_CONFIG"] = str(root)
+        yield env
 
 
 def _registry_for(reference: str) -> str:

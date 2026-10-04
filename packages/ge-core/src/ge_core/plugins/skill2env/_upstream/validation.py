@@ -55,6 +55,7 @@ FORBIDDEN_PUBLIC_NAMES = {
 
 class PostCheckError(ContractError):
     """Static host refusal containing every failed task check."""
+
     def __init__(self, errors: Sequence[str]):
         """Retain all static check failures in one contract exception."""
         self.errors = list(errors)
@@ -64,6 +65,7 @@ class PostCheckError(ContractError):
 @dataclass
 class PostCheckReport:
     """Static task check outcome with named checks and accumulated refusals."""
+
     ok: bool
     checks: Dict[str, bool] = field(default_factory=dict)
     errors: List[str] = field(default_factory=list)
@@ -145,13 +147,17 @@ class TaskPostChecker:
                 if not path.is_symlink():
                     continue
                 if Path(os.readlink(path)).is_absolute():
-                    errors.append(f"absolute task symlink cannot be relocated: {relative}")
+                    errors.append(
+                        f"absolute task symlink cannot be relocated: {relative}"
+                    )
                     continue
                 try:
                     subtree = task_dir / relative.parts[0]
                     path.resolve(strict=True).relative_to(subtree)
                 except (OSError, RuntimeError, ValueError):
-                    errors.append(f"symlink escapes its task subtree or is broken: {relative}")
+                    errors.append(
+                        f"symlink escapes its task subtree or is broken: {relative}"
+                    )
 
     @staticmethod
     def _check_task_toml(path: Path, errors: List[str]) -> None:
@@ -222,7 +228,9 @@ class TaskPostChecker:
                         errors.append(f"cannot scan task privacy for {relative}: {exc}")
                         break
                     if matched:
-                        errors.append(f"task contains private source provenance: {relative}")
+                        errors.append(
+                            f"task contains private source provenance: {relative}"
+                        )
                         break
 
 
@@ -248,7 +256,9 @@ def _check_grading_copies(task_dir: Path, errors: List[str]) -> None:
             try:
                 fingerprint = _file_fingerprint(path)
             except OSError as exc:
-                errors.append(f"cannot scan private grading copies for {relative}: {exc}")
+                errors.append(
+                    f"cannot scan private grading copies for {relative}: {exc}"
+                )
                 continue
             if fingerprint is None:
                 continue
@@ -257,8 +267,10 @@ def _check_grading_copies(task_dir: Path, errors: List[str]) -> None:
                 if relative == Path("environment/Dockerfile"):
                     matches = matches - {Path("tests/Dockerfile")}
                 if matches:
-                    errors.append(f"environment contains private grading file bytes: {relative}")
-            else:
+                    errors.append(
+                        f"environment contains private grading file bytes: {relative}"
+                    )
+            elif not relative.is_relative_to(Path("tests/public")):
                 private.setdefault(fingerprint, set()).add(relative)
 
 
@@ -334,7 +346,7 @@ def _text_file_matches(path: Path, pattern: re.Pattern[str], token_length: int) 
             value = overlap + chunk
             if pattern.search(value):
                 return True
-            overlap = value[-(token_length - 1):] if token_length > 1 else ""
+            overlap = value[-(token_length - 1) :] if token_length > 1 else ""
     return False
 
 

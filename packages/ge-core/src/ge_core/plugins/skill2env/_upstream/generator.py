@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import hashlib
 import os
@@ -17,9 +18,14 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Callable, Optional, Protocol, TypeVar
+from typing import BinaryIO, Callable, Iterator, Optional, Protocol, TypeVar
+
+from ge_core.harbor.source_network import BuildNetwork, build_network_policy
+from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
+from ..contracts import DEFAULT_GENERATION_HOSTS
 
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key
 
@@ -29,6 +35,7 @@ from .models import (
     AssetSource,
     ContractError,
     CreatorResult,
+    FileRecord,
     SkillBundle,
     Workflow,
 )
@@ -45,6 +52,7 @@ DEFAULT_MAX_CODEX_ATTEMPTS = 5
 DEFAULT_RETRY_BASE_DELAY_SEC = 15.0
 RETRY_MAX_DELAY_SEC = 300.0
 GENERATOR_IMAGE_REVISION = "assets2"
+MAX_CONTROL_BYTES = 64 * 1024
 
 # Command permissions deny reads and writes to the shared native login state.
 CONTAINER_CODEX_HOME = PurePosixPath("/skill2env-codex-home")
@@ -58,8 +66,9 @@ def _command_permission_args() -> list[str]:
         "--config",
         'permissions.skill2env={extends=":workspace",filesystem={'
         f'"{CONTAINER_CODEX_HOME}"="deny"'
-        '},network={enabled=true}}',
+        "},network={enabled=true}}",
     ]
+
 
 # Transient upstream failures worth retrying with backoff. The auth-refresh
 # patterns cover the rotation race between concurrent containers sharing one
@@ -88,7 +97,9 @@ _T = TypeVar("_T")
 
 def retryable_codex_error(exc: "GeneratorError") -> bool:
     """Classify trusted CLI failures without interpreting the agent transcript."""
-    return exc.code in _RETRYABLE_CODES and bool(_RETRYABLE_OUTPUT.search(exc.retry_output))
+    return exc.code in _RETRYABLE_CODES and bool(
+        _RETRYABLE_OUTPUT.search(exc.retry_output)
+    )
 
 
 def default_generator_image(codex_version: str) -> str:
@@ -109,6 +120,7 @@ class GeneratorError(RuntimeError):
 @dataclass(frozen=True)
 class CreationRun:
     """Creator result and temporary workspace retained for host validation."""
+
     workspace: Path
     task_dir: Optional[Path]
     result: CreatorResult
@@ -118,6 +130,7 @@ class CreationRun:
 
 class AgentRunner(Protocol):
     """Creator interface for preparation, workflow planning and task authoring."""
+
     model: str
     reasoning_effort: str
     codex_version: str
@@ -168,6 +181,7 @@ class ContainerizedCodexRunner:
         max_codex_attempts: int = DEFAULT_MAX_CODEX_ATTEMPTS,
         retry_base_delay_sec: float = DEFAULT_RETRY_BASE_DELAY_SEC,
         container_args: tuple[str, ...] = (),
+        allowed_hosts: tuple[str, ...] = DEFAULT_GENERATION_HOSTS,
     ):
         """Validate creator settings and initialize shared cancellation and
         concurrency state."""
@@ -186,6 +200,11 @@ class ContainerizedCodexRunner:
         if auth_json is None:
             raise ValueError("auth_json is required")
         self.container_args = container_args
+        self._network_policy = build_network_policy(
+            {"mode": "allowlist", "allowed_hosts": list(allowed_hosts)}
+        )
+        self._creator_network: BuildNetwork | None = None
+        self._network_lock = threading.Lock()
         self.model = model.strip()
         self.reasoning_effort = reasoning_effort
         self.auth_json = auth_json.expanduser().resolve()
@@ -224,7 +243,9 @@ class ContainerizedCodexRunner:
         if shutil.which("docker") is None:
             raise GeneratorError("docker_unavailable", "docker is not on PATH")
         if not self.auth_json.is_file():
-            raise GeneratorError("auth_missing", f"Codex auth file not found: {self.auth_json}")
+            raise GeneratorError(
+                "auth_missing", f"Codex auth file not found: {self.auth_json}"
+            )
 
         inspect = _host_command(["docker", "image", "inspect", self.image], timeout=60)
         if inspect.returncode != 0:
@@ -256,15 +277,32 @@ class ContainerizedCodexRunner:
                     )
 
         identity = _host_command(
-            ["docker", "image", "inspect", "--format", "{{.Id}}", self.image], timeout=60
+            ["docker", "image", "inspect", "--format", "{{.Id}}", self.image],
+            timeout=60,
         )
         image_id = (identity.stdout or "").strip()
-        if identity.returncode != 0 or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None:
-            raise GeneratorError("generator_image_identity", "generator image has no immutable local identity")
+        if (
+            identity.returncode != 0
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None
+        ):
+            raise GeneratorError(
+                "generator_image_identity",
+                "generator image has no immutable local identity",
+            )
         self.image = image_id
 
         version = _host_command(
-            ["docker", "run", "--rm", "--entrypoint", "codex", self.image, "--version"],
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--entrypoint",
+                "codex",
+                self.image,
+                "--version",
+            ],
             timeout=60,
         )
         if version.returncode != 0:
@@ -286,8 +324,11 @@ class ContainerizedCodexRunner:
         # Docker default profiles prevent the nested Codex sandbox from starting.
         # The fake-login probe checks this local boundary, not every sandbox bypass.
         return [
-            "--security-opt", "seccomp=unconfined",
-            "--security-opt", "apparmor=unconfined", *_docker_user_args(),
+            "--security-opt",
+            "seccomp=unconfined",
+            "--security-opt",
+            "apparmor=unconfined",
+            *_docker_user_args(),
         ]
 
     def _check_command_sandbox(self) -> None:
@@ -302,14 +343,30 @@ class ContainerizedCodexRunner:
             (home / "auth.json").write_text('{"canary":"NOT_A_CREDENTIAL"}')
             probe = _host_command(
                 [
-                    "docker", "run", *self.container_args, "--rm",
-                    "--network", "none", *self._sandbox_container_args(),
-                    "--mount", f"type=bind,src={workspace},dst=/workspace",
-                    "--mount", f"type=bind,src={home},dst={CONTAINER_CODEX_HOME}",
-                    "--workdir", "/workspace", "--env", "HOME=/workspace",
-                    "--env", f"CODEX_HOME={CONTAINER_CODEX_HOME}",
-                    "--entrypoint", "codex", self.image, "sandbox",
-                    *_command_permission_args(), "--", "/bin/bash", "-lc",
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--network",
+                    "none",
+                    *self._sandbox_container_args(),
+                    "--mount",
+                    f"type=bind,src={workspace},dst=/workspace",
+                    "--mount",
+                    f"type=bind,src={home},dst={CONTAINER_CODEX_HOME}",
+                    "--workdir",
+                    "/workspace",
+                    "--env",
+                    "HOME=/workspace",
+                    "--env",
+                    f"CODEX_HOME={CONTAINER_CODEX_HOME}",
+                    "--entrypoint",
+                    "codex",
+                    self.image,
+                    "sandbox",
+                    *_command_permission_args(),
+                    "--",
+                    "/bin/bash",
+                    "-lc",
                     "touch /workspace/allowed || exit 4; "
                     "test ! -r /skill2env-codex-home/auth.json || exit 3",
                 ],
@@ -325,13 +382,71 @@ class ContainerizedCodexRunner:
         """Keep private CLI state beside the job-owned native credential file."""
         with self._shared_home_lock:
             if self._shared_codex_home is None:
-                self._shared_codex_home = Path(tempfile.mkdtemp(
-                    prefix="skill2env-codex-home-", dir=self.auth_json.parent
-                ))
+                self._shared_codex_home = Path(
+                    tempfile.mkdtemp(
+                        prefix="skill2env-codex-home-", dir=self.auth_json.parent
+                    )
+                )
             return self._shared_codex_home
+
+    async def _network_command(self, *args: str, timeout: float = 120) -> str:
+        """Adapt GE's network lifecycle to the bounded standalone Docker command."""
+        result = _host_command(["docker", *args], timeout=timeout)
+        if result.returncode:
+            raise GeneratorError(
+                "creator_network_failed", _bounded_output(result, 4000)
+            )
+        return result.stdout
+
+    def _creator_network_args(self) -> list[str]:
+        """Reuse an enforced container namespace or allocate one owned GE allowlist."""
+        for index, value in enumerate(self.container_args):
+            if value == "--network" and index + 1 < len(self.container_args):
+                if self.container_args[index + 1].startswith("container:"):
+                    return list(self.container_args)
+                raise GeneratorError(
+                    "creator_network_unsafe",
+                    "creator requires an enforced container network",
+                )
+            if value.startswith("--network="):
+                if value.removeprefix("--network=").startswith("container:"):
+                    return list(self.container_args)
+                raise GeneratorError(
+                    "creator_network_unsafe",
+                    "creator requires an enforced container network",
+                )
+        with self._network_lock:
+            if self._creator_network is None:
+                home = self._ensure_shared_codex_home()
+                root = Path(tempfile.mkdtemp(prefix="creator-network-", dir=home))
+                network = BuildNetwork(root.name, root, self._network_policy)
+                try:
+                    asyncio.run(network.start(self._network_command))
+                except BaseException:
+                    try:
+                        asyncio.run(network.close(self._network_command))
+                    finally:
+                        shutil.rmtree(root)
+                    raise
+                self._creator_network = network
+            network = self._creator_network
+            return [
+                *self.container_args,
+                "--network",
+                f"container:{network.owner}",
+                *[
+                    part
+                    for name, value in network.proxy_environment().items()
+                    for part in ("--env", f"{name}={value}")
+                ],
+            ]
 
     def close(self) -> None:
         """Remove private CLI state after all generation processes have stopped."""
+        with self._network_lock:
+            if self._creator_network is not None:
+                asyncio.run(self._creator_network.close(self._network_command))
+                self._creator_network = None
         with self._shared_home_lock:
             if self._shared_codex_home is not None:
                 shutil.rmtree(self._shared_codex_home)
@@ -367,7 +482,9 @@ class ContainerizedCodexRunner:
         workspace = _new_workspace(state_dir, f"analyze-{_safe_name(bundle.id)}-")
         try:
             _stage_bundle(bundle, workspace / "source")
-            prompt = workflow_analysis_prompt(bundle=bundle, max_workflows=max_workflows)
+            prompt = workflow_analysis_prompt(
+                bundle=bundle, max_workflows=max_workflows
+            )
             result_path = workspace / "workflows.json"
             self._run_codex(
                 workspace=workspace,
@@ -380,8 +497,8 @@ class ContainerizedCodexRunner:
                 phase="analyst",
             )
             try:
-                data = json.loads(result_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+                data = _read_control_json(result_path)
+            except (OSError, ValueError) as exc:
                 raise GeneratorError("workflow_contract_failed", str(exc)) from exc
             return _parse_workflows(data, limit=max_workflows)
         finally:
@@ -430,11 +547,7 @@ class ContainerizedCodexRunner:
             except GeneratorError as exc:
                 cancelled = self.tracker is not None and self.tracker.cancelled
                 retryable = retryable_codex_error(exc)
-                if (
-                    cancelled
-                    or attempt >= self.max_codex_attempts
-                    or not retryable
-                ):
+                if cancelled or attempt >= self.max_codex_attempts or not retryable:
                     raise
                 failed_workspace = getattr(exc, "workspace", None)
                 if failed_workspace is not None:
@@ -529,18 +642,19 @@ class ContainerizedCodexRunner:
                 variant_index=variant_index,
             )
             try:
-                result = CreatorResult.from_dict(
-                    json.loads(result_path.read_text(encoding="utf-8"))
-                )
-            except (OSError, json.JSONDecodeError, ContractError, TypeError) as exc:
+                result = CreatorResult.from_dict(_read_control_json(result_path))
+            except (OSError, ValueError, ContractError, TypeError) as exc:
                 raise GeneratorError("creator_contract_failed", str(exc)) from exc
 
             if result.status == "created" and not task_dir.is_dir():
                 raise GeneratorError(
-                    "task_missing", f"creator did not create expected directory {task_name!r}"
+                    "task_missing",
+                    f"creator did not create expected directory {task_name!r}",
                 )
             if result.status == "skipped":
-                if any(path.is_file() or path.is_symlink() for path in task_dir.rglob("*")):
+                if any(
+                    path.is_file() or path.is_symlink() for path in task_dir.rglob("*")
+                ):
                     raise GeneratorError(
                         "skip_left_task", "skipped creator result left task files"
                     )
@@ -555,7 +669,8 @@ class ContainerizedCodexRunner:
         except GeneratorError as exc:
             shutil.rmtree(workspace, ignore_errors=True)
             wrapped = GeneratorError(
-                exc.code, f"{exc} (diagnostic workspace: {workspace})",
+                exc.code,
+                f"{exc} (diagnostic workspace: {workspace})",
                 retry_output=exc.retry_output,
             )
             # Retain the allocation path for idempotent retry cleanup.
@@ -626,7 +741,7 @@ class ContainerizedCodexRunner:
         command = [
             "docker",
             "run",
-            *self.container_args,
+            *self._creator_network_args(),
             "--rm",
             "--interactive",
             *self._sandbox_container_args(),
@@ -685,7 +800,9 @@ class ContainerizedCodexRunner:
                 bufsize=1,
             )
         except OSError as exc:
-            raise GeneratorError("docker_execution_failed", scrubber(str(exc))) from None
+            raise GeneratorError(
+                "docker_execution_failed", scrubber(str(exc))
+            ) from None
 
         with self._active_lock:
             self._active_processes.add(process)
@@ -723,7 +840,9 @@ class ContainerizedCodexRunner:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-            raise GeneratorError("codex_timeout", f"Codex timed out after {timeout}s") from exc
+            raise GeneratorError(
+                "codex_timeout", f"Codex timed out after {timeout}s"
+            ) from exc
         except KeyboardInterrupt:
             process.terminate()
             try:
@@ -735,7 +854,9 @@ class ContainerizedCodexRunner:
         except OSError as exc:
             process.kill()
             process.wait()
-            raise GeneratorError("docker_execution_failed", scrubber(str(exc))) from None
+            raise GeneratorError(
+                "docker_execution_failed", scrubber(str(exc))
+            ) from None
         finally:
             for thread in drain_threads:
                 thread.join(timeout=5)
@@ -745,20 +866,45 @@ class ContainerizedCodexRunner:
         transcript = "".join(transcript_parts)
         stderr = "".join(stderr_parts)
         if returncode != 0:
-            completed = subprocess.CompletedProcess(command, returncode, transcript, stderr)
+            completed = subprocess.CompletedProcess(
+                command, returncode, transcript, stderr
+            )
             failure = _bounded_output(completed, 12000)
             retry_output = (
                 "rate limit"
                 if _RETRYABLE_OUTPUT.search(_native_error_output(completed))
                 else ""
             )
-            raise GeneratorError("codex_failed", scrubber(failure), retry_output=retry_output)
+            raise GeneratorError(
+                "codex_failed", scrubber(failure), retry_output=retry_output
+            )
         if not output_path.is_file():
-            raise GeneratorError("codex_output_missing", "Codex produced no final response file")
+            raise GeneratorError(
+                "codex_output_missing", "Codex produced no final response file"
+            )
         return scrubber(transcript)
 
 
 MAX_AXIS_POOL_COMBOS = 5
+
+
+def _read_control_json(path: Path) -> object:
+    """Parse bounded creator JSON from a nonfollowing regular, single-link descriptor."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_size > MAX_CONTROL_BYTES
+        ):
+            raise OSError(
+                "creator control file must be regular, unlinked and at most 64 KiB"
+            )
+        raw = handle.read(MAX_CONTROL_BYTES + 1)
+        if len(raw) > MAX_CONTROL_BYTES:
+            raise OSError("creator control file exceeds 64 KiB")
+    return json.loads(raw)
 
 
 def _parse_workflows(data: object, *, limit: int) -> list[Workflow]:
@@ -883,6 +1029,7 @@ def _login_scrubber(auth: Path) -> Scrubber:
         ) from exc
     if has_credential_shape(raw):
         scrubber.register(raw)
+
     def register(value: object, sensitive: bool = False) -> None:
         """Find safely maskable credential leaves under sensitive login keys."""
         if isinstance(value, dict):
@@ -893,12 +1040,16 @@ def _login_scrubber(auth: Path) -> Scrubber:
                 register(child, sensitive)
         elif sensitive and isinstance(value, str) and has_credential_shape(value):
             scrubber.register(value)
+
     register(parsed)
     return scrubber
 
 
 def _drain_stream(
-    stream: Optional[object], targets: list[Optional[Path]], capture: list[str], scrubber: Scrubber | None = None
+    stream: Optional[object],
+    targets: list[Optional[Path]],
+    capture: list[str],
+    scrubber: Scrubber | None = None,
 ) -> None:
     """Persist masked diagnostics while keeping native retry parsing in memory."""
     if stream is None:
@@ -925,48 +1076,86 @@ def _drain_stream(
 def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
     """Stage only regular bytes matching the inventoried source digest."""
     destination.mkdir(parents=True, exist_ok=False)
+    if bundle.root.is_symlink():
+        raise GeneratorError("source_changed", "source root became a directory link")
     root = bundle.root.resolve()
 
-    for current, directories, _ in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        relative_dir = current_path.relative_to(root)
-        (destination / relative_dir).mkdir(parents=True, exist_ok=True)
-        for name in directories:
-            source = current_path / name
-            target = destination / relative_dir / name
-            if source.is_symlink():
-                _stage_internal_symlink(source, target, root, destination)
+    admitted = {record.path for record in bundle.files}
+    for record in bundle.files:
+        with _admitted_source_file(root, record) as (handle, source):
+            target = destination / record.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if record.link_target is not None:
+                if source.relative_to(root).as_posix() not in admitted:
+                    raise GeneratorError(
+                        "source_changed", "link target is not an admitted file"
+                    )
+                _stage_internal_symlink(root / record.path, target, root, destination)
             else:
-                target.mkdir(parents=True, exist_ok=True)
-
-    for record in bundle.files:
-        source_path = root / record.path
-        source = source_path.resolve()
-        try:
-            source.relative_to(root)
-        except ValueError as exc:
-            raise GeneratorError(
-                "source_escape", f"bundle file escaped source root: {record.path}"
-            ) from exc
-        target = destination / record.path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if source_path.is_symlink():
-            _stage_internal_symlink(source_path, target, root, destination)
-        else:
-            descriptor = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-            with os.fdopen(descriptor, "rb") as handle:
-                info = os.fstat(handle.fileno())
-                if not stat.S_ISREG(info.st_mode):
-                    raise GeneratorError("source_not_regular", "bundle file is not regular")
-                with target.open("wb") as staged:
+                with target.open("xb") as staged:
                     shutil.copyfileobj(handle, staged)
-                target.chmod(stat.S_IMODE(info.st_mode))
+                target.chmod(record.mode)
     for record in bundle.files:
-        staged = destination / record.path
-        with staged.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        if digest != record.sha256:
-            raise GeneratorError("source_changed", f"bundle file digest changed: {record.path}")
+        with _admitted_source_file(root, record) as (_, source):
+            staged = destination / record.path
+            if record.link_target is not None:
+                expected = os.path.relpath(
+                    destination / source.relative_to(root), start=staged.parent
+                )
+                if not staged.is_symlink() or os.readlink(staged) != expected:
+                    raise GeneratorError("source_changed", "staged source link changed")
+            mode = EXECUTABLE_MODE if staged.stat().st_mode & 0o111 else REGULAR_MODE
+            with staged.open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            if digest != record.sha256 or mode != record.mode:
+                raise GeneratorError(
+                    "source_changed",
+                    f"bundle file digest or mode changed: {record.path}",
+                )
+
+
+@contextmanager
+def _admitted_source_file(
+    root: Path, record: FileRecord
+) -> Iterator[tuple[BinaryIO, Path]]:
+    """Open and verify one admitted source descriptor, rewound for copying."""
+    source_path = root / record.path
+    if any(
+        parent.is_symlink()
+        for parent in source_path.parents
+        if parent != root and parent.is_relative_to(root)
+    ):
+        raise GeneratorError("source_changed", "source parent became a directory link")
+    source = source_path.resolve()
+    try:
+        source.relative_to(root)
+    except ValueError as exc:
+        raise GeneratorError(
+            "source_escape", f"bundle file escaped source root: {record.path}"
+        ) from exc
+    link_target = os.readlink(source_path) if source_path.is_symlink() else None
+    if link_target != record.link_target:
+        raise GeneratorError(
+            "source_changed", f"bundle file link changed: {record.path}"
+        )
+    descriptor = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        mode = EXECUTABLE_MODE if info.st_mode & 0o111 else REGULAR_MODE
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or mode != record.mode
+            or info.st_size != record.size
+        ):
+            raise GeneratorError(
+                "source_changed", f"bundle file metadata changed: {record.path}"
+            )
+        if hashlib.file_digest(handle, "sha256").hexdigest() != record.sha256:
+            raise GeneratorError(
+                "source_changed", f"bundle file digest changed: {record.path}"
+            )
+        handle.seek(0)
+        yield handle, source
 
 
 def _stage_internal_symlink(
@@ -1004,7 +1193,14 @@ def _docker_user_args() -> list[str]:
 def _safe_name(value: str) -> str:
     """Normalize a skill identifier for private workspace names."""
     cleaned = "".join(char if char.isalnum() or char in "-_" else "-" for char in value)
-    return cleaned.strip("-") or "skill"
+    cleaned = cleaned.strip("-") or "skill"
+    if len(cleaned.encode("utf-8")) > 100:
+        cleaned = (
+            cleaned.encode("utf-8")[:80].decode("utf-8", errors="ignore")
+            + "-"
+            + hashlib.sha256(value.encode()).hexdigest()[:16]
+        )
+    return cleaned
 
 
 def _native_error_output(result: subprocess.CompletedProcess[str]) -> str:
@@ -1019,7 +1215,9 @@ def _native_error_output(result: subprocess.CompletedProcess[str]) -> str:
             continue
         if event.get("type") == "error" and isinstance(event.get("message"), str):
             messages.append(event["message"])
-        elif event.get("type") == "turn.failed" and isinstance(event.get("error"), dict):
+        elif event.get("type") == "turn.failed" and isinstance(
+            event.get("error"), dict
+        ):
             message = event["error"].get("message")
             if isinstance(message, str):
                 messages.append(message)
@@ -1032,13 +1230,16 @@ def _bounded_output(result: subprocess.CompletedProcess[str], limit: int) -> str
     return value[-limit:] or f"command exited {result.returncode} without output"
 
 
-def _host_command(command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+def _host_command(
+    command: list[str], *, timeout: int
+) -> subprocess.CompletedProcess[str]:
     """Run a bounded host command and classify Docker timeout or launch failures."""
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise GeneratorError(
-            "docker_timeout", f"Docker command timed out after {timeout}s: {command[:3]!r}"
+            "docker_timeout",
+            f"Docker command timed out after {timeout}s: {command[:3]!r}",
         ) from exc
     except OSError as exc:
         raise GeneratorError("docker_execution_failed", str(exc)) from exc

@@ -93,7 +93,11 @@ def test_creator_setup_failure_removes_allocated_workspace(
     source = source_bundle(tmp_path)
     auth = tmp_path / "auth.json"
     auth.write_text("{}")
-    runner = generator.ContainerizedCodexRunner(auth_json=auth, image="immutable")
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="immutable",
+        container_args=("--network", "container:fake-enforced"),
+    )
     allocated = tmp_path / "allocated"
     allocated.mkdir()
     monkeypatch.setattr(generator, "_new_workspace", lambda *args: allocated)
@@ -298,7 +302,11 @@ def test_native_diagnostics_redact_supplied_opaque_credentials(tmp_path, monkeyp
     auth.write_text(
         json.dumps({"tokens": {"access_token": access, "refresh_token": refresh}})
     )
-    runner = generator.ContainerizedCodexRunner(auth_json=auth, image="immutable")
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="immutable",
+        container_args=("--network", "container:fake-enforced"),
+    )
     stdout = (
         json.dumps(
             {"type": "error", "message": f"HTTP 429 ordinary diagnostic {access}"}
@@ -352,7 +360,11 @@ def test_successful_creator_workspace_remains_until_consumer_cleanup(
     result = _result(axes)
     auth = tmp_path / "auth.json"
     auth.write_text("{}")
-    runner = generator.ContainerizedCodexRunner(auth_json=auth, image="immutable")
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="immutable",
+        container_args=("--network", "container:fake-enforced"),
+    )
 
     def create(**kwargs):
         """Write a production-shaped creator result without inference."""
@@ -426,7 +438,10 @@ def test_native_redaction_covers_durable_stderr_and_launch_errors(
         log_paths=lambda *args: (durable_stdout, durable_stderr),
     )
     runner = generator.ContainerizedCodexRunner(
-        auth_json=auth, image="immutable", tracker=fake_tracker
+        auth_json=auth,
+        image="immutable",
+        container_args=("--network", "container:fake-enforced"),
+        tracker=fake_tracker,
     )
 
     class Process:

@@ -69,6 +69,7 @@ def build_authoritative_task_config(
     metadata = {
         "source_skill": f"{bundle.provider}/{bundle.id}",
         "source_bundle_digest": bundle.digest,
+        "ge": {"build_network": {"mode": "none", "allowed_hosts": []}},
     }
     if axes is not None:
         metadata.update(axes.to_dict())
@@ -143,13 +144,17 @@ def write_authoritative_task_toml(
     directory = os.open(task_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         descriptor = os.open(
-            "task.toml", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-            0o644, dir_fd=directory,
+            "task.toml",
+            os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o644,
+            dir_fd=directory,
         )
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise HarborTaskConfigError("task.toml must be a single-link regular file")
+                raise HarborTaskConfigError(
+                    "task.toml must be a single-link regular file"
+                )
             handle.truncate(0)
             handle.write(text)
     finally:
@@ -166,8 +171,12 @@ def validate_harbor_task_toml(text: str) -> TaskConfig:
         )
         return config
     except (ValidationError, ValueError, TypeError) as exc:
-        detail = " | ".join(part.strip() for part in str(exc).splitlines() if part.strip())
-        raise HarborTaskConfigError(f"Harbor TaskConfig rejected task.toml: {detail}") from exc
+        detail = " | ".join(
+            part.strip() for part in str(exc).splitlines() if part.strip()
+        )
+        raise HarborTaskConfigError(
+            f"Harbor TaskConfig rejected task.toml: {detail}"
+        ) from exc
 
 
 def _validate_artifact_paths(values: Iterable[str]) -> None:
@@ -175,7 +184,9 @@ def _validate_artifact_paths(values: Iterable[str]) -> None:
     for value in values:
         path = PurePosixPath(value)
         if ".." in path.parts or not path.is_relative_to("/workspace"):
-            raise HarborTaskConfigError("expected artifacts must stay inside /workspace")
+            raise HarborTaskConfigError(
+                "expected artifacts must stay inside /workspace"
+            )
 
 
 def _task_keywords(
@@ -184,9 +195,9 @@ def _task_keywords(
     """Derive public task keywords from skill identity, realized axes and required
     tools."""
     axis_keywords = [axes.archetype, axes.complexity] if axes is not None else []
-    return _unique_nonempty([bundle.id, *axis_keywords, *creator_result.required_tools]) or [
-        "skill2env"
-    ]
+    return _unique_nonempty(
+        [bundle.id, *axis_keywords, *creator_result.required_tools]
+    ) or ["skill2env"]
 
 
 def _unique_nonempty(values: Iterable[str]) -> list[str]:

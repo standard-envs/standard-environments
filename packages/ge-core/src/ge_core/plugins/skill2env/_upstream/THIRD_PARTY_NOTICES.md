@@ -91,3 +91,8 @@ NVIDIA maintains the collected skills' separate
 [preserved license files](https://github.com/NVlabs/Skill2Env/tree/main/SkillHub/licenses),
 and [SkillHub README](https://github.com/NVlabs/Skill2Env/blob/main/SkillHub/README.md).
 Those materials retain their own license terms.
+
+GE’s local modifications add creator egress policy, anonymous image resolution,
+source and task execution-mode identity, bounded control-file intake and offline
+solver/grader builds. The pinned NVIDIA snapshot, copyright headers and component
+licenses remain unchanged; no skill collection is bundled.

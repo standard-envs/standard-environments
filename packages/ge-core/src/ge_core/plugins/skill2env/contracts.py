@@ -6,10 +6,17 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from ge_core.models.common import DIGEST_PATTERN, Digest
+
+# Inventory fingerprints retain upstream's bare hex form; they are not CAS keys.
+SourceFingerprint = Annotated[
+    str, StringConstraints(pattern=DIGEST_PATTERN.replace("^sha256:", "^(?:sha256:)?"))
+]
 
 UPSTREAM_REVISION = "3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91"
 UPSTREAM_URL = "https://github.com/NVlabs/Skill2Env"
@@ -25,6 +32,18 @@ MAX_VARIANTS = 8
 PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
 MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
+DEFAULT_GENERATION_HOSTS = (
+    "chatgpt.com",
+    "auth.openai.com",
+    "api.openai.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+    "docs.python.org",
+    "developer.nvidia.com",
+)
 # The phase runtime consumes this bound before mounting the native login file.
 MAX_AUTH_BYTES = 1024**2
 PASSING_VALIDATION_SUMMARY = MappingProxyType(
@@ -80,8 +99,8 @@ class SkillSource(BaseModel):
     name: str
     description: str = ""
     license: str = "unknown"
-    manifest_digest: str
-    bundle_digest: str
+    manifest_digest: Digest
+    bundle_digest: SourceFingerprint
     file_count: int = Field(ge=1, le=MAX_SOURCE_FILES)
     size_bytes: int = Field(ge=0, le=MAX_SOURCE_BYTES)
 
@@ -104,8 +123,8 @@ class GenerationInput(BaseModel):
     source: SkillSource
     options: GenerationOptions = Field(default_factory=GenerationOptions)
     revalidate_task_id: UUID | None = None
-    revalidate_task_digest: str | None = None
-    revalidate_archive_digest: str | None = None
+    revalidate_task_digest: Digest | None = None
+    revalidate_archive_digest: Digest | None = None
 
     @model_validator(mode="after")
     def exact_revalidation(self) -> Self:
@@ -134,9 +153,9 @@ class CandidateResult(BaseModel):
     reason_code: str | None = None
     reason: str | None = None
     task_id: UUID | None = None
-    task_digest: str | None = None
-    archive_digest: str | None = None
-    evidence_digest: str | None = None
+    task_digest: Digest | None = None
+    archive_digest: Digest | None = None
+    evidence_digest: Digest | None = None
 
 
 class GenerationResult(BaseModel):
@@ -146,6 +165,6 @@ class GenerationResult(BaseModel):
     schema_version: Literal["1"] = "1"
     job_id: UUID
     owner_id: str
-    source_bundle_digest: str
+    source_bundle_digest: SourceFingerprint
     converter_revision: str = UPSTREAM_REVISION
     candidates: list[CandidateResult] = Field(max_length=MAX_VARIANTS)

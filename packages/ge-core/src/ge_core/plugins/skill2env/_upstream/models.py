@@ -28,6 +28,8 @@ SKIP_REASON_CODES = {
     "pure_knowledge",
     "unknown",
 }
+
+
 class ContractError(ValueError):
     """Raised when generated data violates a skill2env contract."""
 
@@ -36,16 +38,20 @@ class ContractError(ValueError):
 class FileRecord:
     """Admitted relative file path with its size, content hash and text
     classification."""
+
     path: str
     size: int
     sha256: str
     kind: str
     line_count: int = 0
+    mode: int = 0o644
+    link_target: Optional[str] = None
 
 
 @dataclass
 class SkillBundle:
     """Complete admitted source inventory and private skill provenance."""
+
     id: str
     provider: str
     source_path: str
@@ -131,7 +137,8 @@ class Workflow:
             "summary": self.summary,
             "plan": dict(self.plan),
             "asset_recommendations": [
-                recommendation.to_dict() for recommendation in self.asset_recommendations
+                recommendation.to_dict()
+                for recommendation in self.asset_recommendations
             ],
             "axis_pool": [dict(combo) for combo in self.axis_pool],
         }
@@ -171,9 +178,13 @@ class CreatorResult:
         unknown = set(data) - expected_fields
         missing = expected_fields - set(data)
         if unknown:
-            raise ContractError(f"creator result has unknown fields: {sorted(unknown)!r}")
+            raise ContractError(
+                f"creator result has unknown fields: {sorted(unknown)!r}"
+            )
         if missing:
-            raise ContractError(f"creator result is missing fields: {sorted(missing)!r}")
+            raise ContractError(
+                f"creator result is missing fields: {sorted(missing)!r}"
+            )
 
         status = _required_string(data, "status")
         if status not in CREATOR_STATUSES:
@@ -210,7 +221,9 @@ class CreatorResult:
                 or ".." in PurePosixPath(artifact).parts
                 for artifact in expected_artifacts
             ):
-                raise ContractError("expected artifacts must be absolute environment paths")
+                raise ContractError(
+                    "expected artifacts must be absolute environment paths"
+                )
         else:
             if reason_code not in SKIP_REASON_CODES:
                 raise ContractError(f"invalid skip_reason_code: {reason_code!r}")
@@ -244,6 +257,7 @@ class CreatorResult:
 class GenerationRecord:
     """Terminal skill outcome with admitted digest, attempts and creator invocation
     counts."""
+
     skill_id: str
     provider: str
     source_path: str

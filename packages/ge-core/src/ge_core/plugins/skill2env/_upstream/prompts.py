@@ -81,7 +81,9 @@ _GENERIC_VERIFIER_REQUIREMENT = (
 
 def _catalog_block(catalog: dict[str, str]) -> str:
     """Render labeled axis descriptions as creator prompt bullets."""
-    return "\n".join(f"- {label}: {description}" for label, description in catalog.items())
+    return "\n".join(
+        f"- {label}: {description}" for label, description in catalog.items()
+    )
 
 
 def _complexity_block(level: str) -> str:
@@ -331,7 +333,9 @@ def creator_prompt(
     workflow: Workflow | None = None,
 ) -> str:
     """Build the complete authoring brief for one task attempt."""
-    archetype_fallbacks = ", ".join(axes.fallbacks) or "none — keep the primary archetype"
+    archetype_fallbacks = (
+        ", ".join(axes.fallbacks) or "none — keep the primary archetype"
+    )
     verifier_patterns = _verifier_pattern_block(axes)
     complexity_line = _complexity_block(axes.complexity)
     return f"""
@@ -502,8 +506,9 @@ solution/. The host adds task.toml later.
   Install the pinned dependencies needed to collect and run those tests, including CLI extras used
   by shared fixtures. Include an offline test-collection smoke check in the image build; collecting
   tests must not execute them or require every test to pass on a deliberately defective candidate.
-- Pin dependency versions (pip install package==version, npm ci with a committed package-lock.json)
-  so the environment stays reproducible.
+- During generation, acquire and vendor pinned dependencies and required inputs into each role
+  context. Both image builds run offline; install only vendored packages (pip --no-index with
+  exact versions, npm --offline with a committed lock/cache) and never fetch inputs in RUN.
 - Make the initial state discoverable through normal terminal inspection. Do not encode the answer
   in comments, filenames, test data, shell history, or obvious golden files.
 - Keep the completed environment/ under 100 MiB.
@@ -542,7 +547,9 @@ Harbor runs the agent/world and private grader in separate containers. tests/ is
 build context: write tests/Dockerfile with a public tagged base, pinned grading dependencies,
 and COPY . /tests. The grader starts offline and runs /tests/test.sh; it cannot access the
 agent container's live filesystem or processes. Never copy tests/, the rubric, or solution/
-into environment/. Normal upstream project tests may remain visible in environment/.
+into environment/. Public project tests and dependencies shared with environment/ must live
+under the fixed tests/public/ subtree; everything else in tests/ and all solution/ is private.
+Exact-copy checks do not prove secrecy of transformed or semantic disclosures.
 
 Harbor transfers only declared artifacts to the same absolute paths in the grader. Include
 all changed repository files, outputs, and state needed for grading in expected_artifacts;

@@ -106,7 +106,7 @@ def test_slow_registry_does_not_block_unrelated_or_cached_bases(monkeypatch, cac
     assert queries.count(fast) == (0 if cached else 1)
 
 
-def test_concurrent_casefold_equivalent_bases_resolve_once(monkeypatch):
+def test_concurrent_identical_bases_resolve_once(monkeypatch):
     """Same-key callers share one resolution and the resulting positive cache."""
     auditor = buildaudit.BuildAuditor()
     entered, release, started = Event(), Event(), Event()
@@ -121,9 +121,9 @@ def test_concurrent_casefold_equivalent_bases_resolve_once(monkeypatch):
         return digest
 
     def second_lookup():
-        """Start a differently cased caller while the first resolution is active."""
+        """Start an identical caller while the first resolution is active."""
         started.set()
-        return auditor._resolve_bases(["PYTHON:3.12-SLIM"])
+        return auditor._resolve_bases(["python:3.12-slim"])
 
     monkeypatch.setattr(auditor, "_resolve_base", resolve)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -135,8 +135,8 @@ def test_concurrent_casefold_equivalent_bases_resolve_once(monkeypatch):
         finally:
             release.set()
         assert first.result(timeout=2) == {"python:3.12-slim": digest}
-        assert second.result(timeout=2) == {"PYTHON:3.12-SLIM": digest}
-    assert auditor._resolve_bases(["Python:3.12-Slim"]) == {"Python:3.12-Slim": digest}
+        assert second.result(timeout=2) == {"python:3.12-slim": digest}
+    assert auditor._resolve_bases(["python:3.12-slim"]) == {"python:3.12-slim": digest}
     assert queries == ["python:3.12-slim"]
 
 
