@@ -12,18 +12,22 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 from test_runner_preparation_capacity_recovery import _held_handle
 
-from ge_api.db.tables import JobSubmission, RunnerHandle
+from ge_api.db.tables import JobSubmission, RunnerHandle, RunnerPreparationPolicy
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import (
-    RunnerImageRequest,
     RunnerPreparationPending,
     prepare_before_launch,
 )
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import (
+    select_runner_policy,
+    synthetic_preparation_identity,
+    synthetic_runner_request,
+)
 
 
 class SlotCrash(BaseException):
@@ -44,9 +48,7 @@ async def _rows(factory, *, quota=False):
                 row.external_ref = _held_handle(row.job_id, quota=quota)
             else:
                 row.wait_reason = "capacity"
-                row.runner_image_workflow_id = RunnerImageRequest(
-                    "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40, "c" * 64
-                ).workflow_id
+                row.runner_image_workflow_id = synthetic_preparation_identity()
                 row.runner_image_digest = "registry.test/ge/runner@sha256:" + "a" * 64
             ids.append(row.job_id)
         await session.commit()
@@ -57,6 +59,13 @@ async def _rows(factory, *, quota=False):
             admission._services, runners={"gcpbatch": FakeRunner()}
         )
         admission._sessionmaker = factory
+        await select_runner_policy(
+            session,
+            admission.deployment,
+            synthetic_runner_request(),
+            "registry.test/ge/runner:main",
+        )
+        await session.commit()
         assert await admission.admit() == [ids[2]]
     return ids
 
@@ -69,6 +78,12 @@ async def _cleanup(factory, ids):
         )
         await session.execute(
             sa.delete(JobSubmission).where(JobSubmission.job_id.in_(ids))
+        )
+        await session.execute(
+            sa.delete(RunnerPreparationPolicy).where(
+                RunnerPreparationPolicy.deployment == "local",
+                RunnerPreparationPolicy.environment == "gcpbatch",
+            )
         )
         await session.commit()
 

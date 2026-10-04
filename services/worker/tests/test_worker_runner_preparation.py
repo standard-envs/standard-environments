@@ -25,6 +25,7 @@ from ge_core.runner_build_admission import (
     issue_build_admission as real_issue_build_admission,
 )
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
+from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import JobService
 
 
@@ -47,10 +48,15 @@ def preparation(monkeypatch):
     )
     digest = request.repository + "@sha256:" + "c" * 64
     job = SimpleNamespace(
+        job_id=uuid4(),
+        cancel_requested_at=None,
+        terminal_status=None,
         environment="gcpbatch",
         wait_reason="runner_image",
         last_error=None,
-        runner_image_workflow_id=request.workflow_id,
+        runner_image_workflow_id=preparation_identity(
+            request.workflow_id, request.repository + ":main"
+        ),
         runner_image_run_id="exact",
         runner_image_started_at=datetime.now(UTC),
         runner_image_digest=None,
@@ -64,6 +70,7 @@ def preparation(monkeypatch):
         side_effect=["runner_image_behind_contract: old", None]
     )
     runner._prepared_runner_image = None
+    runner._contract_reason_generation = 0
     runner._launch_runner_image = ContextVar("test_verified_image", default=None)
 
     async def captured_probe(self, *, refresh):
@@ -82,6 +89,20 @@ def preparation(monkeypatch):
     )
     service = JobService.__new__(JobService)
     service._preview_outputs = {}
+    service._control_lease = None
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(deployment="test"), runners={"gcpbatch": runner}
+    )
+    policy = SimpleNamespace(
+        preparation_identity=preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        ),
+        request_workflow_id=request.workflow_id,
+        configured_reference=runner.runner_image_reference,
+    )
+    monkeypatch.setattr(
+        service, "_selected_runner_policy", AsyncMock(return_value=policy)
+    )
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
     monkeypatch.setattr(service, "_images_client", lambda: client)
     monkeypatch.setattr(
@@ -160,11 +181,13 @@ async def test_transient_preparation_faults_hold_the_same_run(preparation, fault
 
 async def test_a_different_toolchain_starts_a_new_exact_run(preparation):
     """A changed workflow identity discards only the superseded preparation state."""
-    service, job, _, client, session, request = preparation
+    service, job, runner, client, session, request = preparation
     job.runner_image_workflow_id = "other-contract"
     job.runner_image_error = "old failure"
     assert await service._prepare_runner_image(session, job) is None
-    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, runner.runner_image_reference
+    )
     assert job.runner_image_run_id == "new-run"
     assert job.runner_image_error is None
     client.start_runner_image.assert_awaited_once_with(request)
@@ -410,7 +433,9 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     held_at = preparation_clock[0]
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at == held_at
-    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, runner.runner_image_reference
+    )
     assert job.runner_image_run_id == "exact"
     assert job.runner_image_digest == digest
     preparation_clock[0] += timedelta(minutes=5)
@@ -436,7 +461,9 @@ async def test_expired_registry_hold_cannot_reset_when_a_build_becomes_possible(
     held_at = preparation_clock[0] - timedelta(minutes=46)
     job.runner_image_started_at = held_at
     job.runner_image_workflow_id = {
-        "completed": request.workflow_id,
+        "completed": preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        ),
         "unassigned": None,
         "different_contract": "old-contract",
     }[identity]
@@ -462,7 +489,9 @@ async def test_active_exact_run_preserves_identity_and_deadline_across_probes(
     for _ in range(2):
         assert await service._prepare_runner_image(session, job) == 10
         assert job.runner_image_started_at == held_at
-        assert job.runner_image_workflow_id == request.workflow_id
+        assert job.runner_image_workflow_id == preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        )
         assert job.runner_image_run_id == "exact"
         preparation_clock[0] += timedelta(minutes=1)
     runner._probe_mock.return_value = "runner_image_missing: deleted"
@@ -491,12 +520,15 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
     image_request = issue_build_admission(image_request)
     monkeypatch.setattr("ge_worker.service.build_request", lambda *_: image_request)
     job.environment = provider
-    job.runner_image_workflow_id = image_request.workflow_id
+    job.runner_image_workflow_id = preparation_identity(
+        image_request.workflow_id, runner.runner_image_reference
+    )
     job.runner_image_started_at = preparation_clock[0]
     digest = client.runner_image_result.return_value
 
     def set_reasons(after):
-        """Keep the configured image stale until the publication is readable."""
+        """Start the next scheduled look after the one-second probe cache expires."""
+        getattr(service, "_runner_probe_verdicts", {}).clear()
         before = "runner_image_behind_contract: old"
         runner._probe_mock.side_effect = [before, after[0] if after else None]
 
@@ -527,7 +559,9 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_run_id is None
     assert job.runner_image_started_at == held_at
-    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, request.repository + ":main"
+    )
     assert job.runner_image_error is None
     assert job.status is RunStatus.PENDING
     assert job.phase == "grading"
@@ -633,7 +667,9 @@ async def test_completed_publication_visibility_retains_active_hold_until_ready(
         assert job.status is RunStatus.PENDING
         assert job.wait_reason == "runner_image"
         assert job.runner_image_started_at == held_at
-        assert job.runner_image_workflow_id == request.workflow_id
+        assert job.runner_image_workflow_id == preparation_identity(
+            request.workflow_id, request.repository + ":main"
+        )
         assert job.runner_image_run_id == "exact"
         preparation_clock[0] += timedelta(minutes=5)
     set_reasons([])
@@ -728,7 +764,9 @@ async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_digest == digest
     assert job.runner_image_run_id == "exact"
-    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, runner.runner_image_reference
+    )
     assert adopted == []
     assert runner._prepared_runner_image is None
     client.runner_image_result.assert_not_awaited()
@@ -858,7 +896,9 @@ async def test_compatible_configured_image_persists_completion_before_admission(
     runner._probe_mock.return_value = None
     digest = client.runner_image_result.return_value
     assert await service._prepare_runner_image(session, row) is None
-    assert row.runner_image_workflow_id == request.workflow_id
+    assert row.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, runner.runner_image_reference
+    )
     assert row.runner_image_run_id is None
     assert row.runner_image_digest == digest
     assert row.runner_image_started_at is None
@@ -876,9 +916,10 @@ async def test_compatible_configured_image_persists_completion_before_admission(
         == row.job_id
     )
     runner._settings.runner_image = request.repository + ":stale"
-    assert await service._prepare_runner_image(session, row) is None
+    assert await service._prepare_runner_image(session, row) == 10
     assert row.runner_image_run_id is None
     assert row.runner_image_digest == digest
+    assert row.wait_reason == "runner_image"
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
 
@@ -919,8 +960,11 @@ async def test_coalesced_success_returns_the_probe_tasks_digest(preparation):
     await entered.wait()
     second = asyncio.create_task(service._prepare_runner_image(session, second_job))
     await asyncio.wait_for(joined.wait(), timeout=5)
+    assert await asyncio.gather(first, second) == [10, 10]
     release.set()
-    assert await asyncio.gather(first, second) == [None, None]
+    await asyncio.gather(*service._runner_probe_tasks.values())
+    assert await service._prepare_runner_image(session, first_job) is None
+    assert await service._prepare_runner_image(session, second_job) is None
     digest = client.runner_image_result.return_value
     assert first_job.runner_image_digest == second_job.runner_image_digest == digest
     assert first_job.runner_image_run_id is second_job.runner_image_run_id is None

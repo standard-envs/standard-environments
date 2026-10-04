@@ -5984,7 +5984,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     from ge_core import runner_build_admission
     from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
     from ge_core.runner_images import RunnerImageRequest
-    from ge_worker.testing import bind_all
+    from ge_worker.testing import bind_all, select_runner_policy
 
     service = make_service(
         session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
@@ -6037,6 +6037,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     runner = GcpBatchRunner.__new__(GcpBatchRunner)
     runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
     runner._prepared_runner_image = None
+    runner._contract_reason_generation = 0
     runner._launch_runner_image = ContextVar("durable_test_image", default=None)
     original_adopt = GcpBatchRunner.adopt_runner_image
 
@@ -6083,6 +6084,10 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
 
     client = Preparation()
     monkeypatch.setattr(service, "_images_client", lambda: client)
+    await select_runner_policy(
+        session, service.deployment, request, runner.runner_image_reference
+    )
+    await session.commit()
     attempts = job.attempts
     assert await service.prepare(job.job_id, owner) == 10
     await session.refresh(job)

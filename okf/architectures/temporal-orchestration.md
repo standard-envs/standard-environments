@@ -19,9 +19,9 @@ sources:
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "codex/runner-preparation"
-  at: "2026-10-03T20:21:38Z"
-  details: "Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
-  method: "Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier runner preparation review: Read lane admission after the EC2 main merge: image-proof readiness and identity invalidation use bootstrap image lanes; local VM holds still bound cap_local and decrement cap_vms. Runner preparation and cross-host slot checkpoints remain before provider create. Source inspection and focused preparation regressions, no live EC2 changes. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  at: "2026-10-03T23:29:48Z"
+  details: "Worker probe lifetime (2026-10-03): queued calls return while their shared probe runs; shutdown gathers probes before transport closure. Scope is the queued-probe paragraph. Earlier: Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
+  method: "Current combined checkout: 1,042 adapter, worker, SQL-policy, migration and Temporal checks passed in 86.85 seconds on the owned ge_test_runner636_final database; 43 focused restart, fault and policy checks also passed. This attests only the runner-preparation changes; current-head cloud acceptance is checked separately. Earlier: Read the queued-probe paragraph against JobService._runner_image_reasons and close. Parent-checkout worker regressions pass 78 tests, including 1,000 queued callers, shutdown and the real Git checkout cases omitted by the isolated cache run. No deployment or whole-note verification is attested. Earlier: Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier runner preparation review: Read lane admission after the EC2 main merge: image-proof readiness and identity invalidation use bootstrap image lanes; local VM holds still bound cap_local and decrement cap_vms. Runner preparation and cross-host slot checkpoints remain before provider create. Source inspection and focused preparation regressions, no live EC2 changes. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,6 +37,7 @@ covers:
   - "services/worker/src/ge_worker/activities.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
+  - "services/api/src/ge_api/db/tables/runner_preparation.py"
   - "infra/temporal/**"
 ---
 
@@ -92,9 +93,11 @@ just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
 
-A pending bootstrap-image lane row also needs a completed runner preparation marker and its verified immutable digest before any capacity, Studio or group admission. `job_state` moves legacy owned rows without that proof back to PREPARE. Host-driven Harbor lanes retain their VM ceiling without this image gate. An already-compatible configured image records the current request identity and digest without starting a build workflow; a built image retains its exact publication run. A matching persisted digest is rechecked on a job-local adapter before adoption, so a stale configured tag or Temporal outage cannot erase it. Permanent preparation errors remain terminal until the request identity changes.
+A pending bootstrap-image lane row needs a completed preparation marker matching the SQL-selected deployment/environment policy and a verified immutable digest before capacity, Studio or group admission. `job_state` moves legacy owned rows without that proof back to PREPARE. Host-driven Harbor lanes retain their VM ceiling without this gate. An already-compatible image records its checked digest without starting a build; a built image retains its exact publication run. A job-local adapter rechecks that digest before launch. Mismatched policy-aware workers preserve the selected generation’s proof, exact run and permanent error while waiting within the original 45-minute budget.
 
-Queued rows share an in-flight fresh readiness probe and retain transient registry verdicts for one second; the probe returns its task-local digest with its reasons. Each running phase checks fresh metadata without this coalescing, and rejected candidates never change the shared adapter.
+The stored preparation identity includes the full configured runner reference. Explicit reference rotation invalidates queued proof; an unchanged reference keeps its exact digest even if its mutable tag moves. Actual Temporal build identities stay unchanged for publication deduplication. Missing policy blocks preparation and admission without discarding retained proof.
+
+Queued rows start one shared readiness probe and return a transient wait while it runs, releasing their activity slots. A later look consumes its task-local digest and reasons; completed verdicts last one second. Running phases await fresh metadata. Shutdown cancels and gathers background probes before closing runner transports, and rejected candidates never change the shared adapter.
 
 RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
 
@@ -141,6 +144,8 @@ takes a Postgres session advisory lock keyed by `ge-control:<deployment>`
 `ge-control:<host>:<pid>` in `pg_stat_activity`. A second holder on any host
 refuses before it touches Temporal and names the first; a dropped lease
 connection stops the worker through `fail_fast`.
+
+The control holder publishes `runner_preparation_policies` before serving activities and before admission. Publication uses that same lease connection, checks that its backend still holds the lock, and serializes writes with heartbeat and release. Shared workers read the selection and cannot publish their local configuration over it.
 
 ## Deployment scope on job rows
 

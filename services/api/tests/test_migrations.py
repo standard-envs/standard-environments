@@ -5051,6 +5051,7 @@ def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
         database_url, purpose="runner-preparation-down"
     ) as url:
         config = _alembic_config(url)
+        command.downgrade(config, "c81a9e20f601")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         live, ended = uuid4(), uuid4()
         insert = sa.text(

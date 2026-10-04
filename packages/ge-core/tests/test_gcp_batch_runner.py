@@ -7934,3 +7934,93 @@ async def test_ordinary_advance_recovers_accepted_target_after_old_hold_cleanup(
     assert first.reservation not in reservations.held
     assert len(h.batch.requests) == 1
     ready.assert_not_awaited()
+
+
+async def _held_capacity_schema_fixture(tmp_path, phase):
+    """Create the persisted preparation hold for either active provider phase."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    if phase is BatchPhase.GRADER:
+        typed = _typed(handle)
+        typed.agent.output_digest = DIGEST
+        typed = await h.runner._advance_to_grader(typed)
+        await h.runner._write_handle(typed)
+        handle = h.runner._run_handle(typed, RunStatus.RUNNING)
+
+    async def pending():
+        """Persist an idle phase before any provider VM is allocated."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        held = await h.runner.status(handle)
+    assert _typed(held).live().runner_preparation_held_at == h.now
+    return h, held
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+@pytest.mark.parametrize("operation", ["inspect", "claim", "restore"])
+@pytest.mark.parametrize("future_shape", ["additional_state", "changed_required_state"])
+async def test_capacity_helpers_refuse_future_schema_without_writes(
+    tmp_path, monkeypatch, phase, operation, future_shape
+):
+    """Future provider state is refused before it can be validated or truncated."""
+    h, held = await _held_capacity_schema_fixture(tmp_path, phase)
+    payload = json.loads(held.external_ref)
+    payload["schema_version"] = HANDLE_SCHEMA_VERSION + 1
+    payload["future_provider_state"] = {"capacity_owner": "next-worker-generation"}
+    payload[phase.value]["runner_preparation_slot_acquired_at"] = h.now.isoformat()
+    payload[phase.value]["future_capacity_lease"] = {"owner": "newer-worker"}
+    if future_shape == "changed_required_state":
+        payload.pop("agent")
+    raw = json.dumps(payload)
+    h.handles.rows[held.job_id] = raw
+    original_rows = dict(h.handles.rows)
+    save = AsyncMock(wraps=h.handles.save)
+    monkeypatch.setattr(h.handles, "save", save)
+    with pytest.raises(
+        GcpBatchRefused, match=f"schema_version {HANDLE_SCHEMA_VERSION + 1} is newer"
+    ):
+        if operation == "inspect":
+            h.runner.inspect_preparation_slot(raw)
+        elif operation == "claim":
+            h.runner.claim_preparation_slot(raw, h.now + timedelta(seconds=30))
+        else:
+            await h.runner.restore_preparation_slot(raw)
+    save.assert_not_awaited()
+    assert h.handles.rows == original_rows
+    assert h.handles.rows[held.job_id] == raw
+    assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+async def test_current_capacity_claim_roundtrips_only_active_slot(tmp_path, phase):
+    """Claiming and restoring a current hold changes only its active phase's slot."""
+    h, held = await _held_capacity_schema_fixture(tmp_path, phase)
+    original = json.loads(held.external_ref)
+    original_rows = dict(h.handles.rows)
+    slot = h.runner.inspect_preparation_slot(held.external_ref)
+    assert slot.idle and slot.acquired_at is None
+    acquired_at = h.now + timedelta(seconds=30)
+    raw = h.runner.claim_preparation_slot(held.external_ref, acquired_at)
+    expected = json.loads(held.external_ref)
+    expected[phase.value]["runner_preparation_slot_acquired_at"] = (
+        acquired_at.isoformat().replace("+00:00", "Z")
+    )
+    assert json.loads(raw) == expected
+    claimed_slot = h.runner.inspect_preparation_slot(raw)
+    assert claimed_slot.idle and claimed_slot.acquired_at == acquired_at
+    assert h.handles.rows == original_rows
+    await h.runner.restore_preparation_slot(raw)
+    durable = await h.runner.read_typed_handle(held.job_id)
+    assert durable is not None
+    assert durable.model_dump(mode="json") == expected
+    assert durable.placement_started_at == _typed(held).placement_started_at
+    assert durable.live().runner_preparation_held_at == h.now
+    assert durable.trees is not None
+    assert durable.trees.model_dump(mode="json") == original["trees"]
+    assert h.batch.requests == []

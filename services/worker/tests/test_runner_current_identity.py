@@ -16,7 +16,9 @@ from ge_core.ports.runner import RunStatus
 from ge_core.runner_contract import worker_runner_contract_digest
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
 from ge_worker import store
+from ge_worker.runner_policy import preparation_identity
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import select_runner_policy
 from ge_worker.workflows.payloads import Phase
 
 pytest_plugins = ["test_worker_runner_preparation"]
@@ -61,6 +63,9 @@ async def test_stale_completed_identity_is_not_admitted(
     started = datetime.now(UTC) - timedelta(minutes=4)
     row.runner_image_started_at = started if active_hold else None
     row.attempts = 2
+    await select_runner_policy(
+        session, service.deployment, request, runner.runner_image_reference
+    )
     await session.commit()
     assert await service.admit() == []
     await session.refresh(row)
@@ -129,12 +134,21 @@ async def test_structural_vm_capability_completes_without_a_gcp_type(
             self.selected = reference
 
     runner = FutureRunner()
+    service._selected_runner_policy.return_value = SimpleNamespace(
+        preparation_identity=preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        ),
+        request_workflow_id=request.workflow_id,
+        configured_reference=runner.runner_image_reference,
+    )
     job.environment = "futurevm"
     job.runner_image_workflow_id = None
     job.runner_image_run_id = None
     monkeypatch.setattr(service, "_runner_for", lambda _: runner)
     assert await service._prepare_runner_image(session, job) is None
-    assert job.runner_image_workflow_id == request.workflow_id
+    assert job.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, runner.runner_image_reference
+    )
     assert job.runner_image_digest == digest and job.wait_reason is None
 
 
@@ -159,6 +173,7 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
 ):
     """Worker submission and GCP creation retain A after the tag becomes B."""
     repository = "us-east1-docker.pkg.dev/proj/ge/runner"
+    reference = repository + ":main"
     first, second = (repository + "@sha256:" + char * 64 for char in ("a", "b"))
     h = Harness(tmp_path, batch_settings(runner_image=repository + ":main"))
 
@@ -192,13 +207,16 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     charged_attempt = 1 if attempt == "first" else row.max_attempts
     row.attempts = charged_attempt
     row.workflow_run_id = "owner"
-    row.runner_image_workflow_id = request.workflow_id
+    row.runner_image_workflow_id = preparation_identity(
+        request.workflow_id, h.runner.runner_image_reference
+    )
     row.runner_image_digest = first
     await session.commit()
     service = make_service(session, FakeRunner(), WorkerSettings())
     service._services = replace(service._services, runners={"gcpbatch": h.runner})
     monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
     monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    await select_runner_policy(session, service.deployment, request, reference)
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     if unavailable:
         await session.commit()
@@ -211,7 +229,9 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
         assert row.workflow_run_id == "owner"
         assert row.attempts == charged_attempt - 1
         assert row.runner_image_digest == first
-        assert row.runner_image_workflow_id == request.workflow_id
+        assert row.runner_image_workflow_id == preparation_identity(
+            request.workflow_id, reference
+        )
         held_at = row.runner_image_started_at
         assert held_at is not None
         assert await service._prepare_runner_image(session, row) == 10
@@ -263,7 +283,7 @@ async def test_launch_refusals_do_not_become_transient_preparation_holds(
     with pytest.raises(
         RunnerPreparationFailed, match="prepared launch image unavailable"
     ):
-        await service._prepared_launch_runner(job)
+        await service._prepared_launch_runner(job, preparation[4])
 
 
 @pytest.mark.parametrize("environment", ["ec2", "docker", "gcpbatch"])
@@ -279,11 +299,11 @@ async def test_host_vm_skips_image_preparation_but_image_vm_requires_capability(
         with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
             await service._prepare_runner_image(session, job)
         with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
-            await service._prepared_launch_runner(job)
+            await service._prepared_launch_runner(job, preparation[4])
     else:
         assert await service._prepare_runner_image(session, job) is None
         assert job.wait_reason is None
-        assert await service._prepared_launch_runner(job) is runner
+        assert await service._prepared_launch_runner(job, preparation[4]) is runner
 
 
 def _evaluate_admission_predicate(expression, environment, **overrides):
@@ -339,11 +359,11 @@ def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests):
 async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
     preparation,
 ):
-    """A missing image request invalidates only lanes that publish runner images."""
+    """Selected-policy invalidation excludes host VM lanes with no runner image."""
     service, _, _, _, session, _ = preparation
     service._services = SimpleNamespace(settings=SimpleNamespace(deployment="test"))
     session.execute = AsyncMock()
-    await service._invalidate_runner_preparations(session, {})
+    await service._invalidate_runner_preparations(session, {"gcpbatch": "current"})
     statement = session.execute.await_args.args[0]
     assert not _evaluate_admission_predicate(statement.whereclause, "ec2")
     assert _evaluate_admission_predicate(statement.whereclause, "gcpbatch")
@@ -391,6 +411,7 @@ async def test_late_launch_identity_change_returns_to_owned_preparation(
             return [], reference or digest
 
     runner = CurrentRunner()
+    reference = runner.runner_image_reference
     service = make_service(session, runner, WorkerSettings())
     service._services = replace(service._services, runners={"gcpbatch": runner})
     monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
@@ -414,6 +435,7 @@ async def test_late_launch_identity_change_returns_to_owned_preparation(
     )
     held_at = datetime.now(UTC) - timedelta(minutes=4) if active_hold else None
     row.runner_image_started_at = held_at
+    await select_runner_policy(session, service.deployment, request, reference)
     await session.commit()
 
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
@@ -423,7 +445,9 @@ async def test_late_launch_identity_change_returns_to_owned_preparation(
     assert row.wait_reason == "runner_image"
     assert row.workflow_run_id == "owner"
     assert row.attempts == charged_attempt - 1
-    assert row.runner_image_workflow_id == request.workflow_id
+    assert row.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, reference
+    )
     assert row.runner_image_digest is None
     assert row.runner_image_error is None
     if change != "missing_digest":
@@ -436,7 +460,9 @@ async def test_late_launch_identity_change_returns_to_owned_preparation(
     assert row.external_ref is None and not runner.submissions
 
     assert await service._prepare_runner_image(session, row) is None
-    assert row.runner_image_workflow_id == request.workflow_id
+    assert row.runner_image_workflow_id == preparation_identity(
+        request.workflow_id, reference
+    )
     assert row.runner_image_digest == digest
     assert row.runner_image_run_id is None
     assert row.runner_image_started_at is None
@@ -452,4 +478,4 @@ async def test_incomplete_launch_keeps_a_stored_permanent_preparation_failure(
     service, job, _, _, _, _ = preparation
     job.runner_image_error = "non-retryable signing refusal"
     with pytest.raises(RunnerPreparationFailed):
-        await service._prepared_launch_runner(job)
+        await service._prepared_launch_runner(job, preparation[4])

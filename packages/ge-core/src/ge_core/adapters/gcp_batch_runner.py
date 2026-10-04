@@ -730,7 +730,7 @@ class GcpBatchRunner:
     @staticmethod
     def inspect_preparation_slot(external_ref: str) -> RunnerPreparationSlot:
         """Describe the active GCP phase's allocation and durable slot claim."""
-        typed = GcpBatchHandle.model_validate_json(external_ref)
+        typed = _parse_handle(external_ref, "external_ref")
         live = typed.live()
         return RunnerPreparationSlot(
             idle=(
@@ -748,7 +748,7 @@ class GcpBatchRunner:
     @staticmethod
     def claim_preparation_slot(external_ref: str, acquired_at: datetime) -> str:
         """Serialize only the active phase's worker slot without resetting clocks."""
-        typed = GcpBatchHandle.model_validate_json(external_ref)
+        typed = _parse_handle(external_ref, "external_ref")
         return _with_record(
             typed,
             typed.live().model_copy(
@@ -758,7 +758,7 @@ class GcpBatchRunner:
 
     async def restore_preparation_slot(self, external_ref: str) -> None:
         """Commit the worker's slot claim into the shared durable handle row."""
-        await self._write_handle(GcpBatchHandle.model_validate_json(external_ref))
+        await self._write_handle(_parse_handle(external_ref, "external_ref"))
 
     async def _prepare_launch_image(self) -> str | None:
         """Capture the fresh immutable image for this task's placement pass."""

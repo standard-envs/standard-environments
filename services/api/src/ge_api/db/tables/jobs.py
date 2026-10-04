@@ -407,6 +407,7 @@ class JobSubmission(Base):
     workflow_run_id: Mapped[str | None] = mapped_column(sa.Text)
     #: What a PENDING job waits on, for the API.
     wait_reason: Mapped[str | None] = mapped_column(sa.Text)
+    #: Composite preparation identity; Temporal calls retain the request workflow ID.
     runner_image_workflow_id: Mapped[str | None] = mapped_column(sa.Text)
     runner_image_run_id: Mapped[str | None] = mapped_column(sa.Text)
     runner_image_started_at: Mapped[datetime | None] = mapped_column(

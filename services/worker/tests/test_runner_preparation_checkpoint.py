@@ -21,6 +21,7 @@ from ge_core.runner_contract import REQUIREMENTS_LABEL, worker_runner_contract_d
 from ge_core.runner_images import RunnerImageRequest, repository_of
 from ge_worker import store
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import select_runner_policy
 
 
 class HostLost(BaseException):
@@ -29,7 +30,7 @@ class HostLost(BaseException):
 
 @pytest.mark.parametrize("during_probe", [False, True])
 async def test_preparation_checkpoint_survives_cross_host_crash(
-    engine, tmp_path, monkeypatch, during_probe
+    isolated_engine, tmp_path, monkeypatch, during_probe
 ):
     """The next host retains the pause and commits its credited clock before create."""
     from cryptography.hazmat.primitives import serialization
@@ -57,6 +58,7 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
     monkeypatch.setattr(
         runner_build_admission, "admission_public_key", lambda: key.public_key()
     )
+    engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     first = Harness(tmp_path / "first")
     first.runner._handles = PostgresHandleStore(factory)
@@ -96,6 +98,9 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
         row.status = RunStatus.RUNNING
         row.workflow_run_id = "owner"
         row.external_ref = handle.external_ref
+        await select_runner_policy(
+            session, row.deployment, request, first.runner.runner_image_reference
+        )
         await session.commit()
 
     def service_for(harness):

@@ -8,7 +8,7 @@ from ge_api.db.tables.jobs import JobSubmission
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import apply_provider_metadata
-from ge_worker.testing import claim, drive, synthetic_runner_request
+from ge_worker.testing import claim, drive, synthetic_preparation_identity
 
 
 async def _enqueue(session, environment: str) -> JobSubmission:
@@ -17,7 +17,7 @@ async def _enqueue(session, environment: str) -> JobSubmission:
         kind="harbor_run",
         status=RunStatus.PENDING,
         environment=environment,
-        runner_image_workflow_id=synthetic_runner_request().workflow_id
+        runner_image_workflow_id=synthetic_preparation_identity()
         if environment == "gcpbatch"
         else None,
         runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64

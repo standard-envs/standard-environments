@@ -34,7 +34,12 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.settings import WorkerSettings
 from ge_worker.studio_admission import StudioTickAdmission
-from ge_worker.testing import drive, synthetic_runner_request
+from ge_worker.testing import (
+    drive,
+    select_runner_policy,
+    synthetic_preparation_identity,
+    synthetic_runner_request,
+)
 
 
 def _digest(seed: str) -> str:
@@ -167,7 +172,7 @@ async def _seed_capped_group(
             task_id=task.task_id,
             status=RunStatus.PENDING,
             environment=environment,
-            runner_image_workflow_id=synthetic_runner_request().workflow_id
+            runner_image_workflow_id=synthetic_preparation_identity()
             if environment in VM_LANES
             else None,
             runner_image_digest="registry.test/ge/runner@sha256:" + "a" * 64
@@ -214,6 +219,13 @@ async def _seed_capped_group(
         )
         await session.flush()
         jobs.append(job)
+    if jobs and environment in VM_LANES and environment != "ec2":
+        await select_runner_policy(
+            session,
+            jobs[0].deployment,
+            synthetic_runner_request(environment),
+            "registry.test/ge/runner:main",
+        )
     return group.group_id, jobs
 
 
