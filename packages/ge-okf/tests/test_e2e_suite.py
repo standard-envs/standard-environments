@@ -1347,7 +1347,8 @@ class TestTier3CrossFeatureIntegration:
 
         assert report.is_fresh
         assert not auditor.audit(kg, as_of=now, strict=True).is_fresh
-        assert report.overall_status == FreshnessStatus.STALE
+        assert report.overall_status == FreshnessStatus.DEGRADED
+        assert report.stale_count == 1
 
         reasons = {item.reason for item in report.items}
         assert StalenessReason.HARD_EXPIRED in reasons

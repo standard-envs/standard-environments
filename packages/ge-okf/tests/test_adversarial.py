@@ -577,7 +577,8 @@ def test_freshness_hard_expiration_and_transitive_staleness(tmp_path: Path):
     # A passed date is reported, and fails only a strict run.
     assert report.is_fresh
     assert not auditor.audit(kg, as_of=now, strict=True).is_fresh
-    assert report.overall_status == "STALE"
+    assert report.overall_status == "DEGRADED"
     reasons = {item.reason for item in report.items}
     assert "HARD_EXPIRED" in reasons
     assert "TRANSITIVE_DEPENDENCY_STALE" in reasons
+    assert report.stale_count == 1
