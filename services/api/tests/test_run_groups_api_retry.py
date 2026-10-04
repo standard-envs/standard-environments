@@ -13,7 +13,6 @@ import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
     _benchmark,
-    _ready_local_docker,  # noqa: F401 - autouse
     _replacement_config,
     _request,
     _request_with_retry,

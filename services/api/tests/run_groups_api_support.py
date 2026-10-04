@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,16 +43,8 @@ from ge_core.ports.runner import RunStatus
 USER = "dev-contributor"
 
 
-#: The real probe, captured before the autouse fixture stubs it.
+#: The real probe, captured before conftest's autouse fixture stubs it.
 _REAL_REQUIRE_LOCAL_DOCKER = _run_group_lanes.require_local_docker
-
-
-@pytest.fixture(autouse=True)
-def _ready_local_docker(monkeypatch) -> None:
-    async def ready() -> None:
-        return None
-
-    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
 
 
 class _RetryGatewayLifecycle:

@@ -5,6 +5,7 @@ EXECUTION_LANES is the one row per provider (rule 13, PR 248); API, CLI, web der
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
@@ -27,6 +28,17 @@ from ge_core.runner_images import repairable
 logger = logging.getLogger(__name__)
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
+_DOCKER_REAP_SECONDS = 1.0
+
+
+async def _stop_probe(process: asyncio.subprocess.Process) -> None:
+    """Kill a probe that has not exited and wait, briefly, for it to go."""
+    if process.returncode is not None:
+        return
+    process.kill()
+    # Bounded: wait() also needs the pipes closed, and a child may hold them open.
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=_DOCKER_REAP_SECONDS)
 
 
 async def require_local_docker() -> None:
@@ -48,20 +60,29 @@ async def require_local_docker() -> None:
             stderr=asyncio.subprocess.PIPE,
             env=environment,
         )
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(), timeout=_DOCKER_TIMEOUT_SECONDS
-        )
     except OSError as exc:
         raise JobSubmissionRefused(
             "Local Docker is unavailable: cannot start Docker CLI; "
             "reinstall or repair Docker"
         ) from exc
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(), timeout=_DOCKER_TIMEOUT_SECONDS
+        )
+    # TimeoutError is an OSError, so the deadline is caught before it.
     except TimeoutError as exc:
-        process.kill()
-        await process.communicate()
         raise JobSubmissionRefused(
             "Local Docker is unavailable: Docker daemon did not respond; start Docker"
         ) from exc
+    except OSError as exc:
+        # The CLI started, so this is an I/O failure mid-probe, not a missing CLI.
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: lost the Docker CLI while it checked "
+            "the daemon; try again"
+        ) from exc
+    finally:
+        # A timeout, a failed read and a cancelled request all leave through here.
+        await _stop_probe(process)
     if process.returncode != 0 or not stdout.strip():
         detail = stderr.decode(errors="replace").strip().splitlines()
         suffix = f" ({detail[-1][:160]})" if detail else ""

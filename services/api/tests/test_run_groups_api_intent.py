@@ -19,7 +19,6 @@ from run_groups_api_support import (
     _lanes,
     _listed_codex,
     _oauth_credential,
-    _ready_local_docker,  # noqa: F401 - autouse
     _request,
     _request_with_retry,
     _stub_lane_reasons,

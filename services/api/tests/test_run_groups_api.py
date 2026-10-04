@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,7 +19,6 @@ from run_groups_api_support import (
     _finish_with_receipt_evidence,
     _ingest_failed_source,
     _lanes,
-    _ready_local_docker,  # noqa: F401 - autouse
     _request,
     _request_with_retry,
     _retry_policy,
@@ -331,6 +331,149 @@ async def test_broken_docker_cli_refuses_readiness_and_submission(
     assert response.status_code == 409
     assert "cannot start Docker CLI" in response.json()["detail"]
     assert groups.json()["items"] == []
+
+
+class _HangingProbe:
+    """`docker info` that answers only once it has been killed."""
+
+    returncode = None
+    killed = False
+    reaped = False
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        """Block until killed, as a probe waiting on an unresponsive daemon does."""
+        while not self.killed:
+            await asyncio.sleep(0.001)
+        return b"", b""
+
+    def kill(self) -> None:
+        """Record the kill and let communicate and wait return."""
+        self.killed = True
+
+    async def wait(self) -> int:
+        """Return once killed, and record that the caller waited for the exit."""
+        while not self.killed:
+            await asyncio.sleep(0.001)
+        self.reaped = True
+        return -9
+
+
+def _hang_the_docker_probe(monkeypatch) -> _HangingProbe:
+    """Make the Docker CLI resolve and start a probe that never answers."""
+    probe = _HangingProbe()
+
+    async def hanging_cli(*_args, **_kwargs) -> _HangingProbe:
+        """Stand in for create_subprocess_exec and hand back the hanging probe."""
+        return probe
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.shutil.which",
+        lambda *_args, **_kwargs: "docker",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", hanging_cli
+    )
+    return probe
+
+
+async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
+    client, monkeypatch
+) -> None:
+    """A probe that outlives its deadline is a slow daemon, not a broken CLI."""
+    probe = _hang_the_docker_probe(monkeypatch)
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+    # The autouse fixture stubbed the probe; put the real one back for this test.
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.require_local_docker",
+        _REAL_REQUIRE_LOCAL_DOCKER,
+    )
+    readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
+
+    assert readiness.status_code == 200
+    assert _lanes(readiness)["docker"]["ready"] is False
+    assert "Docker daemon did not respond" in _lanes(readiness)["docker"]["reason"]
+    assert probe.killed
+    assert probe.reaped
+
+
+@pytest.mark.parametrize("kill_is_ignored", [False, True])
+async def test_timeout_refusal_is_bounded_after_the_kill(
+    monkeypatch, kill_is_ignored: bool
+) -> None:
+    """Neither held-open pipes nor a probe that will not die can stall the refusal."""
+    probe = _hang_the_docker_probe(monkeypatch)
+
+    async def never() -> tuple[bytes, bytes]:
+        """Never reach end of file, as pipes held by another process do."""
+        await asyncio.sleep(3600)
+        return b"", b""
+
+    monkeypatch.setattr(probe, "communicate", never)
+    if kill_is_ignored:
+        monkeypatch.setattr(probe, "wait", never)
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes._DOCKER_REAP_SECONDS", 0.01, raising=False
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="Docker daemon did not respond"):
+        await asyncio.wait_for(_REAL_REQUIRE_LOCAL_DOCKER(), timeout=2)
+    assert probe.killed
+
+
+async def test_probe_that_exits_at_the_deadline_is_still_a_refusal(monkeypatch) -> None:
+    """A probe that has already exited when the deadline fires is not killed again."""
+    probe = _hang_the_docker_probe(monkeypatch)
+
+    async def exit_then_hang() -> tuple[bytes, bytes]:
+        """Record an exit, then outlive the deadline."""
+        probe.returncode = 0
+        await asyncio.sleep(3600)
+        return b"", b""
+
+    def already_gone() -> None:
+        """Fail the way asyncio does when asked to kill an exited process."""
+        raise ProcessLookupError
+
+    monkeypatch.setattr(probe, "communicate", exit_then_hang)
+    monkeypatch.setattr(probe, "kill", already_gone)
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(JobSubmissionRefused, match="Docker daemon did not respond"):
+        await asyncio.wait_for(_REAL_REQUIRE_LOCAL_DOCKER(), timeout=2)
+
+
+async def test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable(
+    monkeypatch,
+) -> None:
+    """An I/O error after the CLI started is not a CLI that cannot be started."""
+    probe = _hang_the_docker_probe(monkeypatch)
+
+    async def broken_pipe() -> tuple[bytes, bytes]:
+        """Fail the way a pipe read error from a started CLI does."""
+        raise OSError("pipe read failed")
+
+    monkeypatch.setattr(probe, "communicate", broken_pipe)
+
+    with pytest.raises(JobSubmissionRefused) as refusal:
+        await _REAL_REQUIRE_LOCAL_DOCKER()
+    assert "cannot start Docker CLI" not in str(refusal.value)
+    assert "lost the Docker CLI" in str(refusal.value)
+    assert probe.killed
+    assert probe.reaped
+
+
+async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
+    """A readiness check cancelled mid-probe does not leave `docker info` running."""
+    probe = _hang_the_docker_probe(monkeypatch)
+    check = asyncio.create_task(_REAL_REQUIRE_LOCAL_DOCKER())
+    await asyncio.sleep(0.01)
+    check.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await check
+    assert probe.killed
+    assert probe.reaped
 
 
 async def test_receipt_eligible_groups_pool_across_attributed_users(
