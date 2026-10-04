@@ -245,6 +245,7 @@ class BuildAuditor:
         # registry while still requiring an initial authoritative resolution.
         self._base_image_cache: dict[str, str] = {}
         self._base_image_cache_lock = Lock()
+        self._base_image_key_locks: dict[str, Lock] = {}
 
     def audit(self, task_dir: Path, *, audit_dir: Path) -> BuildAuditReport:
         """Pin public bases and require complete valid Oracle and NOP grades."""
@@ -337,15 +338,19 @@ class BuildAuditor:
                 raise BuildAuditError(f"local/generated base image is forbidden: {reference}")
 
     def _resolve_bases(self, bases: Sequence[str]) -> dict[str, str]:
-        """Resolve each base through the shared digest cache under its lock."""
+        """Resolve each key once without holding the shared lock across registry I/O."""
         resolved: dict[str, str] = {}
         for base in bases:
             cache_key = base.casefold()
             with self._base_image_cache_lock:
-                digest = self._base_image_cache.get(cache_key)
+                key_lock = self._base_image_key_locks.setdefault(cache_key, Lock())
+            with key_lock:
+                with self._base_image_cache_lock:
+                    digest = self._base_image_cache.get(cache_key)
                 if digest is None:
                     digest = self._resolve_base(base)
-                    self._base_image_cache[cache_key] = digest
+                    with self._base_image_cache_lock:
+                        self._base_image_cache[cache_key] = digest
             resolved[base] = digest
         return resolved
 

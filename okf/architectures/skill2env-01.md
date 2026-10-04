@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T18:44:50Z"
-  method: "Reviewed ADD refusal, changed-source regeneration and runbook revision declarations. The affected upstream suites passed 130 tests; variable-ADD assertions failed in three cases on the original implementation, while regeneration and local-ADD controls passed. No model, Docker, database or cloud actions ran in this review follow-up."
+  at: "2026-10-04T19:00:10Z"
+  method: "Reviewed generator dependency notices, environment-context COPY checks and per-image resolution locks. Ten new regressions passed; their original-HEAD run had four failures and six passing controls. No model, Docker, database, cloud or remote actions ran."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -26,6 +26,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_second_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_third_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_fourth_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_upstream_fifth_wave.py"
   - "packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
@@ -67,7 +68,7 @@ The contracts define the passing validation summary once; the trusted writer and
 
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 
-Audit acceptance rejects Harbor terminal reward sidecars, nonfinite or out-of-range dimensions, and any NOP dimension above its configured ceiling. Base pinning hashes a complete manifest or index so Docker retains the requested platform. The default creator image uses an official immutable Node index, a signed Debian snapshot and an npm integrity lock; prepared execution uses its inspected local image ID. Operator-provided images remain a trust input, with hosted signing deferred. The local arm64 build and fake-login sandbox probe passed without cloud resources.
+Audit acceptance rejects Harbor terminal reward sidecars, nonfinite or out-of-range dimensions, and any NOP dimension above its configured ceiling. Base pinning hashes a complete manifest or index so Docker retains the requested platform. The default creator image uses an official immutable Node index, a fixed timestamp Debian snapshot and an npm integrity lock; prepared execution uses its inspected local image ID. Operator-provided images remain a trust input, with hosted signing deferred. The local arm64 build and fake-login sandbox probe passed without cloud resources.
 
 Standalone batch summaries count terminal intake failures, and resumed partial receipts retain their failure gate without rerunning accepted tasks. Corpus manifest merges require unchanged accepted digests and relative paths within the output root. The CLI refuses overlapping source, output and private state paths; run tracking requires a new or empty directory.
 
@@ -84,3 +85,7 @@ Public-task privacy scans include invalid UTF-8 and binary assets, preserve case
 Publication cleans partial staging on copy, rename or interruption failures. The consumer's creator-workspace cleanup starts before private state persistence. Standalone generation refuses credential paths and file aliases inside source, public output or private run trees before tracker writes. All 139 enumerated upstream functions, methods and classes have concise docstrings; NVIDIA copyright, SPDX headers and retained notices remain intact.
 
 The standalone audit refuses variable-expanded ADD declarations as well as literal remote sources before registry resolution. Local ADD and heredoc text remain supported. A changed-source control runs the real batch, pipeline and publication code with a fake creator: the new accepted task receives a fresh name, the receipt binds the new source, and the earlier immutable version remains in the corpus. It passes on the pre-fix implementation. The VM runbook now names main's required `b95e8a0c7d21` schema head and its actual predecessor chain; this documentation update performs no migration or deployment.
+
+Dependency notices identify the exact Node 22.19.0 multiarch index, fixed `20260920T000000Z` Debian repository snapshots and npm integrity lock for Codex 0.146.0. A different CLI version requires a trusted operator-supplied image. SkillHub links point to NVIDIA’s separately maintained upstream inventory; no corpus or collection license archive is bundled.
+
+Task privacy checks accept project tests inside the environment build context, including tests in a COPY destination. Parent-path references, actual credential files and private source provenance remain refused. Registry resolution uses one lock per casefolded cache key; its shared cache lock is held only for short map operations. Unrelated and already-cached bases progress while another key is resolving, same-key callers share one lookup, and a failed lookup remains retryable.

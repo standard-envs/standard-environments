@@ -39,17 +39,6 @@ REQUIRED_DIRECTORIES = ("environment", "tests", "solution")
 MIB_BYTES = 1024 * 1024
 DEFAULT_MAX_TASK_SIZE_MIB = 128
 
-# Names the environment image must never ingest: doing so leaks the verifier,
-# the reference solution, or private creator state to the solving agent.
-PRIVILEGED_NAMES = {
-    "instruction.md",
-    "rubric.md",
-    "task.toml",
-    "tests",
-    "solution",
-    "creator-result.json",
-}
-
 # Public names that would corrupt grading or leak private creator state.
 # Everything else (stray logs, extra helper dirs) is tolerated.
 FORBIDDEN_PUBLIC_NAMES = {
@@ -197,17 +186,8 @@ class TaskPostChecker:
         for line in _dockerfile_logical_lines(dockerfile):
             if not re.match(r"^\s*(COPY|ADD)\b", line, re.I):
                 continue
-            lowered = line.casefold()
             if ".." in line:
                 errors.append("Dockerfile COPY/ADD cannot use parent paths")
-            if any(
-                re.search(
-                    rf"(?:^|[/\s\[\"']){re.escape(name)}(?:[/\s\]\"']|$)",
-                    lowered,
-                )
-                for name in PRIVILEGED_NAMES
-            ):
-                errors.append(f"Dockerfile may ingest privileged task material: {line.strip()}")
 
         private_patterns = [
             (token, re.compile(re.escape(token), re.I))

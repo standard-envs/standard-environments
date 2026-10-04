@@ -6,10 +6,14 @@ copyright and license terms. The license column summarizes the main component's
 license; bundled code, documentation, and packaging may have additional terms in the
 linked license files and notices.
 
-Reviewed on 2026-09-16 against [pyproject.toml](pyproject.toml), [uv.lock](uv.lock),
-[generator.Dockerfile](skill2env/generator.Dockerfile), and the host requirements in
-[README.md](README.md#requirements). Transitive Python dependencies are recorded in
-`uv.lock`; this is an inventory of the components below, not a complete transitive SBOM.
+The Python dependency rows preserve NVIDIA's 2026-09-16 inventory against its
+[pyproject.toml](https://github.com/NVlabs/Skill2Env/blob/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91/pyproject.toml),
+[uv.lock](https://github.com/NVlabs/Skill2Env/blob/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91/uv.lock)
+and [host requirements](https://github.com/NVlabs/Skill2Env/blob/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91/README.md#requirements).
+GE's generator inputs were reviewed on 2026-10-04 against
+[generator.Dockerfile](generator.Dockerfile), [generator.py](generator.py), and
+[generator-package-lock.json](generator-package-lock.json). This is an inventory
+of the listed components, not a complete transitive SBOM.
 
 ## Python and build dependencies
 
@@ -36,18 +40,26 @@ subject to the Python minimum version in `pyproject.toml`.
 
 ## Generator container
 
-`generator.Dockerfile` uses `node:22-bookworm-slim` and installs the packages listed
-below. The base-image tag and APT packages are not pinned to immutable versions, so
-their exact versions depend on the image and package repositories at build time.
-The default Codex version is set in [generator.py](skill2env/generator.py) and can be
-overridden with `--codex-version`.
+[generator.Dockerfile](generator.Dockerfile) uses
+`node:22.19.0-bookworm-slim@sha256:4a4884e8a44826194dff92ba316264f392056cbe243dcc9fd3551e71cea02b90`,
+an immutable multiarch index. APT uses Debian and Debian Security snapshots fixed at
+`20260920T000000Z`; individual package versions come from those fixed
+repositories. Codex 0.146.0 and its native packages are locked with npm integrity
+hashes in [generator-package-lock.json](generator-package-lock.json), installed
+through `npm ci --ignore-scripts`.
+
+The default image requires `CODEX_VERSION` to match
+[generator-package.json](generator-package.json). A different `--codex-version`
+requires a trusted operator-supplied `--generator-image`; that image replaces the
+default dependency pins and its CLI version is inspected by [generator.py](generator.py).
+Operator-provided images remain explicit trust inputs.
 
 | Component / version | Copyright holder, where available | License | Source | License file / documentation |
 | --- | --- | --- | --- | --- |
-| `node:22-bookworm-slim` image build scripts | Joyent, Inc.; Node.js contributors | MIT for the image build scripts; image contents have their own licenses | [Node image Dockerfile](https://github.com/nodejs/docker-node/blob/main/22/bookworm-slim/Dockerfile) | [Image repository LICENSE](https://raw.githubusercontent.com/nodejs/docker-node/main/LICENSE) |
+| `node:22.19.0-bookworm-slim` image build scripts | Joyent, Inc.; Node.js contributors | MIT for the image build scripts; image contents have their own licenses | [Node image Dockerfile](https://github.com/nodejs/docker-node/blob/main/22/bookworm-slim/Dockerfile) | [Image repository LICENSE](https://raw.githubusercontent.com/nodejs/docker-node/main/LICENSE) |
 | Debian 12 (Bookworm) base-system packages | Respective package authors and contributors, recorded in each package's copyright file | Multiple licenses, including GPL, LGPL, BSD, and MIT; per-package terms apply | [Debian Bookworm packages and sources](https://packages.debian.org/bookworm/) | [Debian license information](https://www.debian.org/legal/licenses/); `/usr/share/doc/<package>/copyright` in the image |
-| Node.js 22.x | Node.js contributors; Joyent, Inc. and other Node contributors | MIT, with bundled third-party licenses | [Node.js](https://github.com/nodejs/node/tree/v22.x) | [LICENSE including bundled components](https://raw.githubusercontent.com/nodejs/node/v22.x/LICENSE) |
-| npm (bundled with Node.js) | npm, Inc. and contributors | Artistic-2.0; dependencies retain their own licenses | [npm CLI](https://github.com/npm/cli) | [LICENSE in Node.js 22.x](https://raw.githubusercontent.com/nodejs/node/v22.x/deps/npm/LICENSE) |
+| Node.js 22.19.0 | Node.js contributors; Joyent, Inc. and other Node contributors | MIT, with bundled third-party licenses | [Node.js](https://github.com/nodejs/node/tree/v22.19.0) | [LICENSE including bundled components](https://raw.githubusercontent.com/nodejs/node/v22.19.0/LICENSE) |
+| npm (bundled with Node.js) | npm, Inc. and contributors | Artistic-2.0; dependencies retain their own licenses | [npm CLI](https://github.com/npm/cli) | [LICENSE in Node.js 22.19.0](https://raw.githubusercontent.com/nodejs/node/v22.19.0/deps/npm/LICENSE) |
 | Yarn Classic (bundled by the base image; currently 1.22.22) | Yarn Contributors | BSD-2-Clause | [Yarn](https://github.com/yarnpkg/yarn/tree/v1.22.22) | [LICENSE](https://raw.githubusercontent.com/yarnpkg/yarn/v1.22.22/LICENSE) |
 | `@openai/codex` (default 0.146.0) | OpenAI (2025); additional holders in NOTICE | Apache-2.0; MIT for code attributed in NOTICE | [Codex](https://github.com/openai/codex/tree/rust-v0.146.0) | [LICENSE](https://raw.githubusercontent.com/openai/codex/rust-v0.146.0/LICENSE), [NOTICE](https://raw.githubusercontent.com/openai/codex/rust-v0.146.0/NOTICE) |
 
@@ -73,6 +85,9 @@ versions and their dependencies, consult `/usr/share/doc/<package>/copyright` an
 
 ## SkillHub material
 
-The collected skills have a separate [source and license inventory](SkillHub/skillhub_source_licenses.csv)
-and [preserved license files](SkillHub/licenses/). See the [SkillHub README](SkillHub/README.md)
-for details.
+No SkillHub corpus or collection license archive is bundled in this package.
+NVIDIA maintains the collected skills' separate
+[source and license inventory](https://github.com/NVlabs/Skill2Env/blob/main/SkillHub/skillhub_source_licenses.csv),
+[preserved license files](https://github.com/NVlabs/Skill2Env/tree/main/SkillHub/licenses),
+and [SkillHub README](https://github.com/NVlabs/Skill2Env/blob/main/SkillHub/README.md).
+Those materials retain their own license terms.
