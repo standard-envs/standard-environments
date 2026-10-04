@@ -26,6 +26,7 @@ def conversion(tmp_path, monkeypatch):
     settings = Settings(
         _env_file=None,
         data_dir=tmp_path,
+        gcpbatch={"egress_sidecar_image": "registry.example/egress@sha256:" + "e" * 64},
         skill2env={
             "enabled": True,
             "backend": "docker",

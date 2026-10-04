@@ -11,6 +11,8 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -27,7 +29,11 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
     write_recovery_handle,
 )
-from ge_core.plugins.skill2env.contracts import GenerationInput, GenerationResult
+from ge_core.plugins.skill2env.contracts import (
+    MAX_AUTH_BYTES,
+    GenerationInput,
+    GenerationResult,
+)
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
 
@@ -42,6 +48,17 @@ class LocalConversionState(BaseModel):
     created_at: datetime
     error: str | None = None
     cleanup_status: RunStatus | None = None
+
+
+@contextmanager
+def job_lock(root: Path) -> Iterator[None]:
+    """Serialize local cancellation and journal transitions with admission."""
+    lock = os.open(root / ".submit.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
 
 
 def write_private(path: Path, payload: str) -> None:
@@ -97,7 +114,9 @@ class Skill2EnvLocalRunner:
 
     async def ensure_ready(self) -> None:
         """Require local storage and configured isolation before using a login."""
-        reasons = self.settings.skill2env.missing()
+        reasons = self.settings.skill2env.missing(
+            egress_sidecar_image=self.settings.gcpbatch.egress_sidecar_image
+        )
         if self.settings.skill2env.backend != "docker":
             reasons.append("explicit Docker conversion backend")
         if self.settings.environment_name != "local":
@@ -139,6 +158,7 @@ class Skill2EnvLocalRunner:
             fcntl.flock(lock, fcntl.LOCK_EX)
             previous = self.read_handle(spec.job_id)
             if previous is not None:
+                fcntl.flock(lock, fcntl.LOCK_UN)
                 return await self.status(previous)
             if (
                 spec.judge_credential
@@ -157,7 +177,9 @@ class Skill2EnvLocalRunner:
             credentials = root / "credential"
             shutil.rmtree(credentials, ignore_errors=True)
             try:
-                if auth:
+                if request.revalidate_task_id is None and auth:
+                    if len(auth.encode()) > MAX_AUTH_BYTES:
+                        raise ValueError("local conversion credential is too large")
                     json.loads(auth)
                     credentials.mkdir(mode=0o700)
                     write_private(credentials / "original.json", auth)
@@ -169,6 +191,9 @@ class Skill2EnvLocalRunner:
                         {
                             "storage_root": str(self.settings.storage_root.absolute()),
                             "settings": self.settings.skill2env.model_dump(mode="json"),
+                            "egress_sidecar_image": (
+                                self.settings.gcpbatch.egress_sidecar_image
+                            ),
                         }
                     ),
                 )
@@ -181,6 +206,8 @@ class Skill2EnvLocalRunner:
                 handle = save_state(root, state)
                 write_launch_intent(root / "runtime.json", str(state.run_id))
             except BaseException:
+                (root / "handle.json").unlink(missing_ok=True)
+                (root / "runtime.json").unlink(missing_ok=True)
                 shutil.rmtree(credentials, ignore_errors=True)
                 raise
             try:
@@ -287,7 +314,11 @@ class Skill2EnvLocalRunner:
         if current.status not in (RunStatus.PENDING, RunStatus.RUNNING):
             return current
         root = self._directory(handle.job_id)
-        write_private(root / "cancel_requested", "true")
+        with job_lock(root):
+            current = self.read_handle(handle.job_id) or current
+            if current.status not in (RunStatus.PENDING, RunStatus.RUNNING):
+                return current
+            write_private(root / "cancel_requested", "true")
         signal_runtime(root / "phase-runtime.json", signal.SIGTERM)
         return await self.status(current)
 

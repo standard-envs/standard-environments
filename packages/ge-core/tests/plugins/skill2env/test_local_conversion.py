@@ -220,6 +220,7 @@ def settings(root):
     return Settings(
         _env_file=None,
         data_dir=root,
+        gcpbatch={"egress_sidecar_image": "registry.example/egress@sha256:" + "e" * 64},
         skill2env={
             "enabled": True,
             "backend": "docker",
@@ -437,6 +438,9 @@ async def test_revalidation_uses_job_scoped_container_names(tmp_path, monkeypatc
             {
                 "storage_root": str(tmp_path / "blobs"),
                 "settings": settings(tmp_path).skill2env.model_dump(mode="json"),
+                "egress_sidecar_image": settings(
+                    tmp_path
+                ).gcpbatch.egress_sidecar_image,
             }
         ),
     )
@@ -460,7 +464,12 @@ async def test_revalidation_uses_job_scoped_container_names(tmp_path, monkeypatc
             candidates=[],
         )
 
+    async def docker(*args, **kwargs):
+        """Stage the pinned sidecar at a mocked local Docker boundary."""
+        return ""
+
     monkeypatch.setattr(runtime, "materialise_bundle", materialise)
+    monkeypatch.setattr(runtime, "docker_command", docker)
     monkeypatch.setattr(engine, "validate_candidates", validate)
     await runtime.run_phase(root, "validation")
 

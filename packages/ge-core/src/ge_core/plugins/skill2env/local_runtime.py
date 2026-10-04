@@ -18,12 +18,14 @@ from uuid import UUID, uuid4
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Skill2EnvSettings
+from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.source_network import BuildNetwork, BuildNetworkPolicy
 from ge_core.harbor_runtime import signal_runtime, write_launch_intent
 from ge_core.plugins.skill2env.contracts import GenerationInput
 from ge_core.plugins.skill2env.local_runner import (
     LocalConversionState,
+    job_lock,
     save_state,
     write_private,
 )
@@ -64,7 +66,6 @@ async def cleanup(root: Path, job_id: UUID) -> None:
         "ge-s2e-local-" + job_id.hex, root / "network", BuildNetworkPolicy("none")
     )
     await network.close(docker_command)
-    (root / "credential" / "auth.json").unlink(missing_ok=True)
 
 
 async def run_phase(root: Path, phase: str) -> None:
@@ -86,6 +87,15 @@ async def run_phase(root: Path, phase: str) -> None:
     )
     shutil.copytree(source, work / "source", dirs_exist_ok=True)
     candidates = work / "candidates"
+    if phase == "validation" and (root / "credential/auth.json").exists():
+        raise ValueError("validation started before creator credential cleanup")
+    if phase not in ("generation", "validation"):
+        raise ValueError("unsupported local conversion phase")
+    sidecar = control["egress_sidecar_image"]
+    if "egress_sidecar_image" in policy.missing(egress_sidecar_image=sidecar):
+        raise ValueError("immutable egress_sidecar_image required")
+    await docker_command("pull", sidecar, timeout=900)
+    await docker_command("tag", sidecar, sidecar_local_name())
     if phase == "generation":
         auth = root / "credential" / "auth.json"
         network_root = root / "network"
@@ -132,8 +142,6 @@ async def run_phase(root: Path, phase: str) -> None:
         finally:
             await network.close(docker_command)
     elif phase == "validation":
-        if (root / "credential" / "auth.json").exists():
-            raise ValueError("validation started before creator credential cleanup")
         if request.revalidate_archive_digest:
             task_folder = f"generation-{request.job_id.hex}-v0"
             task = await materialise_bundle(
@@ -163,48 +171,81 @@ async def run_phase(root: Path, phase: str) -> None:
             build_allowed_hosts=tuple(policy.build_allowed_hosts),
         )
         write_private(root / "result.json", result.model_dump_json())
-    else:
-        raise ValueError("unsupported local conversion phase")
 
 
 def finish_creator_login(root: Path) -> None:
-    """Keep only changed same-account login bytes for stopped-creator reconciliation."""
+    """Preserve validated rotation durably before removing the creator's mount."""
     credentials = root / "credential"
     original = credentials / "original.json"
     auth = credentials / "auth.json"
-    if not auth.exists() and (credentials / "rotated.json").exists():
+    pending = credentials / "rotation-pending.json"
+    if (
+        not auth.exists()
+        and not pending.exists()
+        and (credentials / "rotated.json").exists()
+    ):
         return
-    try:
-        rotation = native_auth_rotation(
-            original.read_text() if original.exists() else None, auth
-        )
-        if rotation is not None:
-            write_private(credentials / "rotated.json", rotation.decode())
-    finally:
-        auth.unlink(missing_ok=True)
+    source = auth if auth.exists() else pending
+    rotation = native_auth_rotation(
+        original.read_text() if original.exists() else None, source
+    )
     if rotation is None:
         shutil.rmtree(credentials, ignore_errors=True)
+        return
+    if source == auth:
+        write_private(pending, rotation.decode())
+    auth.unlink(missing_ok=True)
+    write_private(credentials / "rotated.json", rotation.decode())
+    pending.unlink(missing_ok=True)
+
+
+def remove_creator_mount(root: Path) -> None:
+    """Remove usable login unless it is the sole validated rotation recovery copy."""
+    credentials = root / "credential"
+    auth = credentials / "auth.json"
+    original = credentials / "original.json"
+    if (
+        native_auth_rotation(original.read_text() if original.exists() else None, auth)
+        is None
+    ):
+        auth.unlink(missing_ok=True)
 
 
 async def finalize_cleanup(root: Path, state: LocalConversionState) -> RunHandle:
     """Retain the intended outcome until login finalization and owned teardown pass."""
-    if state.cleanup_status is None:
-        state.cleanup_status = state.status
-        state.status = RunStatus.RUNNING
-        save_state(root, state)
+    with job_lock(root):
+        current = RunHandle.model_validate_json((root / "handle.json").read_text())
+        if current.status not in (RunStatus.PENDING, RunStatus.RUNNING):
+            return current
+        if state.cleanup_status is None:
+            state.cleanup_status = state.status
+            state.status = RunStatus.RUNNING
+            save_state(root, state)
     try:
         try:
+            finish_creator_login(root)
+        finally:
             try:
-                finish_creator_login(root)
+                remove_creator_mount(root)
             finally:
                 await cleanup(root, state.job_id)
-        finally:
-            (root / "credential/auth.json").unlink(missing_ok=True)
     except Exception:
+        with job_lock(root):
+            current = RunHandle.model_validate_json((root / "handle.json").read_text())
+            return (
+                current
+                if current.status not in (RunStatus.PENDING, RunStatus.RUNNING)
+                else save_state(root, state)
+            )
+    with job_lock(root):
+        if (
+            state.cleanup_status is RunStatus.SUCCEEDED
+            and (root / "cancel_requested").exists()
+        ):
+            state.cleanup_status, state.error = RunStatus.CANCELLED, None
+        state.status = state.cleanup_status
+        state.cleanup_status = None
         return save_state(root, state)
-    state.status = state.cleanup_status
-    state.cleanup_status = None
-    return save_state(root, state)
 
 
 def supervise(root: Path) -> None:
@@ -300,6 +341,8 @@ def supervise(root: Path) -> None:
     except Exception:
         state.status, state.error = RunStatus.FAILED, "local supervisor failed"
     finally:
+        # Sandbox probes inherit the job label and mount only NOT_A_CREDENTIAL.
+        # Labeled-container cleanup therefore covers probes without native login.
         if child is not None and child.poll() is None:
             signal_runtime(root / "phase-runtime.json", signal.SIGKILL)
             child.wait(timeout=5)

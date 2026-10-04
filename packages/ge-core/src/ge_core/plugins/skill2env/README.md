@@ -12,3 +12,15 @@ or Batch runner. Local generation uses a job-owned supervisor and isolated
 credential material; validation runs separately without the creator login.
 Conversion is disabled by default. The application and portfolio integration
 are supplied by the platform layers above this core package.
+
+Local Docker also requires the existing egress sidecar image setting. Set
+`SIDECAR_DIGEST_REFERENCE` to an operator-verified repository reference ending
+in `@sha256:<64 lowercase hex characters>`, then export it before starting GE:
+
+```sh
+export GE_GCPBATCH__EGRESS_SIDECAR_IMAGE="$SIDECAR_DIGEST_REFERENCE"
+```
+
+This setting selects the image on the local Docker daemon. Both local phases
+pull its pinned digest and stage Harbor's content-addressed sidecar name before
+using the isolated network. Readiness refuses a missing or mutable reference.
