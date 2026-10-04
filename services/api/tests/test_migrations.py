@@ -2839,8 +2839,6 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    from ge_api.db.schema_revision import ALEMBIC_HEAD
-
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
 
