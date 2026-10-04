@@ -70,6 +70,8 @@ class ConversionRunner(FakeRunner):
 
     async def release_auth_rotation(self, job_id):
         """Erase the pending channel after publication or permanent refusal."""
+        if self.rotation is None:
+            return
         self.released.append(job_id)
         self.rotation = None
 
@@ -91,7 +93,8 @@ async def conversion(session, *, credentials=()):
         status=RunStatus.RUNNING,
         harbor_job_config={},
         credentials=list(credentials),
-        max_attempts=2,
+        max_attempts=1,
+        attempts=1,
     )
     session.add_all([source, job])
     await session.flush()
@@ -112,7 +115,9 @@ async def conversion(session, *, credentials=()):
 
 def service_for(session, runner, *, secrets=None):
     """Keep the ordinary Harbor runner distinct from the conversion runner."""
-    service = make_service(session, FakeRunner(), WorkerSettings(), secrets=secrets)
+    service = make_service(
+        session, FakeRunner(), WorkerSettings(max_attempts=2), secrets=secrets
+    )
     service._services = replace(
         service._services, kind_runners={GENERATION_KIND: runner}
     )

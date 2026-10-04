@@ -72,26 +72,27 @@ async def complete(
 async def reconcile_credential(
     session: AsyncSession, services: Services, job: JobSubmission, runner: JobRunner
 ) -> None:
-    """Publish valid native rotation before deleting its private channel."""
+    """Publish valid rotation and retry safe channel release independently."""
     rotation = getattr(runner, "read_auth_rotation", None)
     if rotation is None:
         return
     updated = await rotation(job.job_id)
-    if updated is None:
-        return
-    try:
-        await skill2env.reconcile_generation_credential(
-            session, services.secrets, job, *updated
-        )
-        await session.commit()
-    except (
-        skill2env.Skill2EnvRefused,
-        CredentialTooShort,
-        CredentialShapeRejected,
-    ) as exc:
-        logger.warning(
-            "conversion %s rejected login rotation: %s", job.job_id, type(exc).__name__
-        )
+    if updated is not None:
+        try:
+            await skill2env.reconcile_generation_credential(
+                session, services.secrets, job, *updated
+            )
+            await session.commit()
+        except (
+            skill2env.Skill2EnvRefused,
+            CredentialTooShort,
+            CredentialShapeRejected,
+        ) as exc:
+            logger.warning(
+                "conversion %s rejected login rotation: %s",
+                job.job_id,
+                type(exc).__name__,
+            )
     release = getattr(runner, "release_auth_rotation", None)
     if release is not None:
         await release(job.job_id)

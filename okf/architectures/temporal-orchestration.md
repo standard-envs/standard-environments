@@ -315,10 +315,15 @@ ineligible; imported snapshot tombstones block reads before storage access. See
 
 ## Skill2Env durable conversions
 
-Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the configured plugin runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Hosted conversion remains disabled pending its separate live acceptance. See [Skill2Env lifecycle](skill2env-09.md).
+Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the configured plugin runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Hosted conversion is unavailable until trusted estate phase admission and its separate live acceptance are supplied. See [Skill2Env lifecycle](skill2env-09.md).
 
 Invalid native login rotation preserves saved auth and releases the channel so
 terminal status and cancellation can proceed; transient vault failures remain
-retryable. The refresh sweep excludes active conversion credentials. Remote
-reconciliation runs for kind-specific runners and retains foreign deployment jobs
-and secrets.
+retryable. The refresh sweep excludes only running native-auth conversion bindings; pending
+bindings remain eligible for refresh. Channel release retries independently after
+publication, and workflow ownership fences plugin progress and credential writes.
+Creation import retries retain completed runner results without another paid
+launch. Kind-specific readiness is checked before claims, and each resource
+reconciler uses the environment declared by its plugin while preserving known
+jobs across deployments. Hosted Skill2Env launch remains unavailable until trusted
+estate phase admission and hosted acceptance are supplied.
