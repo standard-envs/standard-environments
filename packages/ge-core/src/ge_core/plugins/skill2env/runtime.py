@@ -26,7 +26,11 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationInput,
     iter_regular_tree,
 )
-from ge_core.plugins.skill2env.gcp_runner import SECRET_ENV, object_name
+from ge_core.plugins.skill2env.gcp_runner import (
+    MAX_GCP_AUTH_BYTES,
+    SECRET_ENV,
+    object_name,
+)
 
 # Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
 MAX_CANDIDATE_ARCHIVE_BYTES = (
@@ -257,6 +261,9 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 creator_network_policy,
             )
             await network.start(docker_command)
+            # The review supplied no bypass of this isolated network policy.
+            # These flags share its owner namespace and drop all capabilities;
+            # local checks do not certify hosted execution or sandbox escapes.
             flags = [
                 "--network",
                 "container:" + network.owner,
@@ -363,36 +370,45 @@ async def run_phase(job_id: UUID, phase: str) -> None:
         else:
             raise ValueError("unsupported Skill2Env phase")
     finally:
-        rotation = (
-            native_auth_rotation(original_auth, auth) if phase == "generation" else None
-        )
+        rotation = None
         try:
+            rotation = (
+                native_auth_rotation(original_auth, auth)
+                if phase == "generation"
+                else None
+            )
+        finally:
             try:
-                if auth.parent.exists():
-                    shutil.rmtree(auth.parent)
-            finally:
                 try:
-                    if network:
-                        await network.close(docker_command)
+                    if auth.parent.exists():
+                        shutil.rmtree(auth.parent)
                 finally:
                     try:
-                        await storage.close()
+                        if network:
+                            await network.close(docker_command)
                     finally:
-                        await named.close()
-        finally:
-            if rotation is not None:
-                from google.cloud import secretmanager
+                        try:
+                            await storage.close()
+                        finally:
+                            await named.close()
+            finally:
+                if rotation is not None:
+                    if len(rotation) > MAX_GCP_AUTH_BYTES:
+                        raise ValueError(
+                            "Skill2Env rotation exceeds the 64 KiB provider limit"
+                        )
+                    from google.cloud import secretmanager
 
-                secret_client = secretmanager.SecretManagerServiceClient()
-                try:
-                    original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
-                    await asyncio.to_thread(
-                        secret_client.add_secret_version,
-                        parent=original_version.rsplit("/versions/", 1)[0],
-                        payload=secretmanager.SecretPayload(data=rotation),
-                    )
-                finally:
-                    secret_client.transport.close()
+                    secret_client = secretmanager.SecretManagerServiceClient()
+                    try:
+                        original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
+                        await asyncio.to_thread(
+                            secret_client.add_secret_version,
+                            parent=original_version.rsplit("/versions/", 1)[0],
+                            payload=secretmanager.SecretPayload(data=rotation),
+                        )
+                    finally:
+                        secret_client.transport.close()
     # A receipt is written only after resource cleanup completed successfully.
     named = GcsNamedObjectStore(bucket, project=project)
     try:

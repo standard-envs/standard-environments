@@ -203,7 +203,13 @@ class ReservationClient(Protocol):
 @runtime_checkable
 class SecretClient(Protocol):
     async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
     ) -> str:
         """Ensure `secret_id` has this payload; return its version resource name.
 
@@ -449,8 +455,15 @@ class GoogleSecretClient:
         await asyncio.to_thread(self._client.transport.close)
 
     async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
     ) -> str:
+        """Ensure exact payloads and optional rotation rights on this secret."""
         parent = f"projects/{self._project}"
         name = f"{parent}/secrets/{secret_id}"
 
@@ -483,6 +496,21 @@ class GoogleSecretClient:
                 self._client.set_iam_policy(
                     request={"resource": name, "policy": policy}
                 )
+            if allow_version_add:
+                role = "roles/secretmanager.secretVersionAdder"
+                member = f"serviceAccount:{accessor}"
+                binding = next((b for b in policy.bindings if b.role == role), None)
+                changed = True
+                if binding is None:
+                    policy.bindings.add(role=role, members=[member])
+                elif member not in binding.members:
+                    binding.members.append(member)
+                else:
+                    changed = False
+                if changed:
+                    self._client.set_iam_policy(
+                        request={"resource": name, "policy": policy}
+                    )
             latest_name = f"{name}/versions/latest"
             try:
                 latest = self._client.access_secret_version(

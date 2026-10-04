@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T05:41:55Z"
-  method: "Read phase isolation fixes against code and mock regressions; hosted admission and acceptance remain unavailable."
+  at: "2026-10-04T17:29:02Z"
+  method: "Read journal recovery, scoped secret rights, registry readiness and provider bounds against code; 432 targeted fake-channel regressions passed without cloud access."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -24,12 +24,14 @@ covers:
   - "packages/ge-core/src/ge_core/config.py"
   - "packages/ge-core/src/ge_core/deployment_switches.py"
   - "packages/ge-core/src/ge_core/gcp_batch/client.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/testing.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/gcp_runner.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
   - "packages/ge-core/tests/plugins/skill2env/test_generator_security.py"
   - "packages/ge-core/tests/plugins/skill2env/test_runtime.py"
   - "packages/ge-core/tests/plugins/skill2env/test_phase_runtime_feedback.py"
   - "packages/ge-core/tests/plugins/skill2env/test_gcp_runtime_feedback.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_phase_second_wave.py"
   - "packages/ge-core/tests/test_build_batch_runner_image_script.py"
   - "scripts/build_batch_runner_image.py"
 ---
@@ -45,5 +47,11 @@ The secured Harbor adapter refuses missing or multiple trial results, trial exce
 Archive transfer uses a bounded object prefix and a separate compressed ceiling for tar and gzip overhead. Creator hosts pass the canonical network-policy parser before proxy startup; the phase host logs Docker into the trusted registry before private pulls.
 
 The Batch adapter normalises network paths, resolves sidecar digests and cancels inactive live jobs before applying terminal retention. Validation waits for durable owner-login reconciliation and deletion. Every launch requires a trusted admission callback; an unbound runner refuses configured hosted execution before code, secret or job writes.
+
+Initial credential creation is preceded by a durable secret intent. Retrying interrupted creation reuses the exact provider payload, and recovery cannot launch generation without a saved version. A separate completion object preserves login deletion across stale journal writes from different workers.
+
+Artifact Registry sidecars require the matching Docker login host during readiness. Initial and rotated hosted credentials are bounded at 64 KiB; rotation refusal still removes the local login and closes network and storage channels. Local credential limits remain unchanged.
+
+Skill2Env requests version-add rights only for its generation identity on the job-owned secret. Existing secret clients retain accessor-only defaults. Reconciliation reports malformed managed secret IDs as foreign resources and preserves them for operator review.
 
 Mock regressions cover these boundaries without cloud resources or credentials. Shared estate admission and hosted acceptance remain unimplemented; local phase tests cannot establish either.

@@ -37,6 +37,7 @@ from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
 
 SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
+MAX_GCP_AUTH_BYTES = 64 * 1024
 
 
 def object_name(job_id: UUID, phase: str, file: str) -> str:
@@ -113,6 +114,11 @@ class Skill2EnvGcpRunner:
             sidecar = await c.images.digest_for(sidecar)
         if re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", sidecar) is None:
             raise ValueError("Skill2Env egress sidecar requires an immutable digest")
+        sidecar_host = sidecar.split("/", 1)[0]
+        if sidecar_host.endswith("-docker.pkg.dev") and (
+            self.settings.gcpbatch.registry_host != sidecar_host
+        ):
+            raise ValueError("Skill2Env sidecar requires a matching registry host")
         self._egress_sidecar_image = sidecar
         for image in {
             self.settings.skill2env.generator_image,
@@ -144,11 +150,21 @@ class Skill2EnvGcpRunner:
     async def _save(self, state: ConversionHandle) -> RunHandle:
         """Journal every phase transition remotely before its external side effect."""
         c = await self._clients()
+        await self._apply_auth_completion(state)
         await c.named.write(
             object_name(state.job_id, "control", "handle.json"),
             state.model_dump_json().encode(),
         )
         return self._handle(state)
+
+    async def _apply_auth_completion(self, state: ConversionHandle) -> None:
+        """Preserve completed login deletion across stale writes from other workers."""
+        c = await self._clients()
+        if await c.named.exists(
+            object_name(state.job_id, "control", "auth-deleted.json")
+        ):
+            state.auth_reconciled = True
+            state.secret_version = None
 
     def _handle(self, state: ConversionHandle) -> RunHandle:
         """Translate control state into the worker's existing runner port."""
@@ -179,7 +195,9 @@ class Skill2EnvGcpRunner:
             raw = await c.named.read(name)
         except NamedObjectMissing:
             return None
-        return self._handle(ConversionHandle.model_validate_json(raw))
+        state = ConversionHandle.model_validate_json(raw)
+        await self._apply_auth_completion(state)
+        return self._handle(state)
 
     async def _state(self, handle: RunHandle) -> ConversionHandle:
         """Prefer the durable journal over a workflow's older phase snapshot."""
@@ -194,13 +212,33 @@ class Skill2EnvGcpRunner:
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         """Stage a frozen request and its owner credential before generation."""
-        await self.ensure_ready()
-        previous = await self.read_handle(spec.job_id)
-        if previous:
-            return await self.status(previous)
         request = GenerationInput.model_validate(spec.harbor_job_config["skill2env"])
         if request.job_id != spec.job_id or request.owner_id != spec.submitted_by:
             raise ValueError("Skill2Env request ownership mismatch")
+        auth = spec.credential.env.get("CODEX_AUTH_JSON") if spec.credential else None
+        if request.revalidate_task_id is None:
+            if not auth or spec.judge_credential or spec.gateway_runtime:
+                raise ValueError(
+                    "Skill2Env requires only its owner's saved Codex credential"
+                )
+            if len(auth.encode()) > MAX_GCP_AUTH_BYTES:
+                raise ValueError(
+                    "Skill2Env credential exceeds the 64 KiB provider limit"
+                )
+            json.loads(auth)
+        await self.ensure_ready()
+        previous = await self.read_handle(spec.job_id)
+        if previous:
+            state = ConversionHandle.model_validate_json(previous.external_ref or "")
+            if (
+                state.phase == "generation"
+                and state.secret_version is None
+                and not state.auth_reconciled
+            ):
+                assert auth is not None
+                await self._ensure_auth(state, auth)
+                previous = await self._save(state)
+            return await self.status(previous)
         if request.revalidate_task_id is not None:
             c = await self._clients()
             await c.named.write(
@@ -218,12 +256,6 @@ class Skill2EnvGcpRunner:
             await self._launch(state)
             state.status = RunStatus.RUNNING
             return await self._save(state)
-        auth = spec.credential.env.get("CODEX_AUTH_JSON") if spec.credential else None
-        if not auth or spec.judge_credential or spec.gateway_runtime:
-            raise ValueError(
-                "Skill2Env requires only its owner's saved Codex credential"
-            )
-        json.loads(auth)
         c = await self._clients()
         await c.named.write(
             object_name(spec.job_id, "control", "request.json"),
@@ -235,21 +267,31 @@ class Skill2EnvGcpRunner:
             batch_name=self._batch_name(spec.job_id, "generation"),
             secret_id=f"ge-skill2env-{spec.job_id}",
         )
+        await self._save(state)
+        assert auth is not None
+        await self._ensure_auth(state, auth)
+        await self._save(state)
+        await self._launch(state)
+        state.status = RunStatus.RUNNING
+        return await self._save(state)
+
+    async def _ensure_auth(self, state: ConversionHandle, auth: str) -> None:
+        """Create or adopt the login secret recorded in the durable intent."""
+        c = await self._clients()
         account = self.settings.skill2env.generation_service_account
         assert account is not None
         state.secret_version = await c.secrets.ensure_secret(
             state.secret_id,
             auth.encode(),
             accessor=account,
-            labels={"ge-skill2env-managed": "true", "ge-job-id": str(spec.job_id)},
+            labels={"ge-skill2env-managed": "true", "ge-job-id": str(state.job_id)},
+            allow_version_add=True,
         )
-        await self._save(state)
-        await self._launch(state)
-        state.status = RunStatus.RUNNING
-        return await self._save(state)
 
     async def _launch(self, state: ConversionHandle) -> None:
         """Create or adopt one fresh phase VM, with no credential in validation."""
+        if state.phase == "generation" and state.secret_version is None:
+            raise ValueError("Skill2Env credential creation is incomplete")
         await self.ensure_ready()
         c = await self._clients()
         s, g = self.settings.skill2env, self.settings.gcpbatch
@@ -363,6 +405,7 @@ class Skill2EnvGcpRunner:
         state.auth_reconciled = True
         await self._save(state)
         await c.secrets.delete_secret(state.secret_id)
+        await c.named.write(object_name(job_id, "control", "auth-deleted.json"), b"{}")
         state.secret_version = None
         await self._save(state)
 
@@ -522,6 +565,7 @@ class Skill2EnvGcpRunner:
             try:
                 job_id = UUID(secret_id.removeprefix("ge-skill2env-"))
             except ValueError:
+                report.foreign_secrets.append(secret_id)
                 continue
             if job_id not in known:
                 report.foreign_secrets.append(secret_id)
