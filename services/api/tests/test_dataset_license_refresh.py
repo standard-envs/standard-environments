@@ -537,6 +537,29 @@ async def test_command_refuses_an_admin_whose_stored_role_was_revoked(
     assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
 
 
+async def test_command_accepts_a_stored_dev_operator(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator boundary is `is_admin`: the owner, or a dev the owner let in."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-admin").values(role=Role.DEV)
+    )
+    _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--apply", "--catalog", str(catalog_root)]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 0
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
 async def test_command_writes_nothing_when_a_requested_dataset_is_unknown(
     publisher_factory: PublisherFactory,
     canonical_import: ValidatedDatasetImport,

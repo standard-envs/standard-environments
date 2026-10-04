@@ -1854,7 +1854,12 @@ async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
             stored = await session.scalar(
                 sa.select(User.role).where(User.user_id == args.as_user)
             )
-            if stored is not None and stored != Role.ADMIN:
+            if (
+                stored is not None
+                and not Principal(
+                    user_id=args.as_user, role=stored, display_name=args.as_user
+                ).is_admin
+            ):
                 print(
                     "dataset licence refresh requires an admin identity",
                     file=sys.stderr,
