@@ -2196,3 +2196,24 @@ async def test_unpublished_name_with_a_hint_naming_another_task_is_a_conflict(
 
     with pytest.raises(CliRunImportConflict, match="disagrees with canonical"):
         await _apply(session, broken, tmp_path)
+
+
+async def test_changed_source_hint_for_a_run_imported_elsewhere_is_a_conflict(
+    session, users, tmp_path: Path
+) -> None:
+    """A run already imported elsewhere whose source id now names another task fails."""
+    _, tasks = await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    second = await _publication_sharing_tasks(session, tasks)
+    changed = replace(
+        inventory,
+        publication_dataset_id=second,
+        trials=(
+            replace(inventory.trials[0], source_task_id_hint="task-b"),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="disagrees with canonical"):
+        await _apply(session, changed, tmp_path)

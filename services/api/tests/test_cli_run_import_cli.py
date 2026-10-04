@@ -318,6 +318,7 @@ async def _race_with_skipped(
     *,
     skipped: int,
     code: str = "task_not_published",
+    codes: tuple[str, ...] = (),
 ) -> int:
     """Run the apply race for a three-trial dataset whose plan skips `skipped`."""
     dataset = _dataset("example/a")
@@ -325,7 +326,10 @@ async def _race_with_skipped(
         "example/a", UUID("11111111-1111-4111-8111-111111111111")
     )
     issues = tuple(
-        CliRunImportIssue(code, f"task {n} is not published") for n in range(skipped)
+        CliRunImportIssue(
+            codes[n % len(codes)] if codes else code, f"task {n} is not published"
+        )
+        for n in range(skipped)
     )
     kept = 3 - skipped
 
@@ -397,6 +401,22 @@ async def test_race_recovery_converges_when_every_run_sits_in_another_publicatio
         )
         == 0
     )
+
+
+async def test_race_recovery_converges_on_a_mix_of_elsewhere_and_unpublished_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs a rival import won plus unpublished tasks still end in a report."""
+    exit_code = await _race_with_skipped(
+        tmp_path,
+        monkeypatch,
+        skipped=3,
+        codes=("attached_to_other_publication", "task_not_published"),
+    )
+
+    # The unpublished tasks keep the exit code non-zero; the report is still written.
+    assert exit_code == 1
+    assert (tmp_path / "report.json").exists()
 
 
 async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(

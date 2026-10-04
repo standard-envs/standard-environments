@@ -237,6 +237,16 @@ async def _refuse_run_imported_elsewhere(
     }
     if not _record_matches(record, source_identity):
         raise CliRunImportConflict("source trial changed or attribution differs")
+    recorded_hint = await session.scalar(
+        sa.select(CanonicalDatasetTask.source_task_id).where(
+            CanonicalDatasetTask.dataset_id == record.dataset_id,
+            CanonicalDatasetTask.task_id == record.canonical_task_id,
+        )
+    )
+    if artifact.source_task_id_hint not in (None, recorded_hint):
+        raise CliRunImportConflict(
+            "verification task id disagrees with canonical membership"
+        )
     raise CliRunAttachedElsewhere(
         f"run of {artifact.task_name} is already imported against another "
         "publication of this dataset"
