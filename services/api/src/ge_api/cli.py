@@ -42,6 +42,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
@@ -151,6 +152,7 @@ from ge_api.services.dataset_images import (
     dataset_dir_for,
     dataset_images_ready,
 )
+from ge_api.services.dataset_license_refresh import refresh_licenses
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineNotFound,
@@ -797,6 +799,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline_start.add_argument("definition_id", type=UUID)
     pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    license_refresh = sub.add_parser(
+        "dataset-license-refresh",
+        help=(
+            "Report each published dataset's licence against its bundle README; "
+            "with --apply, write the licence columns. Never runs the pipeline."
+        ),
+    )
+    license_refresh.add_argument(
+        "--dataset",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Publication name, e.g. terminal-bench-4/terminal-bench-4. Repeatable.",
+    )
+    license_refresh.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the rows reported as update. Without it nothing is written.",
+    )
+    license_refresh.add_argument("--catalog", type=Path, default=None)
+    license_refresh.add_argument("--as-user", default=DEFAULT_OWNER)
 
     images = sub.add_parser(
         "dataset-images",
@@ -1810,6 +1834,39 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
             return 4
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")
+    return 0
+
+
+async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
+    """Print one line per publication and a tally; write only under --apply."""
+    if await _pipeline_operator(args.as_user) is None:
+        return 2
+    settings = get_api_settings()
+    async with session_scope() as session:
+        if not args.apply:
+            # Postgres refuses any write in this transaction, whatever the code does.
+            await session.execute(sa.text("SET TRANSACTION READ ONLY"))
+        rows = await refresh_licenses(
+            session,
+            args.catalog or settings.dataset_catalog_root,
+            names=args.dataset,
+            apply=args.apply,
+            limits=ImportLimits.from_settings(settings),
+        )
+    for row in rows:
+        read = " ".join(f"{path}@{digest}" for path, digest in row.evidence)
+        print(
+            f"{row.action}\t{row.name}@{row.version}\t"
+            f"{row.current} -> {row.found}\t{row.source or '-'}\t{read or '-'}"
+        )
+    tally = Counter(row.action for row in rows)
+    print(" ".join(f"{action}={count}" for action, count in sorted(tally.items())))
+    missing = sorted(set(args.dataset) - {row.name for row in rows})
+    if missing:
+        print(f"no publication named: {', '.join(missing)}", file=sys.stderr)
+        return 3
+    written = tally["update"] if args.apply else 0
+    print(f"written={written}" + ("" if args.apply else " (dry run; pass --apply)"))
     return 0
 
 
@@ -4690,6 +4747,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_pipeline_list(args)
         if args.command == "dataset-pipeline-start":
             return await _run_dataset_pipeline_start(args)
+        if args.command == "dataset-license-refresh":
+            return await _run_dataset_license_refresh(args)
         if args.command == "dataset-images":
             return await _run_dataset_images(args)
         if args.command == "dataset-taxonomy-backfill":

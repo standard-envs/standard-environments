@@ -1,0 +1,441 @@
+"""The licence refresh: a publication's licence columns follow its bundle README,
+with no pipeline run, no classification and no other row touched."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from harbor_dataset_test_support import PublisherFactory, valid_storage
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_harbor_dataset_license_update import _published_row, _revise_manifest
+
+from ge_api import cli
+from ge_api.db.base import Base
+from ge_api.db.tables import CanonicalDatasetPublication
+from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+from ge_api.services.dataset_license_refresh import refresh_licenses
+from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_core.ports.storage import ObjectStorage
+
+_LICENSE_COLUMNS = {"license_expression", "license_source"}
+_BUNDLE = "fixture-bundle"
+_MIT_SOURCE = (
+    "urn:ge:harbor-dataset-license:fixture/ticket116-minimal:"
+    "readme.heading.license:README.md"
+)
+
+
+async def _snapshot(session: AsyncSession) -> dict[str, list[str]]:
+    """Every row of every table as JSON text, minus the two licence columns."""
+    await session.flush()
+    snapshot: dict[str, list[str]] = {}
+    for table in Base.metadata.tables.values():
+        row = "to_jsonb(t)"
+        if table.name == CanonicalDatasetPublication.__tablename__:
+            row += "".join(f" - '{column}'" for column in sorted(_LICENSE_COLUMNS))
+        rows = await session.scalars(
+            sa.text(f'SELECT ({row})::text FROM "{table.name}" t ORDER BY 1')
+        )
+        snapshot[table.name] = list(rows)
+    return snapshot
+
+
+async def _licenses(session: AsyncSession) -> list[tuple[str, str, str | None]]:
+    """(version, license_expression, license_source) for every publication."""
+    rows = await session.execute(
+        sa.select(
+            CanonicalDatasetPublication.version,
+            CanonicalDatasetPublication.license_expression,
+            CanonicalDatasetPublication.license_source,
+        ).order_by(CanonicalDatasetPublication.version)
+    )
+    return [tuple(row) for row in rows]
+
+
+async def _bundle(
+    session: AsyncSession, tmp_path: Path, name: str, readme: str | None
+) -> Path:
+    """Register one bundle for `name` under a catalog root and write its README."""
+    catalog_root = tmp_path / "catalog"
+    (catalog_root / _BUNDLE / "tasks").mkdir(parents=True, exist_ok=True)
+    if readme is not None:
+        (catalog_root / _BUNDLE / "README.md").write_text(readme)
+    session.add(
+        DatasetPipelineDefinition(
+            definition_id=uuid4(),
+            catalog_dataset_id=name,
+            dataset_root=_BUNDLE,
+            tasks_path=f"{_BUNDLE}/tasks",
+            manifest_path=f"{_BUNDLE}/tasks/dataset.toml",
+            task_index_path=f"{_BUNDLE}/task-index.json",
+            source_id="example/source",
+            source_revision="r1",
+            family="example",
+            readiness="runnable",
+            task_count=1,
+            adapter_name="catalog-adoption",
+            adapter_version="1",
+            mapping_digest="sha256:" + "a" * 64,
+            catalog_digest="sha256:" + "b" * 64,
+            blocked_reasons=[],
+        )
+    )
+    await session.flush()
+    return catalog_root
+
+
+async def _published(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    readme: str | None = "# Bundle\n\n- License: MIT (upstream `LICENSE`)\n",
+    storage: ObjectStorage | None = None,
+) -> Path:
+    """Publish the UNKNOWN fixture and register its bundle; returns the catalog."""
+    report = await publisher_factory(storage or valid_storage()).publish(
+        canonical_import
+    )
+    assert report.status == "accepted"
+    return await _bundle(
+        session, tmp_path, canonical_import.manifest.dataset.name, readme
+    )
+
+
+async def test_apply_updates_only_the_license_columns(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Every other column of every table is byte-identical before and after."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    before = await _snapshot(session)
+    assert before["canonical_dataset_tasks"]
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [(row.action, row.current, row.found) for row in rows] == [
+        ("update", "UNKNOWN", "MIT")
+    ]
+    assert rows[0].evidence[0][0] == "README.md"
+    assert await _snapshot(session) == before
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_dry_run_writes_nothing(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Without `apply` the report names the update and no row changes."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    before = await _snapshot(session)
+
+    rows = await refresh_licenses(session, catalog_root)
+
+    assert [(row.action, row.found, row.source) for row in rows] == [
+        ("update", "MIT", _MIT_SOURCE)
+    ]
+    assert await _snapshot(session) == before
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
+
+
+async def test_unknown_never_overwrites_a_known_license(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """A README that lost its licence line leaves the stored licence in place."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    await refresh_licenses(session, catalog_root, apply=True)
+    (catalog_root / _BUNDLE / "README.md").write_text("# Bundle\n\nNo licence here.\n")
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [(row.action, row.current, row.found) for row in rows] == [
+        ("kept", "MIT", "UNKNOWN")
+    ]
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_a_different_known_license_is_refused_not_written(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """A relicensing is reported, not written; the refresh only fills UNKNOWN."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    await refresh_licenses(session, catalog_root, apply=True)
+    (catalog_root / _BUNDLE / "README.md").write_text("- License: Apache-2.0\n")
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [(row.action, row.current, row.found) for row in rows] == [
+        ("relicense_refused", "MIT", "Apache-2.0")
+    ]
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_a_bundle_whose_manifest_drifted_still_refreshes(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """Only the README is read, so a drifted `dataset.toml` does not block it."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    (catalog_root / _BUNDLE / "tasks" / "dataset.toml").write_text(
+        '[dataset]\nname = "fixture/ticket116-minimal"\nversion = "9.9.9"\n'
+    )
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [row.action for row in rows] == ["update"]
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_every_published_version_takes_the_bundle_license(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """One licence per benchmark: an older version is filled from the same README."""
+    publisher = publisher_factory(valid_storage())
+    assert (await publisher.publish(canonical_import)).status == "accepted"
+    newer = _revise_manifest(canonical_import, dataset_update={"version": "1.0.1"})
+    assert (await publisher.publish(newer)).status == "accepted"
+    catalog_root = await _bundle(
+        session, tmp_path, canonical_import.manifest.dataset.name, "License: MIT\n"
+    )
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [(row.version, row.action) for row in rows] == [
+        ("1.0.0", "update"),
+        ("1.0.1", "update"),
+    ]
+    assert await _licenses(session) == [
+        ("1.0.0", "MIT", _MIT_SOURCE),
+        ("1.0.1", "MIT", _MIT_SOURCE),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("readme", "registered", "action"),
+    [
+        ("# Bundle\n\nMIT-licensed upstream.\n", True, "not_found"),
+        (None, True, "not_found"),
+        ("- License: MIT\n", False, "unregistered"),
+    ],
+)
+async def test_a_publication_without_a_readable_license_is_reported_untouched(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    readme: str | None,
+    registered: bool,
+    action: str,
+) -> None:
+    """Prose, a missing README and an unregistered bundle all leave UNKNOWN alone."""
+    name = canonical_import.manifest.dataset.name if registered else "other/bundle"
+    assert (
+        await publisher_factory(valid_storage()).publish(canonical_import)
+    ).status == "accepted"
+    catalog_root = await _bundle(session, tmp_path, name, readme)
+
+    rows = await refresh_licenses(session, catalog_root, apply=True)
+
+    assert [(row.action, row.found) for row in rows] == [(action, "UNKNOWN")]
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
+
+
+async def test_a_pipeline_rerun_after_a_refresh_is_a_duplicate_not_a_conflict(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+) -> None:
+    """The refresh writes the source curation would, so a later run of the same
+    version meets its own licence and changes nothing."""
+    storage = valid_storage()
+    catalog_root = await _published(
+        publisher_factory,
+        canonical_import,
+        session,
+        tmp_path,
+        "## License: MIT\n",
+        storage,
+    )
+    await refresh_licenses(session, catalog_root, apply=True)
+    row = await _published_row(
+        session,
+        (
+            canonical_import.manifest.dataset.name,
+            canonical_import.manifest.dataset.version,
+            canonical_import.manifest.dataset.source_revision.kind,
+            canonical_import.manifest.dataset.source_revision.value,
+        ),
+    )
+    recurated = _revise_manifest(
+        canonical_import,
+        provenance_update={
+            "license_expression": row.license_expression,
+            "license_source": row.license_source,
+        },
+    )
+
+    report = await publisher_factory(storage).publish(recurated)
+
+    assert report.status == "duplicate"
+    assert row.license_source == _MIT_SOURCE
+
+
+def _cli_over(monkeypatch: pytest.MonkeyPatch, session: AsyncSession) -> list[str]:
+    """Run the command over the test session; refuse a classifier or network call."""
+    statements: list[str] = []
+
+    @asynccontextmanager
+    async def test_session_scope() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    def forbidden(*args: object, **kwargs: object) -> Any:
+        raise AssertionError("the licence refresh reached a classifier or the network")
+
+    execute = session.execute
+
+    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(str(statement))
+        return await execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "session_scope", test_session_scope)
+    monkeypatch.setattr(session, "execute", recording_execute)
+    monkeypatch.setattr(httpx.AsyncClient, "send", forbidden)
+    monkeypatch.setattr(
+        "ge_core.adapters.openrouter_taxonomy.OpenRouterJevTaxonomyClassifier.__init__",
+        forbidden,
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.taxonomy_classification.build_report", forbidden
+    )
+    return statements
+
+
+async def test_command_applies_with_no_classification_and_no_network_call(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--apply` writes the licence; a classifier or HTTP call would fail the test."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    statements = _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--apply", "--catalog", str(catalog_root)]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 0
+
+    out = capsys.readouterr().out
+    assert "update\tfixture/ticket116-minimal@1.0.0\tUNKNOWN -> MIT" in out
+    assert "README.md@sha256:" in out
+    assert "written=1" in out
+    assert "SET TRANSACTION READ ONLY" not in statements
+    assert await _licenses(session) == [("1.0.0", "MIT", _MIT_SOURCE)]
+
+
+async def test_command_is_a_read_only_dry_run_by_default(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The default run reports, writes nothing, and makes its transaction read-only
+    so that Postgres itself refuses a write."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    before = await _snapshot(session)
+    statements = _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--catalog", str(catalog_root)]
+    )
+    assert args.apply is False
+
+    assert await cli._run_dataset_license_refresh(args) == 0
+
+    out = capsys.readouterr().out
+    assert "update\tfixture/ticket116-minimal@1.0.0\tUNKNOWN -> MIT" in out
+    assert "written=0 (dry run; pass --apply)" in out
+    assert statements[0] == "SET TRANSACTION READ ONLY"
+    assert await _snapshot(session) == before
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
+    with pytest.raises(DBAPIError, match="read-only transaction"):
+        await session.execute(
+            sa.update(CanonicalDatasetPublication).values(license_expression="MIT")
+        )
+
+
+async def test_command_names_a_requested_dataset_that_has_no_publication(
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A typo in --dataset is an error, not a silent empty report."""
+    _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--dataset", "no/such", "--catalog", str(tmp_path)]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 3
+
+    assert "no publication named: no/such" in capsys.readouterr().err
+
+
+async def test_command_refuses_a_non_admin_before_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The licence columns are the operator's to write, like every pipeline command."""
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        raise AssertionError("unauthorized command reached the database")
+
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    args = cli.build_parser().parse_args(
+        ["dataset-license-refresh", "--apply", "--as-user", "dev-contributor"]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 2

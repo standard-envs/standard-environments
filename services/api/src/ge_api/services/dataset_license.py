@@ -20,6 +20,9 @@ _CODE_SPAN = re.compile(r"`([^`]+)`")
 _MAX_MARKER_LINE_CHARS = 500
 # Every word a source note may use. "MIT (upstream LICENSE)" says where the id
 # was read; any other word could qualify the licence, so the marker stays unresolved.
+# Review note: a note that repeats the id ("MIT (see MIT-README.md)") stays
+# unresolved too. Admitting it means reading the note as a licence statement, which
+# is how "MIT (or GPL-3.0)" once resolved to MIT; the README line is a one-word edit.
 _SOURCE_NOTE_WORDS = frozenset(
     {
         "card",
