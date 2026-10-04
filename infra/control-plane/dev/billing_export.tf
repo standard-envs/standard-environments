@@ -5,6 +5,8 @@ resource "google_bigquery_dataset" "billing_export" {
   location                   = "US"
   description                = "Cloud Billing detailed usage cost export."
   delete_contents_on_destroy = false
+  # Kept in state, so the guard survives this block being removed (Codex PR 690).
+  deletion_policy = "PREVENT"
 
   lifecycle {
     prevent_destroy = true

@@ -342,6 +342,12 @@ def _quota_paced(decision: RunGroupPlacementDecision) -> dict[str, Any] | None:
 
 async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
+    if job.environment == "gcpbatch":
+        assert await service._prepare_runner_image(session, job) is None
+        request = service._runner_for(job).runner_image_request(job.environment)
+        assert job.runner_image_workflow_id == request.workflow_id
+        assert job.runner_image_digest == request.repository + "@sha256:" + "a" * 64
+        assert store.runner_preparation_complete(job)
     now = datetime.now(UTC)
     job.status = RunStatus.RUNNING
     job.attempts += 1

@@ -21,6 +21,11 @@ run "the_billing_export_has_a_kept_dataset_to_land_in" {
   }
 
   assert {
+    condition     = google_bigquery_dataset.billing_export.deletion_policy == "PREVENT"
+    error_message = "The deletion guard lives in state, so removing the block cannot delete the dataset."
+  }
+
+  assert {
     condition     = contains(keys(google_project_service.required), "bigquery.googleapis.com")
     error_message = "The BigQuery API is one of the project's managed APIs."
   }

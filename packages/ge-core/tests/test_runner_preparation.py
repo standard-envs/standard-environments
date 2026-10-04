@@ -104,7 +104,11 @@ def test_only_runner_refusals_are_repairable() -> None:
     from ge_core.runner_images import repairable
 
     assert repairable(
-        ["runner_image_behind_contract: old", "runner_image_missing: gone"]
+        [
+            "runner_image_behind_contract: old",
+            "runner_image_missing: gone",
+            "runner_image_unverified: unsigned",
+        ]
     )
     assert not repairable([])
     assert not repairable(

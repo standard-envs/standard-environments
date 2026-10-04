@@ -43,6 +43,7 @@ from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
@@ -52,7 +53,9 @@ DEFAULT_KIND = "harbor_run"
 
 
 def claim_readiness_conditions(
-    now: datetime, deployment: str | None = None
+    now: datetime,
+    deployment: str | None = None,
+    runner_requests: Mapping[str, str] | None = None,
 ) -> list[Any]:
     """Base readiness before any kind/environment/lane filter (415 finding 5):
     shared with studio_admission so a job awaiting its image build is never
@@ -65,10 +68,42 @@ def claim_readiness_conditions(
         # Only a row whose workflow is waiting for capacity may be admitted.
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
+        sa.or_(
+            JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
+            sa.and_(
+                JobSubmission.runner_image_workflow_id.is_not(None),
+                JobSubmission.runner_image_digest.is_not(None),
+                JobSubmission.runner_image_started_at.is_(None),
+                JobSubmission.runner_image_error.is_(None),
+            ),
+        ),
     ]
+    if runner_requests is not None:
+        conditions.append(
+            sa.or_(
+                JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
+                *[
+                    sa.and_(
+                        JobSubmission.environment == environment,
+                        JobSubmission.runner_image_workflow_id == workflow_id,
+                    )
+                    for environment, workflow_id in runner_requests.items()
+                ],
+            )
+        )
     if deployment is not None:
         conditions.append(JobSubmission.deployment == deployment)
     return conditions
+
+
+def runner_preparation_complete(job: JobSubmission) -> bool:
+    """Whether this row completed a preparation boundary without an active hold."""
+    return (
+        job.runner_image_workflow_id is not None
+        and job.runner_image_digest is not None
+        and job.runner_image_started_at is None
+        and job.runner_image_error is None
+    )
 
 
 #: `wait_reason` values of a PENDING row waiting on admission alone.
@@ -166,6 +201,7 @@ async def claim(
     job_ids: Sequence[UUID] | None = None,
     exclude_job_ids: Sequence[UUID] | None = None,
     deployment: str | None = None,
+    runner_requests: Mapping[str, str] | None = None,
 ) -> JobSubmission | None:
     """Admit the next job waiting for capacity, or None.
 
@@ -177,7 +213,7 @@ async def claim(
     """
     while True:
         now = datetime.now(UTC)
-        conditions = claim_readiness_conditions(now, deployment)
+        conditions = claim_readiness_conditions(now, deployment, runner_requests)
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
         if environments is not None:
@@ -461,9 +497,10 @@ async def quota_waiting_count(
     *,
     kinds: list[str] | None = None,
     environments: Sequence[str] | None = None,
+    include_runner_preparation: bool = False,
+    job_ids: Sequence[UUID] | None = None,
 ) -> int:
-    """RUNNING rows holding no Batch job while globally quota-paced (fr39K):
-    they wait on the project cap, not on a lane slot."""
+    """Count no-VM quota waits, optionally including runner preparation holds."""
     handle = sa.cast(JobSubmission.external_ref, JSONB)
     # fsSLK: the live phase's record carries the wait -- grader after the agent.
     live = sa.type_coerce(
@@ -473,17 +510,30 @@ async def quota_waiting_count(
         ),
         JSONB,
     )
+    held: sa.ColumnElement[bool] = live["quota_held_at"].astext.is_not(None)
+    if include_runner_preparation:
+        held = sa.and_(
+            live["runner_preparation_slot_acquired_at"].astext.is_(None),
+            live["reservation"].astext.is_(None),
+            sa.or_(
+                live["reservation_state"].astext.is_(None),
+                live["reservation_state"].astext == "released",
+            ),
+            sa.or_(held, live["runner_preparation_held_at"].astext.is_not(None)),
+        )
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.terminal_status.is_(None),
         JobSubmission.external_ref.is_not(None),
         live["job_name"].astext.is_(None),
-        live["quota_held_at"].astext.is_not(None),
+        held,
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
     if environments is not None:
         conditions.append(JobSubmission.environment.in_(list(environments)))
+    if job_ids is not None:
+        conditions.append(JobSubmission.job_id.in_(job_ids))
     return int(
         await session.scalar(
             sa.select(sa.func.count())
