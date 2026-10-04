@@ -817,6 +817,10 @@ class RunnerCloudBuildSettings(BaseModel):
     service_account: str = Field(
         pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
     )
+    controller_service_account: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$",
+    )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
     # Daily spend ceilings are opt-in so needed runner replacements are not blocked.

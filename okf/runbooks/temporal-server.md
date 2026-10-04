@@ -14,9 +14,9 @@ sources:
   - "infra/temporal/README.md"
   - resource: "infra/control-plane/modules/temporal-server/main.tf"
 verified:
-  by: "claude/temporal-tailscale-dns"
-  at: "2026-10-03T10:10:33Z"
-  method: "Read step 4 against infra/temporal/provision.sh; test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: tls.sh key identifiers (2026-10-02): new paragraph on the explicit subjectKeyIdentifier/authorityKeyIdentifier and the OpenSSL 4 cause; read against infra/temporal/tls.sh (leaf extensions and the CA's -addext); test_temporal_tls_script red under OpenSSL 4.0.3 before, green after."
+  by: "codex/existing-host-runner-signer"
+  at: "2026-10-04T19:44:46Z"
+  method: "Existing-host signer (2026-10-04): read only the added placement and Mac-independence passages against runner_main, controller_credentials, fetch_trust and the systemd/provision/release assets. Optional controller impersonation regression failed on prior code; 69 focused Cloud Build, registry and real-shaped Secret Manager payload checks passed. This entry does not attest production startup, the release timer or the whole note. Earlier: Read step 4 against infra/temporal/provision.sh; test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: tls.sh key identifiers (2026-10-02): new paragraph on the explicit subjectKeyIdentifier/authorityKeyIdentifier and the OpenSSL 4 cause; read against infra/temporal/tls.sh (leaf extensions and the CA's -addext); test_temporal_tls_script red under OpenSSL 4.0.3 before, green after."
   details: "Temporal DNS (2026-10-03): provision step 4 says the tailnet join keeps resolv.conf on the metadata resolver, and an already-joined VM is corrected."
   status: pass
 stale_after: "2027-03-25"
@@ -28,6 +28,7 @@ depends_on:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 covers:
   - "infra/temporal/**"
+  - "infra/runner-builder/**"
   - "infra/control-plane/modules/temporal-server/**"
   - "infra/control-plane/dev/temporal.tf"
 ---
@@ -47,6 +48,16 @@ admits the main VM's peered app subnet (`10.123.0.0/24`) on 7233 alone
 client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
+
+The same existing VM hosts `ge-runner-image-builder.service` as a separate Unix
+identity, with no Docker daemon. The signer uses VM metadata credentials to
+impersonate the restricted controller, fetches its existing Secret Manager
+halves on each start and polls only `ge-runner-images`. Image builds run on
+fresh managed Cloud Build workers. Its release timer checks reviewed `main` on
+the VM; it does not depend on a Mac, user OAuth session or new VM.
+Macs are for local development and recovery files only. Follow the
+[signer installation and recovery](../../infra/runner-builder/README.md) when
+installing or updating its host files; Temporal server provisioning stays separate.
 
 ## First install
 

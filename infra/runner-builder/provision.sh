@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Install the signer on the existing Temporal VM; never provision another VM or Docker daemon.
+set -euo pipefail
+[[ ${EUID} -eq 0 ]] || { echo 'run as root on the existing Temporal VM' >&2; exit 1; }
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+config=/etc/ge/runner-builder
+cache=/var/cache/ge-runner-release
+install -d -m 0700 "${cache}"
+id ge-runner-builder >/dev/null 2>&1 || \
+  useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
+install -d -m 0750 -o root -g ge-runner-builder "${config}"
+install -d -m 0755 /opt/ge-runner/bin /opt/ge-runner-python /srv/ge-runner-releases
+if ! command -v git >/dev/null; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq git ca-certificates
+fi
+for name in ge harbor; do
+  if [[ ! -f "${config}/${name}-read-only" ]]; then
+    ssh-keygen -q -t ed25519 -N '' -C "ge-dev-temporal runner ${name} read-only" \
+      -f "${config}/${name}-read-only"
+  fi
+  chown ge-runner-builder:ge-runner-builder "${config}/${name}-read-only"
+  chmod 0600 "${config}/${name}-read-only"
+done
+python3 - "${config}/known_hosts" <<'PY'
+import json
+import sys
+import urllib.request
+
+with urllib.request.urlopen("https://api.github.com/meta", timeout=20) as response:
+    keys = json.load(response)["ssh_keys"]
+with open(sys.argv[1], "w") as output:
+    output.writelines("github.com " + key + "\n" for key in keys)
+PY
+cat >"${config}/sshconfig" <<EOF
+Host ge-runner-ge ge-runner-harbor
+  HostName github.com
+  User git
+  IdentitiesOnly yes
+  StrictHostKeyChecking yes
+  UserKnownHostsFile ${config}/known_hosts
+Host ge-runner-ge
+  IdentityFile ${config}/ge-read-only
+Host ge-runner-harbor
+  IdentityFile ${config}/harbor-read-only
+EOF
+cat >"${config}/gitconfig" <<'EOF'
+[url "git@ge-runner-harbor:davidbzyk/harbor-patches.git"]
+    insteadOf = https://github.com/davidbzyk/harbor-patches.git
+EOF
+chmod 0640 "${config}/sshconfig" "${config}/gitconfig"
+chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig"
+if [[ ${1:-} == prepare ]]; then
+  echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
+  exit 0
+fi
+: "${RELEASE:?set RELEASE to the reviewed Git checkout on this VM}"
+test -f /etc/ge/runner-builder.env
+test -f "${config}/tls/runner-builder-key.pem"
+export GIT_CONFIG_GLOBAL="${config}/gitconfig"
+export GIT_SSH_COMMAND="/usr/bin/ssh -F ${config}/sshconfig"
+export UV_CACHE_DIR="${cache}/uv" UV_PYTHON_INSTALL_DIR=/opt/ge-runner-python
+export UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
+curl -fsSL --max-time 120 -o "${cache}/uv.tgz" \
+  https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz
+echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}/uv.tgz" | sha256sum -c --quiet -
+tar -xzf "${cache}/uv.tgz" -C "${cache}" uv-x86_64-unknown-linux-gnu/uv
+install -m 0755 "${cache}/uv-x86_64-unknown-linux-gnu/uv" /opt/ge-runner/bin/uv
+/opt/ge-runner/bin/uv sync --project "${RELEASE}" --package ge-orchestrator \
+  --frozen --no-dev --python 3.13.12 --quiet
+# Reuse the reviewed runner recipe pins, installing only the client and registry inspector.
+eval "$(sed -n 's/^ARG \(DOCKER_CLI_.*\|BUILDX_.*\)=/\1=/p' "${RELEASE}/images/batch-runner/Dockerfile")"
+curl -fsSL --max-time 120 -o "${cache}/docker.tgz" \
+  "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"
+echo "${DOCKER_CLI_SHA256}  ${cache}/docker.tgz" | sha256sum -c --quiet -
+tar -xzf "${cache}/docker.tgz" -C "${cache}" docker/docker
+install -m 0755 "${cache}/docker/docker" /usr/local/bin/docker
+install -d -m 0755 /usr/local/lib/docker/cli-plugins
+curl -fsSL --max-time 120 -o "${cache}/buildx" \
+  "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"
+echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
+install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
+git -C "${RELEASE}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git config --system --add safe.directory "${RELEASE}"
+ln -sfn "${RELEASE}" /srv/ge-runner-release.new
+mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+for unit in ge-runner-image-builder.service ge-runner-release.service ge-runner-release.timer; do
+  install -m 0644 "${here}/${unit}" "/etc/systemd/system/${unit}"
+done
+systemctl daemon-reload
+systemctl enable --now ge-runner-image-builder ge-runner-release.timer
+echo 'runner signer installed on the existing Temporal VM'

@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh GE runner signer from reviewed main
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/srv/ge-runner-release/infra/runner-builder/release.sh
+TimeoutStartSec=900

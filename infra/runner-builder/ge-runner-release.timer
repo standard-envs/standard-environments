@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new reviewed GE runner signer release
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+Unit=ge-runner-release.service
+
+[Install]
+WantedBy=timers.target

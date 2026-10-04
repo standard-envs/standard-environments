@@ -813,8 +813,9 @@ async def test_source_authorization_uses_real_trusted_main_without_mutating_rele
     assert not (release / ".git" / "refs" / "ge").exists()
 
 
+@pytest.mark.parametrize("impersonate", [False, True])
 async def test_private_registry_inspections_refresh_controller_auth(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, impersonate
 ):
     """Private tag and digest inspections get fresh controller-only credentials."""
     import base64
@@ -844,6 +845,34 @@ async def test_private_registry_inspections_refresh_controller_auth(
     credentials.refresh = Mock(side_effect=refresh)
     default = Mock(return_value=(credentials, "proj"))
     monkeypatch.setattr(google.auth, "default", default)
+    target = "ge-runner-controller@project-test.iam.gserviceaccount.com"
+    impersonation = Mock(return_value=credentials)
+    monkeypatch.setattr(
+        "ge_orchestrator.runner_cloud_build.worker_credentials", impersonation
+    )
+    if impersonate:
+        from ge_core.config import RunnerCloudBuildSettings
+
+        settings = module.get_settings()
+        config = RunnerCloudBuildSettings(
+            project="project-test",
+            location="us-east1",
+            source_bucket="source-test",
+            toolchain_image="registry.test/toolchain@sha256:" + "a" * 64,
+            service_account="builder@project-test.iam.gserviceaccount.com",
+            controller_service_account=target,
+        )
+        monkeypatch.setattr(
+            module,
+            "get_settings",
+            lambda: settings.model_copy(
+                update={
+                    "runner_publication": settings.runner_publication.model_copy(
+                        update={"cloud_build": config}
+                    )
+                }
+            ),
+        )
     docker_config = tmp_path / "state" / "docker"
     env = {"DOCKER_CONFIG": str(docker_config), "DOCKER_CONTEXT": "default"}
     seen = []
@@ -897,9 +926,15 @@ async def test_private_registry_inspections_refresh_controller_auth(
     ]
     assert all(not path.exists() for path, _ in seen)
     assert credentials.refresh.call_count == 2
-    default.assert_called_with(
-        scopes=["https://www.googleapis.com/auth/cloud-platform"]
-    )
+    if impersonate:
+        default.assert_not_called()
+        assert impersonation.call_count == 2
+        impersonation.assert_called_with(target)
+    else:
+        default.assert_called_with(
+            scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+        impersonation.assert_not_called()
     assert env["DOCKER_CONFIG"] == str(docker_config)
 
 

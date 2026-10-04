@@ -230,3 +230,42 @@ async def test_only_definitive_create_rejections_prove_no_build(status):
     with pytest.raises(RuntimeError) as error:
         await client.get("build-id")
     assert type(error.value).__name__ != "BuildRejected"
+
+
+def test_controller_uses_short_lived_impersonation_on_existing_vm(monkeypatch):
+    """Cloud Build and storage use the controller identity rather than host ADC."""
+    import google.auth
+    from google.auth import impersonated_credentials
+    from google.oauth2.credentials import Credentials
+
+    from ge_core.config import RunnerCloudBuildSettings
+    from ge_orchestrator import runner_cloud_build as module
+
+    source = Credentials(token="host-token")
+    monkeypatch.setattr(google.auth, "default", lambda **kwargs: (source, "project"))
+    observed = []
+    monkeypatch.setattr(
+        module,
+        "AuthorizedSession",
+        lambda credentials, **kwargs: observed.append(credentials),
+    )
+    monkeypatch.setattr(
+        module.storage,
+        "Client",
+        lambda **kwargs: SimpleNamespace(
+            bucket=lambda name: name, credentials=kwargs["credentials"]
+        ),
+    )
+    target = "ge-runner-controller@project-test.iam.gserviceaccount.com"
+    config = RunnerCloudBuildSettings(
+        project="project-test",
+        location="us-east1",
+        source_bucket="source-test",
+        toolchain_image="registry.test/toolchain@sha256:" + "a" * 64,
+        service_account="builder@project-test.iam.gserviceaccount.com",
+        controller_service_account=target,
+    )
+    client = GoogleCloudBuild(config)
+    assert isinstance(observed[0], impersonated_credentials.Credentials)
+    assert observed[0]._target_principal == target
+    assert client.storage.credentials is observed[0]

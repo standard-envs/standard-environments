@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "codex/optional-runner-build-limits"
-  at: "2026-10-04T18:29:12Z"
+  by: "codex/existing-host-runner-signer"
+  at: "2026-10-04T19:44:46Z"
   details: "Worker probe lifetime (2026-10-03): queued calls return while their shared probe runs; shutdown gathers probes before transport closure. Scope is the queued-probe paragraph. Earlier: Runner receipt signal (2026-10-03): mismatched publication identities are ignored without replacing retained receipts or failing workflow tasks. Earlier: Temporal DNS (2026-10-03): the Server section says Tailscale joins with --accept-dns=false and why (live-migration outage: MagicDNS as sole resolver cut the Cloud SQL proxy off)."
-  method: "Optional daily build limits (2026-10-04): read only the added builder-limit passage against RunnerCloudBuildSettings and claim_build_budget. Three regression cases failed before the change; 188 focused admission, executor, activity and Cloud Build checks passed afterward. Default configuration permits a fourth distinct successful build; explicit count-only, runtime-only and combined limits still refuse exhaustion. No new cloud build, trial or whole-note verification is attested. Earlier: Current combined checkout: 1,042 adapter, worker, SQL-policy, migration and Temporal checks passed in 86.85 seconds on the owned ge_test_runner636_final database; 43 focused restart, fault and policy checks also passed. This attests only the runner-preparation changes; current-head cloud acceptance is checked separately. Earlier: Read the queued-probe paragraph against JobService._runner_image_reasons and close. Parent-checkout worker regressions pass 78 tests, including 1,000 queued callers, shutdown and the real Git checkout cases omitted by the isolated cache run. No deployment or whole-note verification is attested. Earlier: Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier runner preparation review: Read lane admission after the EC2 main merge: image-proof readiness and identity invalidation use bootstrap image lanes; local VM holds still bound cap_local and decrement cap_vms. Runner preparation and cross-host slot checkpoints remain before provider create. Source inspection and focused preparation regressions, no live EC2 changes. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
+  method: "Existing-host signer (2026-10-04): read only the added placement and Mac-independence passages against runner_main, controller_credentials, fetch_trust and the systemd/provision/release assets. Optional controller impersonation regression failed on prior code; 69 focused Cloud Build, registry and real-shaped Secret Manager payload checks passed. This entry does not attest production startup, the release timer or the whole note. Earlier: Optional daily build limits (2026-10-04): read only the added builder-limit passage against RunnerCloudBuildSettings and claim_build_budget. Three regression cases failed before the change; 188 focused admission, executor, activity and Cloud Build checks passed afterward. Default configuration permits a fourth distinct successful build; explicit count-only, runtime-only and combined limits still refuse exhaustion. No new cloud build, trial or whole-note verification is attested. Earlier: Current combined checkout: 1,042 adapter, worker, SQL-policy, migration and Temporal checks passed in 86.85 seconds on the owned ge_test_runner636_final database; 43 focused restart, fault and policy checks also passed. This attests only the runner-preparation changes; current-head cloud acceptance is checked separately. Earlier: Read the queued-probe paragraph against JobService._runner_image_reasons and close. Parent-checkout worker regressions pass 78 tests, including 1,000 queued callers, shutdown and the real Git checkout cases omitted by the isolated cache run. No deployment or whole-note verification is attested. Earlier: Read the runner publication paragraph against RunnerPublicationWorkflow.record and TemporalDatasetWorkflowClient.record_runner_publication; the real Temporal regression covers retained queries and a later valid update. Scope is this paragraph. Earlier runner preparation review: Read lane admission after the EC2 main merge: image-proof readiness and identity invalidation use bootstrap image lanes; local VM holds still bound cap_local and decrement cap_vms. Runner preparation and cross-host slot checkpoints remain before provider create. Source inspection and focused preparation regressions, no live EC2 changes. Earlier: Read against infra/temporal/provision.sh (tailscale up/set --accept-dns=false) and the 2026-10-03 incident on ge-dev-temporal (migrateOnHostMaintenance 07:51 UTC, tailscaled watchdog, proxy DNS failures); test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: CLI model listing (2026-10-02): the housekeeping list names cli-model-listing; read against ge_worker/cli_model_listing.py (run_listing_sweep, _list_one, _write), schedules.py, service.py list_cli_models, settings.py cli_model_listing_concurrency and config.py cli_model_listing_enabled; test_cli_model_listing and test_schedules green."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -54,7 +54,11 @@ orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
 on the dataset task queue, shared by every deployment on the namespace. A
 dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
-runner-image task queue. The catalog worker refuses private signing configuration.
+runner-image task queue. Production installs that worker as `ge-runner-image-builder`
+on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
+from the VM's metadata identity. Macs serve local development only; production
+services, credentials and release automation must work with every Mac offline.
+The catalog worker refuses private signing configuration.
 `CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
 (catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
 
@@ -256,11 +260,14 @@ running to retain receipts beyond completed-history expiry.
 A `record` signal for another publication identity leaves the current receipt unchanged; later valid signals and queries continue. Consumers still verify signatures outside the workflow.
 
 The private PEM is configured only on `ge_orchestrator.runner_main`, which
-registers no catalog activities. Production setup must give it a separate host,
-Docker daemon and runner-only registry identity; separate processes or users
-on catalog Docker do not protect the signer. Catalog registry configuration
+registers no catalog activities. Production uses the existing Temporal host,
+separate from catalog Docker, and a runner-only controller identity. It has no
+local Docker daemon; the CLI only inspects registry data. Selected-source
+execution remains on fresh Cloud Build workers; separate users on catalog
+Docker would not protect the signer. Catalog registry configuration
 must not overlap the GCP runner repository. Missing keys fail as
 configuration refusals before evaluation launch attempts. The repeatable
 [runner-build setup](../../infra/beast/runner-publications.md) is a one-time deployment
-step; subsequent contract changes still trigger automatic builds. This change
-contains no production key provisioning or deployment.
+step; subsequent contract changes still trigger automatic builds. Signer boot fetches its two existing Secret Manager halves before polling.
+The release timer installs reviewed `main` on the VM without a laptop process;
+see [host installation and recovery](../../infra/runner-builder/README.md).

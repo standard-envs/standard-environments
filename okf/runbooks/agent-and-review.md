@@ -17,13 +17,13 @@ sources:
   - resource: "scripts/review_receipt.py"
   - resource: "images/verifier/README.md"
 generated:
-  by: "process:okf-protocol-sync"
-  at: "2026-10-03T04:05:48Z"
+  by: "codex/existing-host-runner-signer"
+  at: "2026-10-04T19:47:03Z"
 verified:
   by: "claude/okf-sweep"
   at: "2026-10-03T03:43:41Z"
   details: "OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
-  method: "OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
+  method: "Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -49,6 +49,8 @@ The rules are in `CLAUDE.md`:
 2. Never weaken an assertion to go green, and never claim done without the real command output.
 3. Run the suites for the surface you changed before pushing.
 4. Agents a Claude Code session delegates to run on Sonnet and never spawn subagents, teams or workflows.
+5. Macs are for local development and recovery files only; production processes,
+   credential refresh and deployment automation must work with them offline.
 
 ## Verifier Invocation Protocol
 
