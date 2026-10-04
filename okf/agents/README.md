@@ -71,6 +71,15 @@ Operators must select a task matching each policy's requirements: most MCP
 policies require task-provided stdio servers; Singleshot and Responses do not
 execute task tools.
 
+Two policies send a built-in temperature of 0.1 from their source:
+`enterprisebench-react` and `apex-swe-integration`. Since 2026-10-04 their
+registry rows declare `run_sampling_fields`, so a run on a self-hosted model
+with sampling set hands them its temperature and top-p as
+`sampling_temperature` and `sampling_top_p`, which replace the built-in and any
+configured value (`with_run_sampling`). APEX-SWE still forces temperature 1 for
+the models its policy lists. The other ten send no sampling of their own and
+use the gateway deployment's values.
+
 ## Research candidates
 
 The remaining source identities are research candidates: `handbook-openhands`,
