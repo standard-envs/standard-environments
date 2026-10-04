@@ -308,15 +308,21 @@ def _taxonomy_evidence_expectations(
     return expected
 
 
+async def lock_publication_identity(
+    session: AsyncSession, name: str, version: str, kind: str, value: str
+) -> None:
+    """Take the lock every writer of one publication row decides and writes under."""
+    await _advisory_lock(session, f"ge:dataset:{name}:{version}:{kind}:{value}")
+
+
 async def _lock_publication_identities(
     session: AsyncSession, validated: ValidatedDatasetImport
 ) -> None:
     """Take every lock this publication needs, in one deterministic order."""
     dataset = validated.manifest.dataset
     revision = dataset.source_revision
-    await _advisory_lock(
-        session,
-        f"ge:dataset:{dataset.name}:{dataset.version}:{revision.kind}:{revision.value}",
+    await lock_publication_identity(
+        session, dataset.name, dataset.version, revision.kind, revision.value
     )
     # The legacy suite key is a second identity this publication occupies, and
     # a different one: `datasets` is unique on `(name, version, content_hash)`

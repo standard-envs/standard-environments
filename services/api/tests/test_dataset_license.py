@@ -591,3 +591,37 @@ def test_code_span_in_a_note_must_cite_a_source_too() -> None:
         "- License: MIT (upstream `LICENSE`)",
     ):
         assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line
+
+
+def test_note_text_outside_the_source_words_is_never_skipped() -> None:
+    """Another script, a digit, a symbol or nothing at all is not a source citation."""
+    lines = (
+        "- License: MIT (仅供非商业用途)",
+        "- License: MIT (только для исследований)",
+        "- License: MIT (upstream, 仅供研究)",
+        "- License: MIT (2024)",
+        "- License: MIT (🚫)",
+        "- License: MIT ()",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+
+
+def test_a_path_span_must_point_at_a_readme_or_license_file() -> None:
+    """A slash does not make a span a citation: it must end in an evidence file
+    name or sit under a known host, with no licence id among its parts."""
+    lines = (
+        "- License: MIT (`non-commercial/research`)",
+        "- License: MIT (`non.commercial/use`)",
+        "- License: MIT (`GPL-3.0/LICENSE`)",
+        "- License: MIT (`github.com/owner/GPL-3.0`)",
+        "- License: MIT (`no resale/LICENSE`)",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    for line in (
+        "- License: MIT (see `README.md`)",
+        "- License: MIT (`upstream/repo/LICENSE.txt`)",
+        "- License: MIT (upstream `huggingface.co/datasets/owner/name`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line

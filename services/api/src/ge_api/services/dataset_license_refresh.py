@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from ge_api.services.harbor_dataset_curate import (
     read_bundle_license,
 )
 from ge_api.services.harbor_dataset_import import ImportLimits
+from ge_api.services.harbor_dataset_publish import lock_publication_identity
 
 #: `update` is the only action that writes, and only `--apply` lets it.
 RefreshAction = Literal[
@@ -94,17 +96,25 @@ async def _lock_rows_to_write(
 ) -> None:
     """Lock and re-read only the rows about to change, once the bundles are read, so
     a licence a publish filled meanwhile is judged and no other row is held."""
-    stale = []
+    stale: dict[tuple[str, str, str, str], UUID] = {}
     for publication in publications:
         bundle = bundles.get(publication.name)
         if isinstance(bundle, BundleLicense) and (
             _action(publication.license_expression, bundle) == "update"
         ):
-            stale.append(publication.dataset_id)
+            stale[
+                publication.name,
+                publication.version,
+                publication.source_revision_kind,
+                publication.source_revision_value,
+            ] = publication.dataset_id
+    # The publisher classifies under this lock with a plain read, so share it.
+    for identity in sorted(stale):
+        await lock_publication_identity(session, *identity)
     if stale:
         locked = await session.scalars(
             sa.select(CanonicalDatasetPublication)
-            .where(CanonicalDatasetPublication.dataset_id.in_(stale))
+            .where(CanonicalDatasetPublication.dataset_id.in_(stale.values()))
             .with_for_update()
             .execution_options(populate_existing=True)
         )

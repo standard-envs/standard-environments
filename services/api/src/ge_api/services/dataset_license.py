@@ -59,6 +59,13 @@ LICENSE_EVIDENCE_FILENAMES: tuple[str, ...] = (
     "LICENSE.txt",
 )
 
+_EVIDENCE_NAMES = frozenset(name.casefold() for name in LICENSE_EVIDENCE_FILENAMES)
+#: Hosts a note may cite a repository under (`github.com/owner/repo`).
+_SOURCE_HOSTS = frozenset({"github.com", "gitlab.com", "huggingface.co"})
+# What a source note may hold outside its code spans, and one part of a cited path.
+_NOTE_PROSE = re.compile(r"[\w\s,.;:'\"-]*")
+_PATH_SEGMENT = re.compile(r"[\w.-]+")
+
 # Conservative: unambiguous SPDX identifiers and common spellings only, never
 # a fuzzy or partial match.
 _SPDX_ALIASES: dict[str, str] = {
@@ -300,9 +307,27 @@ def _resolve_alias(value: str) -> str | None:
 
 
 def _is_source_note(note: str) -> bool:
-    """True when a note only cites where the id was read: source words, plus code
-    spans that are a path (they hold a slash) or source words themselves."""
+    """True when a note only cites where the id was read: source words, and code
+    spans that are source words or a path to a README or LICENSE file."""
     folded = note.casefold()
-    cited = [span for span in _CODE_SPAN.findall(folded) if "/" not in span]
-    words = re.findall(r"[a-z]+", " ".join([_CODE_SPAN.sub(" ", folded), *cited]))
-    return all(word in _SOURCE_NOTE_WORDS for word in words)
+    spans = _CODE_SPAN.findall(folded)
+    prose = _CODE_SPAN.sub(" ", folded)
+    if not (spans or prose.strip()) or not _NOTE_PROSE.fullmatch(prose):
+        return False
+    return _only_source_words(prose) and all(map(_cites_a_source, spans))
+
+
+def _only_source_words(text: str) -> bool:
+    """True when every word is a source word; a digit or another script is a word."""
+    return all(word in _SOURCE_NOTE_WORDS for word in re.findall(r"\w+", text))
+
+
+def _cites_a_source(span: str) -> bool:
+    """True for source words, or a locator with no licence id among its parts: a
+    path that ends in an evidence file name, or one under a known source host."""
+    parts = span.split("/")
+    if len(parts) == 1:
+        return span in _EVIDENCE_NAMES or _only_source_words(span)
+    return (parts[-1] in _EVIDENCE_NAMES or parts[0] in _SOURCE_HOSTS) and all(
+        _PATH_SEGMENT.fullmatch(part) and part not in _SPDX_ALIASES for part in parts
+    )

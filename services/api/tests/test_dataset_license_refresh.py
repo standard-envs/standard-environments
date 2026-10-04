@@ -607,3 +607,45 @@ async def test_apply_judges_the_locked_row_not_the_earlier_read(
         ("relicense_refused", "Apache-2.0")
     ]
     assert await _licenses(session) == [("1.0.0", "Apache-2.0", "urn:other:writer")]
+
+
+async def test_apply_takes_the_publishers_identity_lock_before_it_locks_a_row(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The publisher classifies under its advisory identity lock with a plain read,
+    so the refresh takes that same lock first; a dry run takes none."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    dataset = canonical_import.manifest.dataset
+    revision = dataset.source_revision
+    identity = (
+        f"ge:dataset:{dataset.name}:{dataset.version}:{revision.kind}:{revision.value}"
+    )
+    log: list[str] = []
+    execute, scalars = session.execute, session.scalars
+
+    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        """Record an advisory lock by the identity it names, then run it."""
+        if "pg_advisory_xact_lock" in str(statement):
+            log.append(f"advisory {args[0]['identity']}")
+        return await execute(statement, *args, **kwargs)
+
+    async def recording_scalars(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        """Record a row lock, then run the read unchanged."""
+        if "FOR UPDATE" in str(statement):
+            log.append("row lock")
+        return await scalars(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", recording_execute)
+    monkeypatch.setattr(session, "scalars", recording_scalars)
+
+    await refresh_licenses(session, catalog_root)
+    assert log == []
+    await refresh_licenses(session, catalog_root, apply=True)
+
+    assert log == [f"advisory {identity}", "row lock"]
