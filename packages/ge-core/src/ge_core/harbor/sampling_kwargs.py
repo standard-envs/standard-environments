@@ -1,5 +1,5 @@
 """A run's sampling as `agents[].kwargs` for the ported agents that send their
-own: the gateway deployment cannot replace a value a request already carries."""
+own, because the gateway deployment cannot replace a value a request carries."""
 
 from __future__ import annotations
 

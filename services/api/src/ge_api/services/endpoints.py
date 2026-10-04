@@ -1471,8 +1471,8 @@ async def set_model_sampling(
                 proxy, store, settings, endpoint, row, resolver or Resolver()
             )
         except EndpointRefused:
-            # A later refresh registers the row's values again, so the gateway
-            # converges on what is stored even if this call half-applied.
+            # A later refresh registers the stored values again, so the gateway
+            # ends up matching the row even if this call was half-applied.
             row.sampling = before
             raise
     if row.judge_certified_at is not None and row.sampling != before:
