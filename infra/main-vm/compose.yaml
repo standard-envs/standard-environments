@@ -39,8 +39,8 @@ services:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
       - type: bind
-        source: /etc/ge/runner-publications/runner-publication-public.pem
-        target: /etc/ge/runner-publications/runner-publication-public.pem
+        source: /etc/ge/runner-publications
+        target: /etc/ge/runner-publications
         read_only: true
         bind:
           create_host_path: false
@@ -55,14 +55,14 @@ services:
       - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
-        source: /etc/ge/runner-publications/runner-publication-public.pem
-        target: /etc/ge/runner-publications/runner-publication-public.pem
+        source: /etc/ge/runner-publications
+        target: /etc/ge/runner-publications
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /etc/ge/runner-admission/runner-admission-private.pem
-        target: /etc/ge/runner-admission/runner-admission-private.pem
+        source: /etc/ge/runner-admission
+        target: /etc/ge/runner-admission
         read_only: true
         bind:
           create_host_path: false

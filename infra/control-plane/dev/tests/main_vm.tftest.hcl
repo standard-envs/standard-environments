@@ -42,12 +42,29 @@ override_resource {
   values          = { id = "projects/test/secrets/ge-dev-temporal-tls-client" }
 }
 
+override_resource {
+  target          = google_secret_manager_secret.runner_trust
+  override_during = plan
+  values          = { id = "projects/test/secrets/runner-trust" }
+}
+
 run "main_vm_exists_only_while_its_switch_is_on" {
   command = plan
 
   # dev.auto.tfvars turns it on since the cutover (2026-09-29); the switch still decides.
   variables {
     main_vm_enabled = false
+  }
+
+  assert {
+    condition = toset(keys(google_secret_manager_secret.runner_trust)) == toset([
+      "ge-main-runner-publication-public", "ge-main-runner-admission-private",
+      "ge-runner-publication-private", "ge-runner-admission-public",
+      ]) && alltrue([
+      for name in keys(google_secret_manager_secret_iam_member.main_vm_reads) :
+      !startswith(name, "runner-")
+    ])
+    error_message = "Disabling the VM must retain all runner secrets while revoking its trust reads."
   }
 
   assert {
@@ -125,8 +142,17 @@ run "main_vm_security_contract" {
       ]) == toset([
       "env-control-plane", "env-web", "tunnel", "temporal-ca",
       "temporal-main-api", "temporal-main-worker",
+      "runner-ge-main-runner-publication-public", "runner-ge-main-runner-admission-private",
     ])
-    error_message = "The runtime account reads its env, tunnel and Temporal client secrets, and never the CA key or beast's pair."
+    error_message = "The runtime reads its env, tunnel, TLS and two runner halves, never the publication private key or signer admission public key."
+  }
+
+  assert {
+    condition = toset(keys(google_secret_manager_secret.runner_trust)) == toset([
+      "ge-main-runner-publication-public", "ge-main-runner-admission-private",
+      "ge-runner-publication-private", "ge-runner-admission-public",
+    ])
+    error_message = "Both pairs have persistent Secret Manager containers; private versions stay outside Terraform state."
   }
 
   assert {

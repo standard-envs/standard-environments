@@ -152,6 +152,38 @@ usable.
 
 ## Generate and distribute trust
 
+The main VM installs its keys from Secret Manager at boot. Terraform owns four
+secret containers, not their PEM versions; key material stays outside state:
+
+| Secret | Recipient |
+| --- | --- |
+| `ge-main-runner-publication-public` | Main VM API/worker and signer verification |
+| `ge-main-runner-admission-private` | Main VM evaluator worker only |
+| `ge-runner-publication-private` | Trusted signer only |
+| `ge-runner-admission-public` | Trusted signer only |
+
+For an existing VM whose pending Compose mounts require these files, first apply
+only `google_secret_manager_secret.runner_trust`. Generate each pair once with
+the helper into protected local directories, retain those files for recovery,
+and upload each half with `gcloud secrets versions add SECRET --data-file=FILE`.
+Never print the PEMs or put their values in shell arguments or environment
+variables. Reuse existing matching pairs instead of rotating them during deploy.
+The signer secrets receive no main-VM runtime grant. All four containers survive
+disabling the VM; only its two access grants follow that switch.
+
+After all four versions exist, inspect the control-plane plan, apply it and run
+`sudo google_metadata_script_runner startup` in the same rollout operation.
+Check `http://127.0.0.1:8001/health/ready`, the Compose worker's running state and
+its restart count before declaring the VM healthy. Boot installs publication
+trust root-owned mode 0444 and admission trust UID/GID 65532 mode 0600 in a
+mode-0700 directory. It fetches and validates both PEMs before replacing either;
+Boot stops an existing release watcher before provisioning; running containers
+stay up. Missing or malformed secrets preserve Compose and leave that watcher
+stopped. Successful boot restarts it only after all files are installed.
+After repairing a failed secret fetch, rerun metadata startup to resume releases.
+This key installation does not start the dedicated signer; its service and
+managed-build configuration remain prerequisites for automatic preparation.
+
 Create the service account and its key directory on the runner host, then run
 the helper as that account from the release checkout:
 
@@ -174,36 +206,29 @@ GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-publication
 GE_RUNNER_PUBLICATION__SIGNING_KEY_FILE=/etc/ge/runner-builder/runner-publication-private.pem
 ```
 
-Copy only the public PEM to the main VM and catalog host. On the main VM:
+Upload only the public PEM as `ge-main-runner-publication-public` for the VM and
+install the same public PEM on the catalog host. VM boot installs its public PEM
+from Secret Manager under `/etc/ge/runner-publications` with mode 0444.
 
-```sh
-sudo install -d -o root -g root -m 0755 /etc/ge/runner-publications
-sudo install -o root -g root -m 0444 /path/to/copied-runner-publication-public.pem /etc/ge/runner-publications/runner-publication-public.pem
-```
-
-The main-VM Compose definition mounts that exact public file read-only
-into API and worker, sets their verification path and refuses a missing host
-file. Set the catalog service's public path in its stable
+The main-VM Compose definition mounts that dedicated public directory read-only
+into API and worker and sets their verification path. A missing directory
+refuses mounting; a missing PEM refuses trust verification. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
 set their public path in each runtime environment and use a separate runner role.
 
-Generate the separate admission pair once on the evaluation host. The hosted
-worker runs as UID/GID 65532:65532, so its private file and directory must belong
-to that identity:
+Generate the separate admission pair once and upload its private PEM as
+`ge-main-runner-admission-private`. Retain its public PEM in
+`ge-runner-admission-public` for the signer. The hosted
+worker runs as UID/GID 65532:65532; boot installs its private PEM from Secret
+Manager with that ownership, directory mode 0700 and file mode 0600. The worker
+mounts that dedicated directory read-only, so atomic file replacement at boot is
+visible to running containers.
 
-```sh
-sudo install -d -o 65532 -g 65532 -m 0700 /etc/ge/runner-admission
-sudo /srv/ge-main/.venv/bin/python /srv/ge-main/infra/beast/runner_publication_keys.py --purpose admission --directory /etc/ge/runner-admission
-sudo chown 65532:65532 /etc/ge/runner-admission/runner-admission-private.pem
-sudo chmod 0600 /etc/ge/runner-admission/runner-admission-private.pem
-```
-
-If the pair already exists, skip generation and apply the directory ownership
-and private-file ownership/mode commands to those files; the helper refuses to
-replace either key. For a native evaluator, use its runtime UID/GID and checkout
-instead of the hosted values. Keep the directory mode 0700 and the private file
-mode 0600. A read-only mount preserves ownership; a root-owned private file is
-unreadable by the hosted worker. In the evaluator's runtime environment, set:
+For a native evaluator, generate the admission pair in its protected key directory
+and install the private PEM with the evaluator's runtime UID/GID, directory mode
+0700 and file mode 0600. The helper refuses to replace either existing key.
+A read-only mount preserves ownership; a root-owned private file is unreadable
+by the hosted worker. In the evaluator's runtime environment, set:
 
 ```dotenv
 GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE=/etc/ge/runner-admission/runner-admission-private.pem
@@ -222,8 +247,13 @@ GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-a
 ```
 
 The evaluator also needs the publication public PEM configured above. The signer
-gets no admission private key; API and catalog services get neither private key.
-Only the main-VM `worker` service mounts the admission private file, read-only
+gets no admission private key. The hosted control-plane processes share the VM
+runtime service account: API and identity-sync can retrieve the admission private
+secret using that identity. Only worker mounts its directory. This is a trusted
+VM boundary, not per-process cloud credential isolation; the VM cannot retrieve
+the publication private key. Keep the independent catalog host denied both
+private secrets.
+Only the main-VM `worker` service mounts the admission private directory, read-only
 with host-path creation disabled. Complete both key distributions before starting
 the signer: startup checks both public authorities before connecting to Temporal.
 Configure its limits with `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_BUILDS_PER_DAY=3`

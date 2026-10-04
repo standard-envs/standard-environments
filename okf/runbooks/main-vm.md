@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-03T15:45:56Z"
+timestamp: "2026-10-04T17:32:54Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "claude/taxonomy-jev-decides"
-  at: "2026-10-03T15:45:56Z"
-  details: "Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
-  method: "Scoped admission-key check (2026-10-03): read the new distribution paragraph against runner_publication_keys.py --purpose admission, infra/runner-builder/env.example and runner_build_admission.py; Beast receives public verification only. Admission-signature and key regressions passed in the 450-test focused run; key installation is not attested. Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: U9 (2026-10-02): read the switch section against deployment_switches.py (new OFF row with reason) and test_deployment_switches.py (both templates still pass with the row absent). Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  by: "codex/runner-trust-provisioning"
+  at: "2026-10-04T17:32:54Z"
+  details: "Runner trust provisioning (2026-10-04): read the boot table and trust sections against startup.sh, runner_trust secret resources and runner-publications.md; the VM fetches only its two halves before Compose changes. Earlier: Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
+  method: "Rename rollback review fix (2026-10-04): 40 focused Python checks and 7 Terraform plan tests passed. Real Linux execution of the exact boot function with synthetic old/new PEMs and a failing private rename restored existing trust or removed first-boot public trust; staging was cleaned in both cases without using production keys. Applied only the inspected startup metadata update and reran startup. Live startup SHA256 d5812ed14fb90517857b0465d00cb47254864a97657306ed64702c6684938158 matched the checked source; readiness, worker admission signatures, ownership, secret permissions and watcher conditions passed again. Earlier: Boot-order review fix (2026-10-04): 38 focused Python checks and 7 Terraform plan tests passed. Real systemd diagnostic units using the rendered release unit verified ordering, nonblocking restart and the failed-provisioning gate, without rebooting production. Applied a guarded startup-metadata-only plan and executed startup; live startup SHA256 986d00b385163adfe6c0b817d688b777f3ae428f8a4c9bf43b8b0a0327e4d30b matched the checked source. Live readiness, worker UID65532 admission signatures, secret permissions and active watcher conditions passed; OpenSSL remained at the base security version. Missing-CLI installation resolved the June pin in an isolated apt simulation. Earlier: Executed the boot function with real Ed25519 PEMs: success, missing either secret and malformed either PEM; 34 focused tests passed. Terraform validation and all 7 main-VM plan tests passed; the exact IAM set excludes signer halves. Four live secret versions were uploaded and byte-matched to protected local files. Applied only VM metadata and its two read grants, reran metadata startup: health/ready reported database/object storage ok; actual worker UID65532 loaded its mode-0600 mounted key and signed a request verified against the public counterpart, with no jobs submitted. Directory-bind and secret-retention review fixes are checked separately before their rollout. Earlier: Scoped admission-key check (2026-10-03): read the new distribution paragraph against runner_publication_keys.py --purpose admission, infra/runner-builder/env.example and runner_build_admission.py; Beast receives public verification only. Admission-signature and key regressions passed in the 450-test focused run; key installation is not attested. Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: U9 (2026-10-02): read the switch section against deployment_switches.py (new OFF row with reason) and test_deployment_switches.py (both templates still pass with the row absent). Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -79,7 +79,7 @@ Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
 
 | Piece | Where |
 |---|---|
-| `startup.sh` | every boot: Docker, jq and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, `/etc/ge/*.env` and the Temporal pairs from Secret Manager, then `ge-release.service` |
+| `startup.sh` | every boot: Docker, jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
 | `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | `ge-web-egress.service` | an nftables table loaded before `docker.service`: `web` (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port, so it can never fetch the runtime account's token |
@@ -425,16 +425,16 @@ would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM r
 
 `uv run python infra/beast/runner_publication_keys.py --directory <protected-key-directory>`
 generates an Ed25519 pair once and refuses to replace either existing key file.
-The private PEM has mode 0600 and stays on the trusted builder host; distribute
-only the public PEM and its printed authority fingerprint to API and worker hosts.
+The private PEM has mode 0600; its Secret Manager backup is reserved for the
+trusted signer. API and worker hosts receive only publication public trust.
 Runtime `runner_publication.public_key_file` reads that external public key;
 `runner_publication.signing_key_file` belongs only to the builder. The helper
-contains no key installation or deployment step.
+generates keys only; `startup.sh` installs the VM's halves from Secret Manager.
 
 Generate the evaluator's separate admission pair with the same helper and
 `--purpose admission`. Its private PEM stays on the evaluation host at
-`/etc/ge/runner-admission/runner-admission-private.pem`; copy only its public PEM
-to `/etc/ge/runner-builder/runner-admission-public.pem` on the signer. Configure
+`/etc/ge/runner-admission/runner-admission-private.pem`; the signer receives only
+its public PEM at `/etc/ge/runner-builder/runner-admission-public.pem`. Configure
 `GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE` on the evaluator and
 `GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE` on the signer before startup.
 Beast's catalog template configures public verification only and keeps the
@@ -460,20 +460,33 @@ queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
 ## Runner publication verification key (2026-10-01)
 
 API and worker mount
-`/etc/ge/runner-publications/runner-publication-public.pem` read-only. Compose
-requires that host file to exist and sets the runtime verification path.
+`/etc/ge/runner-publications` read-only; verification reads
+`runner-publication-public.pem` there. Dedicated directory mounts make atomic
+key-file replacement visible to running containers. Compose refuses a missing
+host directory; trust verification refuses a missing PEM.
 The file and directory belong to root; container writes cannot replace trust.
 The builder's private key stays on the dedicated trusted runner host and never
 reaches this VM.
-Install the public key before release using the
-[signing setup](../../infra/beast/runner-publications.md). This source change
-contains no live key provisioning or deployment.
+Terraform retains four runner Secret Manager containers even with the VM disabled
+and grants the enabled VM access
+only to `ge-main-runner-publication-public` and `ge-main-runner-admission-private`.
+Their versions are uploaded outside Terraform so private PEMs never enter state.
+Before applying the pending Compose metadata, populate these versions using the
+[signing setup](../../infra/beast/runner-publications.md#generate-and-distribute-trust).
+`startup.sh` stops an existing release watcher before provisioning and leaves
+the running containers up. It fetches and parses both Ed25519 PEMs before installing either or
+updating Compose and restarting the release watcher. A failed fetch or malformed
+PEM preserves the existing files and leaves the watcher stopped. If the admission-key rename fails after publication trust changed, boot restores the prior public key or removes the new first-boot public key. On success it
+restarts the watcher only after all boot files are installed. At reboot, its systemd unit waits for `google-startup-scripts.service` and requires the ephemeral `/run/ge-startup-ready` marker. Startup clears the marker before provisioning, restores it after success, and queues the watcher restart without waiting on its own oneshot.
 
-The evaluator worker also mounts
-`/etc/ge/runner-admission/runner-admission-private.pem` read-only, mode 0600.
+The evaluator worker mounts `/etc/ge/runner-admission` read-only and reads
+`runner-admission-private.pem` there, mode 0600.
 Its private file and mode-0700 host directory belong to the worker's UID/GID
 65532:65532; a root-owned mode-0600 file remains unreadable through the mount.
 Follow the single [admission-key procedure](../../infra/beast/runner-publications.md#generate-and-distribute-trust)
-to generate that pair once or repair ownership of an existing pair; send only
-its public PEM to the signer. API and catalog containers receive neither
-admission key. The worker uses it to authorize a needed image build.
+to generate that pair once and upload its halves; boot repairs the VM file and
+directory ownership. Only worker mounts this directory; API and identity-sync
+share its trusted VM cloud identity and can retrieve the admission private
+secret. Filesystem mounts do not isolate their cloud authority. The independent
+catalog host receives no admission private key. The worker uses its key to
+authorize a needed image build; no VM process receives the publication private key.
