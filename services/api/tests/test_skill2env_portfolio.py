@@ -396,11 +396,14 @@ async def test_generated_public_task_never_exposes_unselected_trials(session, us
 
 
 async def test_intake_catalog_and_preview_do_not_cross_owners(
-    client, users, monkeypatch
+    client, api_app, users, monkeypatch
 ):
     """Public catalog rows become private, owner-scoped immutable previews."""
+    from dataclasses import replace
+
     import ge_core.plugins.skill2env.sources as sources
     from ge_api.testing import as_user
+    from ge_core.config import Skill2EnvSettings, StorageSettings
     from ge_core.plugins.skill2env.contracts import SkillSource
 
     async def catalog(query, limit, offset):
@@ -441,6 +444,17 @@ async def test_intake_catalog_and_preview_do_not_cross_owners(
     headers = as_user("dev-contributor")
     catalog = await client.get("/skill2env/skillhub", headers=headers)
     assert catalog.status_code == 200 and catalog.json()["total"] == 1
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={
+                "environment_name": "local",
+                "skill2env": Skill2EnvSettings(enabled=True, backend="docker"),
+                "storage": StorageSettings(),
+            }
+        ),
+    )
     intake = await client.post(
         "/skill2env/sources/github",
         headers=headers,
@@ -448,6 +462,7 @@ async def test_intake_catalog_and_preview_do_not_cross_owners(
     )
     assert intake.status_code == 200
     source_id = intake.json()["items"][0]["source_id"]
+    api_app.state.services = services
     body = {
         "source_id": source_id,
         "credential_id": str(uuid4()),

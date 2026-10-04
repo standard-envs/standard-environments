@@ -1372,9 +1372,7 @@ async def retry_grading_job(
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. Any
     retained trial qualifies; *env* may pick another reviewed judge."""
-    trial = await session.scalar(
-        sa.select(Trial).where(Trial.trial_id == source_trial_id).with_for_update()
-    )
+    trial = await session.get(Trial, source_trial_id, populate_existing=True)
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
@@ -1382,15 +1380,46 @@ async def retry_grading_job(
         raise JobSubmissionRefused("retained trial has no source job")
     # The grading settings a regrade keeps (judge rows, credential, route) are
     # the requested trial's own job; evidence and lineage are the root's.
-    grading = await session.get(JobSubmission, trial.job_id)
+    grading = await session.get(JobSubmission, trial.job_id, populate_existing=True)
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
+    root = await regrade_root_trial(session, trial)
+    job_ids = {grading.job_id}
+    if root.job_id is not None:
+        job_ids.add(root.job_id)
+    job_ids.add(grading.source_agent_job_id or root.job_id or grading.job_id)
+    locked_jobs = {
+        job.job_id: job
+        for job in await session.scalars(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id.in_(job_ids))
+            .order_by(JobSubmission.job_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    if any(job.purged_at is not None for job in locked_jobs.values()):
+        raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
+    trial = await session.scalar(
+        sa.select(Trial)
+        .where(Trial.trial_id == source_trial_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if trial is None or trial.submitted_by != submitted_by:
+        raise JobSubmissionRefused("no such trial")
+    grading = locked_jobs.get(trial.job_id)
+    if grading is None:
+        raise JobSubmissionRefused("the source job is no longer recorded")
     root = await regrade_root_trial(session, trial)
     if root is not trial:
         # Regrading a replacement regrades the attempt it stands for: one
         # lineage root, so no two successful regrades can both count.
         trial = await session.scalar(
-            sa.select(Trial).where(Trial.trial_id == root.trial_id).with_for_update()
+            sa.select(Trial)
+            .where(Trial.trial_id == root.trial_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         assert trial is not None
     replacement = await session.scalar(
@@ -1416,9 +1445,7 @@ async def retry_grading_job(
         raise JobSubmissionRefused("retained evidence does not match the task digest")
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    source = await session.get(
-        JobSubmission, grading.source_agent_job_id or trial.job_id
-    )
+    source = locked_jobs.get(grading.source_agent_job_id or trial.job_id)
     source_refusal = grading_evidence_refusal(source, trial)
     if source_refusal is not None or source is None:
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)

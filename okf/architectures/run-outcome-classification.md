@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-03T18:06:36Z"
+timestamp: "2026-10-04T06:46:01Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -341,6 +341,13 @@ That is a list filter only: the row, its trials, rewards and spend are unchanged
 so no classification, reward summary or benchmark total moves when a run is purged.
 Only failed and cancelled jobs with no graded trial can be purged, so a purged run
 never held a result this page classifies (`okf/architectures/run-submission.md`).
+
+Owner-selected deletion separately removes the selected terminal run's reward and
+criterion rows, including successful runs, while retaining trial identities, spend
+and audit tombstones. A run feeding an active regrade or trial analysis is refused.
+Admission and confirmed deletion hold the same retained source job; waiting
+admissions recheck purged state before accepting dependent work. See
+[Skill2Env portfolio API](skill2env-07.md).
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the

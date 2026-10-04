@@ -25518,6 +25518,17 @@
       "post": {
         "description": "Accept a bounded raw ZIP and preview the selectable skills inside it.",
         "operationId": "uploadedSource",
+        "requestBody": {
+          "content": {
+            "application/zip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

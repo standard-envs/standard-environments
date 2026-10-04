@@ -46,6 +46,7 @@ from ge_api.skill2env_schemas import (
     SkillSourceRead,
     SkillTaskHistoryRead,
 )
+from ge_core.config import Settings, StorageBackend
 from ge_core.plugins.skill2env.contracts import (
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
@@ -160,11 +161,30 @@ async def catalog(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
+def _require_local_source_intake(settings: Settings) -> None:
+    """Allow source writes only for enabled local Docker with local storage."""
+    if not (
+        settings.skill2env.enabled
+        and settings.is_local_environment
+        and settings.skill2env.backend == "docker"
+        and settings.storage.backend is StorageBackend.LOCAL
+    ):
+        raise HTTPException(
+            409,
+            "Skill2Env source intake requires enabled local Docker and local storage",
+        )
+
+
 @router.post("/sources/github", response_model=SkillSourcePreviewRead)
 async def github_source(
-    body: GitHubPreview, principal: Contributor, session: DbSession, storage: Storage
+    body: GitHubPreview,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
 ) -> dict:
     """Resolve a public GitHub skill folder without executing supplied content."""
+    _require_local_source_intake(services.settings)
     from ge_core.plugins.skill2env.sources import preview_github
 
     try:
@@ -175,7 +195,18 @@ async def github_source(
     return {"items": [source_read(row) for row in rows]}
 
 
-@router.post("/sources/upload", response_model=SkillSourcePreviewRead)
+@router.post(
+    "/sources/upload",
+    response_model=SkillSourcePreviewRead,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/zip": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
 async def uploaded_source(
     request: Request,
     principal: Contributor,
@@ -184,6 +215,7 @@ async def uploaded_source(
     services: CoreServices,
 ) -> dict:
     """Accept a bounded raw ZIP and preview the selectable skills inside it."""
+    _require_local_source_intake(services.settings)
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
@@ -210,9 +242,14 @@ async def uploaded_source(
 
 @router.post("/sources/skillhub", response_model=SkillSourcePreviewRead)
 async def skillhub_source(
-    body: SkillHubPreview, principal: Contributor, session: DbSession, storage: Storage
+    body: SkillHubPreview,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
 ) -> dict:
     """Snapshot a selected pinned SkillHub skill for this owner."""
+    _require_local_source_intake(services.settings)
     from ge_core.plugins.skill2env.sources import preview_skillhub
 
     try:

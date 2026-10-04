@@ -9,12 +9,14 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     JobProviderPhase,
     JobSubmission,
     RunPurge,
     Trial,
+    TrialAnalysis,
     TrialCriterionResult,
     TrialReward,
 )
@@ -41,8 +43,19 @@ _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 async def _eligible(
     session: AsyncSession, owner_id: str, ids: list[UUID], *, lock: bool = False
 ) -> list[JobSubmission]:
-    """Only owned terminal runs without live regrades or selected sharing
-    evidence qualify."""
+    """Only owned terminal runs without live evidence consumers qualify."""
+    analysis_job = aliased(JobSubmission)
+    active_analysis = (
+        sa.select(TrialAnalysis.job_id)
+        .join(Trial, Trial.trial_id == TrialAnalysis.source_trial_id)
+        .join(analysis_job, analysis_job.job_id == TrialAnalysis.job_id)
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            analysis_job.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .correlate(JobSubmission)
+        .exists()
+    )
     shared_trial = (
         sa.exists()
         .where(
@@ -63,6 +76,7 @@ async def _eligible(
             JobSubmission.status.in_(_TERMINAL),
             JobSubmission.purged_at.is_(None),
             ~_feeds_an_active_regrade_clause(),
+            ~active_analysis,
             ~shared_trial,
         )
         .order_by(JobSubmission.job_id)
@@ -80,7 +94,8 @@ async def preview_owned_deletion(
     jobs = await _eligible(session, owner_id, ids)
     if {job.job_id for job in jobs} != set(ids):
         raise ValueError(
-            "select only your terminal runs without active regrades or sharing requests"
+            "select only your terminal runs without active regrades, analyses, "
+            "or sharing requests"
         )
     token, expires = await _store_preview(
         session,
@@ -156,6 +171,11 @@ async def delete_owned_runs(
                 sa.delete(TrialCriterionResult).where(
                     TrialCriterionResult.trial_id.in_(trial_ids)
                 )
+            )
+            await session.execute(
+                sa.update(Trial)
+                .where(Trial.job_id == job_id)
+                .values(artifacts_digest=None)
             )
             job.purged_at = datetime.now(UTC)
             await _record_outcome(

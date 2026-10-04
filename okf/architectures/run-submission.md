@@ -599,6 +599,22 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   when, the filter, the job id set, and one outcome row per job. Normalized, not
   jsonb, per `test_category_b_tables_have_no_jsonb`.
 
+## Owner-selected run deletion
+
+`POST /runs/delete/preview` and `POST /runs/delete` operate on an owner's exact
+selected terminal Harbor runs, including successful runs. The durable preview is
+owner-bound and consumed once. Pending sharing requests, active regrades and
+pending or running trial analyses keep their source runs ineligible.
+
+Regrade and analysis admission hold the source job before accepting work that
+reads its outputs. Deletion holds the same job through cleanup and the outcome
+commit; an admission that waits must recheck the source's purged state.
+Successful deletion removes the selected run's rewards and criterion results and
+releases its trials' `artifacts_digest` roots. Trial identities, job tombstones,
+spend and the purge audit remain. Failed cleanup keeps those roots, and the
+operation never deletes shared CAS objects or task bundles directly. See
+[Skill2Env portfolio API](skill2env-07.md).
+
 ## Admission reads the small files, never the bundle (2026-09-29)
 
 A 40-task apex-agents run group once made the API copy every task's whole bundle
