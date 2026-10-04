@@ -626,14 +626,18 @@ def _prepare_snapshot(
     staged_entries = len(selected) + len(directories)
     if staged_entries > remaining_staging_entries:
         raise ValueError("source exceeds the aggregate snapshot staging entry limit")
-    metadata = _metadata(selected["SKILL.md"])
+    _metadata(selected["SKILL.md"])
     for name, content in selected.items():
         path = directory.joinpath(*safe_path(name).parts)
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(content, path)
     bundle = load_skill_bundle(directory)
     return (
-        metadata,
+        {
+            "name": bundle.name,
+            "description": bundle.description,
+            "license": bundle.license,
+        },
         bundle.digest,
         len(selected),
         size_bytes,
@@ -657,7 +661,8 @@ async def _snapshots(
         staged_bytes = 0
         staged_entries = 0
         for root in roots:
-            directory = await stack.enter_async_context(_intake_directory())
+            owned = await stack.enter_async_context(_intake_directory())
+            directory = owned / (root.name or "skill")
             (
                 metadata,
                 digest,
@@ -698,6 +703,48 @@ async def _snapshots(
     return sources
 
 
+def _parse_catalog(inventory: Path, revision: str) -> list[dict]:
+    """Validate the bounded advisory CSV before allowing cache publication."""
+    rows: list[dict] = []
+    try:
+        with inventory.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            required = {"skill_id", "license", "source_link", "local_path"}
+            if not required.issubset(reader.fieldnames or []):
+                raise ValueError("GitHub returned an invalid SkillHub index")
+            seen = set()
+            for item in reader:
+                if (
+                    any(not isinstance(item.get(key), str) for key in required)
+                    or not item["skill_id"].strip()
+                ):
+                    raise ValueError("GitHub returned an invalid SkillHub index")
+                file = safe_path(item["local_path"])
+                if file.name != "SKILL.md" or file.parts[:2] != (
+                    "SkillHub",
+                    "skills",
+                ):
+                    raise ValueError("GitHub returned an invalid SkillHub path")
+                path = str(file.parent)
+                if path in seen or len(rows) >= MAX_SOURCE_FILES:
+                    raise ValueError("SkillHub index exceeds its unique entry limit")
+                seen.add(path)
+                github_location(item["source_link"])
+                rows.append(
+                    {
+                        "path": path,
+                        "name": item["skill_id"],
+                        "description": "",
+                        "license": item["license"],
+                        "source_url": item["source_link"],
+                        "source_revision": revision,
+                    }
+                )
+    except (csv.Error, UnicodeError, KeyError, TypeError):
+        raise ValueError("GitHub returned an invalid SkillHub index") from None
+    return rows
+
+
 async def _catalog() -> list[dict]:
     """Cache only GitHub's current source index for ten minutes, never skill content."""
     # AGENTS.md names CLAUDE.md as this repository's rule set.
@@ -708,7 +755,7 @@ async def _catalog() -> list[dict]:
     async with _catalog_lock:
         if _catalog_cache and monotonic() - _catalog_cache[0] < _CATALOG_TTL_SECONDS:
             return _catalog_cache[1]
-        with tempfile.TemporaryDirectory(dir=intake_root()) as temporary:
+        async with _intake_directory() as temporary:
             async with httpx.AsyncClient(
                 timeout=30, follow_redirects=False, trust_env=False
             ) as client:
@@ -723,7 +770,7 @@ async def _catalog() -> list[dict]:
                     raise ValueError(
                         "GitHub did not resolve an immutable catalog commit"
                     )
-                inventory = Path(temporary) / "index.csv"
+                inventory = temporary / "index.csv"
                 await _read_url(
                     client,
                     f"https://raw.githubusercontent.com/{_UPSTREAM_REPOSITORY}/"
@@ -731,40 +778,7 @@ async def _catalog() -> list[dict]:
                     4 * 1024**2,
                     inventory,
                 )
-            rows: list[dict] = []
-            try:
-                with inventory.open(encoding="utf-8", newline="") as handle:
-                    reader = csv.DictReader(handle)
-                    required = {"skill_id", "license", "source_link", "local_path"}
-                    if not required.issubset(reader.fieldnames or []):
-                        raise ValueError("GitHub returned an invalid SkillHub index")
-                    seen = set()
-                    for item in reader:
-                        file = safe_path(item["local_path"])
-                        if file.name != "SKILL.md" or file.parts[:2] != (
-                            "SkillHub",
-                            "skills",
-                        ):
-                            raise ValueError("GitHub returned an invalid SkillHub path")
-                        path = str(file.parent)
-                        if path in seen or len(rows) >= MAX_SOURCE_FILES:
-                            raise ValueError(
-                                "SkillHub index exceeds its unique entry limit"
-                            )
-                        seen.add(path)
-                        github_location(item["source_link"])
-                        rows.append(
-                            {
-                                "path": path,
-                                "name": item["skill_id"],
-                                "description": "",
-                                "license": item["license"],
-                                "source_url": item["source_link"],
-                                "source_revision": revision,
-                            }
-                        )
-            except (csv.Error, UnicodeError, KeyError, TypeError):
-                raise ValueError("GitHub returned an invalid SkillHub index") from None
+            rows = await _spool_io(partial(_parse_catalog, inventory, revision))
         _catalog_cache = monotonic(), rows
         return rows
 

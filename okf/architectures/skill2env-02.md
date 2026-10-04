@@ -8,14 +8,15 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T17:45:17Z"
-  method: "Read source intake and retained-snapshot limits against sources.py; 101 targeted tests passed. Original code failed four final regressions covering off-loop spool I/O, cancellation during writes/opening and zero-byte snapshot multiplication; two recursive/license admission controls passed. Third-wave tests used offline HTTP and local storage. Hosted acceptance is deferred."
+  at: "2026-10-04T19:02:18Z"
+  method: "Read normalized snapshot metadata, catalog row validation and shielded CSV parsing against sources.py; 116 targeted intake tests passed. Original production failed 14 of 15 final regression cases; restored fixes passed all 15. Tests used actual local storage and CSV parsing with offline HTTP. Hosted acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/plugins/skill2env/test_intake_fourth_wave.py"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
   - "packages/ge-core/tests/plugins/skill2env/test_sources.py"
@@ -39,3 +40,9 @@ Download spool opening, chunk writes and closure run off the event loop. Cancell
 Multi-skill intake prepares and validates every snapshot before its first storage write. A valid first skill followed by invalid frontmatter writes no source object. Content-addressed storage has no batch transaction: a later storage failure can leave unreferenced content, and intake does not delete blobs that may be shared with other references.
 
 Each final selected mapping, including injected license assets, must satisfy the 10,000-file and 128 MiB source limits before copying. Retained snapshot copies collectively stay within 128 MiB and 10,000 file and directory entries. Unique relative directories count once within each snapshot; copies in another snapshot count again. Each mapping must fit both remaining allowances before copying starts. A staging-budget refusal removes earlier prepared spools without writing a source object. Recursive parent assets and separately selectable descendant skills remain intact when their combined snapshots fit.
+
+Preview names, descriptions and licenses come from the validated upstream bundle after the existing bounded YAML safety guard. Each prepared snapshot uses a stable selected-root child within its owned intake spool, so missing or blank names fall back to the selected folder or skill rather than a random temporary basename. That child is the bundle root; admitted bytes, digests and file/directory inventory accounting remain unchanged. Round-trip tests materialize the stored manifest and retain original frontmatter and asset bytes while checking the normalized fields.
+
+Catalog CSV opening, decoding, path checks and URL validation run through the existing shielded off-loop spool operation. Cancellation waits for the parser before the async intake context removes its spool off the event loop; cancelled parsing publishes no cache. Actual parser-thread and blocked-worker tests cover loop scheduling, repeated cancellation and cleanup ordering.
+
+Every required catalog row field must be a string and skill IDs must be nonblank before cache publication. Reordered CSV columns with an omitted trailing ID, missing required cells and blank IDs produce an actionable index refusal. A corrected next fetch succeeds immediately because no malformed rows enter the ten-minute metadata cache. Commit pinning, cache expiry and selected-content-only downloads retain their existing behavior.
