@@ -335,18 +335,23 @@ async def _race_with_skipped(
 
     @asynccontextmanager
     async def scope():
+        """One shared fake session scope."""
         yield object()
 
     async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        """Select the one pinned publication."""
         return (target,)
 
     def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Return the single sentinel dataset."""
         return CliRunInventory((dataset,), ())
 
     async def apply(*args: object, **kwargs: object):
+        """Lose the insert race."""
         raise sa.exc.IntegrityError("INSERT", {}, RuntimeError("concurrent insert"))
 
     async def plan(session, selected, actor):
+        """Report the replay plan with its skipped runs."""
         return replace(
             _report(selected.catalog_dataset_id, dry_run=True),
             candidate_runs=kept,
@@ -427,9 +432,11 @@ async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(
 
     @asynccontextmanager
     async def scope():
+        """One shared fake session scope."""
         yield object()
 
     async def plan(session, selected, actor):
+        """Report the replay plan with its skipped runs."""
         return replace(
             _report(selected.catalog_dataset_id, dry_run=True),
             candidate_runs=0,
@@ -440,6 +447,7 @@ async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(
         )
 
     def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Return the single sentinel dataset."""
         return CliRunInventory((_dataset("example/a"),), ())
 
     monkeypatch.setattr(cli, "session_scope", scope)
