@@ -459,13 +459,14 @@ async def test_later_database_failure_retains_earlier_purge_audit(
 
 
 def enable_conversion(api_app, tmp_path):
-    """Use complete operator configuration with hermetic storage."""
+    """Configure supported local Docker intake with hermetic storage."""
     from dataclasses import replace
 
-    from ge_core.config import Skill2EnvSettings
+    from ge_core.config import Skill2EnvSettings, StorageSettings
 
     ready = Skill2EnvSettings(
         enabled=True,
+        backend="docker",
         generator_image="gen@sha256:" + "a" * 64,
         validation_image="val@sha256:" + "b" * 64,
         codex_image="codex@sha256:" + "c" * 64,
@@ -476,7 +477,12 @@ def enable_conversion(api_app, tmp_path):
     api_app.state.services = replace(
         api_app.state.services,
         settings=api_app.state.services.settings.model_copy(
-            update={"skill2env": ready, "data_dir": tmp_path}
+            update={
+                "skill2env": ready,
+                "data_dir": tmp_path,
+                "environment_name": "local",
+                "storage": StorageSettings(backend="local"),
+            }
         ),
     )
 
