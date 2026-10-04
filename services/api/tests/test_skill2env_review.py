@@ -99,6 +99,7 @@ async def test_sharing_refuses_trial_of_purged_owned_run(client, session, users)
 async def test_preview_pressure_is_isolated_per_owner(session, users):
     """One owner's previews cannot exhaust another owner's capacity."""
     from ge_api.db.tables import RunPurgePreviewToken
+    from ge_api.services.run_purge import _consume_preview, _token_sha256
 
     own = JobSubmission(
         submitted_by="dev-contributor",
@@ -114,6 +115,8 @@ async def test_preview_pressure_is_isolated_per_owner(session, users):
     )
     session.add_all([own, other])
     await session.flush()
+    preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
+    reviewer_token = _token_sha256(preview["preview_token"])
     for _ in range(257):
         await preview_owned_deletion(session, "dev-contributor", [own.job_id])
     assert (
@@ -124,8 +127,18 @@ async def test_preview_pressure_is_isolated_per_owner(session, users):
         )
         <= 5
     )
-    preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
-    assert preview["job_ids"] == [other.job_id]
+    retained = await session.get(RunPurgePreviewToken, reviewer_token)
+    assert retained is not None and retained.owner_id == "dev-reviewer"
+    assert retained.job_ids == [other.job_id]
+    consumed = await _consume_preview(
+        session, preview["preview_token"], owner_id="dev-reviewer"
+    )
+    assert consumed.job_ids == (other.job_id,)
+    assert not await session.scalar(
+        sa.select(RunPurgePreviewToken.token_sha256).where(
+            RunPurgePreviewToken.token_sha256 == reviewer_token
+        )
+    )
 
 
 async def test_direct_bundle_successor_inherits_generated_containment(session, users):
@@ -498,6 +511,15 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
 
     enable_conversion(api_app, tmp_path)
     paths = []
+    yielded = []
+
+    from starlette.requests import Request
+
+    async def forbid_body(self):
+        """Reject eager request buffering at the actual ASGI endpoint."""
+        raise AssertionError("ZIP intake must consume Request.stream(), not body()")
+
+    monkeypatch.setattr(Request, "body", forbid_body)
 
     async def preview(storage, archive):
         """Inspect a staged path while returning a valid selectable source snapshot."""
@@ -517,8 +539,9 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
 
     async def chunks():
         """Exercise incremental request streaming instead of an eager bytes upload."""
-        yield b"zip-"
-        yield b"chunks"
+        for chunk in (b"zip-", b"chunks"):
+            yielded.append(chunk)
+            yield chunk
 
     monkeypatch.setattr(sources, "preview_upload", preview)
     response = await client.post(
@@ -545,12 +568,14 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
     import ge_api.routers.skill2env as routes
 
     monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 3)
+    yielded.clear()
     response = await client.post(
         "/skill2env/sources/upload",
         headers=as_user("dev-contributor"),
         content=chunks(),
     )
     assert response.status_code == 413
+    assert yielded == [b"zip-"]
     assert not list(
         (api_app.state.services.settings.bundle_root / "skill2env-intake").glob(
             "upload-*"
@@ -788,6 +813,8 @@ async def test_pending_trial_share_serializes_against_owner_purge(
             task_id, SharingRequest(selected_trial_ids=[trial_id]), principal, sharing
         )
         assert request["status"] == "pending"
+        sharing_pid = await sharing.scalar(sa.text("SELECT pg_backend_pid()"))
+        purge_pid = await purge.scalar(sa.text("SELECT pg_backend_pid()"))
         pending = asyncio.create_task(
             deletion.delete_owned_runs(
                 purge,
@@ -797,11 +824,34 @@ async def test_pending_trial_share_serializes_against_owner_purge(
                 data_root=tmp_path,
             )
         )
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
-        await sharing.commit()
-        with pytest.raises(ValueError, match="changed"):
-            await asyncio.wait_for(pending, timeout=5)
+        try:
+            async with isolated_engine.connect() as connection:
+                observer = await connection.execution_options(
+                    isolation_level="AUTOCOMMIT"
+                )
+                async with asyncio.timeout(5):
+                    while not await observer.scalar(
+                        sa.text(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                            "WHERE pid = :purge_pid AND wait_event_type = 'Lock' "
+                            "AND :sharing_pid = ANY(pg_blocking_pids(pid)) "
+                            "AND query ILIKE 'SELECT job_submissions.%' "
+                            "AND EXISTS (SELECT 1 FROM pg_locks "
+                            "WHERE pid = :purge_pid "
+                            "AND relation = 'job_submissions'::regclass "
+                            "AND mode = 'RowShareLock' AND granted))"
+                        ),
+                        {"purge_pid": purge_pid, "sharing_pid": sharing_pid},
+                    ):
+                        assert not pending.done(), "purge never waited for sharing"
+                        await asyncio.sleep(0.01)
+            await sharing.commit()
+            with pytest.raises(ValueError, match="changed"):
+                await asyncio.wait_for(pending, timeout=5)
+        finally:
+            pending.cancel()
+            await sharing.rollback()
+            await asyncio.gather(pending, return_exceptions=True)
     assert not touched
 
 
