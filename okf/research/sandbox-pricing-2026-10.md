@@ -15,7 +15,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:55:00Z"
-  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API. The machine type was read from GE_GCPBATCH__MACHINE_TYPE in the root .env and the boot disk default from packages/ge-core/src/ge_core/config.py; an earlier revision wrongly used the Terraform defaults (e2-standard-4, 100 GiB). The Hugging Face section was read on huggingface.co/docs (jobs-pricing, the sandbox guide and concept pages, jobs-configuration), on Harbor's pre-integrated-sandboxes page and in the installed harbor 0.22.0 hf_sandbox.py. GPU prices were read by the writer on 2026-10-04: Google's from the Cloud Billing Catalog API (us-central1 SKUs for N1 and G2 cores and memory and T4, L4, A100 and H100 GPUs), Hugging Face's from its Jobs pricing table, Modal's from modal.com/pricing; the GPU refusal was read in harbor/environments/base.py (_validate_gpu_support). The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
+  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API. The machine type was read from GE_GCPBATCH__MACHINE_TYPE in the root .env and the boot disk default from packages/ge-core/src/ge_core/config.py; an earlier revision wrongly used the Terraform defaults (e2-standard-4, 100 GiB). The Hugging Face section was read on huggingface.co/docs (jobs-pricing, the sandbox guide and concept pages, jobs-configuration), on Harbor's pre-integrated-sandboxes page and in the installed harbor 0.22.0 hf_sandbox.py. GPU prices were read by the writer on 2026-10-04: Google's from the Cloud Billing Catalog API (us-central1 SKUs for N1 and G2 cores and memory and T4, L4, A100 and H100 GPUs), Hugging Face's from its Jobs pricing table, Modal's from modal.com/pricing; the GPU refusal was read in harbor/environments/base.py (_validate_gpu_support). The body was reworded for a general reader on 2026-10-04; the identifiers behind it are: GE_GCPBATCH__MACHINE_TYPE=n2-standard-4 and the c2d-standard-4 fallback in the root .env, the e2-standard-4 code default and the 50 GiB boot_disk_gb default in ge_core/config.py, provisioning_model STANDARD sent per job in ge_core/gcp_batch/client.py, the T4 and L4 registry in ge_core/gcp_batch/gpus.py, the empty billing_export BigQuery dataset, and in hf_sandbox.py the required docker_image, the empty capabilities, the cpu-basic default flavor and the 600-second idle timeout. The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -50,7 +50,7 @@ From the development deployment's run records on 2026-10-04:
 - 543 runs were cancelled and 477 failed.
 - The sample is mostly short tasks: 1,394 of the 2,335 runs come from the two apex-agents benchmarks. 26 runs took two hours or more, and the longest took 19.9 hours. The owner says the long-running tasks in the library have not been run yet.
 
-The deployment's Batch jobs run on `n2-standard-4` (4 vCPU, 16 GiB), set by `GE_GCPBATCH__MACHINE_TYPE` in the root `.env`, with `c2d-standard-4` as the fallback. The code default is `e2-standard-4`. The boot disk defaults to 50 GiB in `ge_core/config.py`. Each job names its own machine type and provisioning model, and the default is standard, not Spot. A trial's agent phase and grading phase run one after the other on separate machines.
+The deployment runs each trial on a Google machine with 4 vCPU and 16 GiB of memory (`n2-standard-4`) and a 50 GiB disk, at standard prices, not Spot. A trial uses one machine for the agent and then a second one for grading.
 
 | Run length | n2-standard-4, on demand | n2-standard-4, Spot | 50 GiB disk at the balanced price | Total on demand |
 |---|---|---|---|---|
@@ -60,7 +60,7 @@ The deployment's Batch jobs run on `n2-standard-4` (4 vCPU, 16 GiB), set by `GE_
 
 These figures are list price multiplied by recorded run time. They assume every run used the cloud machine for its whole recorded duration. Some runs used local Docker, and machine boot time before a run starts is not in the record.
 
-Summed over all recorded run time, list price comes to about $150 for the successful runs (746 machine-hours) and about $215 for every run, failed and cancelled included (1,070 machine-hours), disk included in both. That is about $0.09 per successful run. The owner reports a whole cloud bill of about $300 and says Cloud SQL and Cloud Storage are a large part of it. The project's `billing_export` BigQuery dataset exists but holds no tables, so the bill could not be broken down by service. The sandbox comparisons below are list price against list price, so a sandbox bill would carry the same failed runs.
+Summed over all recorded run time, list price comes to about $150 for the successful runs (746 machine-hours) and about $215 for every run, failed and cancelled included (1,070 machine-hours), disk included in both. That is about $0.09 per successful run. The owner reports a whole cloud bill of about $300 and says Cloud SQL and Cloud Storage are a large part of it. The project's billing export holds no data yet, so the bill could not be broken down by service. The sandbox comparisons below are list price against list price, so a sandbox bill would carry the same failed runs.
 
 ## Cloud baselines
 
@@ -122,16 +122,16 @@ E2B lists 8 GiB as its largest memory size without contacting support, so the 16
 
 ## Hugging Face sandboxes
 
-A Hugging Face sandbox is a Job running a small server, billed per minute at the Jobs price for its flavor. `cpu-basic` (2 vCPU, 16 GB) lists at $0.01 an hour and `cpu-upgrade` (8 vCPU, 32 GB) at $0.03. The platform's median run would cost under $0.01 on either, and a 20-hour run $0.20 to $0.60.
+A Hugging Face sandbox is billed per minute at the price of the machine size chosen. The smallest (2 vCPU, 16 GB) lists at $0.01 an hour and the next (8 vCPU, 32 GB) at $0.03. The platform's median run would cost under $0.01 on either, and a 20-hour run $0.20 to $0.60.
 
-The limits, read in Hugging Face's docs and in the Harbor 0.22.0 adapter (`harbor/environments/hf_sandbox.py`) on 2026-10-04:
+The limits, read in Hugging Face's docs and in Harbor's adapter (version 0.22.0) on 2026-10-04:
 
 - Hugging Face marks sandboxes experimental: "The API, defaults, and behavior may change without notice."
-- The adapter needs a prebuilt image named in the task's `docker_image`, pushed to a public registry. It does not build a task's Dockerfile.
-- The adapter declares no optional capabilities. Harbor's capability table leaves `hf-sandbox` out of Docker Compose, disabling internet access and hostname allow-lists.
-- A Job runs without the privileges for nested namespaces or new mounts, so a task cannot start containers inside it.
-- The job behind a sandbox is capped at 24 hours, and the adapter shuts an idle sandbox down after 10 minutes by default.
-- The adapter's default flavor is `cpu-basic`, and any Jobs flavor can be passed.
+- A task must name a prebuilt image in a public registry. The adapter does not build a task's image.
+- Harbor lists no support there for Docker Compose, for cutting off internet access or for limiting a task to named hosts.
+- A task cannot start containers inside the sandbox.
+- A sandbox runs for at most 24 hours, and an idle one shuts down after 10 minutes by default.
+- The smallest machine size is the default, and any size can be chosen.
 
 Why the price is below a cloud machine's was not established.
 
@@ -149,10 +149,10 @@ Prices per hour, on demand, read on 2026-10-04. Google's figures add the GPU to 
 
 A 20-hour L4 run lists at $17.07 on Google and $16.00 on Hugging Face. A 20-hour T4 run lists at $10.80 and $8.00.
 
-- The platform's Google Batch lane registers T4 and L4 machines today (`ge_core/gcp_batch/gpus.py`).
-- Harbor's capability table lists GPU support for `daytona`, `modal`, `gke`, `beam`, `opensandbox` and `prime`.
-- `hf-sandbox` is not on that list. Harbor 0.22.0 refuses a task that asks for a GPU on an environment that does not declare GPU support, and the Hugging Face adapter declares none. Its `flavor` option does accept GPU flavors, and Hugging Face's dedicated sandboxes support GPUs, so running GPU tasks there needs a change to the adapter.
-- The 24-hour cap on a Hugging Face job applies to GPU runs too.
+- The platform's Google machines run T4 and L4 GPUs today.
+- Harbor lists GPU support for daytona, modal, gke, beam, opensandbox and prime.
+- Hugging Face is not on that list, and Harbor refuses a GPU task on a sandbox that is not. Hugging Face itself offers GPU sandboxes, so running GPU tasks there needs a change to Harbor's adapter.
+- The 24-hour limit on a Hugging Face sandbox applies to GPU runs too.
 
 ## When a sandbox is cheaper
 
@@ -166,7 +166,7 @@ A 20-hour L4 run lists at $17.07 on Google and $16.00 on Hugging Face. A 20-hour
 
 ## Not established
 
-- The owner's bill by service. The $300 figure is the owner's, and the billing export dataset is empty.
+- The owner's bill by service. The $300 figure is the owner's, and the billing export is empty.
 - Machine boot and image-pull time. The owner says every image is stored on Google, so pulls stay inside one cloud; the time itself was not measured.
 - Prices for CoreWeave Sandbox, and cluster fees on Alibaba, OpenShift and SkyPilot. A second attempt on 2026-10-04 found no rate on CoreWeave's pricing page and could not read the Alibaba and Red Hat pages.
 - Spot interruption rates, network egress, and negotiated discounts. The owner has decided to stay on standard machines.
