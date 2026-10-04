@@ -252,6 +252,7 @@ async def test_canonical_target_resolution_pins_the_selected_publication() -> No
             return [(membership, task)]
 
         def first(self):
+            """Return no existing import for this stub."""
             return None
 
     class _ScalarResult:
