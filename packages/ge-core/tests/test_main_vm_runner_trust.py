@@ -123,7 +123,7 @@ def test_boot_installs_trust_before_compose_and_release_activation() -> None:
     assert (
         text.index("\ninstall_runner_trust\n")
         < text.index("metadata ge-compose >/opt/ge/compose.yaml.new")
-        < text.index("systemctl restart ge-release")
+        < text.index("systemctl restart --no-block ge-release")
     )
 
 
@@ -147,6 +147,7 @@ def test_boot_quiesces_an_existing_release_watcher_before_provisioning(
 ) -> None:
     """A live watcher cannot race boot; a first boot has no unit to stop."""
     prelude = STARTUP.read_text().split("if ! command -v docker", 1)[0]
+    prelude = prelude.replace("/run/ge-startup-ready", str(tmp_path / "startup-ready"))
     calls = tmp_path / "systemctl-calls"
     script = (
         "set -euo pipefail\n"
@@ -161,3 +162,33 @@ def test_boot_quiesces_an_existing_release_watcher_before_provisioning(
     assert STARTUP.read_text().index("systemctl stop ge-release.service") < (
         STARTUP.read_text().index("\ninstall_runner_trust\n")
     )
+
+
+def test_release_boot_waits_for_successful_metadata_provisioning() -> None:
+    """Boot cannot start a release before provisioning finishes or after it fails."""
+    text = STARTUP.read_text()
+    unit = text.split("cat >/etc/systemd/system/ge-release.service <<'UNIT'\n", 1)[
+        1
+    ].split("\nUNIT", 1)[0]
+    assert "google-startup-scripts.service" in next(
+        line for line in unit.splitlines() if line.startswith("After=")
+    )
+    assert "ConditionPathExists=/run/ge-startup-ready" in unit
+    assert text.index("rm -f /run/ge-startup-ready") < text.index(
+        "systemctl stop ge-release.service"
+    )
+    assert (
+        text.index("metadata ge-release-script")
+        < text.index("touch /run/ge-startup-ready")
+        < text.index("systemctl restart --no-block ge-release")
+    )
+
+
+def test_missing_openssl_installs_a_reviewed_pin_without_downgrading_the_base() -> None:
+    """The June CLI pin is installed only when the VM base has no OpenSSL binary."""
+    text = STARTUP.read_text()
+    guard = "if ! command -v openssl >/dev/null; then"
+    install = text.split(guard, 1)[1].split("\nfi", 1)[0]
+    assert "apt-get update" in install
+    assert "openssl=3.0.20-1~deb12u2" in install
+    assert "jq nftables openssl" not in text

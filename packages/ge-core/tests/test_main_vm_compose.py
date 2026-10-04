@@ -54,7 +54,7 @@ def test_every_container_logs_to_cloud_logging_by_service() -> None:
 
 
 # Debian stable's own packages, unpinned like nftables on the Temporal server.
-DEBIAN_PACKAGES = {"jq", "nftables", "openssl"}
+DEBIAN_PACKAGES = {"jq", "nftables"}
 
 
 def test_startup_installs_docker_packages_at_pinned_versions() -> None:

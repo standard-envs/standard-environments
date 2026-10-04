@@ -40,12 +40,12 @@ install_runner_trust() {
 
 # Failed provisioning leaves releases stopped and current containers up; repair and retry boot.
 # Success restarts ge-release at generation=0 to overwrite deploy.env.new and repeat Compose pull/up.
+rm -f /run/ge-startup-ready
 if systemctl cat ge-release.service >/dev/null 2>&1; then
   systemctl stop ge-release.service
 fi
 
-if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null \
-  || ! command -v openssl >/dev/null; then
+if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg \
     -o /etc/apt/keyrings/docker.asc
@@ -58,7 +58,13 @@ if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v 
   # stable changes them for security fixes only, as for nftables on the Temporal server.
   apt-get install -y --no-install-recommends docker-ce=5:29.8.0-1~debian.12~bookworm \
     docker-ce-cli=5:29.8.0-1~debian.12~bookworm containerd.io=2.3.5-1~debian.12~bookworm \
-    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables openssl
+    docker-compose-plugin=5.5.1-1~debian.12~bookworm jq nftables
+fi
+
+# Install the June OpenSSL CLI only if absent; preserve base-image security updates.
+if ! command -v openssl >/dev/null; then
+  apt-get update
+  apt-get install -y --no-install-recommends openssl=3.0.20-1~deb12u2
 fi
 
 # web (uid 1000) shares the host network: it gets DNS from the metadata server but
@@ -189,8 +195,9 @@ mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release
 cat >/etc/systemd/system/ge-release.service <<'UNIT'
 [Unit]
 Description=Apply each GE release written to the release bucket
-After=docker.service network-online.target
+After=docker.service network-online.target google-startup-scripts.service
 Requires=docker.service
+ConditionPathExists=/run/ge-startup-ready
 
 [Service]
 ExecStart=/usr/local/bin/ge-release
@@ -207,4 +214,6 @@ if ((tunnel)); then
   systemctl restart cloudflared
 fi
 systemctl enable ge-release
-systemctl restart ge-release
+# Do not wait on a unit ordered after this startup oneshot.
+touch /run/ge-startup-ready
+systemctl restart --no-block ge-release
