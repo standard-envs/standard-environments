@@ -314,18 +314,19 @@ def _is_source_note(note: str) -> bool:
     spans that are source words or a path to a README or LICENSE file."""
     folded = note.casefold()
     spans = _CODE_SPAN.findall(folded)
-    prose = _CODE_SPAN.sub(" ", folded)
-    if not (spans or prose.strip()):
+    prose = _source_words(_CODE_SPAN.sub(" ", folded))
+    if prose is None or not (prose or spans):
         return False
-    return _only_source_words(prose) and all(map(_cites_a_source, spans))
+    return all(map(_cites_a_source, spans))
 
 
-def _only_source_words(text: str) -> bool:
-    """True when the text is source words and plain punctuation, nothing else: a
+def _source_words(text: str) -> list[str] | None:
+    """The words of text that is source words and plain punctuation, else None: a
     symbol fails it, and a digit or a word in another script is a word."""
-    return _NOTE_PROSE.fullmatch(text) is not None and all(
-        word in _SOURCE_NOTE_WORDS for word in re.findall(r"\w+", text)
-    )
+    words = re.findall(r"\w+", text)
+    if _NOTE_PROSE.fullmatch(text) and all(w in _SOURCE_NOTE_WORDS for w in words):
+        return words
+    return None
 
 
 def _cites_a_source(span: str) -> bool:
@@ -333,7 +334,7 @@ def _cites_a_source(span: str) -> bool:
     path that ends in an evidence file name, or one under a known source host."""
     parts = span.split("/")
     if len(parts) == 1:
-        return span in _EVIDENCE_NAMES or _only_source_words(span)
+        return span in _EVIDENCE_NAMES or bool(_source_words(span))
     return (parts[-1] in _EVIDENCE_NAMES or parts[0] in _SOURCE_HOSTS) and all(
         _PATH_SEGMENT.fullmatch(part) and part not in _SPDX_ALIASES for part in parts
     )

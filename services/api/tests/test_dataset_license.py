@@ -645,3 +645,16 @@ def test_an_unresolved_marker_beside_a_resolved_one_is_ambiguous() -> None:
         assert extract_license(readmes, {}) is None, second
     split = {"README.md": "- License: MIT\n", "tasks/README.md": "- License: custom\n"}
     assert extract_license(split, {}) is None
+
+
+def test_a_note_of_punctuation_alone_cites_nothing() -> None:
+    """A note has to hold a source word or a locator; punctuation is neither."""
+    for line in (
+        "- License: MIT (-)",
+        "- License: MIT (...)",
+        "- License: MIT (`-`)",
+        "- License: MIT (upstream `...`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    listed = "- License: MIT (`a/LICENSE`, `b/LICENSE`)\n"
+    assert extract_license({"README.md": listed}, {}) is not None
