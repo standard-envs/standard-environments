@@ -49,7 +49,7 @@ A small or medium-sized business that has a repeatable workflow, internal docume
 4. **Baseline.** Candidate open models run on the held-out set. A frontier model can run beside them as a reference for what is achievable.
 5. **Teach the domain.** The chosen model continues pretraining on the business's internal documents and data, on the business's hardware or a hosted trainer.
 6. **Measure.** The held-out set runs again. The change from the baseline shows what the documents alone added, and the training is adjusted if it added little.
-7. **Add practice tasks.** New tasks come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. They join the training set, and reviewed ones can join the held-out set.
+7. **Add practice tasks.** New tasks come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. They join the training set. The held-out set stays fixed, and reviewed new tasks can form a second evaluation set that is scored separately.
 8. **Post-train.** The model trains on its graded attempts at the training tasks.
 9. **Measure again.** The held-out set gives the final score against the baseline and the step 6 score.
 10. **Keep it.** The held-out benchmark becomes the business's evaluation set. It runs after each new batch of training data and from the command line as a check before each deploy.
