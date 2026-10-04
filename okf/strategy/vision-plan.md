@@ -39,7 +39,7 @@ Version 9, 4 October 2026. Product status was checked on the development deploym
 
 ## Summary
 
-General Environments is a place to build and run agent evaluations within a community. Anyone can look inside a published task to see how it was made, fork it, fix it, or build a benchmark for their own use case, in a browser. They run any model and harness on any task with the subscriptions and API keys they already have, or with a local model on their own machine, and they can compare harnesses side by side. Building a harness of their own with a coding agent is planned. It is built on [Harbor](https://github.com/harbor-framework/harbor), the open-source evaluation framework, so every task is a standard Harbor task.
+General Environments is a place to build and run agent evaluations within a community. Access is invite-only today, and opening it is the first step of the plan. Anyone can look inside a published task to see how it was made, fork it, fix it, or build a benchmark for their own use case, in a browser. They run any supported model and harness combination on any task with the subscriptions and API keys they already have, or with a local model on their own machine, and they can compare harnesses side by side. Building a harness of their own with a coding agent is planned. It is built on [Harbor](https://github.com/harbor-framework/harbor), the open-source evaluation framework, so every task is a standard Harbor task.
 
 The plan has three parts. The first is a community where people learn agent evaluation by doing it, and where a well-built task is something a non-researcher can produce. The second is evaluation and model training for enterprises: a business gets a private benchmark for one of its own workflows and a model trained and checked against it, built by its own team or commissioned from the community's builders. The third follows only if the first works. Once the platform is established and its community produces tasks that labs want, it can add a market where tasks are requested and sold, and keep a small share of each sale.
 
@@ -54,7 +54,7 @@ The same task format later extends from text and code to robotics, video and aud
 
 ## What General Environments is
 
-A task is four parts: an environment, a goal, verifiers that check what the agent did, and a harness the agent runs in. The platform makes that unit visible and editable in a browser.
+A task has three parts: an environment, a goal, and verifiers that check what the agent did. A harness, the program the agent runs in, is picked when the task is run. The platform makes all of it visible and editable in a browser.
 
 - **Learn.** Every published benchmark is split into its tasks. Each task opens to show its instruction, environment, grading criteria and every run recorded against it.
 - **Run.** Pick tasks, harnesses and models, and run them on isolated machines. Model calls use the user's own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from their own hardware.
@@ -62,7 +62,7 @@ A task is four parts: an environment, a goal, verifiers that check what the agen
 - **Experiment with harnesses.** Run the same tasks under different harnesses and harness versions side by side. Building a custom harness with the user's own coding CLI is planned.
 - **Compare.** Trajectories, per-criterion grades, failure-mode views and leaderboards show what a run did and how models differ on a task.
 
-Harbor owns execution and grading. General Environments owns the browser product around it: the library, authoring, credentials, hosted execution, diagnostics and, later, the market.
+Harbor owns execution and grading. General Environments owns the browser product around it: the library, authoring, credentials, hosting for Harbor runs, diagnostics and, later, the market.
 
 ## What exists today
 
@@ -70,7 +70,7 @@ Harbor owns execution and grading. General Environments owns the browser product
 |---|---|---|
 | Benchmark library | 222 published benchmarks, each split into tasks with domain and capability labels, run history and a leaderboard | Built |
 | Harness library | 67 agent harnesses listed (Harbor built-ins and benchmark authors' own agents), each with an integration status | Built |
-| Runs | One task or a benchmark selection against several harnesses, models and judges; 3,371 runs recorded | Built |
+| Runs | One task or a benchmark selection against several harnesses and models, with one judge per launch; 3,371 runs recorded | Built |
 | Model access | Subscriptions through the vendor's own CLI (Codex and Antigravity today) and API keys (OpenAI and DeepSeek today), held in a vault; a budgeted gateway with one key per job | Built; more providers being added |
 | Local models | LM Studio, Ollama, vLLM or a LiteLLM proxy on the user's hardware, joined through a platform relay | Built |
 | Execution | Local Docker and isolated cloud machines on GCP; an AWS lane is implemented and awaits its first live acceptance run | Built on GCP |
@@ -187,7 +187,7 @@ None of them makes it easy for anyone, from a person who has never written a tas
 
 ## Openness
 
-Open means that everything on the platform is visible from end to end. A task's instruction, environment, verifiers, harness, runs and grades can all be inspected, and nothing is a black box. Tasks will often come from users' own repositories.
+Open means that everything on the platform is visible from end to end. A task's instruction, environment and verifiers, and the harness, runs and grades recorded against it, can all be inspected, and nothing is a black box. Tasks will often come from users' own repositories.
 
 The core tools the platform uses are intended to be open source. Whether the whole platform is open-sourced, and how, is undecided.
 
@@ -231,7 +231,7 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 | Gated marketplaces already serve labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established. When it is, the offer is different: named builders with open portfolios that a lab can judge by the work |
 | Provider terms restrict training a model on frontier-model outputs. Anthropic's commercial terms say the customer "owns its Outputs", and its usage policy bars using outputs to train a model without its authorization | Result export, once built, hands a user their own runs and restricts nothing. How a user trains on their own outputs is the user's decision |
 | Subscription terms differ by provider. Anthropic allows a hosted, unmodified Claude Code with each user's own plan, says products built on its Agent SDK should use API keys, and says developers may not store Claude.ai session tokens. Google's Gemini CLI terms bar reaching its service with other software through the CLI's sign-in, and do not address an individual running the real CLI on a hosted platform | Run subscriptions only through the vendor's own unmodified CLI, never through another client. Before adding Claude subscriptions, ask Anthropic how a sign-in token held in the vault is treated |
-| Training on purchased books is unsettled law: district rulings were narrow and a September 2026 appeals ruling went against fair use | The platform hosts tasks and runs evaluations and does not ingest books. With local training a user's training data stays on the user's machines; a hosted trainer would receive it under its own terms |
+| Training on purchased books is unsettled law: district rulings on books were narrow, and in September 2026 the Third Circuit upheld a ruling against fair use in Thomson Reuters v. Ross, a case about legal headnotes used to train a competing product, not about books | The platform hosts tasks and runs evaluations and does not ingest books. With local training a user's training data stays on the user's machines; a hosted trainer would receive it under its own terms |
 | Demand from enterprises for community-built evaluations is unproven | Stage 2 starts with the self-serve package, which a business can use without hiring anyone. Commissioning is added once builders have portfolios to show |
 | The platform is a development deployment, invite-only | Stage 1 begins with opening access |
 
