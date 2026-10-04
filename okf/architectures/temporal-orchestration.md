@@ -97,7 +97,7 @@ A pending bootstrap-image lane row needs a completed preparation marker matching
 
 The stored preparation identity includes the full configured runner reference. Explicit reference rotation invalidates queued proof; an unchanged reference keeps its exact digest even if its mutable tag moves. Actual Temporal build identities stay unchanged for publication deduplication. Missing policy blocks preparation and admission without discarding retained proof.
 
-Queued rows start one shared readiness probe and return a transient wait while it runs, releasing their activity slots. A later look consumes its task-local digest and reasons; completed verdicts last one second. Running phases await fresh metadata. Shutdown cancels and gathers background probes before closing runner transports, and rejected candidates never change the shared adapter.
+Queued rows share one readiness probe per runner and image reference, including recovered digests and completed publications. They return a transient wait while it runs, releasing their activity slots. A later look consumes that reference's task-local digest and reasons; completed verdicts last one second. Running phases await fresh metadata. Shutdown cancels and gathers background probes before closing runner transports, and rejected candidates never change the shared adapter.
 
 RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
 

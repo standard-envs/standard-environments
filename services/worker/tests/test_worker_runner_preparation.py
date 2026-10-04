@@ -311,6 +311,7 @@ async def test_completed_preparation_starts_a_fresh_boundary_deadline(
     assert job.runner_image_error is None
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
+    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at > datetime.now(UTC) - timedelta(seconds=5)
 
@@ -434,6 +435,7 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
     held_at = preparation_clock[0]
+    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at == held_at
     assert job.runner_image_workflow_id == preparation_identity(
@@ -447,6 +449,7 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
     runner._probe_mock.return_value = None
+    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_digest == digest
     assert job.runner_image_started_at is None

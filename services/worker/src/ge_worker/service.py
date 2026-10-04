@@ -573,9 +573,11 @@ class JobService:
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         configure_runner_publications(services)
         self._runner_probe_tasks: dict[
-            int, asyncio.Task[tuple[list[str], str | None]]
+            tuple[int, str | None], asyncio.Task[tuple[list[str], str | None]]
         ] = {}
-        self._runner_probe_verdicts: dict[int, tuple[float, list[str], str | None]] = {}
+        self._runner_probe_verdicts: dict[
+            tuple[int, str | None], tuple[float, list[str], str | None]
+        ] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -1989,13 +1991,13 @@ class JobService:
         return None
 
     async def _runner_image_reasons(
-        self, runner: Any, *, queued: bool
+        self, runner: Any, *, queued: bool, reference: str | None = None
     ) -> tuple[list[str], str | None]:
         """Read fresh image metadata at a preparation or phase-launch boundary."""
 
         async def probe() -> tuple[list[str], str | None]:
             """Return fresh reasons and this task's immutable image capture together."""
-            return await runner.inspect_runner_image()
+            return await runner.inspect_runner_image(reference)
 
         if not queued:
             return await probe()
@@ -2003,7 +2005,7 @@ class JobService:
         if tasks is None:
             self._runner_probe_tasks = tasks = {}
             self._runner_probe_verdicts = {}
-        key = id(runner)
+        key = (id(runner), reference)
         now = asyncio.get_running_loop().time()
         cached = self._runner_probe_verdicts.get(key)
         if cached is not None and cached[0] > now:
@@ -2029,12 +2031,6 @@ class JobService:
             digest,
         )
         return reasons, digest
-
-    async def _candidate_runner_reasons(
-        self, runner: Any, digest: str
-    ) -> tuple[list[str], str | None]:
-        """Inspect a job-local image candidate without changing the shared adapter."""
-        return await runner.inspect_runner_image(digest)
 
     async def _prepared_launch_runner(
         self, job: JobSubmission, session: AsyncSession
@@ -2255,7 +2251,9 @@ class JobService:
                 ) from exc
             if repository_of(recovered) != request.repository:
                 raise RunnerPreparationFailed("stored runner digest is foreign")
-            reasons, verified = await self._candidate_runner_reasons(runner, recovered)
+            reasons, verified = await self._runner_image_reasons(
+                runner, queued=job.status is RunStatus.PENDING, reference=recovered
+            )
         else:
             reasons, verified = await self._runner_image_reasons(
                 runner, queued=job.status is RunStatus.PENDING
@@ -2385,7 +2383,9 @@ class JobService:
             raise RunnerPreparationFailed(
                 "runner image preparation returned a foreign reference"
             )
-        reasons, verified = await self._candidate_runner_reasons(runner, digest)
+        reasons, verified = await self._runner_image_reasons(
+            runner, queued=job.status is RunStatus.PENDING, reference=digest
+        )
         if reasons and all(
             reason.startswith(f"runner_image_missing: {digest}")
             or probe_failed([reason])

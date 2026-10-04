@@ -1,5 +1,6 @@
 """Preparation, SQL admission and initial launch share one current image identity."""
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -248,7 +249,12 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
             assert row.runner_image_digest == first
             assert not h.batch.requests
             return
+        await asyncio.gather(*service._runner_probe_tasks.values())
+        assert await service._prepare_runner_image(session, row) == 10
         unavailable = False
+        service._runner_probe_verdicts.clear()
+        await service._runner_image_reasons(h.runner, queued=True, reference=first)
+        await asyncio.gather(*service._runner_probe_tasks.values())
         assert await service._prepare_runner_image(session, row) is None
         assert row.runner_image_started_at is None
         assert row.runner_image_digest == first
