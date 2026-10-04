@@ -74,7 +74,10 @@ async def require_local_docker() -> None:
             "the daemon; try again"
         ) from exc
     except asyncio.CancelledError:
-        # A cancelled request must not leave its probe waiting on the daemon.
+        # A cancelled request must not leave its probe waiting on the daemon. The
+        # kill is not awaited: the loop's child watcher reaps the process and closes
+        # its pipes (measured with a real subprocess), and waiting here would hold
+        # up the cancellation.
         if process.returncode is None:
             process.kill()
         raise

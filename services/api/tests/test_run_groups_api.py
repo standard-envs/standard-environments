@@ -387,6 +387,33 @@ async def test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe(
     assert probe.killed
 
 
+async def test_probe_that_exits_at_the_deadline_is_still_a_refusal(monkeypatch) -> None:
+    """A probe that has already exited when the deadline fires is not killed again."""
+    probe = _hang_the_docker_probe(monkeypatch)
+    calls = 0
+
+    async def hang_then_drain() -> tuple[bytes, bytes]:
+        """Outlive the deadline once, then answer the reap."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            probe.returncode = 0
+            await asyncio.sleep(3600)
+        return b"", b""
+
+    def already_gone() -> None:
+        """Fail the way asyncio does when asked to kill an exited process."""
+        raise ProcessLookupError
+
+    monkeypatch.setattr(probe, "communicate", hang_then_drain)
+    monkeypatch.setattr(probe, "kill", already_gone)
+    monkeypatch.setattr("ge_api.services.run_group_lanes._DOCKER_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(JobSubmissionRefused, match="Docker daemon did not respond"):
+        await _REAL_REQUIRE_LOCAL_DOCKER()
+    assert calls == 2
+
+
 async def test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable(
     monkeypatch,
 ) -> None:
