@@ -35,7 +35,7 @@ supersedes: []
 
 # General Environments: Vision and Plan
 
-Version 7, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
+Version 8, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
 
 ## Summary
 
@@ -114,7 +114,9 @@ Bringing your own sandbox is planned. It is one more thing a user can supply the
 
 Hosted sandboxes cost more than plain cloud machines. For the same reserved CPU and memory, the providers with public prices list at 1.4 to 4.7 times the Google machine the platform runs, and at 2 to 7 times Google's cheapest machine type. At list price for machine time alone, the platform's median run would cost $0.13 on E2B or Daytona, $0.19 on Modal and $0.23 on Runloop, against $0.06 on the platform's machine. So this route suits users who already pay for a sandbox, and the platform's own machines stay the low-cost default for most tasks.
 
-Hugging Face's sandboxes are the one cheaper exception, at $0.01 to $0.03 an hour: under $0.01 for a median run and $0.20 to $0.60 for a 20-hour run. They are experimental, and Harbor's adapter for them runs a single container from a prebuilt public image, without Docker Compose and without cutting off internet access. They are the first sandbox provider to onboard, for the tasks that fit those limits. The [pricing note](../research/sandbox-pricing-2026-10.md) has every figure and source.
+Hugging Face's sandboxes are the one cheaper exception, at $0.01 to $0.03 an hour: under $0.01 for a median run and $0.20 to $0.60 for a 20-hour run. They are experimental, and Harbor's adapter for them runs a single container from a prebuilt public image, without Docker Compose and without cutting off internet access. They are the first sandbox provider to onboard, for the tasks that fit those limits.
+
+GPU tasks are a separate case, and many of the long-running and machine-learning tasks need one. The platform's Google machines run T4 and L4 GPUs today. Hugging Face's GPU prices are close to Google's for those two ($0.40 against $0.54 an hour for a T4, $0.80 against $0.85 for an L4) and lower for larger GPUs. Harbor's Hugging Face adapter does not yet accept a task that asks for a GPU, so that route needs a patch. Harbor's GPU-capable sandboxes today are daytona, modal, gke, beam, opensandbox and prime. The [pricing note](../research/sandbox-pricing-2026-10.md) has every figure and source.
 
 Harbor's supported targets are the list to onboard:
 

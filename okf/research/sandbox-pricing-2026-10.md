@@ -15,7 +15,7 @@ sources: []
 verified:
   by: "claude-opus-5-5"
   at: "2026-10-04T17:55:00Z"
-  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API. The machine type was read from GE_GCPBATCH__MACHINE_TYPE in the root .env and the boot disk default from packages/ge-core/src/ge_core/config.py; an earlier revision wrongly used the Terraform defaults (e2-standard-4, 100 GiB). The Hugging Face section was read on huggingface.co/docs (jobs-pricing, the sandbox guide and concept pages, jobs-configuration), on Harbor's pre-integrated-sandboxes page and in the installed harbor 0.22.0 hf_sandbox.py. The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
+  method: "An Opus 5.5 research session fetched each provider's pricing page or pricing feed on 2026-10-04 and quoted the price lines; its full report with every quote is in the owner's notes under scratch/2026-10-04-vision-market/04-sandbox-pricing.md. Google prices came from the Cloud Billing Catalog API and AWS prices from the feeds behind the EC2 pricing pages. The writer re-read these on the live pages the same day: E2B's per-second vCPU and memory rates, Daytona's hourly rates, Hugging Face's Jobs price table and per-minute billing, Google Cloud Batch's 'no additional cost' statement and Prime Intellect's sandbox rates. The other rows were not re-read by the writer. Run durations were computed by the writer from all 3,371 run records returned by the development deployment's runs API. The machine type was read from GE_GCPBATCH__MACHINE_TYPE in the root .env and the boot disk default from packages/ge-core/src/ge_core/config.py; an earlier revision wrongly used the Terraform defaults (e2-standard-4, 100 GiB). The Hugging Face section was read on huggingface.co/docs (jobs-pricing, the sandbox guide and concept pages, jobs-configuration), on Harbor's pre-integrated-sandboxes page and in the installed harbor 0.22.0 hf_sandbox.py. GPU prices were read by the writer on 2026-10-04: Google's from the Cloud Billing Catalog API (us-central1 SKUs for N1 and G2 cores and memory and T4, L4, A100 and H100 GPUs), Hugging Face's from its Jobs pricing table, Modal's from modal.com/pricing; the GPU refusal was read in harbor/environments/base.py (_validate_gpu_support). The list-price cost per run is list price multiplied by recorded duration. The cloud spend of about $300 was stated by the owner on 2026-10-04 and was not read from a billing export."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
@@ -134,6 +134,25 @@ The limits, read in Hugging Face's docs and in the Harbor 0.22.0 adapter (`harbo
 - The adapter's default flavor is `cpu-basic`, and any Jobs flavor can be passed.
 
 Why the price is below a cloud machine's was not established.
+
+## GPU machines
+
+Prices per hour, on demand, read on 2026-10-04. Google's figures add the GPU to the machine it attaches to, in US regions. A Hugging Face flavor includes its machine. Modal lists the GPU alone and bills CPU and memory on top.
+
+| GPU | Google, machine and GPU | Google Spot | Hugging Face Jobs | Modal, GPU alone |
+|---|---|---|---|---|
+| T4 with 4 vCPU and 15 GiB | $0.54 (`n1-standard-4`) | $0.31 | $0.40 | $0.59 |
+| L4 with 8 vCPU and about 30 GiB | $0.85 (`g2-standard-8`) | $0.51 | $0.80 | $0.80 |
+| A10 or A10G | not priced here | not priced here | $1.00 small, $1.50 large | $1.10 |
+| A100 | $2.93 for the GPU alone | $1.76 | $2.50 (80 GB, 12 vCPU, 142 GB) | $2.10 (40 GB), $2.50 (80 GB) |
+| H100 or H200 | $9.80 for an H100 alone | $5.86 | $5.00 (H200, 23 vCPU, 256 GB) | $3.95 (H100), $4.54 (H200) |
+
+A 20-hour L4 run lists at $17.08 on Google and $16.00 on Hugging Face. A 20-hour T4 run lists at $10.80 and $8.00.
+
+- The platform's Google Batch lane registers T4 and L4 machines today (`ge_core/gcp_batch/gpus.py`).
+- Harbor's capability table lists GPU support for `daytona`, `modal`, `gke`, `beam`, `opensandbox` and `prime`.
+- `hf-sandbox` is not on that list. Harbor 0.22.0 refuses a task that asks for a GPU on an environment that does not declare GPU support, and the Hugging Face adapter declares none. Its `flavor` option does accept GPU flavors, and Hugging Face's dedicated sandboxes support GPUs, so running GPU tasks there needs a change to the adapter.
+- The 24-hour cap on a Hugging Face job applies to GPU runs too.
 
 ## When a sandbox is cheaper
 
