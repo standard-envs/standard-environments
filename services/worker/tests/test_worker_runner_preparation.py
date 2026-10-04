@@ -185,6 +185,8 @@ async def test_a_different_toolchain_starts_a_new_exact_run(preparation):
     service, job, runner, client, session, request = preparation
     job.runner_image_workflow_id = "other-contract"
     job.runner_image_error = "old failure"
+    assert await service._prepare_runner_image(session, job) == 10
+    client.runner_image_result.assert_not_awaited()
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_workflow_id == preparation_identity(
         request.workflow_id, runner.runner_image_reference
@@ -574,6 +576,10 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
     assert job.runner_image_run_id == "new-run"
     assert job.runner_image_started_at == held_at
     client.start_runner_image.assert_awaited_once_with(request)
+    client.runner_image_result.assert_awaited_with(request.workflow_id, "exact")
+
+    set_reasons([])
+    assert await service._prepare_runner_image(session, job) == 10
     client.runner_image_result.assert_awaited_with(request.workflow_id, "new-run")
 
     set_reasons([])

@@ -227,6 +227,8 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
             assert persisted.workflow_run_id == "new-owner"
             assert persisted.runner_image_run_id is None
     else:
+        assert await service._prepare_runner_image(session, row) == 10
+        client.runner_image_result.assert_not_awaited()
         with pytest.raises(RunnerPreparationFailed, match="durable run observation"):
             await service._prepare_runner_image(session, row)
 

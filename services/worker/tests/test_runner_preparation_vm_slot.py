@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_durability import FakeRunner, make_service
 from test_runner_preparation_capacity_recovery import _held_handle
 
@@ -209,27 +209,28 @@ async def test_vm_slot_blocks_held_resume_then_serializes_two_physical_callbacks
         await _cleanup(factory, ids)
 
 
-async def test_vm_slot_owner_loss_after_commit_refuses_provider_create(engine):
+async def test_vm_slot_owner_loss_after_commit_refuses_provider_create(
+    engine, monkeypatch
+):
     """A replacement workflow taking ownership after the claim prevents creation."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     ids = await _rows(factory)
     creates = []
     service = _service(factory, creates)
-    original = service._relock_owned
-    calls = 0
+    original = AsyncSession.scalar
 
-    async def takeover(session, job_id, owner, **kwargs):
+    async def takeover(session, statement, **kwargs):
         """Take over only after the slot checkpoint releases its row lock."""
-        nonlocal calls
-        calls += 1
-        if calls == 2:
+        if statement._for_update_arg is None and statement.get_execution_options().get(
+            "populate_existing"
+        ):
             async with factory() as replacement:
-                row = await replacement.get(JobSubmission, job_id)
+                row = await replacement.get(JobSubmission, ids[0])
                 row.workflow_run_id = "new-owner"
                 await replacement.commit()
-        return await original(session, job_id, owner, **kwargs)
+        return await original(session, statement, **kwargs)
 
-    service._relock_owned = takeover
+    monkeypatch.setattr(AsyncSession, "scalar", takeover)
     try:
         async with factory() as session:
             row = await session.get(JobSubmission, ids[2])
@@ -339,8 +340,8 @@ async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
         assert sibling_id in admission.blocked_job_ids
 
 
-async def test_slot_post_checkpoint_lock_blocks_owner_update_until_release(engine):
-    """The weaker key lock still fences ownership writes until the poll releases it."""
+async def test_slot_checkpoint_releases_lock_and_fences_owner_update(engine):
+    """An owner update commits promptly but cannot authorize the captured phase."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     ids = await _rows(factory)
     service = _service(factory, [])
@@ -356,24 +357,19 @@ async def test_slot_post_checkpoint_lock_blocks_owner_update_until_release(engin
                 await challenger.execute(
                     sa.text("SET LOCAL statement_timeout = '200ms'")
                 )
-                with pytest.raises(sa.exc.DBAPIError, match="statement timeout"):
-                    await challenger.execute(
-                        sa.update(JobSubmission)
-                        .where(JobSubmission.job_id == ids[0])
-                        .values(workflow_run_id="new-owner")
-                    )
-                await challenger.rollback()
-            await owned.commit()
-        async with factory() as challenger:
-            await challenger.execute(
-                sa.update(JobSubmission)
-                .where(JobSubmission.job_id == ids[0])
-                .values(workflow_run_id="new-owner")
-            )
-            await challenger.commit()
-            assert (
-                await challenger.get(JobSubmission, ids[0])
-            ).workflow_run_id == "new-owner"
+                await challenger.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == ids[0])
+                    .values(workflow_run_id="new-owner")
+                )
+                await challenger.commit()
+                assert (
+                    await challenger.get(JobSubmission, ids[0])
+                ).workflow_run_id == "new-owner"
+            with pytest.raises(store.StaleRun):
+                await service._checkpoint_runner_preparation(
+                    owned, row, row.external_ref, False
+                )
     finally:
         await _cleanup(factory, ids)
 
@@ -456,7 +452,7 @@ async def test_ordinary_future_vm_handle_stays_counted_without_gcp_parsing(
 
 @pytest.mark.parametrize("change", ["clear_claim", "advance_phase"])
 async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
-    engine, tmp_path, change
+    engine, tmp_path, monkeypatch, change
 ):
     """A changed same-owner handle cannot authorize the old captured GCP phase."""
     from ge_core.gcp_batch.handle import BatchPhase, PhaseRecord
@@ -486,19 +482,23 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
         await session.commit()
     service = _service(factory, [], crash=False)
     service._services = SimpleNamespace(runner_for=lambda _: h.runner)
-    original_relock = service._relock_owned
+    original_read = AsyncSession.scalar
     changed_ref = []
     observed = []
     original_create = h.batch.create_job
 
-    async def change_after_checkpoint(session, row_id, owner, **kwargs):
+    async def change_after_checkpoint(session, statement, **kwargs):
         """Replace only the handle after commit; the workflow owner stays identical."""
-        if kwargs.get("key_share") and not changed_ref:
+        if (
+            statement._for_update_arg is None
+            and statement.get_execution_options().get("populate_existing")
+            and not changed_ref
+        ):
             async with factory() as writer:
-                current = await writer.get(JobSubmission, row_id)
+                current = await writer.get(JobSubmission, job_id)
                 typed = GcpBatchHandle.model_validate_json(current.external_ref)
                 if typed.live().runner_preparation_slot_acquired_at is None:
-                    return await original_relock(session, row_id, owner, **kwargs)
+                    return await original_read(session, statement, **kwargs)
                 assert typed.live().runner_preparation_slot_acquired_at is not None
                 if change == "clear_claim":
                     live = typed.live().model_copy(
@@ -516,7 +516,7 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
                 changed_ref.append(current.external_ref)
                 assert current.workflow_run_id == "same-owner"
                 await writer.commit()
-        return await original_relock(session, row_id, owner, **kwargs)
+        return await original_read(session, statement, **kwargs)
 
     async def create(request):
         """Record the durable capacity census at actual GCP provider creation."""
@@ -541,7 +541,7 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
         """Exercise real _place beneath the actual worker preparation callback."""
         return await h.runner.status(handle)
 
-    service._relock_owned = change_after_checkpoint
+    monkeypatch.setattr(AsyncSession, "scalar", change_after_checkpoint)
     service._runner_status = actual_status
     h.batch.create_job = create
     try:

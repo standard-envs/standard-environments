@@ -2332,8 +2332,19 @@ class JobService:
                         f"job {job.job_id} changed before runner build checkpoint"
                     )
                 job = current
+                if (
+                    await self._runner_policy_identity(
+                        session, runner, job.environment, request.workflow_id
+                    )
+                    is None
+                ):
+                    delay = self._wait_for_selected_runner_policy(job)
+                    await session.flush()
+                    return delay
                 job.runner_image_run_id = started.run_id
+                job.last_error = "Preparing runner image"
                 await session.commit()
+                return IMAGE_PUBLISH_LOOK_SECONDS
             job.last_error = "Preparing runner image"
             digest = await client.runner_image_result(
                 request.workflow_id, job.runner_image_run_id
@@ -3667,14 +3678,12 @@ class JobService:
         session: AsyncSession,
         job_id: UUID,
         run_id: str | None,
-        *,
-        key_share: bool = False,
     ) -> JobSubmission | None:
         """The row locked again for this run, or None once another run owns it."""
         row = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id == job_id)
-            .with_for_update(key_share=key_share)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
         if row is None or row.workflow_run_id != run_id:
@@ -4103,10 +4112,14 @@ class JobService:
             await session.flush()
         checkpoint_ref = current.external_ref
         await session.commit()
-        # NO KEY UPDATE fences ownership writes while allowing observer FK reads.
-        current = await self._relock_owned(session, job.job_id, owner, key_share=True)
+        current = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .execution_options(populate_existing=True)
+        )
         if (
             current is None
+            or current.workflow_run_id != owner
             or current.status is not RunStatus.RUNNING
             or current.terminal_status is not None
             or current.cancel_requested_at is not None
@@ -4143,9 +4156,14 @@ class JobService:
             current.runner_image_started_at = datetime.now(UTC)
         await session.flush()
         await session.commit()
-        current = await self._relock_owned(session, job.job_id, owner, key_share=True)
+        current = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .execution_options(populate_existing=True)
+        )
         if (
             current is None
+            or current.workflow_run_id != owner
             or current.status is not RunStatus.RUNNING
             or current.terminal_status is not None
             or current.cancel_requested_at is not None

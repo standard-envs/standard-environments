@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_durability import FakeRunner, make_service
 
 from ge_api.db.tables import JobSubmission, RunnerHandle
@@ -133,6 +133,9 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
     else:
         monkeypatch.setattr(first.runner, "_write_handle", crash_after_durable_write)
     try:
+        if during_probe:
+            assert await service_for(first).poll_once(handle.job_id, "owner")
+            client.runner_image_result.assert_not_awaited()
         with pytest.raises(HostLost):
             await service_for(first).poll_once(handle.job_id, "owner")
         async with factory() as reader:
@@ -212,12 +215,14 @@ async def test_preparation_checkpoint_rechecks_committed_owner_and_handle(
         await writer.commit()
     service = JobService.__new__(JobService)
     service._sessionmaker = factory
-    original = service._relock_owned
+    original = AsyncSession.scalar
     committed = typed.model_copy(update={"cancel_requested": True}).model_dump_json()
 
-    async def replace_after_commit(session, job_id, owner, **kwargs):
+    async def replace_after_commit(session, statement, **kwargs):
         """Change ownership or handle after the first durable checkpoint commit."""
-        if kwargs.get("key_share"):
+        if statement._for_update_arg is None and statement.get_execution_options().get(
+            "populate_existing"
+        ):
             async with factory() as writer:
                 row = await writer.get(JobSubmission, job_id)
                 if changed == "owner":
@@ -227,9 +232,9 @@ async def test_preparation_checkpoint_rechecks_committed_owner_and_handle(
                         update={"budget_expired": True}
                     ).model_dump_json()
                 await writer.commit()
-        return await original(session, job_id, owner, **kwargs)
+        return await original(session, statement, **kwargs)
 
-    monkeypatch.setattr(service, "_relock_owned", replace_after_commit)
+    monkeypatch.setattr(AsyncSession, "scalar", replace_after_commit)
     try:
         async with service._owned_session(job_id, "owner") as session:
             row = await session.get(JobSubmission, job_id)

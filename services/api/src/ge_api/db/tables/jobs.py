@@ -312,6 +312,8 @@ class JobSubmission(Base):
             "orchestration IN ('temporal', 'external')", name="orchestration_known"
         ),
         sa.CheckConstraint(
+            # The dependent rollout layer (#640) maps runner_image holds in all
+            # three API projections through the shared sandbox-stage helpers.
             "wait_reason IS NULL OR wait_reason IN ('image_publish', "
             "'sandbox_preflight', 'runner_image', 'capacity', 'studio_lane', "
             "'group_concurrency', "

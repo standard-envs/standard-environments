@@ -5974,7 +5974,6 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Restarting the worker joins the recorded run without consuming an attempt."""
-    from contextvars import ContextVar
     from types import SimpleNamespace
 
     from cryptography.hazmat.primitives import serialization
@@ -5983,6 +5982,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     from ge_api.services.temporal_control import StartedImages
     from ge_core import runner_build_admission
     from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+    from ge_core.gcp_batch.testing import Harness, batch_settings
     from ge_core.runner_images import RunnerImageRequest
     from ge_worker.testing import bind_all, select_runner_policy
 
@@ -6034,11 +6034,12 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     digest = request.repository + "@sha256:" + "c" * 64
     pending = True
     adopted: list[str] = []
-    runner = GcpBatchRunner.__new__(GcpBatchRunner)
-    runner._settings = SimpleNamespace(runner_image=request.repository + ":main")
-    runner._prepared_runner_image = None
-    runner._contract_reason_generation = 0
-    runner._launch_runner_image = ContextVar("durable_test_image", default=None)
+    runner = Harness(
+        tmp_path / "gcp",
+        settings=batch_settings().model_copy(
+            update={"runner_image": request.repository + ":main"}
+        ),
+    ).runner
     original_adopt = GcpBatchRunner.adopt_runner_image
 
     async def reason(self, *, refresh=False):
@@ -6102,6 +6103,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     )
     monkeypatch.setattr(restarted, "_runner_for", lambda _: runner)
     monkeypatch.setattr(restarted, "_images_client", lambda: client)
+    assert await restarted.prepare(job.job_id, owner) == 10
     assert await restarted.prepare(job.job_id, owner) == 10
     pending = False
     assert await restarted.prepare(job.job_id, owner) is None

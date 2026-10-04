@@ -2173,8 +2173,16 @@ class GcpBatchRunner:
             skip_quota_check=skip_quota_check,
             capacity_acquired_at=acquired_at,
         )
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         typed = typed.model_copy(update={"advance_pending": intent})
         await self._write_handle(typed)
+        await checkpoint_runner_preparation(
+            typed.model_dump_json(),
+            preparing=typed.live().runner_preparation_held_at is not None,
+        )
         try:
             view = await self._create_job(request)
         except BatchJobExists as exc:
