@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-03T22:16:33.855242Z"
+timestamp: "2026-10-04T06:19:19Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -74,10 +74,12 @@ parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
 records `forked_from_digest` (a fork stores one new object, its renamed `task.toml`,
 plus a manifest derived from the parent's entries; `forks.rewrite_task_name` edits the
 in-memory `task.toml` of the parent's manifest tree, so no bundle is copied:
-`test_a_fork_stores_one_file_and_a_manifest`), and is `accepted` when its parent is, so the
-approved-source checks in `sandbox.py` treat it like its parent. Any
-other parent state starts the fork as `draft`: a mid-review state has no
-submission or gate row behind it on the fork. A parent whose Compose the runtime
+`test_a_fork_stores_one_file_and_a_manifest`), and inherits `accepted` from an
+accepted parent only when the fork has no
+Skill2Env origin, so ordinary accepted forks retain their approved-source access.
+Generated-lineage forks remain private drafts with fresh unapproved origins, even
+after parent security approval. Any other parent state starts the fork as `draft`:
+a mid-review state has no submission or gate row behind it on the fork. A parent whose Compose the runtime
 refuses (published before admission checked it, 2026-10-02) is refused with
 `ForkRefused` naming the file and reason before any object is stored
 (`test_forking_a_task_published_before_admission_is_a_refusal`).
@@ -115,7 +117,11 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
 pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate
-owned-version append accepts exact task IDs and digests without requiring a fork. `PUT /custom-benchmarks/{id}/tasks` takes the full list in
+owned-version append accepts exact task IDs and digests without requiring a fork.
+It checks the benchmark owner's task ownership even when an administrator acts,
+and locks sorted tasks before the benchmark to agree with private saves.
+It refreshes the benchmark under its final lock before checking archived state.
+`PUT /custom-benchmarks/{id}/tasks` takes the full list in
 its new order with `expected_task_ids`, the members the client read; a member
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale

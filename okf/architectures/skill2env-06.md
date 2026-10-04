@@ -8,8 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/db/schema_revision.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-03T03:42:26Z"
-  method: "Read against this component in the restacked local implementation; hosted acceptance is deferred."
+  at: "2026-10-04T06:19:19Z"
+  method: "Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -25,6 +25,9 @@ covers:
   - "services/api/src/ge_api/db/tables/skill2env.py"
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/forks.py"
+  - "services/api/tests/test_skill2env_benchmark_feedback.py"
+  - "services/api/tests/test_skill2env_fork_feedback.py"
   - "services/api/src/ge_api/services/run_visibility.py"
   - "services/api/src/ge_api/services/skill2env.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
@@ -48,3 +51,7 @@ The owner lock and active-conversion check precede native preflight refresh, so 
 
 The benchmark append endpoint ships its generated OpenAPI contract in this layer.
 Its documentation links to this note so intermediate revisions have no missing target.
+
+Exact-version benchmark append validates task ownership against the benchmark owner, including when an administrator acts for that owner. Sorted task locks precede the benchmark update lock, matching private-save membership repointing; live benchmark state is checked under its lock. PostgreSQL regressions exercise administrator ownership and concurrent append/save without reversing lock order.
+
+Forks with generated lineage remain private drafts with a new unapproved origin, even when the parent has security approval and accepted review state. Ordinary accepted task forks retain their existing state inheritance. Database publication guards stay unchanged; generated fork approval is never copied from the parent.

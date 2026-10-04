@@ -431,9 +431,28 @@ async def append_owned_tasks(
     benchmark_id: UUID,
     references: Sequence[tuple[UUID, str]],
 ) -> CustomBenchmark:
-    """Append exact owned versions under the benchmark lock, ignoring
-    identical members."""
+    """Lock exact owner tasks before their benchmark, ignoring identical members."""
+    benchmark = await load_owned(session, principal, benchmark_id)
+    require_live(benchmark)
+    wanted = dict(references)
+    if len(wanted) != len(references):
+        raise CustomBenchmarkInvalid("a task may appear only once")
+    tasks = list(
+        await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(wanted), Task.contributor_id == benchmark.owner_id)
+            .order_by(Task.task_id)
+            .with_for_update(read=True)
+        )
+    )
+    if len(tasks) != len(wanted) or any(
+        wanted[task.task_id] != task.digest for task in tasks
+    ):
+        raise CustomBenchmarkInvalid(
+            "select exact task versions belonging to this benchmark's owner"
+        )
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    await session.refresh(benchmark)
     require_live(benchmark)
     current = {
         row.task_id: row.task_digest
@@ -443,21 +462,6 @@ async def append_owned_tasks(
             )
         )
     }
-    wanted = dict(references)
-    if len(wanted) != len(references):
-        raise CustomBenchmarkInvalid("a task may appear only once")
-    tasks = list(
-        await session.scalars(
-            sa.select(Task)
-            .where(Task.task_id.in_(wanted), Task.contributor_id == principal.user_id)
-            .order_by(Task.task_id)
-            .with_for_update(read=True)
-        )
-    )
-    if len(tasks) != len(wanted) or any(
-        wanted[task.task_id] != task.digest for task in tasks
-    ):
-        raise CustomBenchmarkInvalid("select exact task versions you own")
     by_id = {task.task_id: task for task in tasks}
     additions = []
     for task_id, digest in references:
