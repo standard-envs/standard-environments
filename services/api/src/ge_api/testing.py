@@ -916,9 +916,5 @@ def refusal_left_revision_at_or_above(version: str, refuser: str) -> bool:
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
     heads = ScriptDirectory.from_config(config).get_heads()
-    return version in {
-        revision.revision
-        for revision in ScriptDirectory.from_config(config).iterate_revisions(
-            heads[0], refuser
-        )
-    }
+    above = ScriptDirectory.from_config(config).iterate_revisions(heads[0], refuser)
+    return version == refuser or version in {rev.revision for rev in above}
