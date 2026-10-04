@@ -34,7 +34,7 @@ supersedes: []
 
 # General Environments: Vision and Plan
 
-Version 3, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
+Version 3.1, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
 
 ## Summary
 
@@ -97,7 +97,7 @@ Model calls are paid with the user's own credentials. There are three routes.
 
 Evaluation runs use many tokens, and where a provider offers both, a subscription usually costs less than per-token billing. Harbor documents one subscription token and Prime Intellect documents none.
 
-A provider's subscription route is offered only after its terms and its technical route are confirmed. Gemini subscription sign-in is refused on that basis.
+Each subscription runs only through the vendor's own unmodified CLI. For Claude Code, Anthropic's terms describe this case: a product may run the unmodified Claude Code in hosted sandboxes when each user signs in with their own plan and that usage is billed to the user. A provider's subscription route is offered only after its terms and its technical route are confirmed. Gemini subscription sign-in is refused on that basis.
 
 ## Compute and sandboxes
 
@@ -217,7 +217,7 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 | Review capacity limits supply. Terminal-Bench 2.0 kept 89 of 229 submitted tasks | The validity gate and the calibration views do part of a reviewer's work before a human looks |
 | A gated marketplace already serves labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established |
 | Provider terms restrict training a model on frontier-model outputs | Build the training handoff around open-weight teacher models and the user's own data, and show each provider's terms at export |
-| Subscription sign-in in a hosted platform has written conditions from Anthropic, and Google calls third-party use of Gemini CLI sign-in a violation | Keep API keys and local models as the base path, hold each subscription route to the provider's written conditions, and take legal review before public launch |
+| Subscription terms differ by provider. Anthropic allows a hosted, unmodified Claude Code with each user's own plan, says products built on its Agent SDK should use API keys, and says developers may not store Claude.ai session tokens. Google calls third-party use of Gemini CLI sign-in a violation | Run subscriptions only through the vendor's own unmodified CLI, never through another client. Before adding Claude subscriptions, ask Anthropic how a sign-in token held in the vault is treated |
 | Training on purchased books is unsettled law: district rulings were narrow and a September 2026 appeals ruling went against fair use | The platform hosts tasks and runs evaluations. A user's training data stays with the user, and the platform does not ingest books |
 | Demand from enterprises for community-built evaluations is unproven | Stage 3 starts with lab requests and task sales, where prices and buyers are documented |
 | The platform is a development deployment, invite-only | Stage 1 begins with opening access |
