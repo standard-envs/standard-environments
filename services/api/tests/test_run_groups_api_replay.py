@@ -16,7 +16,6 @@ from run_groups_api_support import (
     _digest,
     _listed_codex,
     _model_route,
-    _ready_local_docker,  # noqa: F401 - autouse
     _request,
     _request_with_retry,
     _retry_policy,

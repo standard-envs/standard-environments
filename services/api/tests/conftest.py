@@ -27,6 +27,18 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 )
 
 
+@pytest.fixture(autouse=True)
+def _ready_local_docker(monkeypatch) -> None:
+    """No API test reaches the host's Docker daemon; a test of the probe restores
+    `run_groups_api_support._REAL_REQUIRE_LOCAL_DOCKER` itself."""
+
+    async def ready() -> None:
+        """Report the local Docker lane as reachable."""
+        return None
+
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
+
+
 def fake_live_catalog_service(**slugs_by_provider: list):
     """Hermetic live catalogs by provider id (191): CI has no keys. An entry is
     a slug, or `(slug, efforts)`; stored CLI lists use `seed_cli_listing`."""
