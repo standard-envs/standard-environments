@@ -3469,8 +3469,14 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     except Exception as verification_error:
                         raise integrity_error from verification_error
                     expected = len(dataset.trials) - len(converged.skipped)
+                    # Every run already sits in another publication: a concurrent
+                    # importer finished the work, which is the safe end state.
+                    all_elsewhere = bool(dataset.trials) and all(
+                        issue.code == "attached_to_other_publication"
+                        for issue in converged.skipped
+                    )
                     if (
-                        expected > 0
+                        (expected > 0 or all_elsewhere)
                         and converged.candidate_runs == expected
                         and converged.candidate_analyses == expected
                         and converged.would_create_runs == 0

@@ -313,7 +313,11 @@ async def test_concurrent_projection_race_is_reported_as_an_idempotent_replay(
 
 
 async def _race_with_skipped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, skipped: int
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    skipped: int,
+    code: str = "task_not_published",
 ) -> int:
     """Run the apply race for a three-trial dataset whose plan skips `skipped`."""
     dataset = _dataset("example/a")
@@ -321,8 +325,7 @@ async def _race_with_skipped(
         "example/a", UUID("11111111-1111-4111-8111-111111111111")
     )
     issues = tuple(
-        CliRunImportIssue("task_not_published", f"task {n} is not published")
-        for n in range(skipped)
+        CliRunImportIssue(code, f"task {n} is not published") for n in range(skipped)
     )
     kept = 3 - skipped
 
@@ -382,6 +385,18 @@ async def test_race_recovery_counts_only_the_trials_the_plan_kept(
     [report] = document["datasets"]
     assert report["already_present"] == 4
     assert len(report["skipped"]) == 1
+
+
+async def test_race_recovery_converges_when_every_run_sits_in_another_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent importer that won every run leaves the safe end state."""
+    assert (
+        await _race_with_skipped(
+            tmp_path, monkeypatch, skipped=3, code="attached_to_other_publication"
+        )
+        == 0
+    )
 
 
 async def test_race_recovery_does_not_converge_when_every_task_is_skipped(

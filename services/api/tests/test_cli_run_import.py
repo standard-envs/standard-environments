@@ -954,7 +954,9 @@ async def test_plan_forwards_the_pinned_publication_identity(
         assert publication_dataset_id == expected_publication_dataset_id
         return type("Publication", (), {"dataset_id": publication_dataset_id})()
 
-    async def resolve(session, artifact, *, publication_dataset_id=None):
+    async def resolve(
+        session, artifact, *, publication_dataset_id=None, attach_by_name=True
+    ):
         selected.append(publication_dataset_id)
         return cli_run_import.CanonicalTarget(
             publication=type(
@@ -1007,7 +1009,9 @@ async def test_plan_resolves_one_publication_for_all_unpinned_trials(
         assert publication_dataset_id is None
         return type("Publication", (), {"dataset_id": resolved_publication_id})()
 
-    async def resolve(session, artifact, *, publication_dataset_id=None):
+    async def resolve(
+        session, artifact, *, publication_dataset_id=None, attach_by_name=True
+    ):
         selected.append(publication_dataset_id)
         return cli_run_import.CanonicalTarget(
             publication=type(
@@ -2065,3 +2069,111 @@ async def test_run_already_imported_against_another_publication_is_skipped(
     assert report.created_runs == 0
     assert {issue.code for issue in report.skipped} == {"attached_to_other_publication"}
     assert len(report.skipped) == 3
+
+
+async def test_shared_task_digest_in_a_newer_publication_is_skipped_not_a_conflict(
+    session, users, tmp_path: Path
+) -> None:
+    """A run whose digest also matches the newer publication is skipped, not fatal."""
+    _, tasks = await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    second = await _publication_sharing_tasks(session, tasks)
+
+    report = await _apply(
+        session, replace(inventory, publication_dataset_id=second), tmp_path
+    )
+
+    assert report.created_runs == 0
+    assert {issue.code for issue in report.skipped} == {"attached_to_other_publication"}
+
+
+async def test_imported_trial_whose_task_name_changed_is_a_conflict_not_a_skip(
+    session, users, tmp_path: Path
+) -> None:
+    """A replayed trial that now names an unpublished task is changed evidence."""
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    changed = replace(
+        inventory,
+        trials=(
+            replace(
+                inventory.trials[0],
+                task_name="example/renamed",
+                source_task_id_hint=None,
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="changed or attribution differs"):
+        await _apply(session, changed, tmp_path)
+
+
+async def test_run_imported_for_a_different_dataset_is_a_conflict(
+    session, users, tmp_path: Path
+) -> None:
+    """Reusing a source trial from another catalog dataset never reads as a replay."""
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    other = Dataset(
+        name="example/other",
+        org="example",
+        version="1.0.0",
+        content_hash=_digest("other-dataset"),
+        task_count=0,
+    )
+    session.add(other)
+    await session.flush()
+    publication = CanonicalDatasetPublication(
+        dataset_id=other.dataset_id,
+        name=other.name,
+        version=other.version,
+        source_revision_kind="git_commit",
+        source_revision_value=_commit("other"),
+        manifest_digest=_digest("other-manifest"),
+        manifest_format="ge.harbor-dataset-manifest/v1",
+        converter_name="harbor-convert",
+        converter_version="1",
+        converter_source_commit=_commit("other-converter"),
+        converter_mapping_digest=_digest("other-mapping"),
+        harbor_version="1",
+        source_upstream="https://example.invalid/other",
+        source_digest=_digest("other-source"),
+        license_expression="Apache-2.0",
+        license_source="https://example.invalid/LICENSE",
+        notices=[],
+        created_by=ADMIN.user_id,
+    )
+    session.add(publication)
+    await session.flush()
+
+    with pytest.raises(CliRunImportConflict, match="already occupied"):
+        await cli_run_import._refuse_run_imported_elsewhere(  # type: ignore[attr-defined]
+            session, publication, inventory.trials[0]
+        )
+
+
+async def test_existing_publication_evidence_still_requires_the_exact_digest(
+    session, users, tmp_path: Path
+) -> None:
+    """Evidence repairs keep the documented exact-digest rule; no name fallback."""
+    publication_id, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    mismatched = replace(
+        inventory,
+        publication_dataset_id=publication_id,
+        existing_publication_evidence=True,
+        trials=(
+            replace(first, executed_task_digest=_digest("older")),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
+        await _apply(session, mismatched, tmp_path)

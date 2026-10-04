@@ -136,12 +136,14 @@ async def resolve_canonical_target(
     artifact: CliTrialArtifact,
     *,
     publication_dataset_id: UUID | None = None,
+    attach_by_name: bool = True,
 ) -> CanonicalTarget:
     publication = await _resolve_canonical_publication(
         session,
         artifact.catalog_dataset_id,
         publication_dataset_id=publication_dataset_id,
     )
+    await _refuse_run_imported_elsewhere(session, publication, artifact)
     if artifact.source_task_id_hint is not None:
         named_source_ids = set(
             (
@@ -184,6 +186,8 @@ async def resolve_canonical_target(
     )
     matched_by_name = False
     if not rows:
+        if not attach_by_name:
+            raise CliRunImportConflict("canonical task attribution is missing")
         rows = await _published_task_by_name(session, publication, artifact)
         matched_by_name = True
     if len(rows) > 1:
@@ -199,24 +203,42 @@ async def resolve_canonical_target(
     return CanonicalTarget(publication, membership, task, matched_by_name)
 
 
+async def _refuse_run_imported_elsewhere(
+    session: AsyncSession,
+    publication: CanonicalDatasetPublication,
+    artifact: CliTrialArtifact,
+) -> None:
+    """A run already imported against another publication is skipped, never moved."""
+    row = (
+        await session.execute(
+            sa.select(CliJobImport.dataset_id, CanonicalDatasetPublication.name)
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id == CliJobImport.dataset_id,
+            )
+            .where(
+                CliJobImport.source_trial_id == artifact.source_trial_id,
+                CliJobImport.projection_kind == CLI_TASK_RUN,
+                CliJobImport.dataset_id != publication.dataset_id,
+            )
+        )
+    ).first()
+    if row is None:
+        return
+    if row.name != publication.name:
+        raise CliRunImportConflict("source trial identity is already occupied")
+    raise CliRunAttachedElsewhere(
+        f"run of {artifact.task_name} is already imported against another "
+        "publication of this dataset"
+    )
+
+
 async def _published_task_by_name(
     session: AsyncSession,
     publication: CanonicalDatasetPublication,
     artifact: CliTrialArtifact,
 ) -> list[sa.Row[tuple[CanonicalDatasetTask, Task]]]:
     """The published task of this exact name, whatever its digest; none is guessed."""
-    elsewhere = await session.scalar(
-        sa.select(CliJobImport.dataset_id).where(
-            CliJobImport.source_trial_id == artifact.source_trial_id,
-            CliJobImport.projection_kind == CLI_TASK_RUN,
-            CliJobImport.dataset_id != publication.dataset_id,
-        )
-    )
-    if elsewhere is not None:
-        raise CliRunAttachedElsewhere(
-            f"run of {artifact.task_name} is already imported against another "
-            "publication of this dataset"
-        )
     rows = list(
         (
             await session.execute(
@@ -236,6 +258,13 @@ async def _published_task_by_name(
         ).all()
     )
     if not rows:
+        if await session.scalar(
+            sa.select(CliJobImport.job_id).where(
+                CliJobImport.source_trial_id == artifact.source_trial_id,
+                CliJobImport.projection_kind == CLI_TASK_RUN,
+            )
+        ):
+            raise CliRunImportConflict("source trial changed or attribution differs")
         raise CliRunTaskNotPublished(
             f"task {artifact.task_name} is not published in this dataset"
         )
@@ -609,6 +638,7 @@ async def _plan(
                 session,
                 artifact,
                 publication_dataset_id=publication_dataset_id,
+                attach_by_name=not inventory.existing_publication_evidence,
             )
         except CliRunTaskNotPublished as exc:
             skipped.append(CliRunImportIssue(exc.code, str(exc), artifact.trial_ref))

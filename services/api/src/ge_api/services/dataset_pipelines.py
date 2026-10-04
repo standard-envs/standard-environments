@@ -215,6 +215,8 @@ async def list_cli_run_followup_candidates(
     candidate_run = aliased(DatasetPipelineRun)
     candidate_publication = aliased(CanonicalDatasetPublication)
     imported_publication = aliased(CanonicalDatasetPublication)
+    # By design a partial import also suppresses the dataset: skipped tasks are reported
+    # and finished with an explicit `cli-runs --dataset` run, not by this discovery.
     already_imported = sa.exists(
         sa.select(CliJobImport.job_id)
         .join(
