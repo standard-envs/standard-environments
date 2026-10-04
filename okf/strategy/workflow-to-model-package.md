@@ -45,13 +45,13 @@ A small or medium-sized business that has a repeatable workflow, internal docume
 
 1. **Describe.** The user writes what they want automated in plain language, for example "match supplier invoices to purchase orders and flag the exceptions".
 2. **Assemble.** Search turns the description into a task set. A language model scores library tasks against the description, the user reviews the shortlist, and the chosen tasks are forked into a private custom benchmark.
-3. **Split train and test.** The private benchmark is divided once into a training set and a held-out test set. The test set is the evaluation. It is never trained on, because a model trained on its own test overfits it and the score stops meaning anything.
-4. **Baseline.** Candidate open models run on the held-out set. A frontier model can run beside them as a reference for what is achievable.
+3. **Split train and test.** The private benchmark is divided once into a training set, a small validation set and a held-out test set. The test set is the final evaluation. It is never trained on and never used to adjust training, because a model tuned on its own test overfits it and the score stops meaning anything.
+4. **Baseline.** Candidate open models run on the validation and test sets. A frontier model can run beside them as a reference for what is achievable.
 5. **Teach the domain.** The chosen model continues pretraining on the business's internal documents and data, on the business's hardware or a hosted trainer.
-6. **Measure.** The held-out set runs again. The change from the baseline shows what the documents alone added, and the training is adjusted if it added little.
+6. **Measure.** The validation set runs again. The change from its baseline shows what the documents alone added, and the training is adjusted if it added little.
 7. **Add training tasks of your own.** The business adds tasks built from its own work, and the model is meant to fit them closely. They come from two sources. A task-generation package turns internal documents into tasks. The trace-to-skill and skill2env packages turn the business's own agent traces into tested skills and then into tasks. These tasks are split before any training. Most join the training set. Reviewed ones that are set aside form a second test set, which never enters training and is scored separately. Before post-training, that set is scored with the original model and with the domain-taught one, which gives the workflow its own baseline.
 8. **Post-train.** The model trains on its graded attempts at the training tasks.
-9. **Measure again.** The held-out test set gives the final score against the baseline and the step 6 score. The set-aside own tasks are scored again, and the change from their baseline shows what training added on the business's own work.
+9. **Measure again.** The held-out test set runs for the first time since the baseline and gives the final score. The set-aside own tasks are scored again, and the change from their baseline shows what training added on the business's own work.
 10. **Keep it.** The two test sets become the business's release check. They run after each new batch of training data and from the command line as a check before each deploy.
 
 The package documents more than one training route (continued pretraining, supervised fine-tuning, training on graded runs) and says which fits which case.
@@ -60,11 +60,11 @@ The package documents more than one training route (continued pretraining, super
 
 | Piece | State | Status |
 |---|---|---|
-| Task library with labels | Every published task is labelled by domain, capability and environment (12, 16 and 9 values) by the Jev classifier | Built |
+| Task library with labels | The Jev classifier labels every published task by domain and capability, and by environment where it is confident enough (12, 16 and 9 values) | Built |
 | Keyword search | Search across benchmarks and inside task titles, summaries and tags | Built |
 | Workflow search | Rank library tasks against a plain-language description | To build |
 | Private benchmark from chosen tasks | Fork up to a whole benchmark into a private custom benchmark | Built |
-| Train and test split | A fixed split of a custom benchmark into training tasks and test tasks | To build |
+| Train, validation and test split | A fixed split of a custom benchmark into training, validation and test tasks | To build |
 | Baseline and repeat runs | Runs against several models, including self-hosted models through the relay | Built |
 | Tasks from agent traces | trace-to-skill works as a plugin; skill2env is in review | Partly built |
 | Task generation from documents | A plugin package | To build |
@@ -73,11 +73,11 @@ The package documents more than one training route (continued pretraining, super
 
 ## Design notes
 
-- **Keep the test set out of training.** A model trained on the tasks it is scored on reports an inflated score. Fixing the test set at step 3 keeps every later score comparable. Published benchmarks are not trained on as they stand: a user forks the tasks they want into a private benchmark, and that benchmark is what gets split.
+- **Keep the test set out of training.** A model trained on the tasks it is scored on reports an inflated score. Fixing the test set at step 3 keeps every later score comparable, and adjusting training against a validation set keeps the test score independent. Published benchmarks are not trained on as they stand: a user forks the tasks they want into a private benchmark, and that benchmark is what gets split.
 - **Search can reuse the classifier.** Jev already reads each task to label it. The same task record and labels can narrow the library before a model scores the remaining tasks against the description.
 - **Where the data lives.** When training runs on the business's own hardware, internal documents stay on its machines, and a self-hosted model reaches the platform through the relay. A hosted trainer would receive those documents, so that route needs its own data terms. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
 - **Provider terms.** Training a model on its own graded attempts is how reinforcement learning works. Permission to train an open model and to use the result comes from that model's own licence. A provider's terms on training with outputs come into play only when a closed frontier model generates the training tasks or the training runs. Closed models remain usable for the baseline. The clauses are in the [market landscape note](../research/market-landscape-2026-10.md).
-- **Library licences.** A forked task keeps its source licence, which matters only for tasks that enter the training set. The owner says most library sources are Apache-licensed, with Creative Commons the strictest, and reads those licences as allowing that use. The one card checked, Mercor's APEX-Agents, is CC-BY 4.0 and also says the set is "intended exclusively for model evaluation"; which statement governs is not settled here. The platform's benchmark listing shows every licence as unknown today, and that fault is being traced. The platform shows the licence and leaves the choice to the user.
+- **Library licences.** A forked task keeps its source licence. Its attribution and notice terms apply whenever a fork is copied, changed or shared, and its terms on use apply to tasks that enter the training set. The owner says most library sources are Apache-licensed, with Creative Commons the strictest, and reads those licences as allowing that use. The one card checked, Mercor's APEX-Agents, is CC-BY 4.0 and also says the set is "intended exclusively for model evaluation"; which statement governs is not settled here. The platform's benchmark listing shows every licence as unknown today, and that fault is being traced. The platform shows the licence and leaves the choice to the user.
 
 ## Open questions
 

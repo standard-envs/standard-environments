@@ -42,7 +42,7 @@ Labels on figures: **reported** means press citing documents or sources, **compa
 3. **A marketplace for tasks already exists in gated form.** HUD's DataVendor has vendor listings, buyer-posted briefs with priced offers, and delivery on Harbor or HUD infrastructure. Vendors are reviewed organisations under NDA and the catalogue is private.
 4. **Spending is large and goes through closed pipelines.** Reported vendor run rates sum to roughly $5B a year across seven vendors, almost all through managed pipelines. Open contribution is unpaid or bounty-paid by one sponsor.
 5. **No product joins benchmark, task generation, trajectories, local fine-tuning and re-benchmark for a hobbyist.** The parts exist separately.
-6. **Provider terms restrict the training step in the hobbyist example.** Anthropic's usage policy bars training a model on inputs and outputs without prior authorization. OpenAI and the Gemini API bar it for models that "compete".
+6. **Provider terms restrict the training step in the hobbyist example.** Anthropic's usage policy bars training a model on inputs and outputs without prior authorization. OpenAI and the Gemini API bar it for models that "compete". Google's general terms, which cover its subscriptions, bar it without that qualifier.
 7. **Subscription sign-in through a vendor's own CLI is allowed by Anthropic for hosted Claude Code** under written conditions. Google's Gemini CLI terms bar other software from using the CLI's sign-in.
 
 ## The four groups

@@ -104,7 +104,7 @@ Each subscription runs only through the vendor's own unmodified CLI. For Claude 
 
 ## Compute and sandboxes
 
-Runs execute today on local Docker and on the platform's cloud machines on GCP. An AWS lane is implemented and has not yet had its first live acceptance run. The platform bills that compute at cloud cost plus a margin. The rate is not set.
+Runs execute today on local Docker and on the platform's cloud machines on GCP. An AWS lane is implemented and has not yet had its first live acceptance run. The plan is to bill that compute at cloud cost plus a margin. No payment processor is connected yet, so nothing is billed today, and the rate is not set.
 
 The cost is small. The platform's 2,335 successful agent runs took a median of 16.8 minutes from start to finish, and nine in ten finished within 27 minutes. At Google's list price that is at most about $0.06 a run on the machine the platform uses (n2-standard-4: 4 vCPU, 16 GiB). Counting the 1,020 failed and cancelled runs as well, it comes to at most about $215 in all, or about $0.09 per successful run. These are upper estimates, because the recorded time includes waiting for machines to start. Billing a run at twice that would come to about $0.18. The owner's whole cloud bill for the period was about $300, which also covers the database and storage.
 
@@ -148,7 +148,7 @@ A hobbyist wants a local model that is good at home repair. An accounting firm w
 
 The business column is the [workflow-to-model package](workflow-to-model-package.md). No product found today joins these steps. Unsloth trains and runs models on the user's own hardware and is the planned route for on-device training. Prime Intellect covers most of the loop for researchers from a CLI.
 
-Generating practice tasks or training runs with a closed frontier model depends on that provider's terms. Anthropic's usage policy bars training a model on its inputs and outputs without prior authorization, and OpenAI and Google bar it for models that compete with theirs. Evaluation is not restricted, and an open-weight model avoids those terms. See Risks.
+Generating practice tasks or training runs with a closed frontier model depends on that provider's terms. Anthropic's usage policy bars training a model on its inputs and outputs without prior authorization. OpenAI and the Gemini API bar it for models that compete with theirs. Google's general terms, which cover its subscriptions, bar using AI-generated content to develop machine-learning models, with no such qualifier. Evaluation is not restricted, and an open-weight model avoids those terms. See Risks.
 
 ## Plugin packages
 
@@ -214,7 +214,7 @@ The research note gives the source and date for each figure and the full Kotler 
 
 ## How it makes money
 
-- **Now:** users pay for their own model calls with their own credentials. The platform bills the compute a run uses at cloud cost plus a margin. A run costs about $0.09 in compute.
+- **Now:** users pay for their own model calls with their own credentials. The platform bills nothing yet. The decided policy is to bill the compute a run uses at cloud cost plus a margin, and a run costs about $0.09 in compute.
 - **Stage 2:** the workflow-to-model package, sold to businesses, and evaluations commissioned from community builders, with the platform keeping a share. Prices and form are undecided.
 - **Stage 3:** if the opportunity works out, data and task sales to labs and filled requests for quotes, with the platform keeping a share.
 - **Later:** private evaluation runs for labs on held-out tasks, curated task sets chosen from run data, and a paid tier for components and harnesses.
@@ -240,7 +240,7 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 Made on 4 October 2026:
 
 - **Harbor Hub:** publishing is an option per task, for tasks the user has run, and is off by default.
-- **Compute:** billed at cloud cost plus a margin, with bring-your-own sandbox keys as an alternative. Cloud runs stay on standard machines, not Spot. Hugging Face is the first sandbox provider to onboard.
+- **Compute:** to be billed at cloud cost plus a margin, with bring-your-own sandbox keys as an alternative. Cloud runs stay on standard machines, not Spot. Hugging Face is the first sandbox provider to onboard.
 - **Package order:** trace-to-skill follows skill2env, then harness building.
 - **Stored sign-in tokens:** kept for now, while the owner is the only user. The question to Anthropic is settled before public launch, and stored tokens are purged then if required.
 - **Local creation:** a CLI route stays beside the browser, with publishing from it to the platform or Harbor Hub.

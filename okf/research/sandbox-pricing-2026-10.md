@@ -45,8 +45,8 @@ This note supports the compute section of the [vision and plan](../strategy/visi
 From the development deployment's run records on 2026-10-04:
 
 - 3,371 runs recorded: 2,335 succeeded with a model, 16 succeeded without one (such as oracle and no-op checks), 543 were cancelled and 477 failed.
-- Those runs took a median of 16.8 minutes from start to finish, 20.6 minutes at the 75th percentile and 27.0 minutes at the 90th. 101 of them (4.3%) took 45 minutes or more.
-- Counted from submission, the median is 33.4 minutes and 947 runs (41%) took 45 minutes or more. The difference is time waiting to start: 4.0 minutes at the median and 127 minutes at the 90th percentile.
+- The 2,335 successful runs with a model took a median of 16.8 minutes from start to finish, 20.6 minutes at the 75th percentile and 27.0 minutes at the 90th. 101 of them (4.3%) took 45 minutes or more. Failed and cancelled runs are not in these figures.
+- Counted from submission, their median is 33.4 minutes and 947 of them (41%) took 45 minutes or more. The difference is time waiting to start: 4.0 minutes at the median and 127 minutes at the 90th percentile.
 - The sample is mostly short tasks: 1,394 of the 2,335 runs come from the two apex-agents benchmarks. 26 runs took two hours or more, and the longest took 19.9 hours. The owner says the long-running tasks in the library have not been run yet.
 
 The deployment runs each trial on a Google machine with 4 vCPU and 16 GiB of memory (`n2-standard-4`) and a 50 GiB disk, at standard prices, not Spot. A trial uses one machine for the agent and then a second one for grading. The recorded run time covers both: a run is marked finished only after grading returns its reward, and 2,306 of the 2,335 successful runs carry one. The machines run one after the other, so the record never counts two at once.
