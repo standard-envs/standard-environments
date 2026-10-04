@@ -99,7 +99,8 @@ def test_resolved_warning_is_reported(tmp_path: Path) -> None:
     ]
 
 
-def test_existing_errors_still_fail(tmp_path: Path) -> None:
+def test_a_date_that_passes_does_not_fail_an_unrelated_push(tmp_path: Path) -> None:
+    """An expired note is reported as existing, and fails only a strict run."""
     repository(tmp_path)
     base = commit(tmp_path, "2026-01-01T00:00:00Z")
     report = compare_freshness(
@@ -108,9 +109,33 @@ def test_existing_errors_still_fail(tmp_path: Path) -> None:
         workspace_root=tmp_path,
         as_of="2027-01-02T00:00:00Z",
     )
-    assert not report.is_current
+    assert report.is_current
     assert not report.introduced
     assert report.current.stale_count == 1
+    strict = compare_freshness(
+        tmp_path / "okf",
+        base=base,
+        strict=True,
+        workspace_root=tmp_path,
+        as_of="2027-01-02T00:00:00Z",
+    )
+    assert not strict.is_current
+
+
+def test_existing_errors_still_fail(tmp_path: Path) -> None:
+    """A broken reference that predates the push still fails it."""
+    doc = repository(tmp_path)
+    doc.write_text(doc.read_text().replace("resource: service.py", "resource: gone.py"))
+    base = commit(tmp_path, "2026-01-01T00:00:00Z")
+    report = compare_freshness(
+        tmp_path / "okf",
+        base=base,
+        workspace_root=tmp_path,
+        as_of="2026-02-03T00:00:00Z",
+    )
+    assert not report.is_current
+    assert not report.introduced
+    assert report.current.summary_by_severity["ERROR"]
 
 
 def test_companion_symlink_is_not_materialized_in_snapshot(tmp_path: Path) -> None:
