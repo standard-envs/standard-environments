@@ -575,3 +575,19 @@ def test_an_oversized_marker_line_is_skipped_in_linear_time() -> None:
 
     assert time.monotonic() - started < 2.0
     assert candidate == LicenseCandidate("MIT", "readme.heading.license:README.md")
+
+
+def test_code_span_in_a_note_must_cite_a_source_too() -> None:
+    """A code span is a path or source words; it cannot smuggle in another licence."""
+    lines = (
+        "- License: MIT (upstream `GPL-3.0`)",
+        "- License: MIT (dataset `CC-BY-NC`)",
+        "- License: CC-BY-4.0 (`non-commercial`)",
+    )
+    for line in lines:
+        assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
+    for line in (
+        "- License: CC-BY-SA-4.0 (`data/futurehouse/lab-bench/LICENSE`)",
+        "- License: MIT (upstream `LICENSE`)",
+    ):
+        assert extract_license({"README.md": f"{line}\n"}, {}) is not None, line

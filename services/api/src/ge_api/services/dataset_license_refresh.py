@@ -34,6 +34,15 @@ RefreshAction = Literal[
 ]
 
 
+class PublicationNotFound(LookupError):
+    """A requested dataset name has no publication; nothing was written."""
+
+    def __init__(self, names: Sequence[str]) -> None:
+        """Keep the missing names for the operator's message."""
+        self.names = tuple(names)
+        super().__init__(", ".join(names))
+
+
 @dataclass(frozen=True, slots=True)
 class LicenseRefreshRow:
     """One publication: the licence it holds, what its bundle states, what was done."""
@@ -86,17 +95,22 @@ async def refresh_licenses(
     """Report each publication's licence against its bundle README and, with `apply`,
     write `license_expression` and `license_source` on the rows marked `update`."""
     limits = limits or ImportLimits()
-    publications = (
-        await session.scalars(
-            sa.select(CanonicalDatasetPublication)
-            .where(CanonicalDatasetPublication.name.in_(names) if names else sa.true())
-            .order_by(
-                CanonicalDatasetPublication.name,
-                CanonicalDatasetPublication.created_at,
-                CanonicalDatasetPublication.version,
-            )
+    wanted = (
+        sa.select(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.name.in_(names) if names else sa.true())
+        .order_by(
+            CanonicalDatasetPublication.name,
+            CanonicalDatasetPublication.created_at,
+            CanonicalDatasetPublication.version,
         )
+    )
+    # Locked under `apply`, so a publish that fills a licence first is read, not lost.
+    publications = (
+        await session.scalars(wanted.with_for_update() if apply else wanted)
     ).all()
+    missing = sorted(set(names) - {publication.name for publication in publications})
+    if missing:
+        raise PublicationNotFound(missing)
     definitions: dict[str, list[DatasetPipelineDefinition]] = {}
     for definition in await session.scalars(
         sa.select(DatasetPipelineDefinition).where(
@@ -139,6 +153,9 @@ async def refresh_licenses(
             )
             continue
         action = _action(current, bundle)
+        # Review note: every published version takes the current README's licence,
+        # older ones included. The line describes the benchmark, not one revision
+        # (principal ruling, 2026-10-04), and the report names each `name@version`.
         if apply and action == "update":
             publication.license_expression = bundle.expression
             publication.license_source = bundle.source

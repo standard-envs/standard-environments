@@ -152,7 +152,10 @@ from ge_api.services.dataset_images import (
     dataset_dir_for,
     dataset_images_ready,
 )
-from ge_api.services.dataset_license_refresh import refresh_licenses
+from ge_api.services.dataset_license_refresh import (
+    PublicationNotFound,
+    refresh_licenses,
+)
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineNotFound,
@@ -1842,17 +1845,21 @@ async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
     if await _pipeline_operator(args.as_user) is None:
         return 2
     settings = get_api_settings()
-    async with session_scope() as session:
-        if not args.apply:
-            # Postgres refuses any write in this transaction, whatever the code does.
-            await session.execute(sa.text("SET TRANSACTION READ ONLY"))
-        rows = await refresh_licenses(
-            session,
-            args.catalog or settings.dataset_catalog_root,
-            names=args.dataset,
-            apply=args.apply,
-            limits=ImportLimits.from_settings(settings),
-        )
+    try:
+        async with session_scope() as session:
+            if not args.apply:
+                # Postgres itself refuses any write in this transaction.
+                await session.execute(sa.text("SET TRANSACTION READ ONLY"))
+            rows = await refresh_licenses(
+                session,
+                args.catalog or settings.dataset_catalog_root,
+                names=args.dataset,
+                apply=args.apply,
+                limits=ImportLimits.from_settings(settings),
+            )
+    except PublicationNotFound as exc:
+        print(f"no publication named: {exc}", file=sys.stderr)
+        return 3
     for row in rows:
         read = " ".join(f"{path}@{digest}" for path, digest in row.evidence)
         print(
@@ -1861,10 +1868,6 @@ async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
         )
     tally = Counter(row.action for row in rows)
     print(" ".join(f"{action}={count}" for action, count in sorted(tally.items())))
-    missing = sorted(set(args.dataset) - {row.name for row in rows})
-    if missing:
-        print(f"no publication named: {', '.join(missing)}", file=sys.stderr)
-        return 3
     written = tally["update"] if args.apply else 0
     print(f"written={written}" + ("" if args.apply else " (dry run; pass --apply)"))
     return 0

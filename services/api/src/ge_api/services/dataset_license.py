@@ -300,6 +300,9 @@ def _resolve_alias(value: str) -> str | None:
 
 
 def _is_source_note(note: str) -> bool:
-    """True when a note only cites where the id was read: source words, code spans."""
-    words = re.findall(r"[a-z]+", _CODE_SPAN.sub(" ", note.casefold()))
+    """True when a note only cites where the id was read: source words, plus code
+    spans that are a path (they hold a slash) or source words themselves."""
+    folded = note.casefold()
+    cited = [span for span in _CODE_SPAN.findall(folded) if "/" not in span]
+    words = re.findall(r"[a-z]+", " ".join([_CODE_SPAN.sub(" ", folded), *cited]))
     return all(word in _SOURCE_NOTE_WORDS for word in words)

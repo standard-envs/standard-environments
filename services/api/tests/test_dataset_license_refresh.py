@@ -443,3 +443,67 @@ async def test_command_refuses_a_non_admin_before_the_database(
     )
 
     assert await cli._run_dataset_license_refresh(args) == 2
+
+
+async def test_command_writes_nothing_when_a_requested_dataset_is_unknown(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One mistyped --dataset stops the whole apply, the valid name included."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    _cli_over(monkeypatch, session)
+    args = cli.build_parser().parse_args(
+        [
+            "dataset-license-refresh",
+            "--apply",
+            "--dataset",
+            "fixture/ticket116-minimal",
+            "--dataset",
+            "no/such",
+            "--catalog",
+            str(catalog_root),
+        ]
+    )
+
+    assert await cli._run_dataset_license_refresh(args) == 3
+
+    assert "no publication named: no/such" in capsys.readouterr().err
+    assert await _licenses(session) == [("1.0.0", "UNKNOWN", None)]
+
+
+async def test_apply_locks_the_rows_it_judges_and_a_dry_run_does_not(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under --apply the rows are read FOR UPDATE, so a publish that fills a licence
+    first is seen, not overwritten; a read-only dry run takes no lock."""
+    catalog_root = await _published(
+        publisher_factory, canonical_import, session, tmp_path
+    )
+    reads: list[str] = []
+    scalars = session.scalars
+
+    async def recording_scalars(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        """Record each read's SQL, then run it unchanged."""
+        reads.append(str(statement))
+        return await scalars(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", recording_scalars)
+
+    await refresh_licenses(session, catalog_root)
+    dry_run_reads = [sql for sql in reads if "canonical_dataset_publications" in sql]
+    reads.clear()
+    await refresh_licenses(session, catalog_root, apply=True)
+    apply_reads = [sql for sql in reads if "canonical_dataset_publications" in sql]
+
+    assert dry_run_reads and not any("FOR UPDATE" in sql for sql in dry_run_reads)
+    assert apply_reads and all("FOR UPDATE" in sql for sql in apply_reads)
