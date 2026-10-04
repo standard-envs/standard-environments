@@ -55,7 +55,7 @@ Labels on figures: **reported** means press citing documents or sources, **compa
 
 **Open hubs.** Harbor Hub, Prime Intellect's Environments Hub, Kaggle Community Benchmarks, Hugging Face, Inspect Evals. Contribution is public and unpaid, or paid by small bounties from the host.
 
-Enterprise evaluation tools (Braintrust, LangSmith, Arize, Galileo, Patronus) sell software for a company's own evaluations and broker no task content.
+Enterprise evaluation tools (Braintrust, LangSmith, Arize, Galileo, Patronus) sell software for a company's own evaluations and broker no task content. Vendors such as Veris, Collinear, Patronus and Turing build bespoke simulations for single enterprise customers. No place was found where an enterprise posts an evaluation job to a community, and the sources do not say whether that is an opening or absent demand.
 
 Two directories size the field: [rl-list.com](https://www.rl-list.com/) tracked 38 vendors on 2026-07-15 and [Pavlov's List](https://pavlovslist.com/) had more than 80 startups on 2026-09-11.
 
