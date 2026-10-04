@@ -2050,9 +2050,10 @@ async def test_run_already_imported_against_another_publication_is_skipped(
     _, tasks = await _publication(session)
     inventory = _inventory(tmp_path)
     await _apply(session, inventory, tmp_path)
-    await _publication_sharing_tasks(session, tasks)
+    second = await _publication_sharing_tasks(session, tasks)
     older = replace(
         inventory,
+        publication_dataset_id=second,
         trials=tuple(
             replace(artifact, executed_task_digest=_digest("older"))
             for artifact in inventory.trials

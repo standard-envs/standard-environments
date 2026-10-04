@@ -19,7 +19,11 @@ from ge_api.services.cli_run_artifacts import (
     DatasetPublicationTarget,
     DatasetRunInventory,
 )
-from ge_api.services.cli_run_import import CliRunArtifactError, CliRunImportReport
+from ge_api.services.cli_run_import import (
+    CliRunArtifactError,
+    CliRunImportIssue,
+    CliRunImportReport,
+)
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
@@ -306,6 +310,86 @@ async def test_concurrent_projection_race_is_reported_as_an_idempotent_replay(
     assert report["already_present"] == 6
     assert report["conflicts"] == 0
     assert report["quarantined"] == []
+
+
+async def _race_with_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, skipped: int
+) -> int:
+    """Run the apply race for a three-trial dataset whose plan skips `skipped`."""
+    dataset = _dataset("example/a")
+    target = DatasetPublicationTarget(
+        "example/a", UUID("11111111-1111-4111-8111-111111111111")
+    )
+    issues = tuple(
+        CliRunImportIssue("task_not_published", f"task {n} is not published")
+        for n in range(skipped)
+    )
+    kept = 3 - skipped
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def candidates(session) -> tuple[DatasetPublicationTarget, ...]:
+        return (target,)
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        return CliRunInventory((dataset,), ())
+
+    async def apply(*args: object, **kwargs: object):
+        raise sa.exc.IntegrityError("INSERT", {}, RuntimeError("concurrent insert"))
+
+    async def plan(session, selected, actor):
+        return replace(
+            _report(selected.catalog_dataset_id, dry_run=True),
+            candidate_runs=kept,
+            candidate_analyses=kept,
+            would_create_runs=0,
+            would_create_analyses=0,
+            already_present=kept * 2,
+            observed_task_run_count=kept,
+            skipped=issues,
+        )
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "list_cli_run_followup_candidates", candidates)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--follow-up",
+            "--apply",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+    return await cli._run_cli_runs(args)
+
+
+async def test_race_recovery_counts_only_the_trials_the_plan_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skipped task is not expected in the replay, so the race still converges."""
+    assert await _race_with_skipped(tmp_path, monkeypatch, skipped=1) == 0
+    document = json.loads((tmp_path / "report.json").read_text())
+    [report] = document["datasets"]
+    assert report["already_present"] == 4
+    assert len(report["skipped"]) == 1
+
+
+async def test_race_recovery_does_not_converge_when_every_task_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nothing to import, an integrity error is real and is not hidden."""
+    with pytest.raises(sa.exc.IntegrityError):
+        await _race_with_skipped(tmp_path, monkeypatch, skipped=3)
 
 
 async def test_unrelated_integrity_error_is_not_hidden_by_race_recovery(

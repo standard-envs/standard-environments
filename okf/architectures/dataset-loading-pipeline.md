@@ -406,7 +406,8 @@ same publication, and `cli_job_imports` keeps the executed digest beside the
 canonical one (they differ), so the revision gap stays visible; the report counts
 these as `attached_by_name`. A task name the publication lacks is skipped per task
 and listed under `skipped` (`task_not_published`) while the dataset's other runs
-import. A name that matches several memberships, or a recorded source-task id that
+import; a run already imported against another publication of the dataset is skipped
+the same way (`attached_to_other_publication`). A name that matches several memberships, or a recorded source-task id that
 names a different task, still fails the whole dataset closed.
 Each publication selector must identify exactly one catalog entry, including
 when catalog IDs and dataset-root aliases overlap across accepted entries.

@@ -204,13 +204,7 @@ async def _published_task_by_name(
     publication: CanonicalDatasetPublication,
     artifact: CliTrialArtifact,
 ) -> list[sa.Row[tuple[CanonicalDatasetTask, Task]]]:
-    """The published task with exactly the run's task name, whatever its digest.
-
-    A run whose executed digest matches no published digest ran an earlier revision
-    of the same task. It attaches to the published task of that name in this same
-    publication; the executed digest stays on the import record, so the difference
-    is never hidden. A name the publication lacks is skipped, never guessed.
-    """
+    """The published task of this exact name, whatever its digest; none is guessed."""
     elsewhere = await session.scalar(
         sa.select(CliJobImport.dataset_id).where(
             CliJobImport.source_trial_id == artifact.source_trial_id,
