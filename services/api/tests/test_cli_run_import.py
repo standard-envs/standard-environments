@@ -2174,3 +2174,25 @@ async def test_changed_run_already_imported_elsewhere_is_a_conflict_not_a_skip(
 
     with pytest.raises(CliRunImportConflict, match="changed or attribution differs"):
         await _apply(session, changed, tmp_path)
+
+
+async def test_unpublished_name_with_a_hint_naming_another_task_is_a_conflict(
+    session, users, tmp_path: Path
+) -> None:
+    """A missing name whose source id is a published task is never skippable."""
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    broken = replace(
+        inventory,
+        trials=(
+            replace(
+                inventory.trials[0],
+                task_name="example/renamed",
+                executed_task_digest=_digest("older"),
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="disagrees with canonical"):
+        await _apply(session, broken, tmp_path)

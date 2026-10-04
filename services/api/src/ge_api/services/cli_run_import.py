@@ -268,6 +268,15 @@ async def _published_task_by_name(
         ).all()
     )
     if not rows:
+        if artifact.source_task_id_hint is not None and await session.scalar(
+            sa.select(CanonicalDatasetTask.source_task_id).where(
+                CanonicalDatasetTask.dataset_id == publication.dataset_id,
+                CanonicalDatasetTask.source_task_id == artifact.source_task_id_hint,
+            )
+        ):
+            raise CliRunImportConflict(
+                "verification task id disagrees with canonical membership"
+            )
         if await session.scalar(
             sa.select(CliJobImport.job_id).where(
                 CliJobImport.source_trial_id == artifact.source_trial_id,
