@@ -17,6 +17,7 @@ class SandboxStage(StrEnum):
     CHECKING_IMAGES = "checking_images"
     #: 422: this job is held on the dataset image publish it started.
     PUBLISHING = "publishing"
+    PREPARING_RUNNER = "preparing_runner"
     PLACING = "placing"
     #: Waiting on quota or a reservation; no VM secured yet (183).
     ACQUIRING_CAPACITY = "acquiring_capacity"
@@ -33,6 +34,7 @@ SandboxPhase = Literal["agent", "grader"]
 STAGE_ORDER = (
     SandboxStage.CHECKING_IMAGES,
     SandboxStage.PUBLISHING,
+    SandboxStage.PREPARING_RUNNER,
     SandboxStage.PLACING,
     SandboxStage.ACQUIRING_CAPACITY,
     SandboxStage.BOOTING,
@@ -66,12 +68,17 @@ def _record_stage(record: PhaseRecord) -> SandboxStage:
 
 
 def _hold_stage(
-    status: RunStatus, preflight_pending: bool, publish_pending: bool
+    status: RunStatus,
+    preflight_pending: bool,
+    publish_pending: bool,
+    runner_pending: bool,
 ) -> SandboxStage | None:
     """A submit pre-flight hold's stage (427, 422). A claim commits RUNNING
     before either check runs, so a hold applies to a claimed job too."""
     if status not in (RunStatus.PENDING, RunStatus.RUNNING):
         return None
+    if runner_pending:
+        return SandboxStage.PREPARING_RUNNER
     if preflight_pending:
         return SandboxStage.CHECKING_IMAGES
     if publish_pending:
@@ -86,10 +93,11 @@ def sandbox_stage(
     *,
     preflight_pending: bool = False,
     publish_pending: bool = False,
+    runner_pending: bool = False,
 ) -> SandboxStage | None:
     """None unless the job is live or held on a submit pre-flight stage (427,
     422); `run_group_phase_stage` is the phase-aware sibling (428)."""
-    held = _hold_stage(status, preflight_pending, publish_pending)
+    held = _hold_stage(status, preflight_pending, publish_pending, runner_pending)
     if held is not None:
         return held
     if status is not RunStatus.RUNNING:
@@ -112,20 +120,23 @@ def run_group_phase_stage(
     *,
     preflight_pending: bool = False,
     publish_pending: bool = False,
+    runner_pending: bool = False,
 ) -> tuple[SandboxPhase, SandboxStage] | None:
     """`sandbox_stage` tagged by VM (428): a grader reports its own placement
     journey, so grader quota pacing is visible, and `GRADING` once it runs."""
-    held = _hold_stage(status, preflight_pending, publish_pending)
-    if held is not None:
-        return "agent", held  # a pre-flight hold always precedes the agent VM
+    held = _hold_stage(status, preflight_pending, publish_pending, runner_pending)
+    if held is not None and (not runner_pending or status is RunStatus.PENDING):
+        return "agent", held
     if status is not RunStatus.RUNNING:
         return None
     if environment != RunnerEnvironment.GCPBATCH.value or not external_ref:
-        return "agent", SandboxStage.RUNNING
+        return "agent", held or SandboxStage.RUNNING
     try:
         handle = GcpBatchHandle.model_validate_json(external_ref)
     except ValidationError:
-        return "agent", SandboxStage.RUNNING
+        return "agent", held or SandboxStage.RUNNING
+    if held is not None:
+        return "grader" if handle.phase is BatchPhase.GRADER else "agent", held
     if handle.phase is not BatchPhase.GRADER:
         return "agent", _record_stage(handle.agent)
     if handle.grader is None:

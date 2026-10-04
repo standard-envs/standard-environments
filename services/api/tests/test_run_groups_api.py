@@ -446,15 +446,14 @@ async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_g
     assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
 
 
-async def test_a_gcpbatch_launch_behind_its_toolchain_refuses_with_the_rebuild(
+async def test_a_gcpbatch_launch_behind_its_toolchain_queues_preparation(
     client, session, users, monkeypatch
 ) -> None:
-    """Code ships per job, so only a toolchain change leaves an image behind;
-    the launch refuses as readiness reports, and queues no job."""
+    """A toolchain-only refusal admits a job that prepares before capacity."""
     dataset_id, tasks = await _benchmark(session, count=1)
     reason = (
         "runner_image_behind_contract: ge/batch-runner@sha256:aa has contract old, "
-        "worker wants new; rebuild with `make build-batch-runner`"
+        "worker wants new; launch prepares automatically"
     )
     _stub_lane_reasons(monkeypatch, "gcpbatch", [reason])
     monkeypatch.setattr(
@@ -465,11 +464,11 @@ async def test_a_gcpbatch_launch_behind_its_toolchain_refuses_with_the_rebuild(
 
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
 
-    assert response.status_code == 409, response.text
-    assert "make build-batch-runner" in response.json()["detail"]
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
-    )
+    assert response.status_code == 202, response.text
+    job = await session.scalar(sa.select(JobSubmission))
+    assert job is not None
+    assert job.wait_reason == "runner_image"
+    assert job.attempts == 0
 
 
 async def test_gcpbatch_launch_still_refuses_for_a_non_contract_reason(

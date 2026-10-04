@@ -446,3 +446,34 @@ setup in [runner publications](../../infra/beast/runner-publications.md).
 The VM has no docker worker, so task and draft gates and draft image builds answer 409
 there; run them on a local stack. Dataset pipelines and image builds run on beast's
 orchestrator.
+
+## Runner preparation (2026-10-01)
+
+The control-plane image sets `GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json`.
+Before remote launches can prepare their toolchain, deploy the dedicated runner
+signer on a trusted controller and configure fresh managed Cloud Build workers for source execution. Publish the immutable build toolchain and provision the staging bucket and restricted service-account permissions described in the [builder setup](../../infra/beast/runner-publications.md). Run
+`ge_orchestrator.runner_main` there to serve `RunnerImageWorkflow` on
+`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`. For runner preparation, the dataset/catalog
+queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
+`c81a9e20f601`, which follows main's storage revision `6e2a8c5d9f4b`, before starting the updated API and worker.
+
+## Runner publication verification key (2026-10-01)
+
+API and worker mount
+`/etc/ge/runner-publications/runner-publication-public.pem` read-only. Compose
+requires that host file to exist and sets the runtime verification path.
+The file and directory belong to root; container writes cannot replace trust.
+The builder's private key stays on the dedicated trusted runner host and never
+reaches this VM.
+Install the public key before release using the
+[signing setup](../../infra/beast/runner-publications.md). This source change
+contains no live key provisioning or deployment.
+
+The evaluator worker also mounts
+`/etc/ge/runner-admission/runner-admission-private.pem` read-only, mode 0600.
+Its private file and mode-0700 host directory belong to the worker's UID/GID
+65532:65532; a root-owned mode-0600 file remains unreadable through the mount.
+Follow the single [admission-key procedure](../../infra/beast/runner-publications.md#generate-and-distribute-trust)
+to generate that pair once or repair ownership of an existing pair; send only
+its public PEM to the signer. API and catalog containers receive neither
+admission key. The worker uses it to authorize a needed image build.
