@@ -43,13 +43,21 @@ def test_freshness_hard_expiration_frs001(temp_okf_workspace: Path, tmp_path: Pa
 
     as_of = "2026-08-29T16:00:00Z"
     report = check_freshness(temp_okf_workspace, as_of=as_of, workspace_root=tmp_path)
-    assert not report.is_fresh
+    # A passed date asks for a re-read: it is reported and does not fail the check.
+    assert report.is_fresh
     assert report.stale_count >= 1
-    assert report.exit_code == 1
+    assert report.exit_code == 0
     assert any(
-        it.reason == "HARD_EXPIRED" and it.concept_id.endswith("expired.md")
+        it.reason == "HARD_EXPIRED"
+        and it.severity == "WARN"
+        and it.concept_id.endswith("expired.md")
         for it in report.items
     )
+    strict = check_freshness(
+        temp_okf_workspace, as_of=as_of, strict=True, workspace_root=tmp_path
+    )
+    assert not strict.is_fresh
+    assert strict.exit_code == 2
 
 
 def test_freshness_expiring_soon_warning(temp_okf_workspace: Path, tmp_path: Path):

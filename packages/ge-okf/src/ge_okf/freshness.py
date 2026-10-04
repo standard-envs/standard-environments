@@ -130,7 +130,9 @@ class FreshnessAuditor:
                             concept_id=node.id,
                             concept_title=node.label,
                             reason=StalenessReason.HARD_EXPIRED,
-                            severity="ERROR",
+                            # A passed date asks for a re-read; it must not block
+                            # every push in the repo on the day it passes.
+                            severity="WARN",
                             status="STALE",
                             stale_after=stale_dt,
                             days_remaining=-days_over,
