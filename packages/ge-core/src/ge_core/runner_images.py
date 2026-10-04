@@ -74,6 +74,7 @@ REPAIRABLE_REASONS = (
     "runner_image_behind_contract:",
     "runner_image_wrong_provider:",
     "runner_image_missing:",
+    "runner_image_unverified:",
 )
 
 

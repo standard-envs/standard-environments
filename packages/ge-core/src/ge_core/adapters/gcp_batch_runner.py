@@ -129,6 +129,7 @@ from ge_core.runner_images import (
     compatible_publication,
     prepare_before_launch,
     provider_reason,
+    repository_of,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.task_tree import ManifestPath
@@ -417,8 +418,17 @@ class GcpBatchRunner:
         candidate._launch_runner_image = ContextVar(
             "gcp_inspected_runner_image", default=None
         )
-        if reference:
-            candidate.publication_verifier = None
+        if reference and (verifier := self.publication_verifier) is not None:
+
+            async def verify_exact(
+                provider: str, repository: str, contract: str, digest: str
+            ) -> bool:
+                """Keep signed inspection bound to its requested immutable digest."""
+                return digest == reference and await verifier(
+                    provider, repository, contract, digest
+                )
+
+            candidate.publication_verifier = verify_exact
         reason = await candidate.contract_reason(refresh=True)
         return ([reason] if reason else [], candidate._launch_runner_image.get())
 
@@ -507,6 +517,19 @@ class GcpBatchRunner:
             mismatch = await self._check_source_commit(
                 reference, digest, refresh=refresh, generation=generation
             )
+            if (
+                mismatch is None
+                and self.publication_verifier is not None
+                and digest != self._settings.runner_image
+            ):
+                contract = await asyncio.to_thread(worker_runner_contract_digest)
+                if not contract or not await self.publication_verifier(
+                    "gcpbatch", repository_of(reference), contract, digest
+                ):
+                    mismatch = (
+                        f"runner_image_unverified: {digest} "
+                        "has no trusted signed publication"
+                    )
         except ImageMissingError as exc:
             candidate = await compatible_publication(
                 (await self._c()).images,

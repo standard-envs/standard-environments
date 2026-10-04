@@ -7461,8 +7461,9 @@ async def test_metadata_deletion_uses_authenticated_missing_image_recovery(
 async def test_unknown_worker_contract_refuses_only_fresh_phase_gate(
     tmp_path, monkeypatch, refresh
 ):
-    """Fresh launches need a known worker contract; ordinary lookup stays tolerant."""
+    """Without publication verification, only fresh launches need a known contract."""
     h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    h.runner.publication_verifier = None
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
     )
@@ -7678,14 +7679,15 @@ async def test_original_probe_generation_preserves_newer_configured_metadata(
         """Only the old primary is incompatible; configured B requires no adoption."""
         return image_labels(WORKER_PIN if reference == primary else SAME_PIN)
 
+    verified_digests = []
+
     async def verify(provider, repo, verified_contract, digest):
-        """Suspend A's verified publication while configured B completes."""
-        assert (provider, repo, verified_contract, digest) == (
-            "gcpbatch",
-            repository,
-            contract,
-            candidate_a,
-        )
+        """Verify B immediately while A's signed publication remains suspended."""
+        assert (provider, repo, verified_contract) == ("gcpbatch", repository, contract)
+        assert digest in {candidate_a, candidate_b}
+        verified_digests.append(digest)
+        if digest == candidate_b:
+            return True
         arrived.set()
         await release.wait()
         return True
@@ -7713,6 +7715,7 @@ async def test_original_probe_generation_preserves_newer_configured_metadata(
     assert older_reason is None and older_digest == candidate_a
     assert h.runner._prepared_runner_image is None
     assert h.runner.runner_image_info == metadata_b
+    assert set(verified_digests) == {candidate_a, candidate_b}
     assert h.runner._contract_reason_cache == cache_b
     assert await h.runner.contract_reason() is None
     assert configured_calls == 2
@@ -8024,3 +8027,87 @@ async def test_current_capacity_claim_roundtrips_only_active_slot(tmp_path, phas
     assert durable.trees is not None
     assert durable.trees.model_dump(mode="json") == original["trees"]
     assert h.batch.requests == []
+
+
+@pytest.mark.parametrize("path", ["tag", "adopted", "exact"])
+@pytest.mark.parametrize("trusted", [False, True])
+async def test_primary_and_exact_runner_digests_require_signed_provenance(
+    tmp_path, monkeypatch, path, trusted
+):
+    """Copied labels cannot authorize a tag or an independently retained digest."""
+    h, _, _, _, repository, old, _, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    digest = repository + "@" + old
+    if path == "adopted":
+        h.runner._settings = h.runner._settings.model_copy(
+            update={"runner_image": repository + "@sha256:" + "d" * 64}
+        )
+        h.runner.adopt_runner_image(digest)
+    verifier = AsyncMock(return_value=trusted)
+    h.runner.publication_verifier = verifier
+    reasons, inspected = await h.runner.inspect_runner_image(
+        digest if path == "exact" else None
+    )
+    if trusted:
+        assert (reasons, inspected) == ([], digest)
+    else:
+        assert reasons and reasons[0].startswith("runner_image_unverified:")
+        assert inspected is None
+    verifier.assert_awaited_once_with("gcpbatch", repository, contract, digest)
+
+
+@pytest.mark.parametrize("path", ["configured", "unsigned_exact", "signed_exact"])
+async def test_unsigned_tag_fallback_keeps_exact_inspections_exact(
+    tmp_path, monkeypatch, path
+):
+    """Configured probes may recover a signed digest; exact probes stay exact."""
+    h, _, _, statuses, repository, old, new, contract = _fresh_probe_harness(
+        tmp_path, monkeypatch
+    )
+    unsigned, signed = repository + "@" + old, repository + "@" + new
+    statuses[new] = 200
+    statuses[f"toolchain-{contract}-gcpbatch"] = 200
+
+    async def verified(provider, repo, actual_contract, digest):
+        """Only the independently published digest has a signed receipt."""
+        assert (provider, repo, actual_contract) == ("gcpbatch", repository, contract)
+        return digest == signed
+
+    h.runner.publication_verifier = verified
+    reference = {
+        "configured": None,
+        "unsigned_exact": unsigned,
+        "signed_exact": signed,
+    }[path]
+    reasons, inspected = await h.runner.inspect_runner_image(reference)
+    if path == "unsigned_exact":
+        assert reasons and reasons[0].startswith("runner_image_unverified:")
+        assert inspected is None
+    else:
+        assert (reasons, inspected) == ([], signed)
+
+
+async def test_explicit_immutable_configured_pin_keeps_operator_authority(
+    tmp_path, monkeypatch
+):
+    """The configured exact digest itself is immutable operator-selected authority."""
+    h, _, _, _, repository, old, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    digest = repository + "@" + old
+    h.runner._settings = h.runner._settings.model_copy(update={"runner_image": digest})
+    h.runner.publication_verifier = AsyncMock(return_value=False)
+    assert await h.runner.inspect_runner_image(digest) == ([], digest)
+    h.runner.publication_verifier.assert_not_awaited()
+
+
+async def test_unknown_contract_cannot_authorize_a_mutable_runner_tag(
+    tmp_path, monkeypatch
+):
+    """Publication verification refuses a tag when no worker contract is known."""
+    h, _, _, _, _, _, _, _ = _fresh_probe_harness(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest", lambda: None
+    )
+    reason = await h.runner.contract_reason()
+    assert reason is not None and reason.startswith("runner_image_unverified:")
+    h.runner.publication_verifier.assert_not_awaited()
