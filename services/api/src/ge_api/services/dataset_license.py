@@ -13,6 +13,11 @@ _LICENSE_MARKER = re.compile(
     r"^\s{0,3}(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$",
     re.IGNORECASE,
 )
+# How a marker line or a licence table row begins, for a line too long to parse.
+_MARKER_START = re.compile(
+    r"\s{0,3}(?:(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]|\|?\s*license\s*\|)",
+    re.IGNORECASE,
+)
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
 _CODE_SPAN = re.compile(r"`([^`]+)`")
 #: A marker is one short line; a longer one is skipped, which also bounds the
@@ -246,6 +251,8 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
     for path in sorted(readmes):
         for line in readmes[path].splitlines():
             if len(line) > _MAX_MARKER_LINE_CHARS:
+                # Too long to read, but a licence line all the same.
+                unresolved = unresolved or bool(_MARKER_START.match(line[:64]))
                 continue
             heading = _LICENSE_MARKER.fullmatch(line)
             if heading is not None:

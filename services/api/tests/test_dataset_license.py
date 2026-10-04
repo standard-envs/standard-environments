@@ -564,8 +564,9 @@ def test_unbalanced_backticks_around_the_id_are_not_a_match() -> None:
         assert extract_license(readmes, {}) is None, value
 
 
-def test_an_oversized_marker_line_is_skipped_in_linear_time() -> None:
-    """A megabyte of padding in a marker or a table cell must not stall the read."""
+def test_an_oversized_marker_line_is_not_parsed_and_costs_linear_time() -> None:
+    """A megabyte of padding in a marker or a table cell must not stall the read;
+    the unread licence line still counts against the MIT beside it."""
     padding = " " * 1_000_000
     padded = f"License: x{padding}y\n| License | x{padding}y |\n"
     readmes = {"README.md": f"{padded}- License: MIT\n"}
@@ -574,7 +575,7 @@ def test_an_oversized_marker_line_is_skipped_in_linear_time() -> None:
     candidate = extract_license(readmes, {})
 
     assert time.monotonic() - started < 2.0
-    assert candidate == LicenseCandidate("MIT", "readme.heading.license:README.md")
+    assert candidate is None
 
 
 def test_code_span_in_a_note_must_cite_a_source_too() -> None:
@@ -658,3 +659,16 @@ def test_a_note_of_punctuation_alone_cites_nothing() -> None:
         assert extract_license({"README.md": f"{line}\n"}, {}) is None, line
     listed = "- License: MIT (`a/LICENSE`, `b/LICENSE`)\n"
     assert extract_license({"README.md": listed}, {}) is not None
+
+
+def test_an_oversized_marker_beside_a_resolved_one_is_ambiguous() -> None:
+    """A licence line too long to read still counts as one that could not be read."""
+    for long_line in (
+        "- License: GPL-3.0" + " " * 500,
+        "## License: GPL-3.0" + " " * 500,
+        "| License | GPL-3.0" + " " * 500 + "|",
+    ):
+        readmes = {"README.md": f"- License: MIT\n{long_line}\n"}
+        assert extract_license(readmes, {}) is None, long_line[:24]
+    prose = {"README.md": "- License: MIT\n" + "x" * 600 + "\n"}
+    assert extract_license(prose, {}) is not None
