@@ -161,6 +161,10 @@ async def refresh_licenses(
     for definition in await session.scalars(
         sa.select(DatasetPipelineDefinition)
         .where(
+            # Review note: a blocked definition is read too. A block means the
+            # pipeline may not start a run, often because the bundle drifted, and
+            # drift must not stop a licence fill. A `pass` vouches for no README
+            # either: no receipt is read here, the operator checks the digests.
             DatasetPipelineDefinition.active.is_(True),
             DatasetPipelineDefinition.catalog_dataset_id.in_(
                 {publication.name for publication in publications}
