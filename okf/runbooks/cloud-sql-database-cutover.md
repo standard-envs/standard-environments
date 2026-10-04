@@ -10,7 +10,7 @@ tags:
   - database
   - migration
   - rollback
-timestamp: "2026-09-29T14:37:00Z"
+timestamp: "2026-10-04T01:13:37Z"
 status: draft
 sources:
   - resource: "infra/control-plane/README.md"
@@ -21,12 +21,12 @@ covers:
   - "services/api/src/ge_api/db/cloud_sql.py"
   - "infra/control-plane/dev/**"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:10Z"
-  details: "OKF sweep (2026-10-02): section 5 and the handoff text now describe the in-process Cloud SQL connection (three .env values) for the API, worker, orchestrator and main VM; the migrator proxy stays for operator migrations; the 2026-09-05 results are unchanged."
-  method: "OKF sweep (2026-10-02): read the handoff checklist, section 5 and Local restarts against services/api/src/ge_api/db/cloud_sql.py, .env.local.example, infra/main-vm/compose.yaml, mise.toml db:proxy and db:env tasks and infra/control-plane/scripts/print_database_env.sh. Earlier: Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
+  by: "claude/okf-renew-expired-notes"
+  at: "2026-10-04T01:21:43Z"
+  details: "Renewal (2026-10-04): the note passed its stale date; the whole body was re-read and two sentences corrected: deploy.env carries GE_CLOUD_SQL_INSTANCE, which compose.yaml maps to GE_API_CLOUD_SQL_INSTANCE; and the cutover has no default artifact root (it does not single out /tmp). stale_after moves 30 days, the window it had. Earlier: OKF sweep (2026-10-02): section 5 and the handoff text now describe the in-process Cloud SQL connection (three .env values) for the API, worker, orchestrator and main VM; the migrator proxy stays for operator migrations; the 2026-09-05 results are unchanged."
+  method: "Renewal (2026-10-04): read sections 1 to 6 against mise.toml (all eleven control-plane tasks exist), infra/control-plane/scripts/migrate_ge_database.sh (password-free URL check, pg_dump and pg_restore major match, source not newer than target, single Alembic head, artifact root rules), print_database_env.sh, infra/main-vm/compose.yaml and ge-release.sh, .env.local.example, and services/api settings.py and db/session.py (cloud_sql_instance, cloud_sql_impersonate, DatabaseNotConfigured). A review found that first pass had skipped the two scripts named in sources; they were then read: sections 3, 4 and 6 against verify_database_copy.sh (per-table count and content fingerprint, sequence positions, Alembic revision, invalid or unready indexes, unvalidated constraints), restore_database_snapshot.sh (confirmation value, target and user checks, runtime fence, atomic restore, index check, runtime grants) and database_target.sh (proxy PID, socket and instance match, distinct physical databases, locale identity, ownership). The 2026-09-05 deployment status, the artifact paths on the migration Mac and the unchecked rollout items are a dated record and were not re-run; no cutover or rollback command was executed. Earlier: OKF sweep (2026-10-02): read the handoff checklist, section 5 and Local restarts against services/api/src/ge_api/db/cloud_sql.py, .env.local.example, infra/main-vm/compose.yaml, mise.toml db:proxy and db:env tasks and infra/control-plane/scripts/print_database_env.sh. Earlier: Terraform through mise (2026-10-02): the two bare terraform lines in steps 1 and 2 now start with mise exec --; rg '^terraform ' finds none; read against mise.toml [tools] and the control-plane:tf tasks. Earlier: Terraform 1.16.4 pin (2026-10-01): one sentence on the core pin, read against the required_version lines, mise.toml, mise.lock and the Makefile. Earlier: In-process Cloud SQL (2026-09-30): section 5's local-restart text now says local services connect through the Cloud SQL Python Connector from three .env values (GE_API_DATABASE_URL naming the IAM user and database, GE_API_CLOUD_SQL_INSTANCE, GE_API_CLOUD_SQL_IMPERSONATE) with no proxy, socket or /tmp path; the rollout item for proxy supervision is marked moot; covers gains db/cloud_sql.py; re-read against cloud_sql.py, db/session.py get_engine and settings.py; a live in-process read returned alembic 30b1c2d3e4f5 as ge-dev-runtime. Earlier: Cutover (2026-09-29): dev.auto.tfvars gained main_vm_enabled = true; the Cloud SQL rows (tier, disk, backups, collation) are unchanged, re-read against the tfvars diff and a no-change plan. Earlier: Invite friends (2026-09-25): re-read section 5 against hosted_vm.tf and infra/hosted-vm/compose.yaml. Earlier: 2026-09-20 (PR 444, Devin): the local-restart section still said a missing override selects local PostgreSQL; it now says the application refuses; re-read against settings.py and db/session.py. Earlier: Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: mocked Terraform plan plus disposable PostgreSQL 18 copy, least-privilege, verification, and rollback test"
   status: pass
-stale_after: "2026-10-04T00:00:00Z"
+stale_after: "2026-11-03T00:00:00Z"
 related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/architectures/security-threat-model.md"
@@ -291,7 +291,7 @@ Confirm both restored settings before restarting a source writer.
 
 ## 5. Switch to the runtime identity
 
-The main VM runs as this runtime account and opens Cloud SQL in-process from `GE_API_CLOUD_SQL_INSTANCE` in `deploy.env`, with no proxy or socket ([main VM](main-vm.md)); `dev.auto.tfvars` enables it since 2026-09-29, and nothing else in that file or in the database settings changed.
+The main VM runs as this runtime account and opens Cloud SQL in-process from `GE_CLOUD_SQL_INSTANCE` in `deploy.env`, which `compose.yaml` passes to the services as `GE_API_CLOUD_SQL_INSTANCE`, with no proxy or socket ([main VM](main-vm.md)); `dev.auto.tfvars` enables it since 2026-09-29, and nothing else in that file or in the database settings changed.
 
 Stop the migrator proxy: only operator migrations (steps 1 to 4) use it. The API,
 worker, and orchestrator connect in-process. Log in with
@@ -386,7 +386,8 @@ or reactivate the local database until those writes are reconciled.
 
 Record summaries in Ticket 173. `GE_DB_CUTOVER_ARTIFACT_ROOT` must identify an
 explicit absolute directory on encrypted, non-repository storage; the cutover
-refuses an implicit `/tmp` location and any path resolving inside the checkout.
+has no default location (it refuses when the variable is unset) and refuses any
+path resolving inside the checkout.
 Store dumps and raw logs there and delete them after the rollback window. A
 verified rehearsal may set `DELETE_CUTOVER_DUMPS_AFTER_SUCCESS=1` when no
 rollback artifact needs to survive.
