@@ -1,5 +1,6 @@
 locals {
   required_apis = toset([
+    "bigquery.googleapis.com",
     "cloudkms.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",

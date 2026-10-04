@@ -181,23 +181,29 @@ sudo install -d -o root -g root -m 0755 /etc/ge/runner-publications
 sudo install -o root -g root -m 0444 /path/to/copied-runner-publication-public.pem /etc/ge/runner-publications/runner-publication-public.pem
 ```
 
-The later main-VM deployment layer must mount that exact public file read-only
-into API and worker, set their verification path and refuse a missing host
-file before enabling receipt verification. This publisher layer does not add
-those Compose mounts. Set the catalog service's public path in its stable
+The main-VM Compose definition mounts that exact public file read-only
+into API and worker, sets their verification path and refuses a missing host
+file. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
 set their public path in each runtime environment and use a separate runner role.
 
-Generate the separate admission pair on the evaluation host, running the helper
-as the identity that runs the evaluator (replace `EVALUATOR_USER` below):
+Generate the separate admission pair once on the evaluation host. The hosted
+worker runs as UID/GID 65532:65532, so its private file and directory must belong
+to that identity:
 
 ```sh
-sudo install -d -o EVALUATOR_USER -g EVALUATOR_USER -m 0700 /etc/ge/runner-admission
-sudo -u EVALUATOR_USER /srv/ge-runner-release/.venv/bin/python /srv/ge-runner-release/infra/beast/runner_publication_keys.py --purpose admission --directory /etc/ge/runner-admission
+sudo install -d -o 65532 -g 65532 -m 0700 /etc/ge/runner-admission
+sudo /srv/ge-main/.venv/bin/python /srv/ge-main/infra/beast/runner_publication_keys.py --purpose admission --directory /etc/ge/runner-admission
+sudo chown 65532:65532 /etc/ge/runner-admission/runner-admission-private.pem
+sudo chmod 0600 /etc/ge/runner-admission/runner-admission-private.pem
 ```
 
-Keep `runner-admission-private.pem` mode 0600 on that host. In the evaluator's
-runtime environment, set:
+If the pair already exists, skip generation and apply the directory ownership
+and private-file ownership/mode commands to those files; the helper refuses to
+replace either key. For a native evaluator, use its runtime UID/GID and checkout
+instead of the hosted values. Keep the directory mode 0700 and the private file
+mode 0600. A read-only mount preserves ownership; a root-owned private file is
+unreadable by the hosted worker. In the evaluator's runtime environment, set:
 
 ```dotenv
 GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE=/etc/ge/runner-admission/runner-admission-private.pem
@@ -217,10 +223,12 @@ GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-a
 
 The evaluator also needs the publication public PEM configured above. The signer
 gets no admission private key; API and catalog services get neither private key.
-Container deployments must mount the evaluator's private file read-only at its
-configured runtime path before enabling automatic preparation. This layer does
-not add those deployment mounts. Complete both key distributions before starting
+Only the main-VM `worker` service mounts the admission private file, read-only
+with host-path creation disabled. Complete both key distributions before starting
 the signer: startup checks both public authorities before connecting to Temporal.
+Configure its limits with `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_BUILDS_PER_DAY=3`
+and `GE_RUNNER_PUBLICATION__CLOUD_BUILD__MAX_RESERVED_RUNTIME_SECONDS_PER_DAY=4500`.
+Provision these files and restart the roles together before enabling preparation.
 
 Missing, malformed, mismatched or permissive private key files refuse runner
 startup. Missing public trust refuses preparation before launch attempts.
@@ -264,7 +272,7 @@ running the old closed schema must reload before they observe `preparing_runner`
 The migration validates the expanded wait constraint after releasing its DDL
 lock; apply it before starting workers that retain preparation holds.
 
-This stack layer provides the publisher. Automatic evaluation holds and launch readiness are enabled by the later worker and API layers.
+Automatic evaluation holds and launch readiness use the dedicated runner publisher.
 
 ## Execution boundary verification
 

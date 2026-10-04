@@ -421,3 +421,8 @@ excepted); creating, editing, archiving, reordering, `POST /forks` and
 `POST /drafts/{id}/versions` take `Contributor`. `run-groups-client.ts` sends
 either `dataset_id` or `custom_benchmark_id` through the same bridge origin, and
 `openapi.json` carries the new routes. Identity, session and bridge behavior are unchanged.
+
+
+## Runner preparation (2026-10-01)
+
+The execution-lane response adds backward-compatible `can_prepare=false` by default. An authenticated launcher may select a lane whose image alone needs preparation; configuration and readiness-fetch errors still block launch. Run progress also accepts `preparing_runner`. These additions do not change WorkOS sessions or the development identity header.
