@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T19:03:05Z"
-  method: "PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
+  at: "2026-10-05T19:20:58Z"
+  method: "PR 680: read the added realized-axis and failure-reason paragraph against generate_candidates, upstream _effective_axes and validation. The unchanged regressions fail six cases with 15 passing controls before the fixes; all 870 affected Skill2Env/source-image tests pass after them. No live Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -46,3 +46,5 @@ Exact-version revalidation checks the canonical archive again after auditing and
 Generation rechecks task bounds after authoring `task.toml` and passes the admitted task cap to workflow analysis. Validation refuses equal or nested candidate paths before any audit and permits only one candidate for exact-version revalidation. The real auditor preserves the retained task’s equal-digest mirror approvals, so an unavailable selected mirror cannot pass by testing a different registry. These regressions use controlled registry and trial adapters; no live Harbor execution is claimed.
 
 The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.
+
+Creation validates the creator’s realized archetype and verifier against the sampled primary and fallback choices before authoring or checking the task. Retained metadata records those realized values and the sampled presentation axes. Validation preserves the recognized `postcheck_failed` inventory code; unknown diagnostics become the bounded `creation_failed` code.

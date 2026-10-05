@@ -294,6 +294,38 @@ async def test_duplicate_variants_refused(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    "status,reason,expected",
+    [
+        ("failed", "postcheck_failed", "postcheck_failed"),
+        ("failed", "creation_failed", "creation_failed"),
+        ("failed", "private diagnostics", "creation_failed"),
+        ("skipped", "postcheck_failed", "creator_skipped"),
+    ],
+)
+async def test_generation_failure_reason_survives_validation(
+    tmp_path, status, reason, expected
+):
+    """Preserve the bounded host postcheck code while refusing arbitrary diagnostics."""
+    request, candidates, _ = handoff(
+        tmp_path,
+        variants=[
+            {"variant": 0, "status": status, "reason_code": reason, "path": None}
+        ],
+    )
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+    )
+    candidate = result.candidates[0]
+    assert candidate.reason_code == expected
+    assert candidate.status == ("skipped" if status == "skipped" else "failed")
+    assert candidate.archive_digest is None and candidate.evidence_digest is None
+
+
 async def test_candidate_cannot_hide_verifier_bytes_from_task_digest(
     tmp_path, monkeypatch
 ):
@@ -412,7 +444,20 @@ def test_generation_decomposes_and_stages_without_quality_authority(
                 workspace=workspace,
                 task_dir=creator_task,
                 result=CreatorResult(
-                    "created", None, None, "sample", [], [], "no-network", []
+                    "created",
+                    None,
+                    None,
+                    "sample",
+                    [],
+                    [],
+                    "no-network",
+                    [],
+                    realized_axes={
+                        "archetype": kwargs["axes"].primary,
+                        "primary_verifier_pattern": kwargs[
+                            "axes"
+                        ].primary_verifier_pattern,
+                    },
                 ),
                 transcript="private transcript",
                 prompt="private prompt",
@@ -427,7 +472,6 @@ def test_generation_decomposes_and_stages_without_quality_authority(
             closed.append(True)
 
     monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
-    monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
     (tmp_path / "candidates" / "inventory.json").unlink(missing_ok=True)
 
     def progress(attempt):
@@ -789,11 +833,22 @@ def test_revalidation_requires_all_exact_references(tmp_path):
 
 @pytest.mark.parametrize(
     "outcome",
-    ["created", "skipped", "postcheck", "error", "authored_bounds", "authored_fits"],
+    [
+        "created",
+        "skipped",
+        "postcheck",
+        "error",
+        "authored_bounds",
+        "authored_fits",
+        "fallback",
+        "unassigned_archetype",
+        "unassigned_verifier",
+    ],
 )
 def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, outcome):
     """Discard private creator files after staging or any terminal result."""
     import shutil
+    from dataclasses import replace
     from types import SimpleNamespace
 
     from ge_core.plugins.skill2env import contracts
@@ -803,6 +858,26 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
     )
 
     request, _, template = handoff(tmp_path)
+    axes = replace(
+        engine.sample_axes(load_skill_bundle(tmp_path / "source"), 0),
+        archetype="repair_debug",
+        fallbacks=("build_to_spec",),
+        primary_verifier_pattern="exact_state",
+        verifier_pattern_fallbacks=("regression_suite",),
+    )
+    realized = {
+        "archetype": axes.primary,
+        "primary_verifier_pattern": axes.primary_verifier_pattern,
+    }
+    if outcome == "fallback":
+        realized = {
+            "archetype": "build_to_spec",
+            "primary_verifier_pattern": "regression_suite",
+        }
+    elif outcome == "unassigned_archetype":
+        realized["archetype"] = "harden_secure"
+    elif outcome == "unassigned_verifier":
+        realized["primary_verifier_pattern"] = "adversarial_corpus"
     workspace = tmp_path / "private-state/workspaces/creator"
     workspace.mkdir(parents=True)
     task = workspace / "task"
@@ -848,6 +923,7 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
                     [],
                     "no-network",
                     [],
+                    realized_axes=realized,
                 ),
                 transcript="private transcript",
                 prompt="private prompt",
@@ -860,7 +936,7 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
             """Leave workspace disposal to the conversion engine."""
 
     monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
-    monkeypatch.setattr(engine, "sample_axes", lambda *args: None)
+    monkeypatch.setattr(engine, "sample_axes", lambda *args: axes)
     if outcome == "postcheck":
         monkeypatch.setattr(
             engine.TaskPostChecker,
@@ -880,11 +956,23 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
             "error": "failed",
             "authored_bounds": "failed",
             "authored_fits": "candidate",
+            "fallback": "candidate",
+            "unassigned_archetype": "failed",
+            "unassigned_verifier": "failed",
         }[outcome]
     )
     assert not workspace.exists()
-    if outcome in {"created", "authored_fits"}:
+    if outcome in {"created", "authored_fits", "fallback"}:
         assert (output / inventory["attempts"][0]["path"] / "task.toml").is_file()
+        from ge_core.plugins.skill2env._upstream.task_config import (
+            validate_harbor_task_toml,
+        )
+
+        config = validate_harbor_task_toml(
+            (output / inventory["attempts"][0]["path"] / "task.toml").read_text()
+        )
+        assert {key: config.metadata[key] for key in realized} == realized
+        assert "fallbacks" not in config.metadata and "primary" not in config.metadata
     elif outcome == "authored_bounds":
         assert inventory["attempts"][0]["path"] is None
         assert list(output.iterdir()) == [output / "inventory.json"]

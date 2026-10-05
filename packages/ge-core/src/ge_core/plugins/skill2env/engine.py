@@ -35,6 +35,7 @@ from ge_core.plugins.skill2env._upstream.generator import (
     GeneratorError,
 )
 from ge_core.plugins.skill2env._upstream.models import CreatorResult
+from ge_core.plugins.skill2env._upstream.pipeline import _effective_axes
 from ge_core.plugins.skill2env._upstream.task_config import (
     validate_harbor_task_toml,
     write_authoritative_task_toml,
@@ -133,19 +134,20 @@ def generate_candidates(
                     attempt.update(status="skipped", reason_code="creator_skipped")
                     return attempt
                 validate_regular_tree(run.task_dir)
+                effective_axes = _effective_axes(axes, run.result)
                 write_authoritative_task_toml(
                     run.task_dir,
                     task_name=name,
                     bundle=bundle,
                     creator_result=run.result,
-                    axes=axes,
+                    axes=effective_axes,
                 )
                 checked = TaskPostChecker().check(
                     run.task_dir,
                     expected_name=name,
                     bundle=bundle,
                     creator_result=run.result,
-                    axes=axes,
+                    axes=effective_axes,
                 )
                 if not checked.ok:
                     attempt.update(status="failed", reason_code="postcheck_failed")
@@ -336,6 +338,9 @@ async def validate_candidates(
             candidate.reason_code = (
                 "creator_skipped"
                 if candidate.status == "skipped"
+                else "postcheck_failed"
+                if attempt.get("status") == "failed"
+                and attempt.get("reason_code") == "postcheck_failed"
                 else "creation_failed"
             )
             candidates.append(candidate)
