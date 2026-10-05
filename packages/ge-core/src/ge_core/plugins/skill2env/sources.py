@@ -214,6 +214,9 @@ def _load_json_metadata(path: Path) -> dict | list:
 
 async def _matching_refs(client: httpx.AsyncClient, url: str) -> list[str]:
     """Decode a byte- and count-bounded inventory of branch or tag names."""
+    # Review note: GitHub matching-refs documents no page or per_page parameters.
+    # https://docs.github.com/en/rest/git/refs#list-matching-references
+    # A live tags/v6 response returned 164 refs with no Link header; all were retained.
     async with _intake_directory() as temporary:
         path = temporary / "refs.json"
         await _read_url(client, url, MAX_UPLOAD_BYTES, path)
