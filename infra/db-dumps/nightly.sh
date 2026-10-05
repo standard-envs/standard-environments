@@ -43,6 +43,8 @@ cas_copy() {
     return 1
   }
   mkdir -p "${dst}"
+  # Under the lock, a hidden file in the tree is a repair download a killed run left behind.
+  find "${dst}" -type f -name '.*' -delete
   # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
   # copies are checked next night. `8>&-`: a transfer outliving this run must not keep the lock.
   if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" \

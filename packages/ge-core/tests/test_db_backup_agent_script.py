@@ -274,6 +274,19 @@ def test_a_failed_copy_shows_gclouds_error_in_the_log(mac: Mac) -> None:
     assert "Reauthentication required" in done.stderr
 
 
+def test_a_killed_repairs_temporary_file_is_cleaned_up(mac: Mac) -> None:
+    """PR 703 review: a repair download cut short never stays behind in the backup."""
+    copy = _bucket(mac, GOOD, GOOD)
+    os.utime(copy, (CREATED, CREATED))
+    stale = copy.parent / f".{NAME}.k2j4h1"
+    stale.write_bytes(b"half a download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not stale.exists() and copy.read_bytes() == GOOD
+
+
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
     """The repaired copy carries the object's creation time, as rsync's copies do."""
     copy = _bucket(mac, GOOD, GOOD[:4])
