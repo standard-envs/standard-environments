@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:53:15Z"
-  method: "PR 680: read the added paragraph against generation, validation and the real BuildAuditor. Unchanged boundary regressions fail six cases with six passing controls before the first three fixes; cap regressions separately fail six cases with six passing controls before the two cap fixes. The full Skill2Env package suite passes on the combined fixes; the normal pre-push gate remains required. No live Harbor or cloud execution is claimed."
+  at: "2026-10-05T19:03:05Z"
+  method: "PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -44,3 +44,5 @@ Validation enforces the request’s task count and variant indexes, disables the
 Exact-version revalidation checks the canonical archive again after auditing and before persistence, so executable-mode changes cannot create an unreceipted archive. The adapter’s returned digest is still checked for storage consistency.
 
 Generation rechecks task bounds after authoring `task.toml` and passes the admitted task cap to workflow analysis. Validation refuses equal or nested candidate paths before any audit and permits only one candidate for exact-version revalidation. The real auditor preserves the retained task’s equal-digest mirror approvals, so an unavailable selected mirror cannot pass by testing a different registry. These regressions use controlled registry and trial adapters; no live Harbor execution is claimed.
+
+The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.

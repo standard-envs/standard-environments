@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # GE modification: reject terminal reward errors and preserve multiarch base selection.
-# GE modification: retain validated, equal-digest source-image mirror approvals.
+# GE modification: retain validated mirrors and cap registry dependencies.
 
 """Host-owned base-image checks and Harbor Oracle/NOP acceptance."""
 
@@ -39,6 +39,7 @@ _FROM = re.compile(
     re.IGNORECASE,
 )
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+MAX_BASE_IMAGES = 16
 APPROVED_REGISTRIES = {
     "docker.io",
     "ghcr.io",
@@ -484,6 +485,8 @@ class BuildAuditor:
 
     def _resolve_bases(self, bases: Sequence[str]) -> dict[str, str]:
         """Resolve each key once without holding the shared lock across registry I/O."""
+        if len(set(bases)) > MAX_BASE_IMAGES:
+            raise BuildAuditError("candidate exceeds image dependency limit")
         resolved: dict[str, str] = {}
         for base in bases:
             cache_key = base

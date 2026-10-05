@@ -9,6 +9,33 @@ import pytest
 from ge_core.plugins.skill2env._upstream import buildaudit
 
 
+@pytest.mark.parametrize("count", [1, 16, 17])
+@pytest.mark.parametrize("repeated", [False, True])
+def test_registry_dependency_cap_precedes_any_lookup(monkeypatch, count, repeated):
+    """Bound unique dependencies before registry work; repeated pins reuse the cache."""
+    bases = [
+        f"docker.io/library/alpine:variant-{0 if repeated else index}"
+        for index in range(count)
+    ]
+    calls = []
+    digest = "sha256:" + "a" * 64
+    auditor = buildaudit.BuildAuditor()
+
+    def resolve(reference):
+        """Observe individual registry resolutions without network access."""
+        calls.append(reference)
+        return digest
+
+    monkeypatch.setattr(auditor, "_resolve_base", resolve)
+    if count > 16 and not repeated:
+        with pytest.raises(buildaudit.BuildAuditError, match="dependency limit"):
+            auditor._resolve_bases(bases)
+        assert calls == []
+    else:
+        assert auditor._resolve_bases(bases) == dict.fromkeys(bases, digest)
+        assert calls == list(dict.fromkeys(bases))
+
+
 def test_pinned_oci_manifest_is_verified_from_registry_bytes(monkeypatch):
     """Resolve pinned OCI bytes despite Docker's manifest verification failure."""
     manifest = json.dumps(

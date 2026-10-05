@@ -86,6 +86,61 @@ class Auditor:
         )
 
 
+@pytest.mark.parametrize("count", [16, 17])
+@pytest.mark.parametrize("phase", ["preparation", "audit"])
+def test_image_inventory_limit_precedes_registry_and_trials(
+    tmp_path, monkeypatch, count, phase
+):
+    """Both production entry points cap actual Dockerfile dependencies before lookup."""
+    from ge_core.plugins.skill2env._upstream.buildaudit import (
+        BuildAuditError,
+        BuildAuditor,
+    )
+
+    request, _, root = handoff(tmp_path)
+    for role in ("environment", "tests"):
+        (root / role / "Dockerfile").write_text(
+            "".join(
+                f"FROM docker.io/library/alpine:variant-{index} AS stage{index}\n"
+                for index in range(count)
+            )
+            + "".join(
+                f"COPY --from=stage{index} /etc/alpine-release /stage-{index}\n"
+                for index in range(count - 1)
+            )
+        )
+    lookups, trials = [], []
+
+    class TrialRunner:
+        """Observe production audit admission without launching Harbor containers."""
+
+        def run(self, task_dir, *, agent, jobs_dir):
+            """Record accepted trial calls and return controlled built-in rewards."""
+            trials.append(agent)
+            return {"reward": int(agent == "oracle")}
+
+    auditor = BuildAuditor(trial_runner=TrialRunner())
+
+    def resolve(reference):
+        """Record registry work after real task inspection and policy admission."""
+        lookups.append(reference)
+        return "sha256:" + "b" * 64
+
+    monkeypatch.setattr(auditor, "_resolve_base", resolve)
+    if phase == "preparation":
+        if count == 17:
+            with pytest.raises(BuildAuditError, match="dependency limit"):
+                engine.prepare_task_for_validation(root, request, 0, auditor, ())
+        else:
+            engine.prepare_task_for_validation(root, request, 0, auditor, ())
+        assert trials == []
+    else:
+        report = auditor.audit(root, audit_dir=tmp_path / "audit")
+        assert report.ok == (count == 16)
+        assert trials == (["oracle", "nop"] if count == 16 else [])
+    assert len(lookups) == (16 if count == 16 else 0)
+
+
 async def test_validator_requires_secured_auditor(tmp_path):
     """The upstream unrestricted local Docker runner cannot be an implicit fallback."""
     request, candidates, _ = handoff(tmp_path)

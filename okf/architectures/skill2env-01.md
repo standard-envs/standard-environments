@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:53:15Z"
-  method: "PR 680: read the new image-approval paragraph against record_task_base_image_pins and its real-auditor regression. Before the fix, both available and unavailable mirror cases fail; after it, the selected mirror reaches the controlled trial adapter unchanged. This check does not establish live registry or Harbor execution."
+  at: "2026-10-05T19:03:05Z"
+  method: "PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -174,3 +174,5 @@ The follow-up passes 680 scoped checks with 19 Docker cases excluded, both real 
 SkillSource now has an optional original_source_url field for author attribution. SkillHub intake keeps this separate from the mirror URL and commit that identify downloaded bytes; existing requests without the field remain valid. The intake regression verifies both provenance values on a stored source preview.
 
 The image auditor preserves an existing, validated source-image approval table when recording base pins and refuses approvals with a different content digest. Equal-digest mirror selection therefore remains the same during Oracle/NOP and in the retained task; an unavailable selected mirror fails the audit.
+
+The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.
