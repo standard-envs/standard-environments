@@ -9,12 +9,13 @@ from uuid import UUID
 import httpx
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyClient,
     LiteLlmProxyContractError,
     LiteLlmProxyError,
+    ModelRegistration,
     VirtualKeyRequest,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
@@ -860,3 +861,77 @@ async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
 
     assert outcome == "updated"
     assert seen == ["/model/update", "/model/delete"]
+
+
+async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:
+    """The gateway's own error text survives for the log; a key it echoes does not."""
+    leaked = "sk-live-0123456789abcdefABCDEF"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes a key."""
+        return httpx.Response(
+            500, json={"error": {"message": f"UNIQUE constraint failed; key={leaked}"}}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.delete_model("sh-alias")
+
+    assert caught.value.status_code == 500
+    assert caught.value.detail is not None
+    assert "UNIQUE constraint failed" in caught.value.detail
+    assert leaked not in caught.value.detail
+    assert leaked not in str(caught.value)
+
+
+async def test_an_opaque_upstream_key_the_gateway_echoes_never_reaches_detail() -> None:
+    """Review: a self-hosted key has no known shape, so it is masked by exact value."""
+    opaque = "lm-studio-token-abcdef"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes the upstream key."""
+        return httpx.Response(
+            500,
+            json={"error": {"message": f"update failed: api_key={opaque} rejected"}},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.add_model(
+                ModelRegistration(
+                    alias="sh-alias",
+                    upstream_model="openai/m",
+                    api_base="https://studio.example/v1",
+                    api_key=SecretStr(opaque),
+                    user_id="u",
+                    endpoint_id=UUID(int=1),
+                )
+            )
+
+    assert caught.value.detail is not None and "update failed" in caught.value.detail
+    assert opaque not in caught.value.detail
+
+
+async def test_a_key_too_uniform_to_mask_drops_the_detail() -> None:
+    """Review: scrub skips exact masking of a low-variety key, so no detail is kept."""
+    uniform = "a" * 32
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes the management key."""
+        return httpx.Response(500, json={"error": {"message": f"bad key {uniform}"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key=uniform, http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.delete_model("sh-alias")
+
+    assert caught.value.status_code == 500
+    assert caught.value.detail is None
