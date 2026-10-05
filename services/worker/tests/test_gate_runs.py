@@ -2007,9 +2007,13 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
         finalizer_task = asyncio.create_task(finalize_regate())
         await asyncio.wait_for(finalizer_entered.wait(), timeout=60)
         # The finalizer must be parked on a lock held by the submission session.
+        deadline = asyncio.get_running_loop().time() + 60
         async with engine.connect() as probe:
             while True:
                 assert not finalizer_task.done(), "regate finished past the task lock"
+                assert asyncio.get_running_loop().time() < deadline, (
+                    "regate neither finished nor blocked on the submission"
+                )
                 blocked = await probe.scalar(
                     sa.text(
                         "SELECT count(*) FROM pg_stat_activity WHERE "

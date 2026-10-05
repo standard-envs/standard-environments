@@ -76,7 +76,7 @@ async def test_no_vm_preparation_hold_frees_capacity_but_keeps_its_group_cap(
             submitted_by=users["reviewer"],
         )
         # One transaction gives both rows the same now(); order them explicitly.
-        other.available_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=index)
+        other.available_at = datetime.now(UTC) - timedelta(minutes=2 - index)
         other.workflow_run_id = f"other-owner-{index}"
         other.wait_reason = "capacity"
         other.runner_image_workflow_id = synthetic_preparation_identity()

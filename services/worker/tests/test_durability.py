@@ -1283,15 +1283,18 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
         await session.commit()
 
     first_tick = asyncio.create_task(drive(first))
+    started = asyncio.create_task(runner.started.wait())
     try:
-        started = asyncio.create_task(runner.started.wait())
-        await asyncio.wait({started, first_tick}, return_when=asyncio.FIRST_COMPLETED)
-        assert started.done(), "first tick ended without submitting"
+        await asyncio.wait(
+            {started, first_tick}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+        )
+        assert started.done(), "first tick did not reach runner.submit"
         # `started` fires after admit() committed both slots, so a second pass that
         # returns proves the lock is free. A held lock blocks forever; 60s is a guard.
         assert await asyncio.wait_for(second.admit(), timeout=60) == []
         assert len(runner.submissions) == 0
     finally:
+        started.cancel()
         runner.release.set()
         await first_tick
         async with engine.begin() as connection:
