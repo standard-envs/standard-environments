@@ -3958,6 +3958,91 @@ async def test_an_unconfirmed_sampling_save_hides_the_model_until_a_refresh(
     assert "temperature" not in _registered_params(relay_services, alias)
 
 
+async def test_a_sampling_change_and_a_run_snapshot_wait_for_each_other(
+    isolated_engine,
+) -> None:
+    """Whichever of a submission's snapshot and a sampling change starts first
+    finishes first, so a run never freezes values a concurrent save replaces."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import EndpointModel, ModelEndpoint, User
+    from ge_api.services.endpoints import owned_alias_facts, set_model_sampling
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await setup.flush()
+        # The rows a refresh writes for a connected public endpoint and one model.
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="studio",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://models.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=now,
+            last_probe_at=now,
+        )
+        setup.add(endpoint)
+        await setup.flush()
+        alias = f"sh-{endpoint.endpoint_id.hex[:8]}-model"
+        setup.add(
+            EndpointModel(
+                endpoint_id=endpoint.endpoint_id,
+                model_id="model",
+                display_name="Model",
+                gateway_alias=alias,
+                seen_at=now,
+            )
+        )
+
+    async def save(session, temperature: float) -> None:
+        """Change the model's sampling the way the route does, without a gateway."""
+        owned = await session.get(ModelEndpoint, endpoint.endpoint_id)
+        await set_model_sampling(
+            session,
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,
+            owned,
+            gateway_alias=alias,
+            sampling={"temperature": temperature},
+        )
+
+    def snapshot(session):
+        """Read the model's facts the way a submission does."""
+        return owned_alias_facts(
+            session, user_id="owner", aliases=[alias], hold_sampling=True
+        )
+
+    # A submission read its snapshot first: the change waits for it to commit.
+    async with factory() as saver:
+        async with factory() as submitter, submitter.begin():
+            assert (await snapshot(submitter))[alias].sampling is None
+            await saver.begin()
+            change = asyncio.create_task(save(saver, 0.6))
+            await asyncio.sleep(0.3)
+            assert not change.done()
+        await change
+        await saver.commit()
+
+    # A change started first: the submission waits and freezes the new values.
+    async with factory() as submitter:
+        async with factory() as saver, saver.begin():
+            await save(saver, 0.2)
+            await submitter.begin()
+            read = asyncio.create_task(snapshot(submitter))
+            await asyncio.sleep(0.3)
+            assert not read.done()
+        assert (await read)[alias].sampling == {"temperature": 0.2}
+        await submitter.rollback()
+
+
 async def test_changed_sampling_voids_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:

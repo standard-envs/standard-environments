@@ -64,6 +64,8 @@ def test_validate_stores_top_k_as_an_integer() -> None:
         ({"top_p": 1.01}, "top_p"),
         ({"top_k": -1}, "top_k"),
         ({"top_k": 1.5}, "top_k"),
+        # One past the INTEGER column `sampling_top_k` is stored in.
+        ({"top_k": 2**31}, "top_k must be at least 0 and at most 2147483647"),
         ({"temperature": True}, "temperature"),
         ({"temperature": "0.6"}, "temperature"),
         ({"temperature": float("nan")}, "temperature"),

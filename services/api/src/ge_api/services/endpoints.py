@@ -1449,6 +1449,7 @@ async def set_model_sampling(
     """Store the owner's validated sampling and register it on the deployment;
     an unconfirmed save keeps the old value and hides the model until a refresh."""
     await _lock(session, endpoint)
+    await _hold_sampling(session, [endpoint.endpoint_id])
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")
     row = next(
@@ -1483,6 +1484,16 @@ async def set_model_sampling(
         row.judge_certification_reason = "the served model changed; certify again"
     await session.flush()
     return row
+
+
+async def _hold_sampling(session: AsyncSession, endpoint_ids: Iterable[UUID]) -> None:
+    """Until this transaction ends, serialize a run's sampling snapshot with a
+    sampling change on the same endpoints; sorted, so two holders cannot deadlock."""
+    for endpoint_id in sorted(set(endpoint_ids), key=str):
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"endpoint-sampling:{endpoint_id}"},
+        )
 
 
 async def _unfinished_runs_on(session: AsyncSession, row: EndpointModel) -> int:
@@ -1539,6 +1550,7 @@ async def owned_alias_facts(
     user_id: str,
     aliases: Iterable[str],
     require_live: bool = True,
+    hold_sampling: bool = False,
 ) -> dict[str, SelfHostedAliasFacts]:
     """Aliases among *aliases* the caller may run right now (connected, listed).
     `require_live=False` skips connection status and probe freshness for a caller
@@ -1546,18 +1558,28 @@ async def owned_alias_facts(
     wanted = sorted(set(aliases))
     if not wanted:
         return {}
+    named = sa.or_(
+        EndpointModel.gateway_alias.in_(wanted),
+        EndpointModel.legacy_gateway_alias.in_(wanted),
+    )
+    if hold_sampling:
+        # A caller about to freeze these facts on a job: no sampling change may
+        # land between this read and the job's commit.
+        await _hold_sampling(
+            session,
+            await session.scalars(sa.select(EndpointModel.endpoint_id).where(named)),
+        )
     query = (
         sa.select(EndpointModel, ModelEndpoint)
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
-            sa.or_(
-                EndpointModel.gateway_alias.in_(wanted),
-                EndpointModel.legacy_gateway_alias.in_(wanted),
-            ),
+            named,
             EndpointModel.disappeared_at.is_(None),
             ModelEndpoint.user_id == user_id,
             ModelEndpoint.revoked_at.is_(None),
         )
+        # Rows this session already loaded are re-read, not served from memory.
+        .execution_options(populate_existing=hold_sampling)
     )
     if require_live:
         query = query.where(ModelEndpoint.status == EndpointStatus.CONNECTED)
@@ -1599,6 +1621,7 @@ async def self_hosted_route_refusal(
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
+    hold_sampling: bool = False,
 ) -> str | None:
     """Why a frozen route's self-hosted aliases may not run now; None when they may."""
     aliases = {
@@ -1607,7 +1630,11 @@ async def self_hosted_route_refusal(
     if not aliases:
         return None
     facts = await owned_alias_facts(
-        session, user_id=user_id, aliases=aliases, require_live=require_live
+        session,
+        user_id=user_id,
+        aliases=aliases,
+        require_live=require_live,
+        hold_sampling=hold_sampling,
     )
     if is_self_hosted_alias(model) and model not in facts:
         return (

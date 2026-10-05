@@ -827,6 +827,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         protocol=source.protocol,
         require_snapshot_match=True,
+        hold_sampling=True,
     )
     if reason is not None:
         raise JobSubmissionRefused(reason)
@@ -922,7 +923,9 @@ async def _regrade_judge_route(
     assert judge_selector is not None
     outer = provider.judge_route_wrapper or provider.harbor_model_prefix
     alias = judge_selector.removeprefix(f"{outer}/")
-    facts = await owned_alias_facts(session, user_id=user_id, aliases=[alias])
+    facts = await owned_alias_facts(
+        session, user_id=user_id, aliases=[alias], hold_sampling=True
+    )
     judge_model, quantization = _gateway_judge_intent(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
@@ -2698,7 +2701,12 @@ async def submit_task_job(
         if is_self_hosted_alias(value)
     }
     self_hosted_facts = (
-        await owned_alias_facts(session, user_id=submitted_by, aliases=named_aliases)
+        await owned_alias_facts(
+            session,
+            user_id=submitted_by,
+            aliases=named_aliases,
+            hold_sampling=True,
+        )
         if submitted_by is not None and named_aliases
         else {}
     )

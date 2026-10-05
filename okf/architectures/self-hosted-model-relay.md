@@ -485,11 +485,19 @@ Three rules keep the recorded value the one that ran:
   gateway does not confirm the registration it may still have applied it, so the
   old value stays stored and the row is hidden (`disappeared_at`) until a refresh
   registers the stored values again; no run can record them in between.
+- A submission, a retry and a regrade read the model's values under the same
+  per-endpoint advisory lock a change takes (`_hold_sampling`, held until the
+  transaction ends), so a job cannot freeze values a concurrent change replaces,
+  and the change sees the job when it counts unfinished runs.
 - A ported agent that sends its own sampling is handed the run's instead. Its
   `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
   both a built-in temperature of 0.1) makes submission write
   `sampling_<field>` into `agents[].kwargs`, and the runner admits those
-  against the registry (`ge_core/harbor/sampling_kwargs.py`).
+  against the registry (`ge_core/harbor/sampling_kwargs.py`). The tuple is part
+  of the agent's source identity (`custom_agent_source_sha256`, declaration
+  schema 4).
+- Top-k is capped at 2147483647, the largest value its INTEGER columns hold, so
+  a larger one is a validation refusal and never a database error.
 
 Not covered: top-k for Anthropic-protocol agents, and a record of the judge's
 sampling when a run's judge is a different self-hosted model from its agent. A

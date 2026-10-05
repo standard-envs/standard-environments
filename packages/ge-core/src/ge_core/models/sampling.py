@@ -25,6 +25,11 @@ type SamplingValues = dict[str, float | int]
 _BOTH = (GatewayProtocol.OPENAI_COMPATIBLE, GatewayProtocol.ANTHROPIC_COMPATIBLE)
 
 
+def _plain(number: float) -> str:
+    """A bound or value in plain digits: 2147483647 and 0.95, never 2.14748e+09."""
+    return str(int(number)) if number == int(number) else f"{number:g}"
+
+
 @dataclass(frozen=True)
 class SamplingField:
     """One value the gateway deployment sends when a request carries none."""
@@ -63,10 +68,13 @@ class SamplingField:
     @property
     def range_text(self) -> str:
         """The accepted range in words, for refusals and the form's hint."""
-        lower = f"{'above' if self.exclusive_minimum else 'at least'} {self.minimum:g}"
+        lower = (
+            f"{'above' if self.exclusive_minimum else 'at least'} "
+            f"{_plain(self.minimum)}"
+        )
         if self.maximum is None:
             return lower
-        return f"{lower} and at most {self.maximum:g}"
+        return f"{lower} and at most {_plain(self.maximum)}"
 
 
 SAMPLING_FIELDS: tuple[SamplingField, ...] = (
@@ -93,6 +101,8 @@ SAMPLING_FIELDS: tuple[SamplingField, ...] = (
         description="Sample only from this many likeliest tokens; 0 turns it off.",
         kind="int",
         minimum=0,
+        # The largest value the INTEGER columns that store it can hold.
+        maximum=2**31 - 1,
         protocols=(GatewayProtocol.OPENAI_COMPATIBLE,),
     ),
 )
@@ -117,7 +127,7 @@ def describe_sampling(values: Mapping[str, float | int] | None) -> str:
     if not values:
         return "the server default"
     return ", ".join(
-        f"{field.name} {values[field.name]:g}"
+        f"{field.name} {_plain(values[field.name])}"
         for field in SAMPLING_FIELDS
         if field.name in values
     )

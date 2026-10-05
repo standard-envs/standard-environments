@@ -6251,9 +6251,10 @@ async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_jud
     alias = "sh-deadbeef-judge"
     certified = False
 
-    async def facts(session, *, user_id, aliases):
+    async def facts(session, *, user_id, aliases, hold_sampling):
         del session, user_id
-        assert aliases == {alias}
+        # Submission reads the facts it freezes under the sampling lock.
+        assert aliases == {alias} and hold_sampling
         return {
             alias: SelfHostedAliasFacts(
                 alias=alias,

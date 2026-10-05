@@ -36,7 +36,7 @@ const FIELDS: readonly SamplingField[] = [
     description: "Sample only from this many likeliest tokens; 0 turns it off.",
     kind: "int",
     minimum: 0,
-    maximum: null,
+    maximum: 2147483647,
     exclusiveMinimum: false,
     protocols: ["openai_compatible"],
   },
@@ -147,7 +147,7 @@ describe("ModelSamplingForm", () => {
     ["Temperature", "2.5", "Temperature must be 0 to 2"],
     ["Top-p", "0", "Top-p must be above 0, up to 1"],
     ["Top-k", "1.5", "Top-k must be a whole number"],
-    ["Top-k", "-1", "Top-k must be 0 or more"],
+    ["Top-k", "-1", "Top-k must be 0 to 2147483647"],
     ["Temperature", "warm", "Temperature must be a number"],
   ])("refuses %s %s with its range and does not save", (label, value, message) => {
     const onSave = vi.fn();

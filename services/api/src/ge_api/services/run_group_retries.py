@@ -1271,6 +1271,7 @@ async def _create_run_group_attempt_replacement(
             model_sampling=source.gateway_route.model_sampling,
             protocol=source.gateway_route.protocol,
             require_snapshot_match=True,
+            hold_sampling=True,
         )
         if reason is not None:
             raise RunGroupRefused(reason)
