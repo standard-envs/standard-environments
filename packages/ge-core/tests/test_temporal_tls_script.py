@@ -91,19 +91,28 @@ def _handshake(server_dir: Path, client: ssl.SSLContext) -> None:
         raise errors[0]
 
 
+def _dead_pid() -> int:
+    """The pid of a process that has already exited."""
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    return finished.pid
+
+
 def test_key_material_an_interrupted_run_left_is_removed_by_the_next(run) -> None:
-    """A run killed before its exit trap leaves the CA key in its work folder; the next
-    run clears folders older than an hour and leaves a run still in progress alone."""
-    stale, live = run.work_root / "tls.stale", run.work_root / "tls.live"
+    """A run killed before its exit trap leaves the CA key in its work folder. The next
+    run clears a folder whose owner is gone, however new, and leaves one whose owner
+    is still running, however old."""
+    stale = run.work_root / f"tls.{_dead_pid()}.stale"
+    live = run.work_root / f"tls.{os.getpid()}.live"
     for folder in (stale, live):
         folder.mkdir(parents=True)
         (folder / "ca-key.pem").write_text("key")
     two_hours_ago = time.time() - 7200
-    os.utime(stale, (two_hours_ago, two_hours_ago))
+    os.utime(live, (two_hours_ago, two_hours_ago))
 
     run("init")
 
-    assert sorted(path.name for path in run.work_root.iterdir()) == ["tls.live"]
+    assert [path.name for path in run.work_root.iterdir()] == [live.name]
 
 
 def test_init_makes_the_ca_and_server_certificate_once(run) -> None:

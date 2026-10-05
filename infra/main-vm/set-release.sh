@@ -23,10 +23,13 @@ else
 fi
 # The token file is private and removed on exit; never the OS temp folder.
 (umask 077 && mkdir -p "${HOME}/.cache/ge-ops")
-# A killed run cannot run its trap: clear what one left more than an hour ago.
-find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 \( -name 'release.*' -o -name 'auth.*' \) \
-  -mmin +60 -exec rm -f {} +
-response="$(mktemp "${HOME}/.cache/ge-ops/release.XXXXXX")" auth="$(mktemp "${HOME}/.cache/ge-ops/auth.XXXXXX")"
+# A killed run cannot run its trap: clear each file whose owner (the pid in its name)
+# is no longer running. A run still in progress keeps its files, however old.
+for left in "${HOME}/.cache/ge-ops"/release.* "${HOME}/.cache/ge-ops"/auth.*; do
+  owner="${left##*/}" owner="${owner#*.}"
+  [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -f -- "${left}"
+done
+response="$(mktemp "${HOME}/.cache/ge-ops/release.$$.XXXXXX")" auth="$(mktemp "${HOME}/.cache/ge-ops/auth.$$.XXXXXX")"
 trap 'rm -f "${response}" "${auth}"' EXIT
 # From a mode-0600 file, not argv, so the token stays out of `ps`.
 printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" >"${auth}"

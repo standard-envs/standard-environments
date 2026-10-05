@@ -11,9 +11,13 @@ p="${TLS_SECRET_PREFIX}"
 # Key material passes through here: a private folder this script owns, removed on exit.
 umask 077
 mkdir -p "${HOME}/.cache/ge-ops"
-# A killed run cannot run its trap: clear what one left more than an hour ago.
-find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mmin +60 -exec rm -rf {} +
-work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.XXXXXX")"
+# A killed run cannot run its trap: clear each folder whose owner (the pid in its name)
+# is no longer running. A run still in progress keeps its folder, however old.
+for left in "${HOME}/.cache/ge-ops"/tls.*; do
+  owner="${left##*/tls.}"
+  [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -rf -- "${left}"
+done
+work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.$$.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
 # A failed lookup stops the run: reading it as "none yet" would mint a second CA.

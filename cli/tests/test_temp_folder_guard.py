@@ -41,14 +41,12 @@ TEMPFILE_CALLS = frozenset(
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
 TMP_PATH = re.compile(r"(?<![\w.}])/(?:private/|var/)?tmp(?![\w-])")
 #: `mktemp` as a word, bare or by path, with its arguments: any position counts as a
-#: call unless `NAMED_ONLY` or a `TMPDIR=` word precedes it, so a new form is caught.
+#: call unless `NAMED_ONLY` precedes it, so a new form is caught, not missed.
 MKTEMP = re.compile(r"(?<![\w.-])(?:[\w./-]*/)?mktemp\b(?![.\w-])([^\n;|&)`]*)")
 #: Text before `mktemp` that only names the command: a lookup, or a `for` word list.
 NAMED_ONLY = re.compile(
     r"(?:\b(?:command\s+-v|which|type|hash)\s+|\bfor\s+\w+\s+in\b[^;]*)$"
 )
-#: `TMPDIR=<folder>` set for the one command that follows it.
-TMPDIR_SET = re.compile(r"\bTMPDIR=\S+\s+(?:\S+\s+)*$")
 #: `$TMPDIR` (or `$TEMP`, `$TMP`) read as a path: the caller's temp folder, which is
 #: the OS one by default. All three are reported under the name `TMPDIR`.
 TMPDIR_USE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
@@ -109,10 +107,9 @@ def _names_a_folder(arguments: str) -> bool:
 
 
 def _runs_folderless_mktemp(line: str, call: re.Match[str]) -> bool:
-    """Whether *call* runs `mktemp` with no folder: not a mere mention of the command,
-    and neither its arguments nor a `TMPDIR=` word before it names one."""
-    before = re.split(r"[;|&(`]", line[: call.start()])[-1]
-    if NAMED_ONLY.search(line[: call.start()]) or TMPDIR_SET.search(before):
+    """Whether *call* runs `mktemp` with no folder in its own arguments: a `TMPDIR=`
+    word before it may be empty, so only `-p`, `--tmpdir=` or a template path count."""
+    if NAMED_ONLY.search(line[: call.start()]):
         return False
     return not _names_a_folder(call.group(1))
 
@@ -345,7 +342,9 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("time mktemp\n", "code", ["mktemp"]),
         ('subprocess.run(["mktemp", "-d"], check=True)\n', "python", ["mktemp"]),
         ("command -v mktemp >/dev/null\n", "code", []),
-        ('TMPDIR="${HOME}/.cache/ge" mktemp -d\n', "code", []),
+        ('TMPDIR="${HOME}/.cache/ge" mktemp -d\n', "code", ["mktemp"]),
+        ('TMPDIR="" mktemp -d\n', "code", ["mktemp"]),
+        ('TMPDIR="${SCRATCH:-}" mktemp -d\n', "code", ["mktemp"]),
         ('rm -rf "${mktemp_dir}" my-mktemp mktemp.log\n', "code", []),
         ("      - run: curl -o /tmp/tool.tgz https://example.test\n", "code", ["/tmp"]),
         ('const root = mkdtempSync(join(tmpdir(), "ge-"));\n', "js", ["tmpdir"]),
