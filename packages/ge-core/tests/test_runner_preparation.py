@@ -8,6 +8,30 @@ import pytest
 from ge_core import runner_contract
 
 
+@pytest.mark.parametrize("source_missing", [False, True])
+def test_missing_build_metadata_uses_configuration_hold(monkeypatch, source_missing):
+    """Unavailable metadata must not permanently fail an already queued trial."""
+    from ge_core import runner_images
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    monkeypatch.setattr(
+        runner_images,
+        "hosted_metadata",
+        lambda: {} if source_missing else {"source_commit": "a" * 40},
+    )
+    monkeypatch.setattr(runner_images, "repo_root", lambda: None)
+    monkeypatch.setattr(
+        runner_images,
+        "worker_runner_contract_digest",
+        lambda: "b" * 16 if source_missing else None,
+    )
+    with pytest.raises(
+        RunnerPublicationConfigurationError,
+        match="runner source or toolchain metadata is unavailable",
+    ):
+        runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
+
+
 def test_hosted_contract_needs_no_checkout(tmp_path: Path, monkeypatch):
     """Hosted images carry the descriptor produced by the image builder."""
     metadata = tmp_path / "runner-contract.json"

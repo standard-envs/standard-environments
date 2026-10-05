@@ -857,6 +857,7 @@ class RunnerPublicationSettings(BaseModel):
     signing_key_file: Path | None = None
     admission_public_key_file: Path | None = None
     admission_signing_key_file: Path | None = None
+    temporal: TemporalSettings | None = None
     cloud_build: RunnerCloudBuildSettings | None = None
     build_work_dir: Path | None = None
 

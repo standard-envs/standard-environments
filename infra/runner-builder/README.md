@@ -132,10 +132,46 @@ and restart the signer. Keep the restored unit and checkout together.
 IAM, Git keys, mTLS files, environment and trust live on the VM or existing cloud
 services; shutting down the operator's Mac affects none of them.
 
-For local development, run `mise run runner-builder` explicitly against the local
-Temporal namespace and development keys. Do not enable a Mac LaunchAgent for
-production queues. See [publication protocol and trust](../beast/runner-publications.md).
+## Local development uses the production publisher
+
+Local API and job workers use the local Temporal server for evaluation workflows.
+Runner-image requests and signed receipt queries use the existing production
+publisher instead, through `GE_RUNNER_PUBLICATION__TEMPORAL`. Do not run
+`ge_orchestrator.runner_main` or a runner-builder LaunchAgent on the Mac.
+The production publisher and managed image build keep running when the Mac is off.
+
+Start `mise run temporal:tunnel` while developing off the tailnet. In the local
+`.env`, configure the separate connection and existing recovery-file paths:
+
+```dotenv
+GE_RUNNER_PUBLICATION__TEMPORAL__ENDPOINT=localhost:17233
+GE_RUNNER_PUBLICATION__TEMPORAL__NAMESPACE=ge-dev
+GE_RUNNER_PUBLICATION__TEMPORAL__TLS_SERVER_NAME=ge-temporal
+GE_RUNNER_PUBLICATION__TEMPORAL__TLS_CA_FILE=/absolute/local/path/ca.pem
+GE_RUNNER_PUBLICATION__TEMPORAL__TLS_CERT_FILE=/absolute/local/path/client.pem
+GE_RUNNER_PUBLICATION__TEMPORAL__TLS_KEY_FILE=/absolute/local/path/client-key.pem
+GE_RUNNER_PUBLICATION__PUBLIC_KEY_FILE=/absolute/local/path/runner-publication-public.pem
+GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE=/absolute/local/path/runner-admission-private.pem
+```
+
+`mise run worker` loads the admission private path only into the evaluator worker.
+API and catalog processes read public publication trust. Leave the publication
+signing private key and managed-build settings out of their runtime environment.
+The owner retains matching PEM recovery files in the root checkout's ignored
+`.ge-data/runner-publications/{builder,evaluator,trust}` directories. `.env`
+contains paths, never PEM values; private files remain mode 0600.
+
+A missing shared image queues a production request. The production publisher
+accepts its deployed source or commits merged into trusted `main`; an unmerged
+toolchain change cannot request a new production image. Existing images remain
+reusable for code changes that preserve the contract. Production leaves the
+connection override unset and uses its ordinary hosted Temporal settings.
+See [publication protocol and trust](../beast/runner-publications.md).
 
 The non-secret Git checkout and installed environment use umask 022 so the signer
 can read and execute them without write access. Setup also repairs earlier restrictive installs within the bare repository, active checkout and managed Python tree, without following nested links outside those trees. known_hosts is root-owned mode
 0640 with the signer group; private keys retain mode 0600.
+
+The attended installer registers the exact active checkout and its linked Git
+admin directory as safe for the signer Unix user. Git 2.39's shared snapshot
+clone checks the admin directory separately. Other repositories remain untrusted.

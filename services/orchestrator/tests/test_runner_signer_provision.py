@@ -42,6 +42,69 @@ def _git(path, *args):
     return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
 
 
+def test_provision_trust_allows_shared_worktree_clone_only(tmp_path):
+    """Real Git accepts the installed worktree's admin directory for signer clones."""
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    _git(seed, "config", "user.email", "test@example.test")
+    _git(seed, "config", "user.name", "Test")
+    (seed / "reviewed").write_text("reviewed source")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-qm", "reviewed revision")
+    source = tmp_path / "source.git"
+    _git(tmp_path, "clone", "--bare", "-q", str(seed), str(source))
+    release = tmp_path / "release"
+    _git(source, "worktree", "add", "--quiet", "--detach", str(release), "HEAD")
+    system = tmp_path / "system.gitconfig"
+    env = {
+        **os.environ,
+        "GIT_CONFIG_SYSTEM": str(system),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "0",
+        "RELEASE": str(release),
+    }
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    trust = script.read_text().split("git config --system --add safe.directory", 1)[1]
+    trust = (
+        "git config --system --add safe.directory"
+        + trust.split("previous_release=", 1)[0]
+    )
+    subprocess.run(["bash", "-ec", trust], env=env, check=True, capture_output=True)
+    env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+    snapshot = tmp_path / "snapshot"
+    result = subprocess.run(
+        [
+            "git",
+            "clone",
+            "--quiet",
+            "--shared",
+            "--no-checkout",
+            str(release),
+            str(snapshot),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert _git(snapshot, "rev-parse", "HEAD") == _git(seed, "rev-parse", "HEAD")
+    refused = subprocess.run(
+        [
+            "git",
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            str(seed),
+            str(tmp_path / "foreign"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert refused.returncode != 0 and "dubious ownership" in refused.stderr
+
+
 def test_provision_sync_uses_reviewed_candidate_python_version(tmp_path):
     """The actual uv command follows the reviewed checkout's interpreter pin."""
     script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
