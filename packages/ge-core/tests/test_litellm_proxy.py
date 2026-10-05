@@ -12,6 +12,7 @@ import yaml
 from pydantic import SecretStr, ValidationError
 
 from ge_core.adapters.litellm_proxy import (
+    ByokModelRegistration,
     LiteLlmProxyClient,
     LiteLlmProxyContractError,
     LiteLlmProxyError,
@@ -999,3 +1000,32 @@ async def test_a_reload_that_dropped_other_models_is_accepted_but_warned(
 
     warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("cheaperinference/x" in line for line in warned), warned
+
+
+async def test_a_byok_route_saved_but_not_live_still_fails() -> None:
+    """PR 730 review: a per-job BYOK route has no live fallback, so it stays strict."""
+    saved = (
+        "Model update was saved to the database, but the model id(s) ['ge-ci-a'] are "
+        "not live in this pod's router after the reload and are not being served by "
+        "this pod. Other pods reload on their own interval."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the update with the reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": saved}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError):
+            await proxy.add_model(
+                ByokModelRegistration(
+                    alias="ge-ci-a",
+                    upstream_model="deepseek/deepseek-chat",
+                    api_base="https://api.deepseek.com",
+                    api_key=SecretStr("dsk-0123456789abcdefXYZ"),
+                    input_cost_per_token=0.0,
+                    output_cost_per_token=0.0,
+                )
+            )

@@ -314,19 +314,22 @@ class LiteLlmProxyClient:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()
-        # Review (2026-10-05): a "saved to the database" 500 counts as registered by
-        # design; the write is durable and each pod serves it after its own reload
-        # interval, so the model stays visible (principal: "dont hide models").
+        # Only a self-hosted refresh row has a live copy to fall back on; a per-job
+        # BYOK route launches right after, so its saved-not-live answer stays an error.
+        refresh = isinstance(registration, ModelRegistration)
+        # Review (2026-10-05): for a refresh row a "saved to the database" 500 counts
+        # as registered by design; the write is durable and each pod serves it after
+        # its own reload interval, so the model stays visible ("dont hide models").
         response = await self._request(
             "POST",
             "/model/update",
             json=payload,
             accept_missing_model=True,
-            accept_saved_not_live=True,
+            accept_saved_not_live=refresh,
         )
         if self._is_missing_model_response(response):
             await self._request(
-                "POST", "/model/new", json=payload, accept_saved_not_live=True
+                "POST", "/model/new", json=payload, accept_saved_not_live=refresh
             )
 
     async def delete_model(self, alias: str) -> None:
