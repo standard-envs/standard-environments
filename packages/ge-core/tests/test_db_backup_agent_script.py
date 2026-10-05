@@ -73,6 +73,22 @@ if args[:2] == ["storage", "cp"]:
     shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
     sys.exit(0)
 dest = args[-1]
+mirror = args[-2].removeprefix("gs://")
+if not mirror.endswith("/sha256"):
+    # A mirror: copied as-is; a changed file replaces the local one unless --no-clobber.
+    src = os.path.join(root, "mirror-src", mirror)
+    for top, _, names in os.walk(src):
+        for name in names:
+            source = os.path.join(top, name)
+            local = os.path.join(dest, os.path.relpath(source, src))
+            same = os.path.exists(local) and (
+                open(local, "rb").read() == open(source, "rb").read()
+            )
+            if os.path.exists(local) and ("--no-clobber" in args or same):
+                continue
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            shutil.copy(source, local)
+    sys.exit(0)
 for key in keys:
     source, local = os.path.join(bucket, key), os.path.join(dest, key)
     same = os.path.exists(local) and os.path.getsize(local) == os.path.getsize(source)
@@ -665,6 +681,22 @@ def test_each_mirror_is_copied_as_is_after_the_cas(mac: Mac) -> None:
     assert (dest / BATCH / "jobs").stat().st_mode & 0o777 == 0o700
 
 
+def test_a_changed_run_file_replaces_its_older_mirror_copy(mac: Mac) -> None:
+    """Review: a live run's trials.json changes after its backup; the newer one wins."""
+    dest = _mirrors(mac)
+    _bucket(mac, GOOD, GOOD)
+    run = Path(BATCH) / "jobs" / "job-1" / "agent" / "live" / "trials.json"
+    (mac.root / "mirror-src" / run).parent.mkdir(parents=True)
+    (mac.root / "mirror-src" / run).write_text('{"trials": 3, "done": true}')
+    (dest / run).parent.mkdir(parents=True)
+    (dest / run).write_text('{"trials": 1}')
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (dest / run).read_text() == '{"trials": 3, "done": true}'
+
+
 def test_a_failed_mirror_fails_the_night_and_notifies(mac: Mac) -> None:
     """A mirror that cannot copy is named in the alert."""
     _mirrors(mac)
@@ -769,9 +801,10 @@ def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> Non
     assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
 
 
-def test_a_blank_mirror_list_is_refused_before_installing(mac: Mac) -> None:
-    """Review: spaces alone would skip the default and copy no run data at all."""
-    mac.env["GE_BACKUP_MIRRORS"] = "   "
+@pytest.mark.parametrize("blank", ["   ", "\t", " \t \n"])
+def test_a_blank_mirror_list_is_refused_before_installing(mac: Mac, blank: str) -> None:
+    """Review: whitespace alone would skip the default and copy no run data at all."""
+    mac.env["GE_BACKUP_MIRRORS"] = blank
 
     done = mac.run(INSTALL)
 

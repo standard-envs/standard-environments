@@ -52,7 +52,7 @@ fi
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
 # jobs/ is the batch bucket's run data (manifests, transcripts) and exists nowhere else.
 mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/skill2env}"
-[[ -n "${mirrors// /}" ]] || {
+[[ "${mirrors}" =~ [^[:space:]] ]] || {
   echo "GE_BACKUP_MIRRORS is blank; unset it for the default, or name bucket/prefix entries" >&2
   exit 2
 }
