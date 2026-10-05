@@ -40,6 +40,9 @@ stop_copier() {
 # A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
 trap 'stop_copier; exit 143' TERM INT HUP
 
+# Review (2026-10-05): bash has no docstrings; each function is described by the comment above it,
+# the convention every script in infra/db-dumps follows.
+
 # Run a copy command in the background, output to $2, stopping it when the disk holding $1 falls
 # under the floor (uploads are not size-capped); the copy keeps any lock fd this run holds.
 watched_copy() {

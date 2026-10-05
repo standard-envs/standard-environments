@@ -769,6 +769,16 @@ def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> Non
     assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
 
 
+def test_a_blank_mirror_list_is_refused_before_installing(mac: Mac) -> None:
+    """Review: spaces alone would skip the default and copy no run data at all."""
+    mac.env["GE_BACKUP_MIRRORS"] = "   "
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRRORS" in done.stderr
+
+
 @pytest.mark.parametrize("floor", ["50GB", "08", "99999999999999"])
 def test_a_mistyped_floor_is_refused_before_installing(mac: Mac, floor: str) -> None:
     """PR 703 review: only a plain decimal floor bash can use reaches the agent."""
