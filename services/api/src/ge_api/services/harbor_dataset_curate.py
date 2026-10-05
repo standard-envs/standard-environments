@@ -968,12 +968,16 @@ def _dataset_readme_license(
     read_paths: set[str] = set()
     readmes: dict[str, str] = {}
     license_files: dict[str, str] = {}
+    evidence_bytes = 0
     for path, is_readme in _license_candidates(source_tasks_path):
         try:
             content = reader.read_manifest(root_fd, path, limits)
         except _Refusal as exc:
             _check_undeclared_candidate_refusal(path, exc, license_evidence)
             continue
+        evidence_bytes += len(content)
+        if evidence_bytes > limits.max_license_evidence_bytes:
+            raise CurationRefused("license_evidence_too_large", path.as_posix())
         read_paths.add(path.as_posix())
         _check_license_evidence(path, content, license_evidence, is_readme)
         texts = readmes if is_readme else license_files

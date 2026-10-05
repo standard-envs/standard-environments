@@ -370,6 +370,23 @@ def test_curator_accepts_a_readme_added_after_admission(tmp_path: Path) -> None:
     assert envelope.manifest.provenance.license_expression == "Apache-2.0"
 
 
+def test_curator_bounds_the_total_license_text_it_reads(tmp_path: Path) -> None:
+    """READMEs read as they are now still count against the licence evidence cap."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    (source / "README.md").write_bytes(b"# Overview\n" + b"x" * 400)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            limits=ImportLimits(max_license_evidence_bytes=300),
+            license_evidence={"README.md": digest_bytes(b"# Overview\n")},
+        )
+
+    assert caught.value.code == "license_evidence_too_large"
+
+
 def test_curator_still_refuses_a_declared_readme_that_is_gone(tmp_path: Path) -> None:
     """Only the digest pin is relaxed: a declared README that vanished still refuses."""
     source = tmp_path / "source"
