@@ -32,3 +32,71 @@ def test_temporal_dev_refuses_unsupported_operating_system(tmp_path: Path) -> No
 
     assert result.returncode == 2
     assert result.stderr == "unsupported Temporal CLI operating system: Darwin\n"
+
+
+def _linux_run(tmp_path: Path, home: Path) -> subprocess.CompletedProcess[str]:
+    """Run the script as Linux x86_64 with fake download tools that log their calls."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    tools = {
+        "uname": "if [[ ${1:-} == -s ]]; then echo Linux; else echo x86_64; fi",
+        # Archive absent: the first check fails. Any later check passes.
+        "sha256sum": 'cat >/dev/null; [[ -e "$CALLS/curl" ]]',
+        "curl": (
+            'printf \'%s\\n\' "$@" >"$CALLS/curl"; : >"${@: -1}" 2>/dev/null || true'
+        ),
+        "tar": "printf '#!/usr/bin/env bash\\n' >\"$4/temporal\"",
+    }
+    for name, body in tools.items():
+        (fake_bin / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+        (fake_bin / name).chmod(0o755)
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    return subprocess.run(
+        ["bash", str(ROOT / "scripts/temporal-dev.sh"), "--version"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}:/usr/bin:/bin",
+            "HOME": str(home),
+            "CALLS": str(calls),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_download_is_staged_outside_the_checkout_and_removed(
+    tmp_path: Path,
+) -> None:
+    """The archive is fetched into a folder under `~/.cache`, never the checkout, and
+    that folder is gone once the verified archive is in the tool folder."""
+    home = tmp_path / "home"
+    home.mkdir()
+
+    result = _linux_run(tmp_path, home)
+
+    assert result.returncode == 0, result.stderr
+    fetched = (tmp_path / "calls" / "curl").read_text().split()[-1]
+    staging = home / ".cache" / "ge-temporal-dev"
+    assert fetched.startswith(f"{staging}/download."), fetched
+    assert list(staging.iterdir()) == []
+    assert not list((tmp_path / ".ge-data").rglob("download.*"))
+
+
+def test_a_staging_folder_that_cannot_be_made_stops_the_download(
+    tmp_path: Path,
+) -> None:
+    """A failed `mktemp` ends the run; it must not go on to fetch into `/`."""
+    home = tmp_path / "home"
+    staging = home / ".cache" / "ge-temporal-dev"
+    staging.mkdir(parents=True)
+    staging.chmod(0o500)
+    try:
+        result = _linux_run(tmp_path, home)
+    finally:
+        staging.chmod(0o700)
+
+    assert result.returncode != 0
+    assert not (tmp_path / "calls" / "curl").exists()

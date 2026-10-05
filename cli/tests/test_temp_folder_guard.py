@@ -40,15 +40,20 @@ TEMPFILE_CALLS = frozenset(
 )
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
 TMP_PATH = re.compile(r"(?<![\w.}])/(?:private/|var/)?tmp(?![\w-])")
-#: `mktemp` where a command starts, behind `sudo`, `command`, `exec` or `env` too.
+#: `mktemp` where a command starts (an operator, `$(` or a shell keyword before it),
+#: behind `sudo`, `command`, `exec` or `env` too.
 MKTEMP = re.compile(
-    r"(?:^|[;&|(`=]|\$\()\s*"
+    r"(?:^|[;&|(`=!{]|\$\(|\b(?:if|then|else|elif|do|while|until)\s)\s*"
     r"(?:(?:sudo|command|exec|env)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
     r"mktemp\b([^\n;|&)`]*)"
 )
 #: `$TMPDIR` read as a path: the caller's temp folder, which is the OS one by default.
 TMPDIR_USE = re.compile(r"\$\{?TMPDIR\b")
 #: Node's `os.tmpdir()`, which names the OS temp folder.
+#: A redirection and its target, which are not `mktemp` arguments.
+REDIRECTION = re.compile(r"\d*[<>]{1,2}&?\s*\S*")
+#: A Markdown fence: its run of backticks or tildes, then the rest of the line.
+FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
 JS_TMPDIR = re.compile(r"\btmpdir\(")
 
 
@@ -94,28 +99,47 @@ def kind(path: str, text: str = "") -> str | None:
 def _names_a_folder(arguments: str) -> bool:
     """Whether a `mktemp` call says where its file goes: `-p`, `--tmpdir=` or a
     template with a folder in it."""
+    arguments = REDIRECTION.sub(" ", arguments)
     words = arguments.replace('"', " ").replace("'", " ").split()
     flagged = any(w == "-p" or w.startswith(("--tmpdir=", "-p/")) for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
 
 
+def _closes(fence: re.Match[str], opener: str) -> bool:
+    """Whether *fence* ends the block *opener* began: the same character, at least as
+    long, and nothing after it."""
+    run = fence.group(1)
+    same = run[0] == opener[0] and len(run) >= len(opener)
+    return same and not fence.group(2).strip()
+
+
 def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
     """The lines that are instructions: a doc's fenced code blocks, or a code file's
     lines that are not whole-line comments."""
-    fenced = False
+    opener = ""  # the fence that opened the block being read, if any
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
         if file_kind == "doc":
-            if stripped.startswith(("```", "~~~")):
-                fenced = not fenced
-            elif fenced:
+            fence = FENCE.match(stripped)
+            if not opener:
+                opener = fence.group(1) if fence else ""
+            elif fence and _closes(fence, opener):
+                opener = ""
+            else:
                 yield number, line
         elif not stripped.startswith("//" if file_kind == "js" else "#"):
             yield number, line
 
 
+def _names_dir(keyword: ast.keyword) -> bool:
+    """Whether *keyword* is a `dir=` that names a folder; `dir=None` does not."""
+    value = keyword.value
+    is_none = isinstance(value, ast.Constant) and value.value is None
+    return keyword.arg == "dir" and not is_none
+
+
 def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
-    """Each `tempfile` call in Python source that passes no `dir=`."""
+    """Each `tempfile` call in Python source that names no folder with `dir=`."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -151,7 +175,7 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
             if isinstance(func, ast.Name)
             else None
         )
-        if name in TEMPFILE_CALLS and not any(k.arg == "dir" for k in node.keywords):
+        if name in TEMPFILE_CALLS and not any(map(_names_dir, node.keywords)):
             found.append((node.lineno, "tempfile"))
     return found
 
@@ -257,6 +281,14 @@ def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
         ('TMPDIR="${HOME}/.cache/ge-gate-tmp" make test\n', "code", []),
         ("Environment=TMPDIR=/var/lib/ge-builder/scratch\n", "code", []),
         ("import tempfile\nname = tempfile.mktemp()\n", "python", ["tempfile"]),
+        ("import tempfile\nd = tempfile.mkdtemp(dir=None)\n", "python", ["tempfile"]),
+        ("if mktemp -d; then :; fi\n", "code", ["mktemp"]),
+        ("while ! mktemp; do :; done\n", "code", ["mktemp"]),
+        ("mktemp -d > /opt/ge/result\n", "code", ["mktemp"]),
+        ('mktemp -d "/opt/ge/x.XXXXXX" 2>/dev/null\n', "code", []),
+        ("````\n```\nmktemp -d\n````\n", "doc", ["mktemp"]),
+        ("```\n```bash\nmktemp -d\n```\n", "doc", ["mktemp"]),
+        ("~~~\n```\nmktemp -d\n~~~\nmktemp is named in prose\n", "doc", ["mktemp"]),
         ("import tempfile\nroot = tempfile.gettempdirb()\n", "python", ["tempfile"]),
         (
             "import tempfile\nwith tempfile.TemporaryDirectory(prefix='ge-') as d:\n"

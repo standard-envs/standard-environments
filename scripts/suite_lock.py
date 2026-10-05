@@ -23,6 +23,8 @@ def lock_path(*, uid: int | None = None) -> str:
 def gate_temp_dir(worktree: str | None = None) -> str:
     """Where a suite started from *worktree* keeps its throwaway files: named for the
     worktree's folder, or the gate folder the caller already runs in."""
+    # Two checkouts with one folder name share this folder, as every process shares
+    # the OS temp folder: pytest numbers its trees and `tempfile` names are random.
     root = os.path.join(_CACHE, "ge-gate-tmp")
     inherited = os.path.abspath(os.environ.get("TMPDIR") or os.sep)
     if worktree is None and os.path.dirname(inherited) == root:
@@ -30,6 +32,15 @@ def gate_temp_dir(worktree: str | None = None) -> str:
     return os.path.join(
         root, os.path.basename(os.path.abspath(worktree or os.getcwd()))
     )
+
+
+def make_gate_temp_dir(worktree: str | None = None) -> str:
+    """Create the gate's temp folder for *worktree*, private to this user whatever the
+    umask, and return it; a folder an older run left open to others is closed."""
+    path = gate_temp_dir(worktree)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
 
 
 def main() -> int:
@@ -42,8 +53,7 @@ def main() -> int:
         return 2
     path = lock_path()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    temp = gate_temp_dir()
-    os.makedirs(temp, exist_ok=True)
+    temp = make_gate_temp_dir()
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:

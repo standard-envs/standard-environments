@@ -16,9 +16,9 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
-    from suite_lock import gate_temp_dir
+    from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
-    from scripts.suite_lock import gate_temp_dir
+    from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -306,8 +306,7 @@ def test_label(paths: list[str]) -> str:
 def use_gate_temp_dir() -> Path:
     """Point this run and everything it starts (suites, contracts, linters) at the
     gate's own temp folder, never the OS one, and return it."""
-    scratch = Path(gate_temp_dir())
-    scratch.mkdir(parents=True, exist_ok=True)
+    scratch = Path(make_gate_temp_dir())
     os.environ["TMPDIR"] = str(scratch)
     return scratch
 

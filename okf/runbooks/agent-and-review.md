@@ -18,7 +18,7 @@ sources:
   - resource: "images/verifier/README.md"
 generated:
   by: "codex/existing-host-runner-signer"
-  at: "2026-10-05T20:56:06Z"
+  at: "2026-10-05T21:16:36Z"
 verified:
   by: "claude/tooling-tmp-guard"
   at: "2026-10-05T19:56:38Z"
@@ -92,7 +92,7 @@ Before a branch's first push (`CLAUDE.md`, Git rules 6 to 8):
 2. `.githooks/pre-push` runs `scripts/review_receipt.py` and refuses the first push of a branch unless the receipt covers a commit in the push. An earlier Opus 5.5 receipt also counts.
 3. Validate each finding against the code. Fix a valid one with a failing-then-passing test. Answer an invalid one with the evidence and a note at the flagged code.
 
-The hook then runs `scripts/run_touched_tests.py`, which selects the suites for the changed surfaces, and `GE_PRE_PUSH_FULL=1` opts into the complete gate. Every Python suite runs through `scripts/suite_lock.py`: its lock is `~/.cache/ge-gate/ge-full-suite-<uid>.lock`, and it sets `TMPDIR` to `~/.cache/ge-gate-tmp/<worktree folder>` for the suite, so nothing lands in the OS temp folder. The checks it draws on are:
+The hook then runs `scripts/run_touched_tests.py`, which selects the suites for the changed surfaces, and `GE_PRE_PUSH_FULL=1` opts into the complete gate. Every Python suite runs through `scripts/suite_lock.py`: its lock is `~/.cache/ge-gate/ge-full-suite-<uid>.lock`, and it sets `TMPDIR` to `~/.cache/ge-gate-tmp/<worktree folder>` (mode 0700) for the suite, so nothing lands in the OS temp folder. The checks it draws on are:
 
 - [ ] `make test-py` for the Python suites, and the per-surface `make test-*` targets.
 - [ ] `make lint-py` (`ruff check`, `ruff format --check`) and `make type-py` (mypy).

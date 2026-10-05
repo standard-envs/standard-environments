@@ -11,7 +11,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -128,8 +130,10 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
     scripts = Path(__file__).parents[2] / "scripts"
     expected = Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
     program = (
-        "import os, run_touched_tests as gate;"
-        "print(gate.use_gate_temp_dir()); print(os.environ['TMPDIR'])"
+        "import os, stat, run_touched_tests as gate;"
+        "os.umask(0o022);"
+        "print(gate.use_gate_temp_dir()); print(os.environ['TMPDIR']);"
+        "print(oct(stat.S_IMODE(os.stat(os.environ['TMPDIR']).st_mode)))"
     )
     try:
         shown = subprocess.run(
@@ -140,7 +144,7 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
             text=True,
             check=True,
         )
-        assert shown.stdout.split() == [str(expected), str(expected)]
+        assert shown.stdout.split() == [str(expected), str(expected), "0o700"]
         assert expected.is_dir()
     finally:
         shutil.rmtree(expected, ignore_errors=True)
@@ -156,6 +160,76 @@ def test_the_verifier_example_writes_its_output_outside_the_checkout() -> None:
 
     assert f"-v {scratch}:/logs/verifier" in readme
     assert readme.index(f"mkdir -p {scratch}") < readme.index(f"-v {scratch}:")
+
+
+def test_the_gate_temp_folder_is_private_even_when_it_already_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Suite files and the pushed-tree checkout land here: mode 0700 whatever the
+    umask, and a folder an older run left open is closed."""
+    suite_lock = _load_suite_lock()
+    monkeypatch.setattr(suite_lock, "_CACHE", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
+    monkeypatch.chdir(tmp_path)
+    old_umask = os.umask(0o022)
+    try:
+        made = Path(suite_lock.make_gate_temp_dir())
+        assert stat.S_IMODE(made.stat().st_mode) == 0o700
+        made.chmod(0o755)
+        assert suite_lock.make_gate_temp_dir() == str(made)
+        assert stat.S_IMODE(made.stat().st_mode) == 0o700
+    finally:
+        os.umask(old_umask)
+
+
+def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProcess[str]:
+    """Run the `control-plane:db:proxy` task's script against a fake proxy binary."""
+    root = Path(__file__).parents[2]
+    script = tomllib.loads((root / "mise.toml").read_text())["tasks"][
+        "control-plane:db:proxy"
+    ]["run"]
+    work = tmp_path / "dev"
+    (work / ".terraform").mkdir(parents=True)
+    target = work / ".terraform" / "ge-cloud-sql-target.env"
+    target.write_text(
+        "GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME="
+        "general-envs-poc-20260824:us-east1:ge-dev-postgres\n"
+    )
+    target.chmod(0o600)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    proxy = fake_bin / "cloud-sql-proxy"
+    proxy.write_text('#!/usr/bin/env bash\necho started "$@"\n')
+    proxy.chmod(0o755)
+    return subprocess.run(
+        ["bash", "-c", script],
+        cwd=work,
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "GE_CLOUD_SQL_PROXY_SOCKET_ROOT": str(socket_root),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_proxy_refuses_a_socket_path_libpq_cannot_use(tmp_path: Path) -> None:
+    """The default root follows `HOME`; past libpq's 103 bytes the proxy would start
+    and every connection fail, so the task stops first and names the setting."""
+    too_long = tmp_path / ("s" * 80)
+    short = Path(tempfile.mkdtemp(prefix="ge-s", dir=Path.home() / ".cache"))
+    try:
+        refused = _proxy_task(tmp_path / "long", too_long)
+        started = _proxy_task(tmp_path / "short", short)
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+
+    assert refused.returncode == 2, refused.stdout
+    assert "GE_CLOUD_SQL_PROXY_SOCKET_ROOT" in refused.stderr
+    assert "started" not in refused.stdout
+    assert started.returncode == 0, started.stderr
+    assert "started --unix-socket" in started.stdout
 
 
 def test_the_suite_lock_makes_its_own_private_folder(
