@@ -51,6 +51,7 @@ DEFAULT_IMAGE_VERSION = "main"
 PROVIDER_REPOSITORIES = {
     "gcpbatch": "batch-runner",
     "catalogsync": "catalog-sync",
+    "skill2env": "skill2env-runner",
 }
 DEFAULT_REPOSITORY = PROVIDER_REPOSITORIES["gcpbatch"]
 
