@@ -1187,6 +1187,8 @@ On the web, the launcher, runs view and group table take a `BenchmarkSource`
 and a dataset keeps its bare id as the key, so existing cached and pending entries
 still match.
 
+Owners can populate the selected benchmark through [exact owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks).
+
 ## Continue until budget (2026-10-02)
 
 A launch may carry `continue_until_budget` (true, false or absent) on `POST /jobs`
