@@ -466,6 +466,29 @@ def test_a_copy_that_runs_the_disk_low_is_stopped_and_alerts(mac: Mac) -> None:
     assert notes and "free" in notes[0]
 
 
+def test_a_tripped_space_check_alerts_even_when_the_copy_exits_cleanly(
+    mac: Mac,
+) -> None:
+    """PR 703 review: a copy that ends as the check trips still fails the night."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    mac.env["GE_BACKUP_SPACE_CHECK_SECONDS"] = "1"
+    _free(mac, 60)
+    # The stop signal misses (here: ignored), and the copy then exits 0 on its own.
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        "case \"$*\" in *no-clobber*) trap '' TERM\n"
+        '  echo 40 >"$FAKE_ROOT/free-gib"; sleep 2;; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [call for call in mac.calls() if call.startswith("osascript")]
+    assert notes and "free" in notes[0]
+
+
 def test_enough_disk_copies_as_usual(mac: Mac) -> None:
     """Above the floor the night runs normally."""
     del mac.env["GE_BACKUP_MIN_FREE_GB"]

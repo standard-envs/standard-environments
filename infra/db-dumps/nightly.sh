@@ -73,6 +73,7 @@ cas_copy() {
     ((waited % space_check_seconds == 0)) || continue
     if ! free="$(free_kb "${dst}")" || ((free < floor_kb)); then
       kill "${copier}" 2>/dev/null
+      status=1 # even if the copy ends on its own before the signal lands
       cas_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
     fi
   done
