@@ -718,8 +718,9 @@ The `ec2` row (2026-10-02) was retired on 2026-10-05 ([tombstone](aws-ec2-lane.m
 admission, sizing and SSH readiness are gone, and `_docker_images_from` serves the Docker
 lane alone again. A stored row that still names `ec2` or `awsbatch` lists and opens as
 before; a retry, a regrade or a round completion that would launch on it is refused with
-`config.retired_lane_refusal`'s one message ("the ec2 lane is retired: no worker runs it"),
-which `RunnerSettings.lane_refusal` and `jobs.grading_source_refusal` both return.
+the message `config.retired_lane_refusal` builds from the stored lane's name (for `ec2`,
+"the ec2 lane is retired: no worker runs it"), which `RunnerSettings.lane_refusal` and
+`jobs.grading_source_refusal` both return.
 The worker's automatic run-group retry asks the same rule in
 `run_group_retries._create_run_group_attempt_replacement`, the path every replacement
 shares: a failed source on a retired lane is recorded `replacement_refused` with that
