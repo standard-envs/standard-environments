@@ -24,6 +24,7 @@ import {
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
+  samplingPendingRefusal,
   studioLoadRefusal,
   withSatisfyingCredential,
 } from "./harness-routing";
@@ -181,6 +182,12 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set(["other"])),
     ).toBeNull();
+  });
+
+  it("refuses launch while a chosen model's sampling is unsaved or saving", () => {
+    expect(samplingPendingRefusal([target], new Set([ALIAS]))).toMatch(/sampling/i);
+    expect(samplingPendingRefusal([target], new Set(["other"]))).toBeNull();
+    expect(samplingPendingRefusal([target], new Set())).toBeNull();
   });
 
   it("does not block a self-hosted target that is not a Studio model", () => {

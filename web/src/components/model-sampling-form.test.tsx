@@ -186,6 +186,30 @@ describe("ModelSamplingForm", () => {
     expect((temperature as HTMLInputElement).value).toBe("0.6");
   });
 
+  it("reports unsaved and in-flight edits so a launch can wait for the save", async () => {
+    let finish: () => void = () => {};
+    const onSave = vi.fn(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    const pending = vi.fn();
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onSave={onSave}
+        onPendingChange={pending}
+      />,
+    );
+    expect(pending).toHaveBeenLastCalledWith(false);
+    type("Temperature", "0.6");
+    expect(pending).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+    // Still pending while the save is in flight, though the edit is submitted.
+    expect(pending).toHaveBeenLastCalledWith(true);
+    finish();
+    await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false));
+  });
+
   it("renders nothing for a model whose read carries no registry rows", () => {
     const { container } = render(
       <ModelSamplingForm

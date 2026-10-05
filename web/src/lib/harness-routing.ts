@@ -182,6 +182,18 @@ export function studioLoadRefusal(
   return null;
 }
 
+/** Why launch waits on a chosen model's sampling: a run records the saved values. */
+export function samplingPendingRefusal(
+  targets: readonly RunTargetSelection[],
+  pending: ReadonlySet<string>,
+): string | null {
+  return targets.some(
+    (target) => target.providerModelId != null && pending.has(target.providerModelId),
+  )
+    ? "A self-hosted model's sampling is not saved; save or clear the edit before launching."
+    : null;
+}
+
 export interface StudioLoadNotice {
   readonly gatewayAlias: string;
   readonly modelLabel: string;

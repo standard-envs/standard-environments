@@ -3813,6 +3813,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("shows the sampling fields for any self-hosted model and saves through the action", async () => {
     const user = userEvent.setup();
     const onSetModelSampling = vi.fn(async () => {});
+    const pending = vi.fn();
     // `loadOptions` null: a server kind with no load form still gets sampling.
     const endpoint = studioEndpoint(null);
     const withSampling: ModelEndpoint = {
@@ -3841,6 +3842,7 @@ describe("Studio load form (studio-load layer 2)", () => {
         onTargetsChange={vi.fn()}
         endpoints={[withSampling]}
         onSetModelSampling={onSetModelSampling}
+        onModelSamplingPending={pending}
       />,
     );
     const form = screen.getByRole("form", { name: /^Sampling for / });
@@ -3849,6 +3851,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(screen.queryByLabelText(/context length/i)).toBeNull();
     await user.clear(temperature);
     await user.type(temperature, "1");
+    expect(pending).toHaveBeenLastCalledWith(ALIAS, true);
     await user.click(within(form).getByRole("button", { name: "Save sampling" }));
     expect(onSetModelSampling).toHaveBeenCalledWith(endpoint.id, ALIAS, {
       temperature: 1,

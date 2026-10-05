@@ -5,7 +5,7 @@
  * registry (`model.samplingFields`); a blank field uses the server's default.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { EndpointModel, SamplingField, SamplingValues } from "@/contracts";
@@ -23,6 +23,8 @@ export interface ModelSamplingFormProps {
     gatewayAlias: string,
     sampling: Readonly<Record<string, number | null>>,
   ) => Promise<void>;
+  /** Mirrors unsaved or in-flight edits, so a launch gate can wait for the save. */
+  onPendingChange?: (pending: boolean) => void;
 }
 
 /** The accepted range in words, e.g. "0 to 2" or "above 0, up to 1". */
@@ -62,22 +64,36 @@ function stored(sampling: SamplingValues | null | undefined, name: string): stri
   return value === undefined ? "" : String(value);
 }
 
-export function ModelSamplingForm({ endpointId, model, onSave }: ModelSamplingFormProps) {
+export function ModelSamplingForm({
+  endpointId,
+  model,
+  onSave,
+  onPendingChange,
+}: ModelSamplingFormProps) {
   const fields = model.samplingFields ?? [];
   const baseId = useId();
   // Edits are kept per field; an untouched field follows the model's saved value.
   const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  if (fields.length === 0) return null;
-
   const text = (field: SamplingField) =>
     edits[field.name] ?? stored(model.sampling, field.name);
-  const parsed = fields.map((field) => ({ field, result: parseField(field, text(field)) }));
-  const firstError = parsed.find(({ result }) => "error" in result)?.result;
   const dirty = fields.some(
     (field) => text(field).trim() !== stored(model.sampling, field.name),
   );
+  const pending = saving || dirty;
+  const onPendingChangeRef = useRef(onPendingChange);
+  useEffect(() => {
+    onPendingChangeRef.current = onPendingChange;
+  });
+  useEffect(() => {
+    onPendingChangeRef.current?.(pending);
+  }, [pending]);
+  useEffect(() => () => onPendingChangeRef.current?.(false), []);
+  if (fields.length === 0) return null;
+
+  const parsed = fields.map((field) => ({ field, result: parseField(field, text(field)) }));
+  const firstError = parsed.find(({ result }) => "error" in result)?.result;
 
   async function save() {
     const sampling: Record<string, number | null> = {};

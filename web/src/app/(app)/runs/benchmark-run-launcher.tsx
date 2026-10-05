@@ -29,6 +29,7 @@ import {
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
+  samplingPendingRefusal,
   studioLoadRefusal,
 } from "@/lib/harness-routing";
 import {
@@ -202,6 +203,17 @@ function BenchmarkRunLauncherIntent({
       else next.delete(gatewayAlias);
       return next;
     });
+  const [pendingSampling, setPendingSampling] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const onModelSamplingPending = (gatewayAlias: string, pending: boolean) =>
+    setPendingSampling((prev) => {
+      if (prev.has(gatewayAlias) === pending) return prev;
+      const next = new Set(prev);
+      if (pending) next.add(gatewayAlias);
+      else next.delete(gatewayAlias);
+      return next;
+    });
   // 194: default budget is 1 automatic retry, matching the server default.
   const [automaticRetries, setAutomaticRetries] = useState(1);
   const [runLane, setRunLane] = useState<RunLane | null>(null);
@@ -266,6 +278,7 @@ function BenchmarkRunLauncherIntent({
     // gate must distinguish "still loading" from "resolved, none registered".
     credentialListingRefusal(roster, targets, credentialListings) ??
     studioLoadRefusal(roster, targets, vault.resources.endpoints, activeStudioLoads) ??
+    samplingPendingRefusal(targets, pendingSampling) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
@@ -674,6 +687,7 @@ function BenchmarkRunLauncherIntent({
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onSetModelSampling={vault.actions["endpoints.setSampling"]}
+          onModelSamplingPending={onModelSamplingPending}
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
           pickHarnessVersions
