@@ -277,19 +277,29 @@ def _run(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def dest(tmp_path: Path) -> Path:
-    """The backup folder, holding last night's dump and manifest."""
+    """The backup folder, with last night's generation published as `current`."""
     folder = tmp_path / "ge-db"
-    folder.mkdir()
-    (folder / "ge.dump").write_bytes(b"last night")
-    (folder / "ge.json").write_text('{"alembic_head": "last_night"}')
+    generation = folder / ".ge-db-dump.lastnight"
+    generation.mkdir(parents=True)
+    (generation / "ge.dump").write_bytes(b"last night")
+    sha = hashlib.sha256(b"last night").hexdigest()
+    (generation / "ge.json").write_text(json.dumps({"sha256": sha}))
+    (folder / "current").symlink_to(generation.name)
     return folder
 
 
 def _untouched(dest: Path) -> bool:
-    """Whether last night's dump and manifest are all the folder holds, unchanged."""
-    return (dest / "ge.dump").read_bytes() == b"last night" and sorted(
+    """Whether last night's generation is still the published one, and the only one."""
+    return (dest / "current/ge.dump").read_bytes() == b"last night" and sorted(
         p.name for p in dest.iterdir()
-    ) == ["ge.dump", "ge.json"]
+    ) == [".ge-db-dump.lastnight", "current"]
+
+
+def _pair_matches(dest: Path) -> bool:
+    """Whether the published manifest describes the published dump."""
+    manifest = json.loads((dest / "current/ge.json").read_text())
+    dump = (dest / "current/ge.dump").read_bytes()
+    return manifest.get("sha256") == hashlib.sha256(dump).hexdigest()
 
 
 def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
@@ -302,16 +312,18 @@ def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     done = _run(_env(cluster, database, dest))
 
     assert done.returncode == 0, done.stderr
-    assert sorted(p.name for p in dest.iterdir()) == ["ge.dump", "ge.json"]
-    dump = (dest / "ge.dump").read_bytes()
-    manifest = json.loads((dest / "ge.json").read_text())
+    generation = (dest / "current").resolve()
+    assert sorted(p.name for p in dest.iterdir()) == [generation.name, "current"]
+    assert sorted(p.name for p in generation.iterdir()) == ["ge.dump", "ge.json"]
+    dump = (dest / "current/ge.dump").read_bytes()
+    manifest = json.loads((dest / "current/ge.json").read_text())
     assert manifest["bytes"] == len(dump)
     assert manifest["sha256"] == hashlib.sha256(dump).hexdigest()
     assert manifest["alembic_head"] == head
     assert manifest["table_data_entries"] >= 100
     server = cluster.psql(database, "postgres", "-c", "show server_version_num").stdout
     assert manifest["server_version_num"] == int(server)
-    assert (dest / "ge.dump").stat().st_mode & 0o777 == 0o600
+    assert (dest / "current/ge.dump").stat().st_mode & 0o777 == 0o600
 
     restored = cluster.database("dump_restored")
     load = subprocess.run(
@@ -330,7 +342,7 @@ def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
             "--no-acl",
             "--clean",
             "--if-exists",
-            str(dest / "ge.dump"),
+            str(dest / "current/ge.dump"),
         ],
         capture_output=True,
         text=True,
@@ -364,7 +376,51 @@ def test_the_head_is_the_one_inside_the_dump(
     done = _run(env)
 
     assert done.returncode == 0, done.stderr
-    assert json.loads((dest / "ge.json").read_text())["alembic_head"] == "zz_race_head"
+    head = json.loads((dest / "current/ge.json").read_text())["alembic_head"]
+    assert head == "zz_race_head"
+
+
+def test_a_run_killed_while_publishing_leaves_a_matching_pair(
+    cluster: Cluster, dest: Path, tmp_path: Path
+) -> None:
+    """PR 703 review: the dump and manifest are published together or not at all."""
+    database = cluster.database("dump_killed")
+    cluster.grant(database)
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    count = tmp_path / "moves"
+    # Killed at publishing: a two-file publish's 2nd `mv`, or the pointer swap's `ln`.
+    for tool, at in (("mv", 2), ("ln", 1)):
+        (shims / tool).write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo x >>{count}\n"
+            f'if [[ $(wc -l <{count}) -ge {at} ]]; then kill -9 "$PPID"; exit 1; fi\n'
+            f'exec /bin/{tool} "$@"\n'
+        )
+        (shims / tool).chmod(0o755)
+    env = _env(cluster, database, dest)
+    env["PATH"] = f"{shims}:{env['PATH']}"
+
+    done = _run(env)
+
+    assert done.returncode == -9 or done.returncode == 137, done.stderr
+    assert _pair_matches(dest)
+
+
+def test_an_older_generation_left_by_a_crash_is_removed(
+    cluster: Cluster, dest: Path
+) -> None:
+    database = cluster.database("dump_prune")
+    cluster.grant(database)
+    (dest / ".ge-db-dump.crashed").mkdir()
+    (dest / ".ge-db-dump.crashed" / "ge.dump").write_bytes(b"half")
+
+    done = _run(_env(cluster, database, dest))
+
+    assert done.returncode == 0, done.stderr
+    assert not (dest / ".ge-db-dump.crashed").exists()
+    assert not (dest / ".ge-db-dump.lastnight").exists()
+    assert _pair_matches(dest)
 
 
 def test_a_dump_under_the_table_floor_keeps_last_nights(
@@ -471,4 +527,4 @@ def test_it_connects_through_the_proxy_as_the_impersonated_dump_user(
         "ge-dev-db-dump@test.iam.gserviceaccount.com",
         INSTANCE,
     ]
-    assert json.loads((dest / "ge.json").read_text())["alembic_head"]
+    assert json.loads((dest / "current/ge.json").read_text())["alembic_head"]

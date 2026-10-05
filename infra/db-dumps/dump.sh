@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One logical dump of the GE database into GE_DB_DUMP_DEST/ge.dump on this Mac: the nightly
-# backup. A dump replaces last night's file only after it passes every check below.
+# One logical dump of the GE database into GE_DB_DUMP_DEST/current/ge.dump on this Mac: the
+# nightly backup. A dump replaces last night's only after it passes every check below.
 set -euo pipefail
 umask 077 # the dump holds user emails
 
@@ -16,15 +16,18 @@ fail() {
 
 # An unmounted external drive must not become a folder on the boot disk.
 [[ -d "${dest}" ]] || fail "destination ${dest} is missing (drive not mounted?)"
-# Beside the destination, so the final rename is atomic and nothing lands under /tmp.
+# Tonight's generation, beside the destination so publishing is one rename and nothing is
+# under /tmp; `current` points at the published one.
 work="$(mktemp -d "${dest}/.ge-db-dump.XXXXXX")"
 sockets=""
 proxy_pid=""
+published=""
 cleanup() {
   if [[ -n "${proxy_pid}" ]]; then
     kill "${proxy_pid}" 2>/dev/null || true
   fi
-  rm -rf "${work}" ${sockets:+"${sockets}"}
+  rm -rf ${sockets:+"${sockets}"}
+  [[ -n "${published}" ]] || rm -rf "${work}"
 }
 trap cleanup EXIT
 
@@ -40,13 +43,13 @@ if [[ -n "${GE_DB_DUMP_INSTANCE:-}" ]]; then
   mkdir -p "${socket_root}"
   sockets="$(mktemp -d "${socket_root}/ge-sql.XXXXXX")"
   cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn ${impersonate[@]+"${impersonate[@]}"} \
-    "${GE_DB_DUMP_INSTANCE}" >"${work}/proxy.log" 2>&1 &
+    "${GE_DB_DUMP_INSTANCE}" >"${sockets}/proxy.log" 2>&1 &
   proxy_pid=$!
   PGHOST="${sockets}/${GE_DB_DUMP_INSTANCE}"
   for _ in $(seq 1 60); do
     [[ -S "${PGHOST}/.s.PGSQL.5432" ]] && break
     if ! kill -0 "${proxy_pid}" 2>/dev/null; then
-      cat "${work}/proxy.log" >&2
+      cat "${sockets}/proxy.log" >&2
       fail "the Cloud SQL proxy exited"
     fi
     sleep 0.5
@@ -65,7 +68,7 @@ if ((client_major != server_num / 10000)); then
   fail "pg_dump ${client_major} does not match server ${server_num}"
 fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-dump="${work}/dump"
+dump="${work}/ge.dump"
 pg_dump --format=custom --no-owner --no-acl --file="${dump}"
 # The head comes from the dump's own snapshot, so a migration mid-night cannot mislabel it.
 head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |
@@ -80,7 +83,7 @@ grep -q ' TABLE DATA public alembic_version ' "${work}/toc" ||
   fail "the dump has no alembic_version data"
 ((tables >= min_tables)) || fail "dump holds ${tables} tables, under the floor of ${min_tables}"
 
-python3 - "${dump}" "${work}/manifest.json" "${stamp}" "${bytes}" "${tables}" "${head}" \
+python3 - "${dump}" "${work}/ge.json" "${stamp}" "${bytes}" "${tables}" "${head}" \
   "${server_num}" "${client_version}" <<'PY'
 import hashlib, json, sys
 
@@ -102,7 +105,15 @@ with open(out, "w") as handle:
     json.dump(manifest, handle, indent=2)
 PY
 
-# Only a dump that passed every check replaces last night's; rename is atomic on one disk.
-mv -f "${dump}" "${dest}/ge.dump"
-mv -f "${work}/manifest.json" "${dest}/ge.json"
-echo "ge-db-dump: wrote ${dest}/ge.dump (${bytes} bytes, ${tables} tables, head ${head})"
+rm -f "${work}/toc"
+
+# One rename swaps the dump and its manifest together, so a crash leaves one whole pair.
+link="${dest}/.current.new"
+rm -f "${link}"
+ln -s "$(basename "${work}")" "${link}"
+python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "${link}" "${dest}/current"
+published=1
+for old in "${dest}"/.ge-db-dump.*; do
+  [[ "${old}" == "${work}" ]] || rm -rf "${old}"
+done
+echo "ge-db-dump: wrote ${dest}/current/ge.dump (${bytes} bytes, ${tables} tables, head ${head})"

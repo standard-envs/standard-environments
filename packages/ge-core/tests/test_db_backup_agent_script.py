@@ -104,8 +104,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
     assert done.returncode == 0, done.stderr
     assert mac.calls() == [
         "dump.sh ",
-        "gcloud storage rsync --recursive --no-clobber "
-        f"gs://{CAS} {mac.root / 'ge-cas'}",
+        f"gcloud storage rsync --recursive gs://{CAS} {mac.root / 'ge-cas'}",
     ]
     assert "backup complete" in done.stdout
 
@@ -134,6 +133,29 @@ def test_a_failed_cas_copy_fails_the_night_and_notifies(mac: Mac) -> None:
         call.startswith("osascript") and "CAS copy failed" in call
         for call in mac.calls()
     )
+
+
+def test_a_damaged_local_copy_is_not_protected_by_no_clobber(mac: Mac) -> None:
+    """PR 703 review: rsync re-copies a local file whose size or mtime differs."""
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    rsync = [call for call in mac.calls() if call.startswith("gcloud")]
+    assert rsync and "--no-clobber" not in rsync[0]
+
+
+def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
+    """PR 703 review: run data copied from the private CAS stays private."""
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/usr/bin/env bash\necho run-output >"${@: -1}/object"\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert (mac.root / "ge-cas" / "object").stat().st_mode & 0o077 == 0
 
 
 def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
@@ -191,7 +213,8 @@ def test_installing_creates_the_default_folders(mac: Mac) -> None:
 
     assert done.returncode == 0, done.stderr
     home = Path(mac.env["HOME"])
-    assert (home / "Backups/ge-db").is_dir() and (home / "Backups/ge-cas").is_dir()
+    for folder in (home / "Backups/ge-db", home / "Backups/ge-cas"):
+        assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
 
 
 def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:

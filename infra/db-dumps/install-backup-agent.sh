@@ -37,7 +37,7 @@ install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
 for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}"; do
   name="${pair%%:*}" folder="${pair#*:}"
   if [[ -z "${!name:-}" ]]; then
-    mkdir -p "${folder}"
+    (umask 077 && mkdir -p "${folder}")
   elif [[ ! -d "${folder}" ]]; then
     echo "note: ${folder} does not exist now; each run logs and fails until it does" >&2
   fi
