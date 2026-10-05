@@ -193,18 +193,21 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
 
 
 def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
-    """Each `(line, name)` where *text* names the OS temp folder (`/tmp`, `$TMPDIR`,
+    """One `(line, name)` per place *text* names the OS temp folder (`/tmp`, `$TMPDIR`,
     Node's `tmpdir()`) or calls `mktemp` or Python `tempfile` without a folder."""
     found = []
     for number, line in _read_lines(text, file_kind):
-        if TMP_PATH.search(line):
-            found.append((number, "/tmp"))
-        if any(_runs_folderless_mktemp(line, m) for m in MKTEMP.finditer(line)):
-            found.append((number, "mktemp"))
-        if file_kind != "js" and TMPDIR_USE.search(line):
-            found.append((number, "TMPDIR"))
-        if file_kind == "js" and JS_TMPDIR.search(line):
-            found.append((number, "tmpdir"))
+        # One entry per occurrence, so a second use on a line a row covers still shows.
+        calls = [m for m in MKTEMP.finditer(line) if _runs_folderless_mktemp(line, m)]
+        variable = JS_TMPDIR if file_kind == "js" else TMPDIR_USE
+        counts = {
+            "/tmp": len(TMP_PATH.findall(line)),
+            "mktemp": len(calls),
+            "tmpdir" if file_kind == "js" else "TMPDIR": len(variable.findall(line)),
+        }
+        found += [
+            (number, name) for name, count in counts.items() for _ in range(count)
+        ]
     if file_kind == "python":
         found += _folderless_tempfile_calls(text)
     return sorted(found)
@@ -334,6 +337,10 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("env LC_ALL=C mktemp -d\n", "code", ["mktemp"]),
         ("sudo mktemp -d /opt/ge-relay/x.XXXXXX\n", "code", []),
         ("LC_ALL=C mktemp -d\n", "code", ["mktemp"]),
+        ("a=$(mktemp -d); b=$(mktemp -d)\n", "code", ["mktemp", "mktemp"]),
+        ("cp /tmp/a /tmp/b\n", "code", ["/tmp", "/tmp"]),
+        ('cp "$TMPDIR/a" "${TMP}/b"\n', "code", ["TMPDIR", "TMPDIR"]),
+        ("f(tmpdir(), tmpdir());\n", "js", ["tmpdir", "tmpdir"]),
         ("/usr/bin/mktemp -d\n", "code", ["mktemp"]),
         ("time mktemp\n", "code", ["mktemp"]),
         ('subprocess.run(["mktemp", "-d"], check=True)\n', "python", ["mktemp"]),

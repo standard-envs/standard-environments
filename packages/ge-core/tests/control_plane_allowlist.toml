@@ -343,13 +343,13 @@ reason = "credential-free validation stores exact task bytes only after secured 
 [[outside]]
 path = "images/batch-runner/Dockerfile"
 names = ["/tmp"]
-uses = 9
+uses = 11
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
 path = "images/egress-sidecar/Dockerfile"
 names = ["/tmp"]
-uses = 5
+uses = 7
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
@@ -361,13 +361,13 @@ reason = "image build steps: files a layer writes and removes inside the build c
 [[outside]]
 path = "images/verifier/Dockerfile"
 names = ["/tmp"]
-uses = 4
+uses = 6
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
 path = "cli/example/demo-computer/environment/Dockerfile"
 names = ["/tmp"]
-uses = 2
+uses = 4
 reason = "an example task's image build: a path inside the task container"
 
 [[outside]]
@@ -391,7 +391,7 @@ reason = "the main VM's boot script: the cloudflared package download, removed a
 [[outside]]
 path = "infra/main-vm/ge-release.sh"
 names = ["mktemp"]
-uses = 1
+uses = 3
 reason = "the main VM's release watcher: one poll's response, headers and token file, removed before the poll returns"
 
 [[outside]]
@@ -403,7 +403,7 @@ reason = "the Temporal server VM's provisioning script: each download, render an
 [[outside]]
 path = "infra/runner-builder/toolchain.Dockerfile"
 names = ["/tmp"]
-uses = 5
+uses = 7
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
