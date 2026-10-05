@@ -43,22 +43,124 @@ _GIT_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
+class CheckoutSourceUnavailable(RuntimeError):
+    """A checkout exists but its source commit could not be resolved."""
+
+
+_HEX_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_MAX_REF_DEPTH = 8
+
+
+def _git_dir_of(root: Path) -> Path | None:
+    """The git directory of checkout `root`: its `.git` directory, or the target of a
+    worktree or submodule `.git` file (`gitdir: <path>`), `None` when unreadable."""
+    marker = root / ".git"
+    if marker.is_dir():
+        return marker
+    try:
+        text = marker.read_text().strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    target = Path(text.removeprefix("gitdir:").strip())
+    return target if target.is_absolute() else (root / target).resolve()
+
+
+@lru_cache(maxsize=16)
+def _checkout_root(start: Path) -> Path | None:
+    """The nearest ancestor of `start` holding a `.git`, found without running git."""
+    for candidate in (start, *start.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
 def repo_root(cwd: Path | None = None) -> Path | None:
-    """The checkout `cwd` (default: this file's directory) belongs to, or
-    `None` for a deployed install with no `.git` -- never raises."""
-    candidate = cwd or Path(__file__).resolve().parent
+    """The checkout `cwd` (default: this file's directory) belongs to, or `None`
+    for a deployed install with no `.git`. Never raises and never runs git, so a
+    crashing git cannot make a checkout look like a deployed install."""
+    return _checkout_root((cwd or Path(__file__)).resolve())
+
+
+def _read_ref(git_dir: Path, common_dir: Path, ref: str, depth: int = 0) -> str | None:
+    """A ref's commit: the loose file, else `packed-refs`, following symbolic refs."""
+    if depth > _MAX_REF_DEPTH or ".." in Path(ref).parts:
+        return None
+    for directory in dict.fromkeys((git_dir, common_dir)):
+        try:
+            value = (directory / ref).read_text().strip()
+        except OSError:
+            continue
+        if value.startswith("ref:"):
+            return _read_ref(git_dir, common_dir, value[4:].strip(), depth + 1)
+        return value if _HEX_COMMIT.fullmatch(value) else None
+    try:
+        packed = (common_dir / "packed-refs").read_text()
+    except OSError:
+        return None
+    for line in packed.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref and _HEX_COMMIT.fullmatch(parts[0]):
+            return parts[0]
+    return None
+
+
+def _commit_from_git_dir(root: Path) -> str | None:
+    """`HEAD` read from the repository files, `None` when they cannot be read."""
+    git_dir = _git_dir_of(root)
+    if git_dir is None:
+        return None
+    try:
+        common = Path((git_dir / "commondir").read_text().strip())
+        common_dir = common if common.is_absolute() else (git_dir / common).resolve()
+    except OSError:
+        common_dir = git_dir
+    try:
+        head = (git_dir / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    if head.startswith("ref:"):
+        return _read_ref(git_dir, common_dir, head[4:].strip())
+    return head if _HEX_COMMIT.fullmatch(head) else None
+
+
+def _commit_from_git(root: Path) -> str:
+    """`git rev-parse HEAD`; a failure names the command, status or signal, stderr."""
+    command = ["git", "rev-parse", "HEAD"]
     try:
         result = subprocess.run(
-            ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
+            command,
+            cwd=root,
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    return Path(result.stdout.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CheckoutSourceUnavailable(
+            f"cannot resolve the source commit of {root}: {command} failed: {exc}"
+        ) from exc
+    commit = result.stdout.strip()
+    if result.returncode != 0 or not _HEX_COMMIT.fullmatch(commit):
+        status = (
+            f"signal {-result.returncode}"
+            if result.returncode < 0
+            else f"exit code {result.returncode}"
+        )
+        raise CheckoutSourceUnavailable(
+            f"cannot resolve the source commit of {root}: {command} ended with "
+            f"{status}; stderr: {result.stderr.strip() or '(empty)'}"
+        )
+    return commit
+
+
+@lru_cache(maxsize=16)
+def source_commit(root: Path) -> str:
+    """The commit checked out at `root`, resolved once per process.
+
+    Read from the repository files; git runs only if they cannot be read, and a
+    git failure raises with its real cause instead of looking like "no checkout"."""
+    return _commit_from_git_dir(root) or _commit_from_git(root)
 
 
 def harbor_commit_ingredient() -> str:

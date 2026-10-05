@@ -1,0 +1,191 @@
+"""The checkout root and source commit are read from `.git`, not from a git process."""
+
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from ge_core import runner_contract
+from ge_core.runner_contract import (
+    CheckoutSourceUnavailable,
+    repo_root,
+    source_commit,
+)
+from ge_core.runner_images import build_request
+
+
+def _git(cwd: Path, *args: str) -> str:
+    """Run real git in `cwd` and return stdout."""
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    """Each test resolves from scratch."""
+    source_commit.cache_clear()
+    runner_contract._checkout_root.cache_clear()
+    yield
+    source_commit.cache_clear()
+    runner_contract._checkout_root.cache_clear()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A repository with one commit on a branch."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "a.txt").write_text("a")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "one")
+    return root
+
+
+@pytest.fixture
+def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any git subprocess abort the way it did on the Mac."""
+
+    def abort(*args, **kwargs):
+        """A git that dies with SIGABRT."""
+        return subprocess.CompletedProcess(args[0], -6, "", "abort trap")
+
+    fake = SimpleNamespace(
+        run=abort,
+        SubprocessError=subprocess.SubprocessError,
+        CompletedProcess=subprocess.CompletedProcess,
+    )
+    monkeypatch.setattr(runner_contract, "subprocess", fake)
+
+
+def test_commit_equals_git_rev_parse_for_a_healthy_checkout(repo: Path) -> None:
+    """The value is unchanged: what `git rev-parse HEAD` prints."""
+    assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")
+
+
+def test_commit_resolves_with_git_aborting(repo: Path, no_git: None) -> None:
+    """A crashing git no longer matters while `.git` is readable."""
+    assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")
+    assert repo_root(repo / "sub") == repo
+
+
+def test_commit_in_a_worktree(repo: Path, tmp_path: Path, no_git: None) -> None:
+    """A worktree's `.git` file points at a gitdir whose refs live in the common dir."""
+    worktree = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feature", str(worktree))
+    (worktree / "b.txt").write_text("b")
+    _git(worktree, "add", ".")
+    _git(worktree, "commit", "-q", "-m", "two")
+
+    assert source_commit(worktree) == _git(worktree, "rev-parse", "HEAD")
+    assert source_commit(worktree) != source_commit(repo)
+
+
+def test_commit_from_packed_refs(repo: Path, no_git: None) -> None:
+    """A ref that only exists in packed-refs still resolves."""
+    expected = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "pack-refs", "--all", "--prune")
+    assert not (repo / ".git/refs/heads/main").exists()
+
+    assert source_commit(repo) == expected
+
+
+def test_commit_on_a_detached_head(repo: Path, no_git: None) -> None:
+    """A detached HEAD holds the commit itself."""
+    expected = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "--detach")
+
+    assert source_commit(repo) == expected
+
+
+def test_commit_is_resolved_once_per_process(repo: Path) -> None:
+    """A second call is served from the cache even after the branch moves."""
+    first = source_commit(repo)
+    (repo / "b.txt").write_text("b")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "two")
+
+    assert source_commit(repo) == first
+
+
+def test_files_this_reader_cannot_interpret_fall_back_to_git(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the files are not readable here, git itself still resolves the commit."""
+    monkeypatch.setattr(runner_contract, "_commit_from_git_dir", lambda root: None)
+
+    assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_git_failure_with_a_checkout_names_its_real_cause(
+    repo: Path, no_git: None
+) -> None:
+    """When `.git` exists but nothing resolves, the error carries signal and stderr."""
+    (repo / ".git/HEAD").write_text("garbage\n")
+
+    with pytest.raises(CheckoutSourceUnavailable) as caught:
+        source_commit(repo)
+
+    message = str(caught.value)
+    assert "signal 6" in message and "abort trap" in message
+    assert "rev-parse" in message
+
+
+def test_no_git_directory_is_not_a_checkout(tmp_path: Path) -> None:
+    """A deployed install with no `.git` is still `None`, with no git run."""
+    assert repo_root(tmp_path) is None
+
+
+def test_build_request_uses_the_checkout_commit_when_git_aborts(
+    repo: Path, no_git: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """build_request no longer shells out to git on every admit."""
+    monkeypatch.delenv("GE_RUNNER_METADATA", raising=False)
+    monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
+    monkeypatch.setattr(
+        "ge_core.runner_images.worker_runner_contract_digest", lambda: "c" * 16
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.public_key", lambda: object(), raising=False
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.publication_authority",
+        lambda key: "a" * 64,
+        raising=False,
+    )
+
+    request = build_request("gcpbatch", "registry.test/ge/runner:old")
+
+    assert request.source_commit == source_commit(repo)
+
+
+def test_hosted_metadata_still_wins_over_the_checkout(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosted path (`GE_RUNNER_METADATA`) is unchanged."""
+    metadata = tmp_path / "meta.json"
+    metadata.write_text('{"contract": "abc", "source_commit": "' + "d" * 40 + '"}')
+    monkeypatch.setenv("GE_RUNNER_METADATA", str(metadata))
+    monkeypatch.setattr("ge_core.runner_images.repo_root", lambda: repo)
+    monkeypatch.setattr(
+        "ge_core.runner_images.worker_runner_contract_digest", lambda: "c" * 16
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.public_key", lambda: object(), raising=False
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_publications.publication_authority",
+        lambda key: "a" * 64,
+        raising=False,
+    )
+
+    assert (
+        build_request("gcpbatch", "registry.test/ge/runner:old").source_commit
+        == "d" * 40
+    )

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-import subprocess
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -19,6 +18,7 @@ from ge_core.runner_contract import (
     hosted_metadata,
     image_contract_digest,
     repo_root,
+    source_commit,
     worker_runner_contract_digest,
 )
 
@@ -253,13 +253,7 @@ def build_request(provider: str, reference: str) -> RunnerImageRequest:
     root = repo_root()
     source = metadata.get("source_commit")
     if not source and root is not None:
-        source = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        source = source_commit(root)
     contract = worker_runner_contract_digest()
     if not source or not contract:
         raise ValueError("runner source or toolchain metadata is unavailable")
