@@ -19,8 +19,9 @@ db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
 hour="${GE_BACKUP_HOUR:-4}"
 min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
-[[ "${min_free_gb}" =~ ^[0-9]+$ ]] || {
-  echo "GE_BACKUP_MIN_FREE_GB must be a whole number of GiB, not ${min_free_gb}" >&2
+# Plain decimal, at most six digits: bash reads a leading 0 as octal, and a huge value overflows.
+[[ "${min_free_gb}" =~ ^(0|[1-9][0-9]{0,5})$ ]] || {
+  echo "GE_BACKUP_MIN_FREE_GB must be a whole number of GiB (0 to 999999), not ${min_free_gb}" >&2
   exit 2
 }
 
