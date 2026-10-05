@@ -1270,8 +1270,13 @@ async def _register_models(
     unconfirmed: list[EndpointModel] = []
     for row, outcome in zip(rows, outcomes, strict=True):
         if isinstance(outcome, LiteLlmProxyError):
+            reason = f": {outcome.detail}" if outcome.detail else ""
+            logger.warning(
+                "gateway refused %s: %s%s", row.gateway_alias, outcome, reason
+            )
             refused.append(row)
         elif isinstance(outcome, TimeoutError):
+            logger.warning("gateway did not answer for %s in time", row.gateway_alias)
             unconfirmed.append(row)
         elif isinstance(outcome, BaseException):
             raise outcome

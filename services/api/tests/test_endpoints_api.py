@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -630,6 +631,54 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
         # The deployment that did register has its row; the refused one does not.
         assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
         assert registered and registered[0].endswith("-qwen-qwen3.8-27b")
+    finally:
+        api_app.state.services = services
+
+
+async def test_a_refused_registration_logs_the_gateways_reason(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A model the gateway refuses is named in the log with the gateway's own reason."""
+    headers = as_user(users["contributor"])
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        if request.url.path in ("/model/update", "/model/new"):
+            return httpx.Response(
+                500, json={"error": {"message": "database is locked"}}
+            )
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(broken)),
+        ),
+    )
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+            refused = await client.post(
+                f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+            )
+        assert refused.status_code == 409
+        lines = [r.getMessage() for r in caplog.records if "refused" in r.getMessage()]
+        assert any(
+            "qwen3.8-27b" in line
+            and "database is locked" in line
+            and "HTTP 500" in line
+            for line in lines
+        ), lines
     finally:
         api_app.state.services = services
 

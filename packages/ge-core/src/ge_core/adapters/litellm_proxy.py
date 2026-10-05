@@ -59,9 +59,13 @@ IdentityTokenProvider = Callable[[], Awaitable[str]]
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status_code: int | None = None, detail: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        #: The gateway's own error text, scrubbed and capped, for logs only.
+        self.detail = detail
 
 
 class LiteLlmProxyContractError(LiteLlmProxyError):
@@ -638,8 +642,11 @@ class LiteLlmProxyClient:
             suffix = (
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
+            body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
             raise LiteLlmProxyError(
-                f"LiteLLM {endpoint}{suffix}", status_code=status
+                f"LiteLLM {endpoint}{suffix}",
+                status_code=status,
+                detail=shape_scrub(body)[:300] or None,
             ) from None
         return response
 

@@ -860,3 +860,26 @@ async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
 
     assert outcome == "updated"
     assert seen == ["/model/update", "/model/delete"]
+
+
+async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:
+    """The gateway's own error text survives for the log; a key it echoes does not."""
+    leaked = "sk-live-0123456789abcdefABCDEF"
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500, json={"error": {"message": f"UNIQUE constraint failed; key={leaked}"}}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.delete_model("sh-alias")
+
+    assert caught.value.status_code == 500
+    assert caught.value.detail is not None
+    assert "UNIQUE constraint failed" in caught.value.detail
+    assert leaked not in caught.value.detail
+    assert leaked not in str(caught.value)
