@@ -122,6 +122,7 @@ from ge_core.bundle import (
     task_reference,
     task_reference_digest,
 )
+from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.continuation import TaskContinuation
@@ -1662,6 +1663,8 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return GRADING_SOURCE_KIND_REFUSAL
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         return None if source.output_dir is not None else GRADING_OUTPUTS_UNAVAILABLE
+    if retired := retired_lane_refusal(source.environment):
+        return retired
     from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
 
     try:

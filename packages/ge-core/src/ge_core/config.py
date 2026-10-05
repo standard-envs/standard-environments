@@ -80,6 +80,14 @@ class RunnerEnvironment(StrEnum):
     GCPBATCH = "gcpbatch"
 
 
+def retired_lane_refusal(provider: str) -> str | None:
+    """Why no worker runs `provider`, or None for a current lane; a stored row can
+    name a lane that has since left (awsbatch, ec2)."""
+    if provider in set(RunnerEnvironment):
+        return None
+    return f"the {provider} lane is retired: no worker runs it"
+
+
 class QueueBackend(StrEnum):
     MEMORY = "memory"
     CLOUD_TASKS = "cloud_tasks"
@@ -217,9 +225,8 @@ class RunnerSettings(BaseModel):
 
     def lane_refusal(self, provider: str) -> str | None:
         """Why this deployment will not launch on `provider`, or None."""
-        if provider not in set(RunnerEnvironment):
-            # A stored row can name a lane that has since left (awsbatch, ec2).
-            return f"the {provider} lane is retired: no worker runs it"
+        if retired := retired_lane_refusal(provider):
+            return retired
         if self.allowed_lanes is None or provider in self.allowed_lanes:
             return None
         allowed = ", ".join(sorted(self.allowed_lanes))

@@ -88,6 +88,7 @@ def _owned_surfaces() -> list[Path]:
 
 
 def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
+    """No owned file names the old object store, the AWS SDK or the EC2 lane."""
     findings: list[str] = []
     scanned = _owned_surfaces()
     assert scanned

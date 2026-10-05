@@ -59,6 +59,7 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import (
+    lane_for,
     lane_readiness,
     remote_lane_reasons,
     require_docker_lane,
@@ -275,7 +276,7 @@ async def _resolve_sandboxes(
                 sorted(
                     (key, repr(value))
                     for key, value in kwargs.items()
-                    if key not in {"images", "resources"}
+                    if key not in lane_for(environment).per_task_kwargs
                 )
             ),
         )

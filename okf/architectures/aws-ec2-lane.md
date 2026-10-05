@@ -17,7 +17,7 @@ verified:
   by: "claude/retire-ec2-lane"
   at: "2026-10-05T17:39:01Z"
   details: "Retired (2026-10-05): the note is a tombstone; every module, test, Terraform root and setting it described is deleted in the same change."
-  method: "Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, RunnerSettings.lane_refusal names a retired lane), run_group_lanes.py (no ec2 ExecutionLane) and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds nothing, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
+  method: "Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, retired_lane_refusal), run_group_lanes.py (no ec2 ExecutionLane), jobs.grading_source_refusal and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds only the retired_lane_refusal docstring in config.py and a digest in dataset_admission.py, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
   status: pass
 stale_after: "2027-04-05"
 related:
@@ -82,9 +82,10 @@ What stays:
 - The main VM's fixed egress address. It replaced Cloud NAT and is the VM's only way out.
 - Old rows. `job_submissions.environment` is plain text, so the three `ec2` jobs still list
   and open. Their output files lived only on the VM's disk. A retry, a regrade or a round
-  completion that would launch on the lane is refused by name:
-  `RunnerSettings.lane_refusal` answers "the ec2 lane is retired: no worker runs it" for any
-  stored lane that is no longer a `RunnerEnvironment`, on every deployment.
+  completion that would launch on the lane is refused by name. `retired_lane_refusal` in
+  `ge_core/config.py` answers "the ec2 lane is retired: no worker runs it" for any stored
+  lane that is no longer a `RunnerEnvironment`. `RunnerSettings.lane_refusal`, the regrade
+  check and round completion all ask it, on every deployment.
 
 A replacement lane follows the GCP Batch shape instead: the control plane launches and
 polls, a machine the lane starts runs Harbor, and each phase ships its files to GCS

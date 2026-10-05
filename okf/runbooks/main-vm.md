@@ -4,7 +4,7 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-04T17:32:54Z"
+timestamp: "2026-10-05T17:54:23Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
   by: "claude/retire-ec2-lane"
@@ -146,6 +146,9 @@ re-mints every client.
   ([tombstone](../architectures/aws-ec2-lane.md)). Three things left with it:
   `openssh-client` in the image, the four `GE_EC2__*` values, and the token-creator grant
   on `ge-registry-puller`. The grep above drops a stale `GE_EC2__` or `GE_AWSBATCH` line.
+  When a lane leaves `RunnerEnvironment`, write the secret without it and rerun the boot
+  script before the merge deploys: the new image refuses a lane value it does not know and
+  will not start.
 - The image still gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`),
   because Harbor expands `~` on import.
 - The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its `/etc/ge/aws`

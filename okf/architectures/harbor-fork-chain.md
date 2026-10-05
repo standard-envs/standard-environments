@@ -20,10 +20,10 @@ sources:
   - "images/control-plane/Dockerfile"
   - "images/egress-sidecar/Dockerfile"
 verified:
-  by: "claude/worker-passwd-entry"
-  at: "2026-10-03T03:59:25Z"
-  method: "Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
-  details: "Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
+  by: "claude/retire-ec2-lane"
+  at: "2026-10-05T17:54:23Z"
+  method: "EC2 lane retired (2026-10-05): attestation only; searched the body for boto, AWS, pyproject and uv lock: every hit is about the harbor and harbor-rewardkit pin lines, which git diff origin/main shows unchanged. Earlier: Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
+  details: "EC2 lane retired (2026-10-05): attestation only; packages/ge-core/pyproject.toml loses its boto3 line and uv.lock the four AWS SDK packages, and the two Harbor pin lines do not move. Earlier: Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
   status: pass
 stale_after: "2027-03-30"
 related:

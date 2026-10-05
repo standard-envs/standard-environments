@@ -717,9 +717,11 @@ was stopped and during a 14 second wake. The wake is paid by the first Docker wr
 The `ec2` row (2026-10-02) was retired on 2026-10-05 ([tombstone](aws-ec2-lane.md)): its
 admission, sizing and SSH readiness are gone, and `_docker_images_from` serves the Docker
 lane alone again. A stored row that still names `ec2` or `awsbatch` lists and opens as
-before; a retry, a regrade or a round completion that would launch on it is refused by
-`RunnerSettings.lane_refusal` ("the ec2 lane is retired: no worker runs it"), and
-`round_completion._source_job` skips such a job when it picks the launch to replay.
+before; a retry, a regrade or a round completion that would launch on it is refused with
+`config.retired_lane_refusal`'s one message ("the ec2 lane is retired: no worker runs it"),
+which `RunnerSettings.lane_refusal` and `jobs.grading_source_refusal` both return.
+`round_completion._source_job` skips such a job when it picks the launch to replay, and
+names the lane only when no other source exists.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 

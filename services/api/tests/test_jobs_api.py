@@ -4046,7 +4046,7 @@ async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the awsbatch lane has no grader-only regrade"
+    expected = "the awsbatch lane is retired: no worker runs it"
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
@@ -4087,7 +4087,7 @@ async def test_a_historical_ec2_source_is_refused_as_a_retired_lane(
         f"/trials/{trial.trial_id}/retry-grading", headers=headers
     )
 
-    expected = "the ec2 lane has no grader-only regrade"
+    expected = "the ec2 lane is retired: no worker runs it"
     assert listed.status_code == 200, listed.text
     assert job.status_code == 200, job.text
     assert job.json()["environment"] == "ec2"
@@ -4175,7 +4175,7 @@ async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the modal lane has no grader-only regrade"
+    expected = "the modal lane is retired: no worker runs it"
     assert detail.status_code == 200, detail.text
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected

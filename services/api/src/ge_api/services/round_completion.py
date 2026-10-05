@@ -32,12 +32,12 @@ from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.config import retired_lane_refusal
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
-from ge_core.lanes import lane
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
@@ -198,19 +198,18 @@ async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmissio
         )
     ).all()
     retired: set[str] = set()
+    unreplayable = False
     for job in jobs:
-        try:
-            lane(job.environment)
-        except KeyError:
-            # A lane that has since left (awsbatch, ec2): nothing can replay it.
+        if retired_lane_refusal(job.environment):
             retired.add(job.environment)
             continue
         try:
             execution_snapshot(job)
         except RunGroupRefused:
+            unreplayable = True
             continue
         return job
-    if retired:
+    if retired and not unreplayable:
         raise RoundCompletionRefused(
             f"this round ran only on a retired lane ({', '.join(sorted(retired))}),"
             " so there is no launch to replay"

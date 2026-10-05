@@ -36,6 +36,8 @@ def test_every_runner_environment_has_one_lane_row() -> None:
 def test_a_runner_environment_without_a_row_refuses_at_import(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A new `RunnerEnvironment` member with no `LaneSpec` row fails the import."""
+
     class Extended(StrEnum):
         DOCKER = "docker"
         GKE = "gke"
@@ -52,6 +54,7 @@ def test_a_runner_environment_without_a_row_refuses_at_import(
 
 
 def test_local_lanes_run_on_their_host_and_hold_no_vm() -> None:
+    """docker and gke are the host lanes: Harbor runs on the worker, with no VM."""
     for environment in ("docker", "gke"):
         spec = lane(environment)
         assert spec.queue_scope == QueueScope.HOST
@@ -60,6 +63,7 @@ def test_local_lanes_run_on_their_host_and_hold_no_vm() -> None:
 
 
 def test_batch_lanes_are_shared_and_count_against_the_vm_ceiling() -> None:
+    """gcpbatch is the one shared lane: it holds a VM and ships its phase output."""
     spec = lane("gcpbatch")
     assert spec.queue_scope == QueueScope.SHARED
     assert spec.uses_vm

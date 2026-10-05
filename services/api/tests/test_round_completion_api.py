@@ -376,6 +376,55 @@ async def test_completion_refuses_a_round_only_a_retired_lane_produced(
     )
 
 
+async def _newest_source_ran_on_ec2(session, children) -> None:
+    """Score a second source for the round and make it the newest, on `ec2`."""
+    await _score(session, children[1], harness_version="0.155.0")
+    children[1].environment = "ec2"
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == children[1].job_id)
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    await session.commit()
+
+
+async def test_completion_replays_an_older_source_when_the_newest_ran_on_a_retired_lane(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review finding: the newest source ran on `ec2`, so the round completes from
+    the older source on a live lane instead of refusing or replaying `ec2`."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    await _own_api_key(client, session, OTHER)
+    await _newest_source_ran_on_ec2(session, children)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(children[2].task_id)]
+    assert request["run"]["sandbox"]["provider"] == children[0].environment
+
+
+async def test_completion_names_no_retired_lane_when_another_source_cannot_replay(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review finding: one source on `ec2` and one that cannot be replayed is not
+    "ran only on a retired lane"; the refusal stays the general one."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    await _own_api_key(client, session, OTHER)
+    children[0].harbor_job_config = {**children[0].harbor_job_config, "agents": []}
+    await _newest_source_ran_on_ec2(session, children)
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409, refused.text
+    assert "no platform run produced this round" in refused.json()["detail"]
+
+
 async def test_completion_requires_a_signed_in_caller(
     client, session, users, fake_catalogs, visitors_app
 ) -> None:

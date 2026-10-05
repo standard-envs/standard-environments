@@ -150,6 +150,8 @@ class ExecutionLane:
     accepts_drafts: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
+    #: Sandbox kwargs admission derives per task, so a group's children may differ.
+    per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
