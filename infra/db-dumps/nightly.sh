@@ -35,7 +35,7 @@ fi
 # names; a verified local copy is never replaced, and nothing good is ever deleted.
 cas_copy() {
   local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256"
-  local pending="${cas_dest}/.ge-cas-unverified" listed status=0
+  local pending="${cas_dest}/.ge-cas-unverified" differ="${cas_dest}/.ge-cas-differ" status=0
   # One run at a time: the unverified list and repairs belong to the run holding the lock.
   exec 8>>"${cas_dest}/.ge-backup.lock"
   python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null || {
@@ -44,7 +44,12 @@ cas_copy() {
   }
   mkdir -p "${dst}"
   # Under the lock, a hidden file in the tree is a repair download a killed run left behind.
+  # BSD find exits 0 when -delete is refused, so check that none is left.
   find "${dst}" -type f -name '.*' -delete
+  if [[ -n "$(find "${dst}" -type f -name '.*' -print | head -n 1)" ]]; then
+    log "could not remove a leftover repair file under ${dst}"
+    status=1
+  fi
   # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
   # copies are checked next night. `8>&-`: a transfer outliving this run must not keep the lock.
   if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" \
@@ -52,10 +57,14 @@ cas_copy() {
     tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
     status=1
   fi
-  # Pass 2 lists local files whose size or mtime differ from the cloud's, for repair below.
-  listed="$(gcloud storage rsync --recursive --dry-run "${src}" "${dst}" 2>&1 8>&-)" || return 1
-  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER="$(printf '%s\n' "${listed}" |
-    sed -n 's|^Would copy \(gs://[^#]*\)#[0-9]* to file://\(.*\)$|\1	\2|p')" python3 - <<'PY' ||
+  # Pass 2 lists local files whose size or mtime differ from the cloud's, in a file: a long list
+  # in the environment would exceed macOS's exec limit.
+  if ! gcloud storage rsync --recursive --dry-run "${src}" "${dst}" >"${differ}" 2>&1 8>&-; then
+    tail -n 20 "${differ}" >&2
+    rm -f "${differ}"
+    return 1
+  fi
+  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER_FILE="${differ}" python3 - <<'PY' ||
 import datetime, hashlib, os, re, subprocess, sys, tempfile
 
 def cloud(url):
@@ -80,6 +89,10 @@ def digest(path):
 
 failed = False
 pending = os.environ["GE_CAS_PENDING"]
+listed = re.compile(r"^Would copy (gs://[^#\s]+)(?:#\d+)? to file://(.+)$")
+with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
+    differ = [m.groups() for m in map(listed.match, handle.read().splitlines()) if m]
+os.remove(os.environ["GE_CAS_DIFFER_FILE"])
 copied = re.compile(r"^Copying (gs://\S+?)(?:#\d+)? to file://(.+)$")
 with open(pending) as handle:
     fresh = [m.group(2) for m in map(copied.match, handle.read().splitlines()) if m]
@@ -90,8 +103,7 @@ for local in fresh:
         failed = True
 os.remove(pending)
 
-for line in filter(None, os.environ["GE_CAS_DIFFER"].splitlines()):
-    url, local = line.split("\t")
+for url, local in differ:
     name = os.path.basename(local)
     meta = cloud(url)
     if os.path.exists(local) and digest(local) == name:

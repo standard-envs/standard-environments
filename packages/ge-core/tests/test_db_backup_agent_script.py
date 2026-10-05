@@ -287,6 +287,40 @@ def test_a_killed_repairs_temporary_file_is_cleaned_up(mac: Mac) -> None:
     assert not stale.exists() and copy.read_bytes() == GOOD
 
 
+def test_a_temporary_file_that_cannot_be_removed_fails_the_night(mac: Mac) -> None:
+    """PR 703 review: a cleanup that fails is not reported as a good copy."""
+    copy = _bucket(mac, GOOD, GOOD)
+    os.utime(copy, (CREATED, CREATED))
+    locked = copy.parent / "00"
+    locked.mkdir()
+    (locked / f".{NAME}.k2j4h1").write_bytes(b"half a download")
+    locked.chmod(0o500)
+    try:
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+    finally:
+        locked.chmod(0o700)
+
+    assert done.returncode == 1
+
+
+def test_the_repair_list_never_travels_in_the_environment(mac: Mac) -> None:
+    """PR 703 review: a long repair list must not hit macOS's ~1 MiB exec limit."""
+    _bucket(mac, GOOD, GOOD[:4])
+    real = shutil.which("python3")
+    _fake(
+        mac.root / "bin",
+        "python3",
+        f'#!/bin/sh\nenv | grep -c "^GE_CAS_DIFFER=" >>"$FAKE_ROOT/listed-env"\n'
+        f'exec {real} "$@"\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    counts = (mac.root / "listed-env").read_text().split()
+    assert counts and set(counts) == {"0"}
+
+
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
     """The repaired copy carries the object's creation time, as rsync's copies do."""
     copy = _bucket(mac, GOOD, GOOD[:4])
