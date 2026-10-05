@@ -4042,6 +4042,17 @@ async def test_a_sampling_change_and_a_run_snapshot_wait_for_each_other(
         assert (await read)[alias].sampling == {"temperature": 0.2}
         await submitter.rollback()
 
+    # Another user naming this alias holds nothing: the owner's change proceeds.
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="other", role=Role.CONTRIBUTOR, display_name="Other"))
+    async with factory() as outsider, outsider.begin():
+        named = await owned_alias_facts(
+            outsider, user_id="other", aliases=[alias], hold_sampling=True
+        )
+        assert named == {}
+        async with factory() as saver, saver.begin():
+            await asyncio.wait_for(save(saver, 0.4), timeout=5)
+
 
 async def test_changed_sampling_voids_judge_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session

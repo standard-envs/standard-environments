@@ -1564,10 +1564,17 @@ async def owned_alias_facts(
     )
     if hold_sampling:
         # A caller about to freeze these facts on a job: no sampling change may
-        # land between this read and the job's commit.
+        # land between this read and the job's commit. Own endpoints only.
         await _hold_sampling(
             session,
-            await session.scalars(sa.select(EndpointModel.endpoint_id).where(named)),
+            await session.scalars(
+                sa.select(EndpointModel.endpoint_id)
+                .join(
+                    ModelEndpoint,
+                    ModelEndpoint.endpoint_id == EndpointModel.endpoint_id,
+                )
+                .where(named, ModelEndpoint.user_id == user_id)
+            ),
         )
     query = (
         sa.select(EndpointModel, ModelEndpoint)
