@@ -4,7 +4,7 @@ title: "AWS EC2 Lane (retired)"
 description: "Retired 2026-10-05: the Harbor EC2 lane, its AWS estate and its settings are gone; this tombstone says why it was retired and what a replacement must do differently."
 resource: "packages/ge-core/src/ge_core/lanes.py"
 tags: [aws, ec2, retired]
-timestamp: "2026-10-05T17:39:01Z"
+timestamp: "2026-10-05T22:38:43Z"
 status: deprecated
 sources:
   - resource: "packages/ge-core/src/ge_core/lanes.py"
@@ -15,9 +15,9 @@ sources:
   - resource: "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
   by: "claude/retire-ec2-lane"
-  at: "2026-10-05T18:50:33Z"
-  details: "IAM Credentials API kept (2026-10-05, PR 723 review): the registry-puller bullet says the API moved into the Batch root's own list. Earlier: Retired (2026-10-05): the note is a tombstone; every module, test, Terraform root and setting it described is deleted in the same change."
-  method: "IAM Credentials API kept (2026-10-05): read against infra/gcpbatch/main.tf (local.apis and the moved block) and worker_impersonators; terraform test in infra/gcpbatch failed tests/worker_identity.tftest.hcl before the list entry and passes after (3 passed). Earlier: Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, retired_lane_refusal), run_group_lanes.py (no ec2 ExecutionLane), jobs.grading_source_refusal and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds only the retired_lane_refusal docstring in config.py and a digest in dataset_admission.py, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
+  at: "2026-10-05T22:38:43Z"
+  details: "AWS estate destroyed (2026-10-05 22:37 UTC): new paragraph on what was destroyed, what was kept and what the account inventory found. Earlier: IAM Credentials API kept (2026-10-05, PR 723 review): the registry-puller bullet says the API moved into the Batch root's own list. Earlier: Retired (2026-10-05): the note is a tombstone; every module, test, Terraform root and setting it described is deleted in the same change."
+  method: "AWS estate destroyed (2026-10-05): terraform apply of a saved destroy plan (5 destroyed) after state rm of the default VPC and the IMDS default; verified with aws iam get-role (NoSuchEntity), describe-security-groups (default only), get-instance-metadata-defaults (required, hop 1) and describe-vpcs in us-east-2; inventory read from the describe/list output of 17 regions. Earlier: IAM Credentials API kept (2026-10-05): read against infra/gcpbatch/main.tf (local.apis and the moved block) and worker_impersonators; terraform test in infra/gcpbatch failed tests/worker_identity.tftest.hcl before the list entry and passes after (3 passed). Earlier: Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, retired_lane_refusal), run_group_lanes.py (no ec2 ExecutionLane), jobs.grading_source_refusal and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds only the retired_lane_refusal docstring in config.py and a digest in dataset_admission.py, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
   status: pass
 stale_after: "2027-04-05"
 related:
@@ -76,6 +76,21 @@ What went with it:
   the runner recipe's import closure, so the runner contract moves and the first launch
   after the deploy starts one demand-driven runner build (`RunnerImageWorkflow`); dropping
   the pin in the same change costs no second build.
+
+The AWS account (`076463784618`), as of 2026-10-05 22:37 UTC:
+
+- Destroyed with Terraform from `infra/aws-ec2` before that root left the repository: the
+  IAM role `ge-ec2-worker` (it trusted the main VM's Google identity) with its inline
+  policy `ge-ec2-lane`, and the security group `ge-ec2-trial` in `us-east-2` with its one
+  ingress and one egress rule. `aws iam get-role` now answers `NoSuchEntity`.
+- Kept, and dropped from Terraform state only: the `us-east-2` instance-metadata default
+  (IMDSv2 required, hop limit 1), which is the safer setting for the account, and AWS's own
+  default VPC there, which Terraform had only adopted.
+- A read-only inventory of 17 regions the same day found nothing else of this platform's:
+  no instance, volume, snapshot, image, key pair, ECR repository, secret or bucket, and no
+  resource of the AWS Batch lane retired on 2026-10-02. The account's other resources
+  belong to its owner's earlier work and were not touched. The inventory, the plan and the
+  apply output are in the principal's notes (`probes/2026-10-05-aws-inventory/`).
 
 What stays:
 
