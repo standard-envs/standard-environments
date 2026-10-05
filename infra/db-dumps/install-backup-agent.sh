@@ -61,13 +61,19 @@ mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/s
   echo "GE_BACKUP_MIRRORS is blank; unset it for the default, or name bucket/prefix entries" >&2
   exit 2
 }
-for spec in ${mirrors}; do
+# Split with filename expansion off, so `b/*` is checked as written, not as a folder it matches.
+set -f
+mirror_list=(${mirrors})
+set +f
+for spec in "${mirror_list[@]}"; do
   segment='[A-Za-z0-9._-]+'
   [[ "${spec}" =~ ^[a-z0-9][a-z0-9._-]*/${segment}(/${segment})*$ && "${spec}" != *..* ]] || {
     echo "GE_BACKUP_MIRRORS entries must be bucket/prefix, not ${spec}" >&2
     exit 2
   }
 done
+# Saved settings are read back one per line, so the list is saved on a single line.
+mirrors="${mirror_list[*]}"
 hour="${GE_BACKUP_HOUR:-4}"
 [[ "${hour}" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || {
   echo "GE_BACKUP_HOUR must be an hour from 0 to 23, not ${hour}" >&2

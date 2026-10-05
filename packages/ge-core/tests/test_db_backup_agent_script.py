@@ -934,6 +934,33 @@ def test_a_drive_agent_from_before_mirrors_must_name_its_mirror_folder(
     assert not (Path(mac.env["HOME"]) / "Backups").exists()
 
 
+def test_a_newline_separated_mirror_list_survives_a_reinstall(mac: Mac) -> None:
+    """Review: saved settings are read line by line, so the list is saved on one."""
+    mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/jobs\n{BATCH}/skill2env"
+    assert mac.run(INSTALL).returncode == 0
+    del mac.env["GE_BACKUP_MIRRORS"]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    saved = _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIRRORS"]
+    assert saved == f"{BATCH}/jobs {BATCH}/skill2env"
+
+
+def test_a_wildcard_mirror_is_refused_even_when_it_matches_a_folder(
+    mac: Mac, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: `b/*` must not expand to a matching folder and pass as `b/jobs`."""
+    (mac.root / "b" / "jobs").mkdir(parents=True)
+    monkeypatch.chdir(mac.root)
+    mac.env["GE_BACKUP_MIRRORS"] = "b/*"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRRORS" in done.stderr
+
+
 def test_a_mirror_folder_shared_with_the_cas_is_refused(mac: Mac) -> None:
     """Review: one folder would take its own lock twice and block every mirror."""
     mac.env["GE_BACKUP_MIRROR_DEST"] = mac.env["GE_BACKUP_CAS_DEST"]
