@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import { FieldHelp } from "./field-help";
 
+/** Whether the help card is displayed. */
+const shown = () => screen.getByRole("tooltip").classList.contains("block");
+
 describe("FieldHelp", () => {
   it("states what a field does, what to enter and any caveat", () => {
     render(
@@ -41,13 +44,43 @@ describe("FieldHelp", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("gives up focus on Escape, since the card stays shown while the button has it", () => {
+  it("hides the card on a second click while the button keeps focus and the pointer stays", () => {
     render(<FieldHelp label="Lanes" what="Requests served at once." enter="1 to 64" />);
     const button = screen.getByRole("button", { name: "About Lanes" });
+    fireEvent.mouseEnter(button);
+    expect(shown()).toBe(true);
     fireEvent.click(button);
+    expect(shown()).toBe(true);
+    fireEvent.click(button);
+    expect(shown()).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("hides a hovered card on Escape, and a new hover shows it again", () => {
+    render(<FieldHelp label="Lanes" what="Requests served at once." enter="1 to 64" />);
+    const button = screen.getByRole("button", { name: "About Lanes" });
+    fireEvent.mouseEnter(button);
+    expect(shown()).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(shown()).toBe(false);
+    fireEvent.mouseLeave(button);
+    fireEvent.mouseEnter(button);
+    expect(shown()).toBe(true);
+  });
+
+  it("hides a focused card on Escape without moving focus, and stays hidden after a hover passes", () => {
+    render(<FieldHelp label="Lanes" what="Requests served at once." enter="1 to 64" />);
+    const button = screen.getByRole("button", { name: "About Lanes" });
+    fireEvent.focus(button);
+    expect(shown()).toBe(true);
     fireEvent.keyDown(button, { key: "Escape" });
-    expect(document.activeElement).not.toBe(button);
-    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(shown()).toBe(false);
+    fireEvent.mouseEnter(button);
+    fireEvent.mouseLeave(button);
+    expect(shown()).toBe(false);
+    fireEvent.blur(button);
+    fireEvent.focus(button);
+    expect(shown()).toBe(true);
   });
 
   it("lines the card up with the side it is told to", () => {

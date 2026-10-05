@@ -2,10 +2,10 @@
 
 /**
  * A "?" beside a form field: what the field does, what to enter and any caveat.
- * Opens on hover or focus, and pins on click for touch.
+ * Opens on hover or focus and pins on click; a second click or Escape closes it.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 export interface FieldHelpProps {
   label: string;
@@ -21,21 +21,48 @@ export interface FieldHelpProps {
 /** The "?" button for one field and the card it shows on hover, focus or click. */
 export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHelpProps) {
   const id = useId();
+  // Each reason the card is open; dismissing clears all three until a new hover or focus.
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const open = hovered || focused || pinned;
+
+  useEffect(() => {
+    if (!open) return;
+    /** Closes the card on Escape, wherever the keyboard focus is. */
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setHovered(false);
+      setFocused(false);
+      setPinned(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   return (
-    <span className="group relative inline-flex">
+    <span
+      className="relative inline-flex"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
       <button
         type="button"
-        aria-expanded={pinned}
+        aria-expanded={open}
         aria-describedby={id}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          setPinned(false);
+        }}
         onClick={(event) => {
           // Safari and Firefox on macOS do not focus a clicked button; blur closes the card.
           event.currentTarget.focus();
-          setPinned((open) => !open);
-        }}
-        onBlur={() => setPinned(false)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") event.currentTarget.blur();
+          if (pinned) {
+            setHovered(false);
+            setFocused(false);
+          }
+          setPinned(!pinned);
         }}
         className="grid size-3.5 cursor-help place-items-center rounded-full border border-border font-sans text-[9px] leading-none text-faint outline-none hover:border-accent hover:text-text focus-visible:border-accent focus-visible:text-text"
       >
@@ -45,7 +72,7 @@ export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHel
       <span
         id={id}
         role="tooltip"
-        className={`${pinned ? "block" : "hidden group-focus-within:block group-hover:block"} absolute top-full z-40 mt-1 w-60 rounded-[var(--radius)] border border-border bg-panel p-2 text-left font-sans text-[11px] font-normal leading-snug text-muted shadow-xl ${align === "right" ? "right-0" : "left-0"}`}
+        className={`${open ? "block" : "hidden"} absolute top-full z-40 mt-1 w-60 rounded-[var(--radius)] border border-border bg-panel p-2 text-left font-sans text-[11px] font-normal leading-snug text-muted shadow-xl ${align === "right" ? "right-0" : "left-0"}`}
       >
         <span className="block font-medium text-text">{label}</span>
         <span className="mt-0.5 block">{what}</span>
