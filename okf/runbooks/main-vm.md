@@ -137,7 +137,7 @@ re-mints every client.
   old_names="$(printf '%s\n' "$old" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   new_names="$(printf '%s\n' "$new" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   printf '%s\n' "$new_names" | grep -vxF "$old_names"   # names added
-  printf '%s\n' "$old_names" | grep -vxF "$new_names"   # names removed: expect none
+  printf '%s\n' "$old_names" | grep -vxF "$new_names"   # names removed: only retired GE_EC2__* or GE_AWSBATCH names, else stop
   printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=-
   unset old new
   ```
