@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T19:02:18Z"
-  method: "Read normalized snapshot metadata, catalog row validation and shielded CSV parsing against sources.py; 116 targeted intake tests passed. Original production failed 14 of 15 final regression cases; restored fixes passed all 15. Tests used actual local storage and CSV parsing with offline HTTP. Hosted acceptance is deferred."
+  at: "2026-10-05T14:10:33Z"
+  method: "Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -46,3 +46,5 @@ Preview names, descriptions and licenses come from the validated upstream bundle
 Catalog CSV opening, decoding, path checks and URL validation run through the existing shielded off-loop spool operation. Cancellation waits for the parser before the async intake context removes its spool off the event loop; cancelled parsing publishes no cache. Actual parser-thread and blocked-worker tests cover loop scheduling, repeated cancellation and cleanup ordering.
 
 Every required catalog row field must be a string and skill IDs must be nonblank before cache publication. Reordered CSV columns with an omitted trailing ID, missing required cells and blank IDs produce an actionable index refusal. A corrected next fetch succeeds immediately because no malformed rows enter the ten-minute metadata cache. Commit pinning, cache expiry and selected-content-only downloads retain their existing behavior.
+
+On 2026-10-05, the intake layer was restacked onto merged #678 with prior registry entries preserved. The published source failed 14 unchanged regressions; the prepared fix passed all 124 intake and control-plane checks. Actual intake round-tripped the installed code-review skill (one file) and downloaded the public awesome-skills/code-review-skill repository at immutable revision 4850184dfd7765ea7b3c5c4e9b6cf8e0815ee7cb (50 files); stored bundles matched their admitted digests and intake spools were removed. These checks cover source intake, not generation or a hosted solver trial.
