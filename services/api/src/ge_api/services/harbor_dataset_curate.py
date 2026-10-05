@@ -936,9 +936,7 @@ def _dataset_readme_taxonomy(
 def _check_license_evidence(
     path: PurePosixPath, content: bytes, evidence: Mapping[str, str]
 ) -> None:
-    """Refuse a license file edited, added, or undeclared since admission (P2-a).
-    Admission reports the README digest it read, so a README that changed after
-    that read is still refused here."""
+    """Refuse a license file edited, added, or undeclared since admission read it."""
     if evidence.get(path.as_posix()) != digest_bytes(content):
         raise CurationRefused("license_evidence_mismatch", path.as_posix())
 
