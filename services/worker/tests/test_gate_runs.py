@@ -1996,40 +1996,52 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
         # regression blocks or raises, so the 60s bounds are hang guards only.
         submission_task = asyncio.create_task(submit_first())
         submission_ready = asyncio.create_task(submission_has_lock.wait())
-        done, _ = await asyncio.wait(
-            {submission_task, submission_ready},
-            timeout=60,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if submission_task in done:
-            await submission_task
-        assert submission_ready in done, "submission did not acquire the task lock"
-        finalizer_task = asyncio.create_task(finalize_regate())
-        await asyncio.wait_for(finalizer_entered.wait(), timeout=60)
-        # The finalizer must be parked on a lock held by the submission session.
-        deadline = asyncio.get_running_loop().time() + 60
-        async with engine.connect() as probe:
-            while True:
-                assert not finalizer_task.done(), "regate finished past the task lock"
-                assert asyncio.get_running_loop().time() < deadline, (
-                    "regate neither finished nor blocked on the submission"
-                )
-                blocked = await probe.scalar(
-                    sa.text(
-                        "SELECT count(*) FROM pg_stat_activity WHERE "
-                        ":pid = ANY(pg_blocking_pids(pid))"
-                    ),
-                    {"pid": submission_pid[0]},
-                )
-                # Activity stats are snapshotted per transaction; end it to re-read.
-                await probe.rollback()
-                if blocked:
-                    break
-                await asyncio.sleep(0.05)
-        release_submission.set()
-        pinned_history_id, _ = await asyncio.wait_for(
-            asyncio.gather(submission_task, finalizer_task), timeout=60
-        )
+        tasks = [submission_task]
+        try:
+            done, _ = await asyncio.wait(
+                {submission_task, submission_ready},
+                timeout=60,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if submission_task in done:
+                await submission_task
+            assert submission_ready in done, "submission did not acquire the task lock"
+            finalizer_task = asyncio.create_task(finalize_regate())
+            tasks.append(finalizer_task)
+            await asyncio.wait_for(finalizer_entered.wait(), timeout=60)
+            # The finalizer must be parked on a lock held by the submission session.
+            deadline = asyncio.get_running_loop().time() + 60
+            async with engine.connect() as probe:
+                while True:
+                    assert not finalizer_task.done(), (
+                        "regate finished past the task lock"
+                    )
+                    assert asyncio.get_running_loop().time() < deadline, (
+                        "regate neither finished nor blocked on the submission"
+                    )
+                    blocked = await probe.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity WHERE "
+                            ":pid = ANY(pg_blocking_pids(pid))"
+                        ),
+                        {"pid": submission_pid[0]},
+                    )
+                    # Activity stats are snapshotted per transaction; end it to re-read.
+                    await probe.rollback()
+                    if blocked:
+                        break
+                    await asyncio.sleep(0.05)
+            release_submission.set()
+            pinned_history_id, _ = await asyncio.wait_for(
+                asyncio.gather(submission_task, finalizer_task), timeout=60
+            )
+        finally:
+            # A failed wait must not leave the submission holding the task lock,
+            # or the cleanup below waits on that lock and the failure never shows.
+            release_submission.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         async with factory() as verify:
             histories = list(
