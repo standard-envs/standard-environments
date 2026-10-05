@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "claude/control-plane-host-state"
-  at: "2026-10-05T20:19:47Z"
-  method: "No host state (2026-10-05): attestation only; the allow-list's OPEN class is renamed SCRATCH and the guard refuses OPEN. The body's one control-plane sentence names the audit and publication rows (EH and DT), which keep their class and reason. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
+  at: "2026-10-05T23:08:59Z"
+  method: "No host state (2026-10-05): attestation only; the allow-list's OPEN class is renamed SCRATCH and the guard refuses OPEN. The body's one control-plane sentence names the audit and publication rows (EH and DT), which keep their class and reason. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: PR 681: read the shared creator-memory helper and fixed validation CPU/RAM constants against settings and runtime. The default validation overrides remain 2 CPUs and 4096 MiB. The combined 1464 affected checks pass with one Docker case excluded; the real local fake-login filesystem and private-network controls pass separately. These controls invoke no model or cloud API."
   details: "No host state (2026-10-05): attestation only; no skill2env audit or publication row moves. Earlier: EC2 lane retired (2026-10-05): attestation only; control_plane_allowlist.toml loses its build_ec2_runner row and no skill2env row moves."
   status: pass
 stale_after: "2027-01-01"
@@ -83,6 +83,8 @@ The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision 
 The image auditor pins continued FROM instructions with the parser used to inventory bases; heredoc bodies remain unchanged. Successful registry responses with different manifest bytes are refused immediately. Creator retries use native CLI error events and stderr, excluding agent messages. Boundary tests cover regular-tree limits, partial revalidation authority and model-default parity.
 
 The contracts define the passing validation summary once; the trusted writer and importer use that same immutable mapping.
+
+The contracts also hold the creator memory reserve, per-worker minimum and fixed Harbor validation CPU/RAM limits. Hosted readiness and the phase runtime use the same calculation, so a budget the creator cannot run is refused before credentials or capacity are allocated.
 
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 
