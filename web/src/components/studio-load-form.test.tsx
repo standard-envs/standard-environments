@@ -764,6 +764,7 @@ describe("StudioLoadForm field help", () => {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
     expect(help("Lanes")).toContain("1 to 64");
+    expect(screen.getByText(/^native max [\d,]+$/)).toBeTruthy();
     expect(help("GPU memory mode")).toContain("auto");
   });
 
@@ -778,7 +779,7 @@ describe("StudioLoadForm field help", () => {
         onLoaded={vi.fn()}
       />,
     );
-    expect(screen.queryByText(/native max/)).toBeNull();
+    expect(screen.queryByText(/^native max [\d,]+$/)).toBeNull();
     expect(help("Context length")).toContain("1024 or more");
     expect(help("Context length")).not.toContain("below");
   });
