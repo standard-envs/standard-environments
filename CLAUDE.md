@@ -42,7 +42,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Storage
 
 1. Hash-named files (task bundles, phase trees, runner wheels) go to the shared CAS bucket; nothing new writes to the GCP Batch bucket's `sha256/`.
-2. The GCP Batch bucket's `jobs/` is the only cloud copy of run data: outside the app's admin-confirmed per-run purge (`run_purge`), never delete, move or lifecycle it without the principal's yes.
+2. The GCP Batch bucket's `jobs/` is the only cloud copy of each run's manifests, done markers and live transcripts: outside the app's admin-confirmed per-run purge (`run_purge`), never delete, move or lifecycle it without the principal's yes.
 3. A change to where run files are written or read updates "Where run files live" in `okf/architectures/run-submission.md` in the same PR.
 
 ## Production

@@ -21,9 +21,9 @@ generated:
   at: "2026-10-04T19:47:03Z"
 verified:
   by: "claude/docs-storage-map"
-  at: "2026-10-05T17:18:47Z"
-  details: "Storage rules (2026-10-05, PR 722 review): item 6 now names the app's admin-confirmed per-run purge as the exception, matching CLAUDE.md Storage rule 2."
-  method: "Read item 6 against CLAUDE.md Storage rules 1-3 and run_purge._purge_bucket. Earlier: Read the Implementation Protocol list against CLAUDE.md Storage rules 1-3 as added on this branch. Earlier: Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
+  at: "2026-10-05T17:48:11Z"
+  details: "Storage rules (2026-10-05, PR 722 review round 4): item 6 scopes jobs/ to what only it holds (manifests, done markers, live transcripts); run trees are in the CAS."
+  method: "Read item 6 against CLAUDE.md Storage rule 2 and run-submission's map. Earlier: Read item 6 against CLAUDE.md Storage rules 1-3 and run_purge._purge_bucket. Earlier: Read the Implementation Protocol list against CLAUDE.md Storage rules 1-3 as added on this branch. Earlier: Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -52,7 +52,8 @@ The rules are in `CLAUDE.md`:
 5. Macs are for local development and recovery files only; production processes,
    credential refresh and deployment automation must work with them offline.
 6. Hash-named files go to the shared CAS, never the GCP Batch bucket's `sha256/`; that
-   bucket's `jobs/` is the only cloud copy of run data and, outside the app's
+   bucket's `jobs/` is the only cloud copy of each run's manifests, done markers and live
+   transcripts and, outside the app's
    admin-confirmed per-run purge, is never deleted, moved or lifecycled without the
    principal's yes; a change to where run files live updates the
    map in [run submission](../architectures/run-submission.md) (`CLAUDE.md` Storage rules).
