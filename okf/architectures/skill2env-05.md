@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:00:36Z"
-  method: "Local configuration fixture (2026-10-05): read the pinned-sidecar requirement against Skill2EnvSettings.missing and the existing lifecycle paragraph. The old incomplete fixture failed while two package/routing controls passed; all three pass with an explicit pinned sidecar and a missing-sidecar refusal assertion. Production behavior is unchanged. No new Docker or cloud execution is attested. Earlier: Read local launch retirement, cancellation fencing, rotation retry and pinned sidecar staging against code. Exact-HEAD production overlay failed 13 new test cases and passed two controls; restored fixes passed 427 targeted tests, with two Docker tests deselected. Three changed production files passed mypy; no Docker or cloud execution was performed."
+  at: "2026-10-05T23:12:49Z"
+  method: "Read local finalization, process adoption, exact-host admission and phase-local Harbor sidecar naming against the code. The unchanged final regression selection failed 22 cases and passed two controls on the pre-fix source; the fixed source passed 1,524 affected checks with two Docker cases excluded. A real nonce-fenced child remained active after reaper startup failure and was adopted without another launch. A real Docker cleanup control passed; controlled inert Docker images retained distinct phase aliases and Harbor native arm64 lookup resolved each expected image. No fresh model-driven conversion or cloud execution was performed. Earlier pinned-sidecar fixture controls remain verified."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -25,6 +25,13 @@ covers:
   - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/plugin.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_local_682_feedback.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_local_second_wave.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_settings_681_accounts.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_settings_681_capacity.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_settings_681_preflight.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_settings_iam_681_remaining.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/README.md"
   - "packages/ge-core/tests/plugins/skill2env/test_local_conversion.py"
   - "packages/ge-core/tests/plugins/skill2env/test_local_runtime_feedback.py"
   - "packages/ge-core/tests/plugins/skill2env/test_factory_runtime_feedback.py"
@@ -32,11 +39,15 @@ covers:
   - "packages/ge-core/tests/test_config_factory.py"
 ---
 
-Explicit Docker conversion requires a local development deployment, local storage, immutable Codex and egress sidecar image references, and the isolation policy. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze and stage its digest under Harbor's content-addressed name before network use. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
+Explicit Docker conversion requires a local development deployment, local storage, immutable Codex and egress sidecar image references, and the isolation policy. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze its digest and include it in a trusted copy of Harbor's sidecar context inside the dedicated phase process. They stage pin-specific names for GE's creator network and the daemon's native platform before network use; different pins do not overwrite each other's aliases. The original process context is restored after the phase. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
 
 The host-boundary registry records local run-folder ownership, local CAS-root handoff and phase archive materialisation. These entries describe the explicit Docker execution host; they do not approve hosted provisioning.
 
 Failed, cancelled and timed-out conversions capture a changed same-account login after the creator stops, remove its usable mount, and retain the private reconciliation channel until the worker releases it. Stopped-supervisor recovery follows the same order. A submit interrupted before supervisor spawning retires its handle and launch intent and removes staged login files under the job lock, so the same job can retry. Revalidation never stages a resolved creator login. Generation checks the encoded login against the existing one-MiB cap before parsing or either private write. Fake-process tests exercise both phase orders, failure outcomes and rotation release without using Docker or real credentials.
+
+Credential finalization holds the existing job lock from source selection through rotation publication and mounted-login removal. The lock is released before awaiting Docker teardown. Reaper thread startup occurs after the successful-spawn boundary; its failure preserves the running handle, launch identity and credential so a retry adopts the live supervisor.
+
+Local admission and phase execution validate both creator and build host lists with the shared exact-host parser. Invalid lists fail before credential staging at admission and before source or Docker IO in the phase. Empty lists retain deny-all semantics. Four inherited Docker readiness fixtures now supply the required pinned sidecar and use exact hosts consumed by local execution; optional cloud identity and machine-limit assertions remain.
 
 After an inactive-process probe, status re-reads the journal before declaring failure so a just-written success survives. Secret discard refuses active or unknown processes and removes only the stopped job's private credential directory; adjacent jobs remain intact.
 

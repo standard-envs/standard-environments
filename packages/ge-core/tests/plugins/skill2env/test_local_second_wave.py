@@ -253,7 +253,10 @@ async def test_sidecar_readiness_requires_immutable_reference(tmp_path, referenc
 
 
 @pytest.mark.parametrize("phase", ["generation", "validation"])
-async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
+@pytest.mark.parametrize("daemon_platform", ["linux/amd64", "linux/arm64"])
+async def test_local_phases_stage_pinned_sidecar(
+    tmp_path, monkeypatch, phase, daemon_platform
+):
     """Stage the pinned sidecar before either creator or validation networks."""
     import ge_core.plugins.skill2env.engine as engine
 
@@ -289,6 +292,10 @@ async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
         """Return real source bytes without requiring CAS or cloud services."""
         return source
 
+    async def platform():
+        """Match the native platform of the fixture's pre-staged helper."""
+        return daemon_platform
+
     async def docker(*args, **kwargs):
         """Record pull and local-tag staging without touching Docker or a registry."""
         calls.append(args)
@@ -296,7 +303,11 @@ async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
 
     async def start(network, command):
         """Require immutable staging before admitting a clean network namespace."""
-        assert calls == [("pull", PIN), ("tag", PIN, sidecar_local_name())]
+        aliases = {sidecar_local_name(), sidecar_local_name(daemon_platform)}
+        assert calls == [
+            ("pull", PIN),
+            *(("tag", PIN, alias) for alias in sorted(aliases)),
+        ]
 
     async def close(network, command):
         """Close the mocked namespace without contacting a daemon."""
@@ -309,6 +320,9 @@ async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
         return candidates
 
     monkeypatch.setattr(local_runtime, "materialise_bundle", materialise)
+    monkeypatch.setattr(
+        local_runtime, "default_docker_platform", platform, raising=False
+    )
     monkeypatch.setattr(local_runtime, "docker_command", docker)
     monkeypatch.setattr(local_runtime.BuildNetwork, "start", start)
     monkeypatch.setattr(local_runtime.BuildNetwork, "close", close)
@@ -317,7 +331,11 @@ async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
         """Require staged sidecar before the credential-free Harbor audit boundary."""
         from ge_core.plugins.skill2env.contracts import GenerationResult
 
-        assert calls == [("pull", PIN), ("tag", PIN, sidecar_local_name())]
+        aliases = {sidecar_local_name(), sidecar_local_name(daemon_platform)}
+        assert calls == [
+            ("pull", PIN),
+            *(("tag", PIN, alias) for alias in sorted(aliases)),
+        ]
         return GenerationResult(
             job_id=request.job_id,
             owner_id=request.owner_id,
@@ -327,7 +345,10 @@ async def test_local_phases_stage_pinned_sidecar(tmp_path, monkeypatch, phase):
 
     monkeypatch.setattr(engine, "generate_candidates", create)
     monkeypatch.setattr(engine, "validate_candidates", validate)
+    shared_alias = sidecar_local_name()
     await local_runtime.run_phase(root, phase)
+    assert calls[1][-1] != shared_alias
+    assert sidecar_local_name() == shared_alias
     assert (
         root / ("candidates.tar.gz" if phase == "generation" else "result.json")
     ).is_file()

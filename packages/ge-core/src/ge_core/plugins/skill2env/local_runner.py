@@ -236,13 +236,13 @@ class Skill2EnvLocalRunner:
                         start_new_session=True,
                         env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
                     )
-                    threading.Thread(target=process.wait, daemon=True).start()
             except BaseException:
                 abandon_launch_intent(root / "runtime.json", str(state.run_id))
                 shutil.rmtree(root / "credential", ignore_errors=True)
                 state.status, state.error = RunStatus.FAILED, "local launch failed"
                 save_state(root, state)
                 raise
+            threading.Thread(target=process.wait, daemon=True).start()
             return handle
         finally:
             os.close(lock)

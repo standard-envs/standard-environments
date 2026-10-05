@@ -100,7 +100,12 @@ def test_docker_readiness_keeps_hosted_preflight_optional():
         backend="docker",
         codex_image="sha256:" + "a" * 64,
         isolation_policy_version="1",
-        generation_allowed_hosts=["HOSTED-ONLY.INVALID"],
+        generation_allowed_hosts=["example.com"],
         memory_mb=1024,
     )
-    assert settings.missing() == []
+    assert (
+        settings.missing(
+            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
+        )
+        == []
+    )

@@ -37,9 +37,8 @@ def execution_environment(settings: Settings) -> str:
     return settings.skill2env.backend
 
 
-# This core registration adds no admission route; conversions default disabled.
-# PR #686 binds lifecycle.complete before generic Harbor ingestion and reconciles
-# native rotations before cleanup; it also consumes owns_native_auth in refresh.
+# Conversions default disabled; PR #686 binds lifecycle completion and native
+# rotation reconciliation before cleanup, and consumes owns_native_auth in refresh.
 PLUGIN = TaskCreationPlugin(
     plugin_id="skill2env",
     title="Skill2Env",

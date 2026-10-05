@@ -15,12 +15,19 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.environments.docker.utils import default_docker_platform
+
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Skill2EnvSettings
-from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.egress import sidecar_context_path, sidecar_local_name
 from ge_core.harbor.image_build import cleanup_image_builds
-from ge_core.harbor.source_network import BuildNetwork, BuildNetworkPolicy
+from ge_core.harbor.source_network import (
+    BuildNetwork,
+    BuildNetworkPolicy,
+    build_network_policy,
+)
 from ge_core.harbor_runtime import signal_runtime, write_launch_intent
 from ge_core.plugins.skill2env.contracts import GenerationInput
 from ge_core.plugins.skill2env.local_runner import (
@@ -69,6 +76,24 @@ async def cleanup(root: Path, job_id: UUID) -> None:
 
 
 async def run_phase(root: Path, phase: str) -> None:
+    """Scope Harbor's sidecar alias to this dedicated process's frozen image pin."""
+    control = json.loads((root / "policy.json").read_text())
+    sidecar = control["egress_sidecar_image"]
+    policy = Skill2EnvSettings.model_validate(control["settings"])
+    if "egress_sidecar_image" in policy.missing(egress_sidecar_image=sidecar):
+        raise ValueError("immutable egress_sidecar_image required")
+    original = sidecar_context_path()
+    context = root / "sidecar-context"
+    shutil.copytree(original, context, dirs_exist_ok=True)
+    write_private(context / "ge-image-reference", sidecar)
+    DockerEnvironment._EGRESS_CONTROL_SIDECAR_CONTEXT_PATH = context
+    try:
+        await _run_phase(root, phase, control)
+    finally:
+        DockerEnvironment._EGRESS_CONTROL_SIDECAR_CONTEXT_PATH = original
+
+
+async def _run_phase(root: Path, phase: str, control: dict) -> None:
     """Materialize bounded input and run exactly one credential-scoped phase."""
     from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditor
     from ge_core.plugins.skill2env.engine import (
@@ -77,8 +102,14 @@ async def run_phase(root: Path, phase: str) -> None:
     )
 
     request = GenerationInput.model_validate_json((root / "request.json").read_text())
-    control = json.loads((root / "policy.json").read_text())
     policy = Skill2EnvSettings.model_validate(control["settings"])
+    networks = {
+        name: build_network_policy(
+            {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
+        )
+        for name in ("generation_allowed_hosts", "build_allowed_hosts")
+        for hosts in (getattr(policy, name),)
+    }
     storage = LocalFileStorage(Path(control["storage_root"]))
     work = root / phase
     work.mkdir(mode=0o700, exist_ok=True)
@@ -92,10 +123,13 @@ async def run_phase(root: Path, phase: str) -> None:
     if phase not in ("generation", "validation"):
         raise ValueError("unsupported local conversion phase")
     sidecar = control["egress_sidecar_image"]
-    if "egress_sidecar_image" in policy.missing(egress_sidecar_image=sidecar):
-        raise ValueError("immutable egress_sidecar_image required")
     await docker_command("pull", sidecar, timeout=900)
-    await docker_command("tag", sidecar, sidecar_local_name())
+    aliases = {
+        sidecar_local_name(),
+        sidecar_local_name(await default_docker_platform()),
+    }
+    for alias in sorted(aliases):
+        await docker_command("tag", sidecar, alias)
     if phase == "generation":
         auth = root / "credential" / "auth.json"
         network_root = root / "network"
@@ -103,7 +137,7 @@ async def run_phase(root: Path, phase: str) -> None:
         network = BuildNetwork(
             "ge-s2e-local-" + request.job_id.hex,
             network_root,
-            BuildNetworkPolicy("allowlist", tuple(policy.generation_allowed_hosts)),
+            networks["generation_allowed_hosts"],
         )
         try:
             await network.start(docker_command)
@@ -175,28 +209,29 @@ async def run_phase(root: Path, phase: str) -> None:
 
 def finish_creator_login(root: Path) -> None:
     """Preserve validated rotation durably before removing the creator's mount."""
-    credentials = root / "credential"
-    original = credentials / "original.json"
-    auth = credentials / "auth.json"
-    pending = credentials / "rotation-pending.json"
-    if (
-        not auth.exists()
-        and not pending.exists()
-        and (credentials / "rotated.json").exists()
-    ):
-        return
-    source = auth if auth.exists() else pending
-    rotation = native_auth_rotation(
-        original.read_text() if original.exists() else None, source
-    )
-    if rotation is None:
-        shutil.rmtree(credentials, ignore_errors=True)
-        return
-    if source == auth:
-        write_private(pending, rotation.decode())
-    auth.unlink(missing_ok=True)
-    write_private(credentials / "rotated.json", rotation.decode())
-    pending.unlink(missing_ok=True)
+    with job_lock(root):
+        credentials = root / "credential"
+        original = credentials / "original.json"
+        auth = credentials / "auth.json"
+        pending = credentials / "rotation-pending.json"
+        if (
+            not auth.exists()
+            and not pending.exists()
+            and (credentials / "rotated.json").exists()
+        ):
+            return
+        source = auth if auth.exists() else pending
+        rotation = native_auth_rotation(
+            original.read_text() if original.exists() else None, source
+        )
+        if rotation is None:
+            shutil.rmtree(credentials, ignore_errors=True)
+            return
+        if source == auth:
+            write_private(pending, rotation.decode())
+        auth.unlink(missing_ok=True)
+        write_private(credentials / "rotated.json", rotation.decode())
+        pending.unlink(missing_ok=True)
 
 
 def remove_creator_mount(root: Path) -> None:

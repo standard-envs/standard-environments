@@ -22,5 +22,7 @@ export GE_GCPBATCH__EGRESS_SIDECAR_IMAGE="$SIDECAR_DIGEST_REFERENCE"
 ```
 
 This setting selects the image on the local Docker daemon. Both local phases
-pull its pinned digest and stage Harbor's content-addressed sidecar name before
-using the isolated network. Readiness refuses a missing or mutable reference.
+pull its pinned digest and include that reference in a trusted, process-local
+Harbor build context. Its content-addressed aliases cover the creator network
+and the native Docker platform, so another image pin cannot overwrite them.
+Readiness refuses a missing or mutable reference and invalid hostname allowlists.
