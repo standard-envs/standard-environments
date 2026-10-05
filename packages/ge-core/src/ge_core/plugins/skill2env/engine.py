@@ -414,6 +414,11 @@ async def validate_candidates(
                 (root / "task.toml").write_bytes(original_config)
                 if task_digest(root) != before_digest:
                     raise ValueError("auditor mutated the pinned revalidation task")
+                if (
+                    await asyncio.to_thread(archive_digest, root)
+                    != request.revalidate_archive_digest
+                ):
+                    raise ValueError("auditor mutated the pinned revalidation archive")
             validate_regular_tree(root)
             digest = task_digest(root)
             try:

@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:21:59Z"
-  method: "PR 680 follow-up: read the changed acceptance paragraphs against engine, contracts and BuildAuditor; controlled regressions reproduced 10 failures before the fix and 47 passing controls. The engine suite now passes 57 cases; a mutable-tag regression separately fails with per-variant resolvers. No live Harbor or cloud run is claimed. Earlier: Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
+  at: "2026-10-05T18:34:01Z"
+  method: "Final archive identity: read the new final-archive sentence against validate_candidates; a controlled audit chmod reached storage before the fix, and is now refused before storage. All 74 engine/contract/build-audit cases pass. Earlier: PR 680 follow-up: read the changed acceptance paragraphs against engine, contracts and BuildAuditor; controlled regressions reproduced 10 failures before the fix and 47 passing controls. The engine suite now passes 57 cases; a mutable-tag regression separately fails with per-variant resolvers. No live Harbor or cloud run is claimed. Earlier: Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -40,3 +40,5 @@ Revalidation requires every inspected base and external image reference to carry
 The controlled task fixture includes `tests/Dockerfile`, matching the separate verifier environment written by the authoritative config. The registry fixture supplies both raw manifest bytes and image configs for the same immutable reference. A digest mismatch must raise the deterministic `BuildAuditError` with its exact mismatch message, rather than the transient registry error.
 
 Validation enforces the request’s task count and variant indexes, disables the separate verifier environment’s runtime network, and checks the finalized tree bounds before storage. Generation and validation accept both source fingerprint wire forms. Candidate variants share one image resolver so a changing registry tag cannot select different bytes within the request.
+
+Exact-version revalidation checks the canonical archive again after auditing and before persistence, so executable-mode changes cannot create an unreceipted archive. The adapter’s returned digest is still checked for storage consistency.

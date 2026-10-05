@@ -417,6 +417,7 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         "task_digest",
         "archive_digest",
         "executable_mode",
+        "audit_executable_mode",
         "network",
         "verifier_network",
         "dockerfile",
@@ -537,6 +538,8 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
         def audit(self, task_dir, *, audit_dir):
             """Record the trial boundary before supplying its controlled rewards."""
             calls.append(task_dir)
+            if fault == "audit_executable_mode":
+                (task_dir / "solution/solve.sh").chmod(0o755)
             return super().audit(task_dir, audit_dir=audit_dir)
 
     result = await engine.validate_candidates(
@@ -557,10 +560,17 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
             retained.status == "failed" and retained.reason_code == "validation_failed"
         )
         assert retained.archive_digest is None and retained.evidence_digest is None
-    assert (
-        bool(calls)
-        == bool(writes)
-        == (fault in {None, "build_network_allowed", "equal_digest_mirror"})
+    assert bool(calls) == (
+        fault
+        in {
+            None,
+            "build_network_allowed",
+            "equal_digest_mirror",
+            "audit_executable_mode",
+        }
+    )
+    assert bool(writes) == (
+        fault in {None, "build_network_allowed", "equal_digest_mirror"}
     )
 
 
