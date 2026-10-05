@@ -8,8 +8,8 @@ sources:
   - resource: "okf/architectures/security-threat-model.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T17:35:26Z"
-  method: "Read the three strengthened regressions against local PostgreSQL and the ASGI upload route. Each original test passed an explicit broken control and its strengthened counterpart failed the same control; 117 related tests passed on restored production code. Hosted acceptance is deferred."
+  at: "2026-10-05T03:17:26Z"
+  method: "Read the changed receipt mutation and local-admission fixture against the production receipt contract and readiness settings; earlier sections retain their prior evidence. Both existing cases failed individually on fresh owned databases before the fixture corrections; 77 review and portfolio tests passed afterward with unchanged assertions. Hosted acceptance remains pending."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -26,3 +26,5 @@ Persisted-preview tests mint a reviewer token before 257 contributor previews, r
 Security regressions cover every receipt acceptance field, mismatched recovery identities, unsupported model effort, conflicting idempotency intent and active-owner refusal. Direct listing and RFQ inserts and updates cannot expose an unapproved generated task. Renamed draft-revision successors retain lineage; rollback refuses existing origins and removes both guard functions only for an unused schema.
 
 The upload streaming regression explicitly configures enabled local Docker with local storage. It rejects any eager `Request.body()` call and checks that the oversized first chunk returns 413 without requesting the next chunk. Its existing assertions verify a bounded disk archive and spool cleanup after success, parser refusal or oversized input. Local-only admission remains enforced before streaming or persistence; companion intake tests retain disabled, hosted, GCP and shared-storage refusals without side effects. Both parameterized generation-admission backend cases remain mocked; these tests do not launch a cloud job or establish hosted readiness.
+
+The receipt regression changes `quality_check_passed` to `true`, refusing an attestation for a quality rung the converter did not run. The production private-draft receipt correctly records `false`; writing `false` again does not tamper with it. The local-admission fixture supplies an immutable egress sidecar image, retaining the successful submission, replay, cancellation and owner-boundary assertions.

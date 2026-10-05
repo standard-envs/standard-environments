@@ -278,7 +278,7 @@ async def test_import_refuses_untrusted_candidates_without_portfolio_rows(
             "oracle_exceptions": 1,
             "nop_exceptions": 1,
             "schema_valid": False,
-            "quality_check_passed": False,
+            "quality_check_passed": True,
         }[field]
         obj = await bundle_storage.put_bytes(
             json.dumps(evidence).encode(), content_type="application/json"
@@ -495,6 +495,9 @@ def enable_conversion(api_app, tmp_path):
                 "data_dir": tmp_path,
                 "environment_name": "local",
                 "storage": StorageSettings(backend="local"),
+                "gcpbatch": api_app.state.services.settings.gcpbatch.model_copy(
+                    update={"egress_sidecar_image": "sidecar@sha256:" + "d" * 64}
+                ),
             }
         ),
     )
