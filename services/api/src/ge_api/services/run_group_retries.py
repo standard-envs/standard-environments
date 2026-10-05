@@ -67,6 +67,7 @@ from ge_api.services.run_groups import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
+from ge_core.models.model_shapes import job_deployment_alias
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -912,7 +913,7 @@ def _clone_gateway_route(
         provider=source.provider,
         upstream_model=source.upstream_model,
         deployment_alias=(
-            f"ge-ci-{replacement_job_id.hex}"
+            job_deployment_alias(replacement_job_id)
             if source.funding_route == "byo_api_key"
             else None
         ),

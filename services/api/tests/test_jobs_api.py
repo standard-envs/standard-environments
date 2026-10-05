@@ -419,6 +419,55 @@ async def _with_deepseek_byok(
     return credential
 
 
+@pytest.mark.parametrize(
+    ("provider", "provider_model_id"),
+    [
+        ("deepseek", "deepseek/deepseek-flash"),
+        ("cheaperinference", "cheaperinference/gpt-4.1-nano"),
+    ],
+)
+async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
+    client, api_app, session, task, tmp_path, provider: str, provider_model_id: str
+) -> None:
+    """Whatever gateway name submit stores for a key-funded run, the runner's
+    channel check takes it: red while the two held separate lists of shapes."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.gateway_route import GatewayRuntime
+    from ge_core.ports.runner import JobSpec
+
+    setup = {
+        "deepseek": _with_deepseek_byok,
+        "cheaperinference": _with_cheaperinference_byok,
+    }[provider]
+    credential = await setup(api_app, session, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": provider_model_id}],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert job is not None and route is not None
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual", base_url="https://gw.test", protocol=route.protocol
+        ),
+    )
+    channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
+    assert channel is not None
+    assert gateway_model == route.model == route.deployment_alias
+
+
 async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     client, api_app, session, task, tmp_path
 ) -> None:

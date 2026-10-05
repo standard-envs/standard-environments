@@ -3645,6 +3645,62 @@ def test_gateway_run_refuses_mismatched_delivery(
         runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
 
+#: The goose channel submit froze into key-funded job 7cb0f728, as production has it.
+_GOOSE_FROZEN_CHANNEL = {
+    "extra_env": {},
+    "api_key_env": "OPENAI_API_KEY",
+    "agent_kwargs": {},
+    "base_url_env": "OPENAI_BASE_URL",
+    "base_url_suffix": "/v1",
+    "harbor_provider": "openai",
+    "harbor_model_prefix": "openai",
+    "reported_model_prefix": None,
+}
+
+
+def _key_funded_spec(job_id: UUID, alias_job_id: UUID) -> JobSpec:
+    """A key-funded gateway job as `harbor_job_config` stores it, naming the
+    one-run deployment minted for *alias_job_id*."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    return _spec(
+        job_id=job_id,
+        harbor_job_config={
+            "agents": [
+                {"name": "goose", "model_name": f"openai/ge-ci-{alias_job_id.hex}"}
+            ],
+            "gateway_channel": _GOOSE_FROZEN_CHANNEL,
+        },
+        gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
+    )
+
+
+def test_a_key_funded_job_reaches_its_own_gateway_deployment(tmp_path: Path) -> None:
+    """Job 7cb0f728 failed here: the runner refused the name submit gave it."""
+    job_id = UUID("7cb0f728-ddb6-43ac-a1c1-bf678158b1a6")
+    spec = _key_funded_spec(job_id, job_id)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    channel, gateway_model = runner._gateway_delivery(spec)
+    agent, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert channel is not None
+    assert gateway_model == "ge-ci-7cb0f728ddb643aca1c1bf678158b1a6"
+    assert agent.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+
+
+def test_a_job_cannot_name_another_jobs_gateway_deployment(tmp_path: Path) -> None:
+    """A one-run deployment carries one submitter's key, so only its job may use it."""
+    spec = _key_funded_spec(uuid4(), uuid4())
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="does not fit its gateway channel"):
+        runner._gateway_delivery(spec)
+
+
 def test_gateway_run_uses_the_frozen_channel_when_this_runners_registry_lacks_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

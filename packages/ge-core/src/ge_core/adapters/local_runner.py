@@ -88,6 +88,7 @@ from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_alias,
     is_self_hosted_judge_route,
+    job_deployment_alias,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_core.ports.gateway_route import (
@@ -950,8 +951,11 @@ class LocalHarborRunner:
             gateway_model = (
                 model.removeprefix(f"{prefix}/") if prefix is not None else model
             )
-            reviewed = is_platform_gateway_model(gateway_model) or is_self_hosted_alias(
-                gateway_model
+            reviewed = (
+                is_platform_gateway_model(gateway_model)
+                or is_self_hosted_alias(gateway_model)
+                # A key-funded run's one-run deployment, which only its own job names.
+                or gateway_model == job_deployment_alias(spec.job_id)
             )
             if not reviewed or channel.harbor_model(gateway_model) != model:
                 raise UnsafeModelRoute(
