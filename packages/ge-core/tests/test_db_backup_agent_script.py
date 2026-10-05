@@ -342,6 +342,17 @@ def test_a_good_copy_whose_time_drifted_is_restamped_not_reported(mac: Mac) -> N
     assert copy.read_bytes() == GOOD and int(copy.stat().st_mtime) == CREATED
 
 
+def test_an_equal_size_cloud_rewrite_is_reported_not_restamped(mac: Mac) -> None:
+    """PR 703 review: same length, other bytes in the cloud is a rewrite, not drift."""
+    copy = _bucket(mac, b"X" * len(GOOD), GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD and int(copy.stat().st_mtime) != CREATED
+    assert "differs from the verified local copy" in done.stdout
+
+
 def test_cloud_bytes_that_fail_the_name_never_replace_a_local_copy(mac: Mac) -> None:
     """A re-fetch whose bytes do not hash to the object's name is discarded."""
     copy = _bucket(mac, b"wrong bytes entirely", GOOD[:4])

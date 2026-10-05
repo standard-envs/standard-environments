@@ -103,27 +103,36 @@ for local in fresh:
         failed = True
 os.remove(pending)
 
+def fetch(url, local, name):
+    """Download *url* into a temporary file of this run's own; its path if it hashes to *name*."""
+    handle, part = tempfile.mkstemp(dir=os.path.dirname(local), prefix=f".{name}.")
+    os.close(handle)
+    if subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0:
+        if digest(part) == name:
+            return part
+    os.remove(part)
+    return None
+
 for url, local in differ:
     name = os.path.basename(local)
     meta = cloud(url)
-    if os.path.exists(local) and digest(local) == name:
-        if meta and meta[1] == os.path.getsize(local):
-            os.utime(local, (meta[0], meta[0]))  # only the time drifted
+    good = os.path.exists(local) and digest(local) == name
+    # A verified local file is compared with the cloud bytes only when the sizes match.
+    part = fetch(url, local, name) if meta and (not good or meta[1] == os.path.getsize(local)) else None
+    if good:
+        if part:
+            os.remove(part)  # the cloud bytes hash to the name too: only the time drifted
+            os.utime(local, (meta[0], meta[0]))
             continue
         # A good backup outlives a cloud object rewritten in place; say so instead.
         print(f"ge-backup: {url} differs from the verified local copy; kept the local copy")
         failed = True
         continue
-    # Each run downloads to its own file, so overlapping repairs never share one.
-    handle, part = tempfile.mkstemp(dir=os.path.dirname(local), prefix=f".{name}.")
-    os.close(handle)
-    fetched = meta and subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0
-    if fetched and digest(part) == name:
+    if part:
         os.utime(part, (meta[0], meta[0]))
         os.replace(part, local)
         print(f"ge-backup: repaired {name}")
         continue
-    os.remove(part)
     print(f"ge-backup: {url} did not hash to its name; local copy left as it was")
     failed = True
 sys.exit(1 if failed else 0)
