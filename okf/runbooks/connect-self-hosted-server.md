@@ -169,6 +169,9 @@ values it was submitted with.
   ones that run recorded; submit a new run instead.
 - Changing the values clears a judge certification, as any change to the
   served model does.
+- If a save answers that the gateway did not confirm it, the model is hidden
+  from runs and keeps its previous values. Press **Refresh models** to bring it
+  back, then save again.
 
 ## Use a model as the judge
 

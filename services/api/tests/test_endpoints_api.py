@@ -3923,10 +3923,13 @@ async def test_a_refresh_keeps_the_stored_sampling_and_registers_it_again(
     assert _registered_params(relay_services, alias)["temperature"] == 0.6
 
 
-async def test_sampling_is_not_stored_when_the_gateway_refuses_the_registration(
-    client: httpx.AsyncClient, users: dict[str, str], api_app
+async def test_an_unconfirmed_sampling_save_hides_the_model_until_a_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
 ) -> None:
-    """A gateway refusal is a 409 and leaves the model's sampling unset."""
+    """The gateway may have applied a save it did not confirm, so the model is
+    not runnable until a refresh registers the stored values again."""
+    from ge_api.services.endpoints import owned_alias_facts
+
     headers = as_user(users["contributor"])
     endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
     services = _proxy_answering(api_app, lambda request: httpx.Response(500, json={}))
@@ -3939,8 +3942,20 @@ async def test_sampling_is_not_stored_when_the_gateway_refuses_the_registration(
     finally:
         api_app.state.services = services
     assert refused.status_code == 409
-    listed = await client.get("/settings/endpoints", headers=headers)
-    assert listed.json()[0]["models"][0]["sampling"] is None
+    assert "refresh" in refused.json()["detail"]
+    runnable = await owned_alias_facts(
+        session, user_id=users["contributor"], aliases=[alias]
+    )
+    assert runnable == {}
+    relay_services.clear()
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+
+    (model,) = refreshed.json()["models"]
+    assert model["sampling"] is None
+    assert "temperature" not in _registered_params(relay_services, alias)
 
 
 async def test_changed_sampling_voids_judge_certification(

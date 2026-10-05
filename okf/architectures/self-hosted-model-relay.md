@@ -481,7 +481,10 @@ Three rules keep the recorded value the one that ran:
   route freezes the judge model's values the same way.
 - `set_model_sampling` refuses a change while a job using the model as agent or
   judge is pending or running, registers with the gateway before it keeps the
-  value, and voids the judge certification when the values change.
+  value, and voids the judge certification when the values change. When the
+  gateway does not confirm the registration it may still have applied it, so the
+  old value stays stored and the row is hidden (`disappeared_at`) until a refresh
+  registers the stored values again; no run can record them in between.
 - A ported agent that sends its own sampling is handed the run's instead. Its
   `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
   both a built-in temperature of 0.1) makes submission write

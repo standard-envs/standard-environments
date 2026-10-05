@@ -450,6 +450,7 @@ async def set_user_endpoint_model_sampling(
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
+        await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     read = _model_read(row, endpoint)
     await _commit(session)

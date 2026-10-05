@@ -1447,7 +1447,7 @@ async def set_model_sampling(
     resolver: Resolver | None = None,
 ) -> EndpointModel:
     """Store the owner's validated sampling and register it on the deployment;
-    nothing is kept when the gateway does not confirm it."""
+    an unconfirmed save keeps the old value and hides the model until a refresh."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")
@@ -1476,8 +1476,6 @@ async def set_model_sampling(
                 proxy, store, settings, endpoint, row, resolver or Resolver()
             )
         except EndpointRefused:
-            # A later refresh registers the stored values again, so the gateway
-            # ends up matching the row even if this call was half-applied.
             row.sampling = before
             raise
     if row.judge_certified_at is not None and row.sampling != before:
@@ -1514,7 +1512,8 @@ async def _register_sampling(
     row: EndpointModel,
     resolver: Resolver,
 ) -> None:
-    """Re-register one row's deployment, or EndpointRefused when unconfirmed."""
+    """Re-register one row's deployment; when the gateway does not confirm it,
+    hide the row and raise EndpointRefused."""
     target = await _probe_target(endpoint, store, settings, resolver)
     if not isinstance(target, ProbeTarget):
         raise EndpointRefused(
@@ -1525,8 +1524,12 @@ async def _register_sampling(
         proxy, endpoint, target, target.api_key, [row]
     )
     if refused or unconfirmed:
+        # The gateway may hold the new values: hidden like an unconfirmed
+        # refresh, so no run records the stored ones until a refresh re-registers.
+        row.disappeared_at = datetime.now(UTC)
         raise EndpointRefused(
-            f"the gateway did not confirm sampling for {row.gateway_alias}; try again"
+            f"the gateway did not confirm sampling for {row.gateway_alias}; "
+            "refresh the endpoint to restore the model"
         )
 
 
