@@ -26,14 +26,69 @@ else
   failed+=("database dump")
 fi
 
-# Copies objects this Mac lacks or holds with another size or mtime (a damaged copy); without
-# --delete-unmatched-destination-objects rsync never deletes, so a cloud delete stays recoverable.
-# Review (2026-10-04): no --checksums-only, which rehashes ~350 GiB nightly; CAS writes are
-# create-only (if_generation_match=0, gcs_storage.py), so a re-copy never swaps good for bad.
+# CAS objects are named by their SHA-256. Pass 1 copies only objects this Mac lacks, never
+# replacing a file; pass 2 repairs a local copy whose size or mtime differs from the cloud's.
+# Only the files pass 2 lists are hashed, never all ~350 GiB. Neither pass deletes anything.
+cas_copy() {
+  gcloud storage rsync --recursive --no-clobber "gs://${cas_bucket}" "${cas_dest}" || return 1
+  local listed
+  listed="$(gcloud storage rsync --recursive --dry-run "gs://${cas_bucket}" "${cas_dest}" 2>&1)" ||
+    return 1
+  GE_CAS_DIFFER="$(printf '%s\n' "${listed}" |
+    sed -n 's|^Would copy \(gs://[^#]*\)#[0-9]* to file://\(.*\)$|\1	\2|p')" python3 - <<'PY'
+import datetime, hashlib, os, subprocess, sys
+
+def cloud(url):
+    """The object's creation time (rsync's mtime for a copy) and size, or None."""
+    out = subprocess.run(
+        ["gcloud", "storage", "objects", "describe", url, "--format=value(creation_time,size)"],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        return None
+    created, size = out.stdout.split()
+    when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    return when, int(size)
+
+def digest(path):
+    sha = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+failed = False
+for line in filter(None, os.environ["GE_CAS_DIFFER"].splitlines()):
+    url, local = line.split("\t")
+    name = os.path.basename(local)
+    meta = cloud(url)
+    if os.path.exists(local) and digest(local) == name:
+        if meta and meta[1] == os.path.getsize(local):
+            os.utime(local, (meta[0], meta[0]))  # only the time drifted
+            continue
+        # A good backup outlives a cloud object rewritten in place; say so instead.
+        print(f"ge-backup: {url} differs from the verified local copy; kept the local copy")
+        failed = True
+        continue
+    part = f"{local}.partial"
+    fetched = meta and subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0
+    if fetched and digest(part) == name:
+        os.utime(part, (meta[0], meta[0]))
+        os.replace(part, local)
+        print(f"ge-backup: repaired {name}")
+        continue
+    if os.path.exists(part):
+        os.remove(part)
+    print(f"ge-backup: {url} did not hash to its name; local copy left as it was")
+    failed = True
+sys.exit(1 if failed else 0)
+PY
+}
+
 if [[ ! -d "${cas_dest}" ]]; then
   log "CAS destination ${cas_dest} is missing (drive not mounted?)"
   failed+=("CAS copy")
-elif gcloud storage rsync --recursive "gs://${cas_bucket}" "${cas_dest}"; then
+elif cas_copy; then
   log "CAS copy ok"
 else
   failed+=("CAS copy")

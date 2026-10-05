@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import plistlib
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +38,42 @@ case "${{@: -1}}" in
   db_dump_service_account) printf '{DUMP_ACCOUNT}' ;;
 esac
 """
+
+
+# A bucket folder behind `storage rsync`, `cp` and `objects describe`. As the real one,
+# rsync stamps each copy with the object's creation time and compares size and mtime.
+CREATED = 1787979552
+BUCKET_GCLOUD = """#!{python}
+import os, shutil, sys
+args = sys.argv[1:]
+root = os.environ["FAKE_ROOT"]
+with open(os.path.join(root, "calls"), "a") as log:
+    log.write("gcloud " + " ".join(args) + "\\n")
+bucket = os.path.join(root, "bucket")
+if args[:3] == ["storage", "objects", "describe"]:
+    size = os.path.getsize(os.path.join(bucket, os.path.basename(args[3])))
+    print(f"2026-08-29T04:59:12+0000\\t{{size}}")
+    sys.exit(0)
+if args[:2] == ["storage", "cp"]:
+    shutil.copy(os.path.join(bucket, os.path.basename(args[2])), args[3])
+    sys.exit(0)
+dest = args[-1]
+for name in sorted(os.listdir(bucket)):
+    source, local = os.path.join(bucket, name), os.path.join(dest, name)
+    same = os.path.exists(local) and os.path.getsize(local) == os.path.getsize(source)
+    if os.path.exists(local) and (
+        "--no-clobber" in args or (same and int(os.path.getmtime(local)) == {created})
+    ):
+        continue
+    if "--dry-run" in args:
+        print(f"Would copy gs://{{os.environ['FAKE_BUCKET']}}/{{name}}#17 to file://{{local}}")
+    else:
+        shutil.copy(source, local)
+        os.utime(local, ({created}, {created}))
+"""
+
+GOOD = b"task bundle bytes"
+NAME = hashlib.sha256(GOOD).hexdigest()
 
 
 @dataclass
@@ -99,15 +137,95 @@ def mac(tmp_path: Path) -> Mac:
 
 
 def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
-    """A good night runs the dump, then rsyncs the CAS bucket into its folder."""
+    """A good night runs the dump, copies new CAS objects, then lists changed ones."""
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
+    cas = f"gs://{CAS} {mac.root / 'ge-cas'}"
     assert mac.calls() == [
         "dump.sh ",
-        f"gcloud storage rsync --recursive gs://{CAS} {mac.root / 'ge-cas'}",
+        f"gcloud storage rsync --recursive --no-clobber {cas}",
+        f"gcloud storage rsync --recursive --dry-run {cas}",
     ]
     assert "backup complete" in done.stdout
+
+
+def _bucket(mac: Mac, cloud: bytes, local: bytes | None) -> Path:
+    """Serve *cloud* at NAME from a fake bucket, with *local* already on the Mac."""
+    script = BUCKET_GCLOUD.format(python=sys.executable, created=CREATED)
+    _fake(mac.root / "bin", "gcloud", script)
+    mac.env["FAKE_BUCKET"] = CAS
+    (mac.root / "bucket").mkdir()
+    (mac.root / "bucket" / NAME).write_bytes(cloud)
+    copy = mac.root / "ge-cas" / NAME
+    if local is not None:
+        copy.write_bytes(local)
+    return copy
+
+
+def test_a_new_cas_object_is_copied(mac: Mac) -> None:
+    """An object the Mac lacks is copied on the first pass."""
+    copy = _bucket(mac, GOOD, None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert copy.read_bytes() == GOOD
+
+
+def test_a_changed_cloud_object_never_replaces_a_verified_local_copy(mac: Mac) -> None:
+    """PR 703 security review: a good backup survives a cloud object rewritten."""
+    copy = _bucket(mac, b"rewritten in the cloud", GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD
+    assert "differs from the verified local copy" in done.stdout + done.stderr
+    assert any(call.startswith("osascript") for call in mac.calls())
+
+
+def test_a_damaged_local_copy_is_repaired_with_verified_bytes(mac: Mac) -> None:
+    """PR 703 review: a truncated copy is re-fetched once the bytes match the name."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert copy.read_bytes() == GOOD
+    assert [p.name for p in copy.parent.iterdir()] == [NAME]
+
+
+def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
+    """The repaired copy carries the object's creation time, as rsync's copies do."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    assert mac.run(mac.root / "scripts" / "nightly.sh").returncode == 0
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert int(copy.stat().st_mtime) == CREATED
+
+
+def test_a_good_copy_whose_time_drifted_is_restamped_not_reported(mac: Mac) -> None:
+    """Same size, verified bytes, another mtime: restamp it and keep the night green."""
+    copy = _bucket(mac, GOOD, GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD and int(copy.stat().st_mtime) == CREATED
+
+
+def test_cloud_bytes_that_fail_the_name_never_replace_a_local_copy(mac: Mac) -> None:
+    """A re-fetch whose bytes do not hash to the object's name is discarded."""
+    copy = _bucket(mac, b"wrong bytes entirely", GOOD[:4])
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD[:4]
+    assert [p.name for p in copy.parent.iterdir()] == [NAME]
 
 
 def test_a_failed_dump_still_copies_the_cas_and_notifies(mac: Mac) -> None:
@@ -136,15 +254,6 @@ def test_a_failed_cas_copy_fails_the_night_and_notifies(mac: Mac) -> None:
         call.startswith("osascript") and "CAS copy failed" in call
         for call in mac.calls()
     )
-
-
-def test_a_damaged_local_copy_is_not_protected_by_no_clobber(mac: Mac) -> None:
-    """PR 703 review: rsync re-copies a local file whose size or mtime differs."""
-    done = mac.run(mac.root / "scripts" / "nightly.sh")
-
-    assert done.returncode == 0, done.stderr
-    rsync = [call for call in mac.calls() if call.startswith("gcloud")]
-    assert rsync and "--no-clobber" not in rsync[0]
 
 
 def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
