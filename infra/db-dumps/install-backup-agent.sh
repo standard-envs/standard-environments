@@ -7,6 +7,16 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
 agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
+# Every tool is found first: the settings checks below already run python3.
+search=""
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
+  found="$(command -v "${tool}")" || {
+    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
+    exit 2
+  }
+  search="${search}$(dirname "${found}"):"
+done
+
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
   saved="$(python3 - "${plist}" <<'PY'
@@ -87,15 +97,6 @@ min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
   echo "GE_BACKUP_MIN_FREE_GB must be a whole number of GiB (0 to 999999), not ${min_free_gb}" >&2
   exit 2
 }
-
-search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
-  found="$(command -v "${tool}")" || {
-    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
-    exit 2
-  }
-  search="${search}$(dirname "${found}"):"
-done
 
 support="${HOME}/Library/Application Support/ge-backup"
 mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"

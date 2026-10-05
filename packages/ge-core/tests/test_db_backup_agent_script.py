@@ -1038,6 +1038,22 @@ def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
     assert "does not exist now" in done.stderr
 
 
+def test_a_missing_python_is_named_before_any_folder_check(mac: Mac) -> None:
+    """Review: without python3 the folder check must not misreport a shared folder."""
+    usr = mac.root / "usr-bin-no-python"
+    usr.mkdir()
+    for name in os.listdir("/usr/bin"):
+        if not name.startswith("python"):
+            (usr / name).symlink_to(Path("/usr/bin") / name)
+    (mac.root / "bin" / "python3").unlink(missing_ok=True)
+    mac.env["PATH"] = f"{mac.root / 'bin'}:{usr}:/bin"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "python3 is not on PATH" in done.stderr
+
+
 def test_a_missing_tool_refuses_before_installing_anything(mac: Mac) -> None:
     """A tool missing from PATH stops the install before any plist is written."""
     (mac.root / "bin" / "cloud-sql-proxy").unlink()
