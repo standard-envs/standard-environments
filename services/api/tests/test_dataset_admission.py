@@ -1332,6 +1332,27 @@ def test_license_evidence_blocks_on_digest_drift(tmp_path: Path) -> None:
     assert "license_evidence:digest_mismatch" in _codes(report)
 
 
+def test_an_edited_readme_passes_and_the_report_carries_its_current_digest(
+    tmp_path: Path,
+) -> None:
+    """A README edited since the receipt is no finding; its read digest is reported."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    edited = b"# Overview\n- License: MIT\n"
+    (tmp_path / "enterpriseops" / "README.md").write_bytes(edited)
+    receipt["license_evidence"] = [
+        {
+            "digest": _digest(b"# the README admission reviewed\n"),
+            "path": "enterpriseops/README.md",
+        }
+    ]
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.license_evidence == (("enterpriseops/README.md", _digest(edited)),)
+
+
 def test_license_evidence_blocks_on_a_missing_declared_file(tmp_path: Path) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     receipt["license_evidence"] = [
@@ -3571,9 +3592,9 @@ def test_a_long_horizon_report_blocked_by_a_later_validator_records_no_run_count
     definition = _with_real_agent_runs(
         tmp_path, definition, receipt, runs=1, timeout=28800
     )
-    (tmp_path / "enterpriseops" / "README.md").write_text("x", encoding="utf-8")
+    (tmp_path / "enterpriseops" / "LICENSE").write_text("x", encoding="utf-8")
     receipt["license_evidence"] = [
-        {"path": "enterpriseops/README.md", "digest": "sha256:" + "0" * 64}
+        {"path": "enterpriseops/LICENSE", "digest": "sha256:" + "0" * 64}
     ]
     definition = _rewrite_receipt(tmp_path, definition, receipt)
 

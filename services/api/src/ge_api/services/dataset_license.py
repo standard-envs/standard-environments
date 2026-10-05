@@ -114,6 +114,10 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc-by-sa-4.0": "CC-BY-SA-4.0",
     "cc-by-nc-4.0": "CC-BY-NC-4.0",
     "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
+    "cc-by-nc-sa-4.0": "CC-BY-NC-SA-4.0",
+    "odc-by-1.0": "ODC-By-1.0",
+    "odc-by": "ODC-By-1.0",
+    "cdla-permissive-2.0": "CDLA-Permissive-2.0",
 }
 
 #: A licence id standing as a word of its own inside a longer name (`GPL-3.0.txt`).
