@@ -1317,6 +1317,7 @@ async def test_copied_adapters_discard_the_shared_bundle_once(
 async def test_factory_bundle_close_invokes_every_gcp_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Closing the factory bundle closes every GCP client it built."""
     from ge_core.adapters import factory as factory_module
     from ge_core.gcp_batch import client as client_module
     from ge_core.gcp_batch import objects as objects_module

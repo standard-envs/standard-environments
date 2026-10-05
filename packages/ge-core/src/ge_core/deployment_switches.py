@@ -76,6 +76,13 @@ _R = SwitchIntent.REQUIRED
 DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     DeploymentSwitch(
         "core",
+        "skill2env.enabled",
+        "hosted Skill2Env conversion",
+        SwitchIntent.OFF,
+        reason="dedicated images, IAM, and live GCP isolation acceptance are pending",
+    ),
+    DeploymentSwitch(
+        "core",
         "harness_versions_enabled",
         "the harness Version picker and launch-time version freeze",
         _R,

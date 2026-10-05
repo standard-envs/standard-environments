@@ -26,6 +26,7 @@ import re
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from pydantic import (
@@ -36,9 +37,16 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
+from ge_core.gcp_batch.placement import (
+    DEFAULT_US_ZONES,
+    PlacementCandidate,
+    machine_memory_mb,
+    machine_vcpus,
+)
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
+
+SERVICE_ACCOUNT_EMAIL_PATTERN = r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
 
 
 def _default_data_dir() -> Path:
@@ -741,12 +749,9 @@ class RunnerCloudBuildSettings(BaseModel):
     toolchain_image: str = Field(
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$"
     )
-    service_account: str = Field(
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
-    )
+    service_account: str = Field(pattern=SERVICE_ACCOUNT_EMAIL_PATTERN)
     controller_service_account: str | None = Field(
-        default=None,
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$",
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
@@ -789,6 +794,117 @@ class RunnerPublicationSettings(BaseModel):
     build_work_dir: Path | None = None
 
 
+def _default_generation_allowed_hosts() -> list[str]:
+    """Copy the shared creator egress registry for each settings instance."""
+    from ge_core.plugins.skill2env.contracts import DEFAULT_GENERATION_HOSTS
+
+    return list(DEFAULT_GENERATION_HOSTS)
+
+
+def _default_build_allowed_hosts() -> list[str]:
+    """Combine shared Docker Hub transport hosts with package-manager egress."""
+    from ge_core.harbor.source_network import registry_fetch_policy
+
+    docker_hub = registry_fetch_policy({"docker_hub": "docker.io/library/python"})
+    return [
+        *docker_hub.allowed_hosts,
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+    ]
+
+
+class Skill2EnvSettings(BaseModel):
+    """Operator-controlled isolation and resource limits for private conversion VMs."""
+
+    enabled: bool = False
+    backend: Literal["gcpbatch", "docker"] = "gcpbatch"
+    generator_image: str | None = None
+    validation_image: str | None = None
+    codex_image: str | None = None
+    generation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
+    validation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
+    isolation_policy_version: str | None = None
+    machine_type: str = "n2-custom-8-16384"
+    cpus: int = Field(default=8, ge=1, le=32)
+    memory_mb: int = Field(default=16384, ge=1024, le=131072)
+    max_run_seconds: int = Field(default=86400, ge=60, le=86400)
+    max_parallel_workers: int = Field(default=4, ge=1, le=4)
+    generation_allowed_hosts: list[str] = Field(
+        default_factory=_default_generation_allowed_hosts
+    )
+
+    build_allowed_hosts: list[str] = Field(default_factory=_default_build_allowed_hosts)
+
+    def missing(self) -> list[str]:
+        """Explain incomplete deployment authority before admitting any conversion."""
+        from ge_core.harbor.image_sources import ImageSourceError
+        from ge_core.harbor.source_network import build_network_policy
+        from ge_core.plugins.skill2env.contracts import (
+            CREATOR_MEMORY_RESERVE_MB,
+            VALIDATION_CPUS,
+            VALIDATION_MEMORY_MB,
+            creator_memory_limit_mb,
+        )
+
+        missing = []
+        if not self.enabled:
+            missing.append("enabled")
+        if self.backend == "docker":
+            if not self.codex_image or not re.fullmatch(
+                r"(?:[^\s]+@)?sha256:[a-f0-9]{64}", self.codex_image
+            ):
+                missing.append("codex_image")
+            if self.isolation_policy_version != "1":
+                missing.append("isolation_policy_version")
+            return missing
+        try:
+            vcpus = machine_vcpus(self.machine_type)
+            memory_mb = machine_memory_mb(self.machine_type)
+        except ValueError:
+            missing.append("machine_type")
+        else:
+            if max(self.cpus, VALIDATION_CPUS) > vcpus:
+                missing.append("cpus")
+            if (
+                max(self.memory_mb, VALIDATION_MEMORY_MB + CREATOR_MEMORY_RESERVE_MB)
+                > memory_mb
+            ):
+                missing.append("memory_mb")
+        for name in ("generation_allowed_hosts", "build_allowed_hosts"):
+            hosts = getattr(self, name)
+            try:
+                build_network_policy(
+                    {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
+                )
+            except ImageSourceError:
+                missing.append(name)
+        try:
+            creator_memory_limit_mb(self.memory_mb, self.max_parallel_workers)
+        except ValueError:
+            missing.append("creator_memory")
+        for name in ("generator_image", "validation_image", "codex_image"):
+            value = getattr(self, name)
+            if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
+                missing.append(name)
+        for name in ("generation_service_account", "validation_service_account"):
+            if not getattr(self, name):
+                missing.append(name)
+        if self.generation_service_account == self.validation_service_account:
+            missing.append("distinct_service_accounts")
+        if self.isolation_policy_version != "1":
+            missing.append("isolation_policy_version")
+        return missing
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -822,6 +938,7 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
+    skill2env: Skill2EnvSettings = Field(default_factory=Skill2EnvSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.

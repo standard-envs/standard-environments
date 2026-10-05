@@ -60,6 +60,7 @@ __all__ = [
     "eligible_candidates",
     "is_zero_wave",
     "machine_family",
+    "machine_memory_mb",
     "machine_vcpus",
     "phase_placement",
     "phase_shapes",
@@ -280,6 +281,19 @@ def machine_vcpus(machine_type: str) -> int:
             f"machine type {machine_type!r} has no numeric vCPU suffix"
         )
     return int(suffix)
+
+
+def machine_memory_mb(machine_type: str) -> int:
+    """Read explicit RAM from a custom shape, including its optional `-ext` suffix."""
+    machine_type = machine_of(machine_type)
+    match = re.fullmatch(
+        r"(?:[a-z][a-z0-9]*-)?custom-[0-9]+-([0-9]+)(?:-ext)?", machine_type
+    )
+    if match is None or int(match[1]) < 1:
+        raise PlacementConfigError(
+            f"machine type {machine_type!r} has no explicit custom memory"
+        )
+    return int(match[1])
 
 
 class CapacityClient(Protocol):

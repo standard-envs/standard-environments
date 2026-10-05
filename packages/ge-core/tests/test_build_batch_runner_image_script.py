@@ -178,7 +178,7 @@ def test_catalogsync_build_args_carry_ge_core_and_its_workspace_wheels() -> None
 def test_the_retired_aws_runner_is_no_provider_or_target() -> None:
     """The AWS Batch lane is gone: no build provider, repository or Dockerfile stage."""
     mod = _load()
-    assert set(mod.PROVIDER_REPOSITORIES) == {"gcpbatch", "catalogsync"}
+    assert set(mod.PROVIDER_REPOSITORIES) == {"gcpbatch", "catalogsync", "skill2env"}
     assert "AS awsbatch" not in mod.DOCKERFILE.read_text()
 
 
@@ -297,6 +297,7 @@ def test_the_toolchain_keeps_the_harbor_manifest_where_pin_reads_it() -> None:
     [
         ("gcpbatch", "batch-runner"),
         ("catalogsync", "catalog-sync"),
+        ("skill2env", "skill2env-runner"),
     ],
 )
 def test_each_provider_publishes_under_its_own_repository(
@@ -344,3 +345,18 @@ def test_managed_harbor_staging_is_offline_and_uses_trusted_backend_wheels(
     for command in commands:
         assert "--offline" in command and "--no-index" in command
         assert command[command.index("--find-links") + 1] == str(backend)
+
+
+def test_skill2env_target_uses_per_job_bootstrap() -> None:
+    """The conversion target loads the launching worker's code into the right module."""
+    mod = _load()
+    target = (
+        mod.DOCKERFILE.read_text()
+        .split("FROM toolchain AS skill2env\n", 1)[1]
+        .split("\nFROM ", 1)[0]
+    )
+    assert (
+        'ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", '
+        '"ge_core.plugins.skill2env.runtime"]'
+    ) in target
+    assert "skill2env" not in mod.CODE_PROVIDERS

@@ -203,7 +203,13 @@ class ReservationClient(Protocol):
 @runtime_checkable
 class SecretClient(Protocol):
     async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
     ) -> str:
         """Ensure `secret_id` has this payload; return its version resource name.
 
@@ -449,8 +455,15 @@ class GoogleSecretClient:
         await asyncio.to_thread(self._client.transport.close)
 
     async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
     ) -> str:
+        """Ensure exact payloads and optional rotation rights on this secret."""
         parent = f"projects/{self._project}"
         name = f"{parent}/secrets/{secret_id}"
 
@@ -473,13 +486,24 @@ class GoogleSecretClient:
             }
             role = "roles/secretmanager.secretAccessor"
             binding = next((b for b in policy.bindings if b.role == role), None)
+            changed = False
             if binding is None:
                 policy.bindings.add(role=role, members=sorted(members))
-                self._client.set_iam_policy(
-                    request={"resource": name, "policy": policy}
-                )
+                changed = True
             elif missing := sorted(members - set(binding.members)):
                 binding.members.extend(missing)
+                changed = True
+            if allow_version_add:
+                role = "roles/secretmanager.secretVersionAdder"
+                member = f"serviceAccount:{accessor}"
+                binding = next((b for b in policy.bindings if b.role == role), None)
+                if binding is None:
+                    policy.bindings.add(role=role, members=[member])
+                    changed = True
+                elif member not in binding.members:
+                    binding.members.append(member)
+                    changed = True
+            if changed:
                 self._client.set_iam_policy(
                     request={"resource": name, "policy": policy}
                 )
@@ -500,6 +524,13 @@ class GoogleSecretClient:
             return str(version.name)
 
         return await asyncio.to_thread(_run)
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """Read a conversion login version for trusted token reconciliation."""
+        result = await asyncio.to_thread(
+            self._client.access_secret_version, request={"name": name}
+        )
+        return bytes(result.payload.data)
 
     async def delete_secret(self, secret_id: str) -> None:
         name = f"projects/{self._project}/secrets/{secret_id}"
