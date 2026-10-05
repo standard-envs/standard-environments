@@ -35,7 +35,8 @@ def test_source_process_abort_uses_configuration_hold(monkeypatch, tmp_path):
             raise subprocess.CalledProcessError(-6, command)
         return subprocess.CompletedProcess(command, 0, stdout="a" * 40 + "\n")
 
-    monkeypatch.setattr(runner_images.subprocess, "run", git_head)
+    runner_contract.source_commit.cache_clear()
+    monkeypatch.setattr(runner_contract.subprocess, "run", git_head)
     with pytest.raises(RunnerPublicationConfigurationError, match="SIGABRT"):
         runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
     request = runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
