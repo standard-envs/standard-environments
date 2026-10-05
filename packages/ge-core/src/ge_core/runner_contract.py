@@ -77,9 +77,8 @@ def _checkout_root(start: Path) -> Path | None:
 
 
 def repo_root(cwd: Path | None = None) -> Path | None:
-    """The checkout `cwd` (default: this file's directory) belongs to, or `None`
-    for a deployed install with no `.git`. Never raises and never runs git, so a
-    crashing git cannot make a checkout look like a deployed install."""
+    """The checkout `cwd` belongs to, `None` for an install with no `.git`.
+    Never runs git, so a crashing git cannot make a checkout look deployed."""
     return _checkout_root((cwd or Path(__file__)).resolve())
 
 
@@ -156,10 +155,8 @@ def _commit_from_git(root: Path) -> str:
 
 @lru_cache(maxsize=16)
 def source_commit(root: Path) -> str:
-    """The commit checked out at `root`, resolved once per process.
-
-    Read from the repository files; git runs only if they cannot be read, and a
-    git failure raises with its real cause instead of looking like "no checkout"."""
+    """The commit at `root`, resolved once per process from the repository files.
+    Git runs only if they cannot be read; its failure raises with the real cause."""
     return _commit_from_git_dir(root) or _commit_from_git(root)
 
 

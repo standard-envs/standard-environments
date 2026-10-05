@@ -189,3 +189,52 @@ def test_hosted_metadata_still_wins_over_the_checkout(
         build_request("gcpbatch", "registry.test/ge/runner:old").source_commit
         == "d" * 40
     )
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr", "expected"),
+    [
+        (128, "", "fatal: bad object HEAD", "exit code 128"),
+        (0, "not-a-commit", "", "rev-parse"),
+    ],
+)
+def test_git_failures_name_status_and_stderr(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    expected: str,
+) -> None:
+    """A non-zero exit or unusable output is reported with what git said."""
+    monkeypatch.setattr(runner_contract, "_commit_from_git_dir", lambda root: None)
+    fake = SimpleNamespace(
+        run=lambda *a, **k: subprocess.CompletedProcess(
+            a[0], returncode, stdout, stderr
+        ),
+        SubprocessError=subprocess.SubprocessError,
+    )
+    monkeypatch.setattr(runner_contract, "subprocess", fake)
+
+    with pytest.raises(CheckoutSourceUnavailable) as caught:
+        source_commit(repo)
+
+    assert expected in str(caught.value)
+    assert stderr in str(caught.value)
+
+
+def test_git_missing_is_reported_not_hidden(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No git executable surfaces as an unavailable source, naming the command."""
+    monkeypatch.setattr(runner_contract, "_commit_from_git_dir", lambda root: None)
+
+    def missing(*args, **kwargs):
+        """Pretend the executable does not exist."""
+        raise FileNotFoundError("git")
+
+    fake = SimpleNamespace(run=missing, SubprocessError=subprocess.SubprocessError)
+    monkeypatch.setattr(runner_contract, "subprocess", fake)
+
+    with pytest.raises(CheckoutSourceUnavailable, match="rev-parse"):
+        source_commit(repo)
