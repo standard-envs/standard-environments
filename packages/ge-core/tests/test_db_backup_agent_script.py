@@ -134,6 +134,7 @@ def mac(tmp_path: Path) -> Mac:
         "FAKE_ROOT": str(tmp_path),
         "GE_BACKUP_CAS_BUCKET": CAS,
         "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
+        "GE_BACKUP_MIN_FREE_GB": "0",
     }
     return Mac(tmp_path, env)
 
@@ -404,6 +405,39 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
 
     assert done.returncode == 0, done.stderr
     assert (mac.root / "ge-cas" / "sha256" / "object").stat().st_mode & 0o077 == 0
+
+
+def _free(mac: Mac, gib: int) -> None:
+    """Make `df -k` report *gib* GiB available, in macOS's column layout."""
+    _fake(
+        mac.root / "bin",
+        "df",
+        "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
+        f"echo '/dev/disk3s5 999999999 1 {gib * 1024 * 1024} 1% /'\n",
+    )
+
+
+def test_a_low_disk_skips_the_cas_copy_and_alerts(mac: Mac) -> None:
+    """PR 703 security review: below the floor the CAS copy stops and notifies."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]  # the default floor, 50 GiB
+    _free(mac, 40)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    calls = mac.calls()
+    assert not any(call.startswith("gcloud") for call in calls)
+    assert any(call.startswith("osascript") and "free" in call for call in calls)
+
+
+def test_enough_disk_copies_as_usual(mac: Mac) -> None:
+    """Above the floor the night runs normally."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 60)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:

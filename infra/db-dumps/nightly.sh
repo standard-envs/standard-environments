@@ -7,6 +7,7 @@ umask 077 # run data and the dump stay readable only by this user
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cas_bucket="${GE_BACKUP_CAS_BUCKET:?GE_BACKUP_CAS_BUCKET is required}"
 cas_dest="${GE_BACKUP_CAS_DEST:?GE_BACKUP_CAS_DEST is required}"
+min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
 
 # Print a UTC-stamped line to the agent's log.
 log() {
@@ -144,6 +145,11 @@ PY
 if [[ ! -d "${cas_dest}" ]]; then
   log "CAS destination ${cas_dest} is missing (drive not mounted?)"
   failed+=("CAS copy")
+elif free_kb="$(df -k "${cas_dest}" | awk 'NR == 2 {print $4}')" &&
+  ((free_kb < min_free_gb * 1024 * 1024)); then
+  # Uploads land in the CAS unchecked, so the copy stops before it could fill this disk.
+  log "CAS copy skipped: $((free_kb / 1024 / 1024)) GiB free, under the ${min_free_gb} GiB floor"
+  failed+=("CAS copy (disk nearly full, $((free_kb / 1024 / 1024)) GiB free)")
 elif cas_copy; then
   log "CAS copy ok"
 else
