@@ -744,6 +744,8 @@ Unavailable source or toolchain metadata uses the same bounded configuration hol
 instead of permanently failing an unlaunched trial. Failed local dependency
 exports are retried; only successful digests are cached. Recovery preserves the
 selected proof and original 45-minute deadline.
+An unsuccessful Git source lookup, including a child process aborted by SIGABRT,
+also enters that hold and retains the command failure in its configuration cause.
 
 The worker retains the exact shared build run and original 45-minute preparation clock on the job row. After starting a build, it rechecks the selected policy under the workflow-owner fence before committing the exact run. It returns the ordinary wait and consumes the result on the next poll under the existing current-policy check, so recovery can rejoin that run without accepting a superseded selection. A published digest still missing from the registry waits within that original clock, including when the refusal contains operator guidance. New phase launches bind preparation before attempts and capacity; live accepted jobs recover without rebuilding. Late joiners may replace execution-timed-out runs within their original budget; application and activity failures remain terminal. Migration c81a9e20f601 follows main 3b8d5f2a0c6e and adds the hold columns and validates the new wait reason after releasing its DDL lock. Readiness/UI activation is supplied by the next layer.
 

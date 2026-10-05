@@ -259,13 +259,18 @@ def build_request(provider: str, reference: str) -> RunnerImageRequest:
     root = repo_root()
     source = metadata.get("source_commit")
     if not source and root is not None:
-        source = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        try:
+            source = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RunnerPublicationConfigurationError(
+                f"runner source metadata is unavailable: {exc}"
+            ) from exc
     contract = worker_runner_contract_digest()
     if not source or not contract:
         raise RunnerPublicationConfigurationError(

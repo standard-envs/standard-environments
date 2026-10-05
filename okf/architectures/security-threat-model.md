@@ -609,6 +609,8 @@ Unavailable source or locked-requirements metadata holds an unlaunched job withi
 the existing 45-minute preparation budget. Successful requirements exports are
 cached; failed exports remain retryable. A missing contract cannot authorize
 image adoption or a build request.
+Git source-command failures use that same hold; no failed lookup supplies a
+source revision or permits a build.
 
 The recipe ingredient covers runner Docker instructions, provider entrypoints, parser directives, the build script's static local Python import closure, and ge-core/workspace-dependency backend configuration and custom hooks. Managed probe/build steps synchronize only ge-core without dev dependencies; unsupported backend paths, dynamic metadata/loaders, backend environment overrides, root `uv.toml`, tracked project environments and implicit Python startup modules refuse. Python AST normalization excludes ordinary comments, leading docstrings and formatting; unimported job source and catalog-only Dockerfile instructions do not change the epoch. A signed receipt from a changed executable epoch fails adoption after clean-source revert. The worker and image contract formulas include this ingredient when automatic preparation is enabled; a legacy runner is replaced through the publication workflow rather than a manual rebuild. Hosted workers read the baked descriptor and reject an invalid or missing contract.
 
