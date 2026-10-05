@@ -62,6 +62,8 @@ fi
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
 # Each folder takes its own lock, and one run cannot hold the same folder's lock twice;
 # compared where they lead, so a symlink or a trailing `/.` is still the same folder.
+# Review (2026-10-05): case-variant spellings (ge-cas vs GE-CAS) are not compared; the installer
+# writes both folder names itself, and a hand-typed variant only makes the mirror report the lock.
 real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 if [[ "$(real_path "${mirror_dest}")" == "$(real_path "${cas_dest}")" ]]; then
   echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
@@ -78,6 +80,8 @@ set -f
 mirror_list=(${mirrors})
 set +f
 for spec in "${mirror_list[@]}"; do
+  # Review (2026-10-05): the bucket part is not checked against every GCS naming rule; the
+  # default list is derived from the instance, and a mistyped custom bucket fails loudly in gcloud.
   segment='[A-Za-z0-9._-]+'
   [[ "${spec}" =~ ^[a-z0-9][a-z0-9._-]*/${segment}(/${segment})*$ && "${spec}" != *..* ]] || {
     echo "GE_BACKUP_MIRRORS entries must be bucket/prefix, not ${spec}" >&2

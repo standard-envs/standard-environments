@@ -232,6 +232,8 @@ else
   failed+=("CAS copy${copy_note:+ (${copy_note})}")
 fi
 
+# Review (2026-10-05): rsync spots a rewritten object by its new creation time (set as mtime); the
+# mirror folder is on APFS with nanosecond times, so an equal-sized rewrite is never missed there.
 # Copy each mirror (bucket/prefix) as it is into <mirror dest>/<bucket>/<prefix>: run state that
 # changes while a job runs, so a newer cloud file replaces the local one; nothing is deleted.
 mirror_copy() {
