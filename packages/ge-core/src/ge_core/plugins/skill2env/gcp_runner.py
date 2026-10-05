@@ -604,8 +604,9 @@ class Skill2EnvGcpRunner:
                 await self.release_auth_rotation(state.job_id)
                 state = await self._state(self._handle(state))
             if not state.auth_reconciled or state.secret_version is not None:
+                # Observations return progress; only transitions write the journal.
                 state.status = RunStatus.RUNNING
-                return await self._save(state)
+                return self._handle(state)
         if view is None and (state.cancel_requested or state.error):
             state.status = RunStatus.FAILED if state.error else RunStatus.CANCELLED
             return await self._save(state)
@@ -617,7 +618,7 @@ class Skill2EnvGcpRunner:
             if state.cancel_requested:
                 await c.batch.cancel_job(state.batch_name)
             state.status = RunStatus.RUNNING
-            return await self._save(state)
+            return self._handle(state)
         if state.cancel_requested or view_state == "CANCELLED":
             state.status = RunStatus.FAILED if state.error else RunStatus.CANCELLED
         elif view_state != "SUCCEEDED":

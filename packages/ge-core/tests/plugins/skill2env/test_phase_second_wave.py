@@ -41,20 +41,23 @@ async def test_stale_terminal_poll_cannot_restore_deleted_auth(harness):
     )
     poller = restarted(runner)
     entered, resume = asyncio.Event(), asyncio.Event()
-    write = named.write
+    get = batch.get_job
 
-    async def paused_write(name, payload):
-        """Pause the actual stale journal upload after its completion-marker check."""
-        if name.endswith("handle.json") and asyncio.current_task() is polling:
+    async def paused_get(name):
+        """Pause the actual provider observation before credential removal completes."""
+        view = await get(name)
+        if asyncio.current_task() is polling:
             entered.set()
             await resume.wait()
-        await write(name, payload)
+        return view
 
-    named.write = paused_write
+    batch.get_job = paused_get
     polling = asyncio.create_task(poller.status(handle))
-    await entered.wait()
-    await restarted(runner).release_auth_rotation(request.job_id)
-    resume.set()
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await restarted(runner).release_auth_rotation(request.job_id)
+    finally:
+        resume.set()
     await polling
     durable = await restarted(runner).read_handle(request.job_id)
     recovered = ConversionHandle.model_validate_json(durable.external_ref)

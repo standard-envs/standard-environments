@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T22:18:53Z"
-  method: "PR 681: verified pre-launch login cleanup, late-creation fencing, deletion retries, preservation of owner reconciliation after a VM or receipt, custom-shape capacity bounds and event-based terminal retention against code. All 1464 affected checks pass with one Docker case excluded; real local fake-login filesystem and private-network controls also pass. The owner retained existing run isolation for current single-owner exploratory use, without IAM integration. Hosted admission remains unbound; no model or cloud job was run."
+  at: "2026-10-05T22:41:33Z"
+  method: "PR 681: verified pre-launch login cleanup, late-creation fencing, deletion retries, preservation of owner reconciliation after a VM or receipt, custom-shape capacity bounds and event-based terminal retention against code. Passive polls no longer rewrite the journal; both delayed-provider phase/result regressions failed before the change and pass afterward. All 1466 affected checks pass with one Docker case excluded; real local fake-login filesystem and private-network controls also pass. The owner retained existing run isolation for current single-owner exploratory use, without IAM integration. Hosted admission remains unbound; no model or cloud job was run."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -86,3 +86,5 @@ Validation result transport is bounded at 64 KiB before schema parsing. A comple
 Rotation reads and release share a generation-stop check. An absent provider job requires a bound generation receipt or durable stop evidence; a pending create retains its login. Stopped pre-launch no-version intents delete the exact job secret, and status retries interrupted deletion without an external rotation callback. A missing version after a provider VM or bound completion receipt still waits for owner reconciliation. Credential creation checks durable stop state before and after its provider call; a late secret cannot resurrect released login state. Launch rereads the durable credential barrier after admission and refuses a generation whose login was reconciled meanwhile.
 
 Both phase account settings reuse the runner-builder service-account email pattern at construction. Direct and environment-loaded typos cannot construct runner settings. Harness account values now match the actual provider email shape; this validates syntax, not IAM authority.
+
+Polls waiting on a running VM or owner-login reconciliation return progress without rewriting the phase journal. Delayed provider replies therefore cannot erase a later phase transition or terminal validation result. Controlled overlapping-poll regressions cover both paths; ordinary workflow polling remains sequential, while Temporal heartbeat retries can overlap before an old worker receives cancellation.
