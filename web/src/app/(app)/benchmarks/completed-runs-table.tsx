@@ -53,6 +53,13 @@ export function runModelLabel(run: Run): string {
   ) ?? "—";
 }
 
+/** The sampling a self-hosted run froze, e.g. "temperature 0.6 · top_p 0.95". */
+export function runSamplingLabel(run: Run): string | null {
+  const entries = Object.entries(run.modelSampling ?? {});
+  if (entries.length === 0) return null;
+  return entries.map(([name, value]) => `${name} ${value}`).join(" · ");
+}
+
 export function runHarnessLabel(run: Run): string {
   return targetLabel(
     run.evaluationConfigurations ?? [],
@@ -152,7 +159,10 @@ export function CompletedRunsTable({
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">{runtime}</td>
-                <td className="px-3 py-2 text-muted">{runModelLabel(run)}</td>
+                <td className="px-3 py-2 text-muted">
+                  {runModelLabel(run)}
+                  {runSamplingLabel(run) ? <div>{runSamplingLabel(run)}</div> : null}
+                </td>
                 <td className="px-3 py-2 text-muted">{runHarnessLabel(run)}</td>
                 <td className="px-3 py-2 text-muted">{runReasoningLabel(run)}</td>
                 <td className="px-3 py-2 text-muted">

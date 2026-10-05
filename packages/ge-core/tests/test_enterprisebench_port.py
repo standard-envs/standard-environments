@@ -187,6 +187,52 @@ def agent_run(tmp_path, monkeypatch):
     return run
 
 
+@pytest.mark.parametrize(
+    ("agent_kwargs", "temperature"),
+    [
+        ({}, 0.1),
+        ({"sampling_temperature": 0.6}, 0.6),
+        # The run's value beats a configured one as well as the built-in 0.1.
+        (
+            {
+                "sampling_temperature": 0.6,
+                "orchestrator_extra_args": {"temperature": 0.2},
+            },
+            0.6,
+        ),
+    ],
+)
+async def test_the_runs_temperature_replaces_the_built_in_one(
+    agent_run, agent_kwargs, temperature
+):
+    """The first request carries the run's temperature, or the source 0.1 when the run
+    sets none."""
+    result = await agent_run(
+        [
+            _response('{"thought":"finish now"}'),
+            _response('{"action":"Final Answer","action_input":"complete"}'),
+        ],
+        agent_kwargs=agent_kwargs,
+    )
+
+    assert result.error is None
+    assert result.requests[0]["temperature"] == temperature
+
+
+async def test_the_runs_top_p_is_sent_beside_the_temperature(agent_run):
+    """Both run fields reach the request when both are set."""
+    result = await agent_run(
+        [
+            _response('{"thought":"finish now"}'),
+            _response('{"action":"Final Answer","action_input":"complete"}'),
+        ],
+        agent_kwargs={"sampling_temperature": 0.6, "sampling_top_p": 0.95},
+    )
+
+    assert result.requests[0]["temperature"] == 0.6
+    assert result.requests[0]["top_p"] == 0.95
+
+
 async def test_distinct_prompts_replay_thought_and_observation(agent_run):
     result = await agent_run(
         [

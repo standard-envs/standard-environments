@@ -6272,6 +6272,34 @@
             ],
             "title": "Reasoning Efforts"
           },
+          "sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampling"
+          },
+          "sampling_fields": {
+            "items": {
+              "$ref": "#/components/schemas/SamplingFieldRead"
+            },
+            "title": "Sampling Fields",
+            "type": "array"
+          },
           "seen_at": {
             "format": "date-time",
             "title": "Seen At",
@@ -6380,6 +6408,34 @@
           "disappeared_at"
         ],
         "title": "EndpointModelRead",
+        "type": "object"
+      },
+      "EndpointModelSamplingSet": {
+        "additionalProperties": false,
+        "description": "The whole of a model's sampling: a field left out or null is cleared.",
+        "properties": {
+          "sampling": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Sampling",
+            "type": "object"
+          }
+        },
+        "required": [
+          "sampling"
+        ],
+        "title": "EndpointModelSamplingSet",
         "type": "object"
       },
       "EndpointRead": {
@@ -7971,6 +8027,27 @@
             ],
             "title": "Judge Model Quantization"
           },
+          "judge_model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Sampling"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -8003,6 +8080,27 @@
               }
             ],
             "title": "Model Quantization"
+          },
+          "model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Sampling"
           },
           "refused_env_count": {
             "default": 0,
@@ -12435,6 +12533,27 @@
               }
             ]
           },
+          "model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Sampling"
+          },
           "models": {
             "items": {
               "type": "string"
@@ -12744,6 +12863,69 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "SamplingFieldRead": {
+        "description": "One sampling field a model's owner may set, as the registry states it.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "exclusive_minimum": {
+            "title": "Exclusive Minimum",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "float",
+              "int"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "protocols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protocols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "description",
+          "kind",
+          "minimum",
+          "maximum",
+          "exclusive_minimum",
+          "protocols"
+        ],
+        "title": "SamplingFieldRead",
+        "type": "object"
       },
       "SandboxSelection": {
         "additionalProperties": false,
@@ -23665,6 +23847,69 @@
           }
         },
         "summary": "Poll an Unsloth Studio load",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}/sampling": {
+      "put": {
+        "description": "Store the sampling and re-register the deployment with it.",
+        "operationId": "setUserEndpointModelSampling",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointModelSamplingSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointModelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set the sampling a model's runs use when a request carries none",
         "tags": [
           "settings"
         ]

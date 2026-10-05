@@ -89,6 +89,10 @@ Ling means `inclusionai/ling-3.0-flash-fin:free`; GPT means
 - Singleshot/Responses were configured with `final_answer_path=/app/answer.txt`
   and an integer-only system prompt through `--agent-config`-equivalent kwargs.
   The GUI does not yet expose custom kwargs.
+- These trials ran before run sampling existed (2026-10-04): EnterpriseBench and
+  APEX-SWE used their built-in temperature of 0.1. Their port suites now also
+  cover a run's `sampling_temperature` and `sampling_top_p` replacing it; no
+  trial here exercised that path.
 
 ## Retained evidence and API
 

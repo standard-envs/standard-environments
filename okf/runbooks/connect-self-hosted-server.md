@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-30T15:04:05Z"
+timestamp: "2026-10-04T21:20:00Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,10 +18,10 @@ sources:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:44Z"
-  details: "OKF sweep (2026-10-02): The launcher no longer blocks Launch run group on an unloaded Studio target; it reads Load and run and blocks only during a manual load or on unresolved endpoints."
-  method: "OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  by: "claude/self-hosted-sampling"
+  at: "2026-10-04T21:20:00Z"
+  details: "Self-hosted sampling (2026-10-04): new Set sampling for runs section for the fields on each model row and in the launcher."
+  method: "Self-hosted sampling (2026-10-04): read against web components/model-sampling-form.tsx, modules/self-hosted-servers/module.tsx ModelRow, components/agent-selector.tsx and routers/endpoints.py set_user_endpoint_model_sampling. Earlier: OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -152,6 +152,26 @@ context and build for the model that is loaded, so load it before you press
   with neither proof is shown with its reason.
 - The run rides the platform gateway; model calls cost `$0` and compute is
   metered as usual.
+
+## Set sampling for runs
+
+Each model row has **Temperature**, **Top-p** and **Top-k** fields, on the
+server's model list and inline in the run launcher once you pick that model.
+Type the values a run group should use and press **Save sampling**; a blank
+field uses the server's own default. The platform sends the saved values on
+every request of a run that does not set its own, and each run records the
+values it was submitted with.
+
+- Top-k is not applied for agents that use the Anthropic protocol, such as
+  Claude Code; temperature and top-p are.
+- The values cannot change while a run on the model is queued or running. A
+  retry of an older run is refused once the model's values differ from the
+  ones that run recorded; submit a new run instead.
+- Changing the values clears a judge certification, as any change to the
+  served model does.
+- If a save answers that the gateway did not confirm it, the model is hidden
+  from runs and keeps its previous values. Press **Refresh models** to bring it
+  back, then save again.
 
 ## Use a model as the judge
 

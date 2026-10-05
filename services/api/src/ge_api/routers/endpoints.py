@@ -18,8 +18,10 @@ from ge_api.schemas import (
     EndpointCreated,
     EndpointModelDeclare,
     EndpointModelRead,
+    EndpointModelSamplingSet,
     EndpointRead,
     EndpointUpdate,
+    SamplingFieldRead,
 )
 from ge_api.services.endpoints import (
     EditSuperseded,
@@ -38,14 +40,33 @@ from ge_api.services.endpoints import (
     refresh_endpoint,
     revoke_endpoint,
     routing_snapshot,
+    set_model_sampling,
     update_endpoint,
 )
 from ge_api.services.studio_control import evict_job, load_options_for
+from ge_core.models.sampling import SAMPLING_FIELDS
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
+
+
+def _sampling_fields() -> list[SamplingFieldRead]:
+    """The registry rows the web renders its sampling fields from."""
+    return [
+        SamplingFieldRead(
+            name=field.name,
+            label=field.label,
+            description=field.description,
+            kind=field.kind,
+            minimum=field.minimum,
+            maximum=field.maximum,
+            exclusive_minimum=field.exclusive_minimum,
+            protocols=[protocol.value for protocol in field.protocols],
+        )
+        for field in SAMPLING_FIELDS
+    ]
 
 
 def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelRead:
@@ -84,6 +105,8 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
         seen_at=model.seen_at,
         disappeared_at=model.disappeared_at,
         load_options=options,
+        sampling=model.sampling,
+        sampling_fields=_sampling_fields(),
     )
 
 
@@ -391,6 +414,43 @@ async def declare_user_endpoint_model(
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
     except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    read = _model_read(row, endpoint)
+    await _commit(session)
+    return read
+
+
+@router.put(
+    "/{endpoint_id}/models/{gateway_alias}/sampling",
+    response_model=EndpointModelRead,
+    summary="Set the sampling a model's runs use when a request carries none",
+)
+async def set_user_endpoint_model_sampling(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    body: EndpointModelSamplingSet,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+) -> EndpointModelRead:
+    """Store the sampling and re-register the deployment with it."""
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        row = await set_model_sampling(
+            session,
+            services.secrets,
+            services.settings,
+            services.litellm_proxy,
+            endpoint,
+            gateway_alias=gateway_alias,
+            sampling=body.values(),
+            resolver=getattr(request.app.state, "endpoint_resolver", None),
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     read = _model_read(row, endpoint)
     await _commit(session)

@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-04T21:20:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -26,10 +26,10 @@ sources:
   - "services/worker/src/ge_worker/store.py"
   - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:41:44Z"
-  details: "OKF sweep (2026-10-02): The harness container line in the topology diagram now lists the docker, gke, gcpbatch and ec2 lanes."
-  method: "OKF sweep (2026-10-02): read the topology diagram against adapters/ec2_lane.py (Ec2HarborRunner subclasses LocalHarborRunner) and adapters/local_runner.py gateway_runtime env delivery. Earlier: AWS Batch retired (2026-10-02): read against service.py admit() (no AWS ranked admission) and studio_admission.py; worker studio suites green. Earlier: Alias review round (2026-09-30): a retired name the gateway keeps is tracked as the legacy name or the rename is undone (_track_kept in endpoints.py); test_a_retired_name_the_gateway_keeps_stays_on_the_row_for_revoke and test_two_kept_names_undo_the_rename_and_retire_the_new_one red then green, test_a_refused_new_alias_keeps_the_old_names_and_deletes_nothing covers the existing rollback. Earlier: Self-hosted alias quant (2026-09-30): alias derivation row, diagram, endpoint_models columns (legacy_gateway_alias, reasoning_efforts, default_reasoning_effort), job_gateway_routes reasoning facts and the new Alias lifecycle section rewritten; read against self_hosted.py gateway_alias/alias_fits/legacy_gateway_alias, endpoints.py refresh_endpoint/_realias/_detach/_register_models/owned_alias_facts/endpoint_catalog, studio_admission.py _ALIAS_MATCH, migration 20260930_self_hosted_alias_quant; endpoint/self-hosted-run/studio suites red then green per behavior. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: PR 479 review rounds 1-3 (2026-09-23): the frozen-route check runs for every Studio-routed candidate from durable facts (not the process-local load registry), ignores a stale DISCONNECTED status under require_live=False, and sees a Studio-side reload because _refresh_lane_facts now persists the live gguf_variant (StudioStatus.gguf_variant); begin_load keeps a failed task exclusive until its flag clear lands; read against studio_admission.py, endpoints.py owned_alias_facts, studio_control.py (api and ge_core adapter). Earlier: ticket 440 (2026-09-23): the Studio load counts as dispatched before load_model is awaited so an uncertain outcome clears loaded flags, and first admission onto a worker-auto-loaded alias re-runs self_hosted_route_refusal (snapshot match, probe age skipped); read against studio_control.py begin_load, ge_core adapters/studio_control.py load_model, studio_admission.py studio_admission_for_tick, endpoints.py owned_alias_facts/self_hosted_route_refusal, run_group_retries.py. Earlier: CodeRabbit outside-diff finding on PR 430: corrected two passages this note got wrong after 423 -- submission refuses an unloaded alias only when the endpoint is not worker-loadable (every ServerKind but UNSLOTH_STUDIO), and studioLoadRefusal no longer blocks Launch on loaded:false, verified against self_hosted_route_refusal and harness-routing.ts. Earlier: 423: an unloaded (or staged, loaded=NULL) Studio target now loads itself at admission instead of blocking Run -- studio_admission_for_tick starts the load via the same begin_load/refresh_endpoint path the manual Load button uses, holds the job with a visible wait reason, protects an in-use endpoint from eviction, bounds a hung load at 15 minutes, and fails the job on a Studio load error; the web launcher and task workbench both offer \"Load and run\" with a row naming the model and any model it will swap out.; then as before: PR 419 r7 (head 6eecaf8b, 2026-09-16T22:41:31Z): dated and undated re-probe candidates share one rotation past the user's last-tried endpoint (Codex P2, one red-then-green test, one earlier test adapted to the rotation contract); API endpoint/self-hosted/roster/judge/catalog/studio suites 200 green; then as before: PR 419 r6 (head 5ab3bb5a, 2026-09-16T22:31:26Z): dated and undated re-probe candidates each take turns past the user's last-tried endpoint, and cursors of users idle past CATALOG_FRESH are pruned (Codex P2 x2, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 199 green; then as before: PR 419 r5 (head 3f479df7, 2026-09-16T22:19:34Z): undated endpoints rotate past a per-user cursor, the stale-candidate pass selects endpoint columns only (no model rows), and full re-registration is decided from the endpoint reloaded under the lock (Codex P2 x3, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 197 green; then as before: PR 419 r4 (head d986c766, 2026-09-16T22:10:07Z): the read deadline also bounds vanished-model gateway detaches, undated (failed) endpoints are probed after dated stale peers, an undated endpoint re-registers its whole catalog, and a probe dated by another refresh while waiting for the lock is kept rather than repeated (Codex P1 x1, P2 x3, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 194 green; then as before: PR 419 r3 (head 7f0e217f, 2026-09-16T21:56:28Z): one monotonic deadline bounds every remote stage of an on-read re-probe (resolver, secret store, probe, each gateway registration), the on-read path try-locks the endpoint, a refused or unconfirmed registration keeps its rows (unconfirmed hidden until re-registered) and restores the probe date instead of rolling back, and the backoff map prunes expired entries and clears successes (CodeRabbit Major x1, Codex P2 x2, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 190 green; then as before: PR 419 r2 (head fee28569, 2026-09-16T21:26:51Z): the on-read re-probe is bounded to 4 s per read with in-flight waiters, rollback on a refused registration, endpoint-local failures isolated, and change-only gateway registration (Codex P1 x4, P2 x1, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 178 green; then as before: endpoint re-probe on read (head 4588edea, 2026-09-16T21:08:54Z): the roster and judge routes re-probe a public endpoint whose probe aged past CATALOG_FRESH before building the self-hosted catalog, with a 2-minute per-process backoff after a failed attempt; relay endpoints untouched (three API tests red then green, endpoint/self-hosted/roster/judge suites 149 green); then as before: PR 410 review round 1: seven Codex findings fixed -- live Studio status refresh throttled per endpoint, unstamped RUNNING jobs charged conservatively, terminal_status/quota-wait RUNNING rows excluded from used lanes, admission candidates share store.claim's readiness predicate, n_concurrent_trials excluded from duplicate-submission intent and stripped on retry/clone, runner-wide concurrency cap joins the reservation min, a partial-refresh commit failure also fails the job (worker + API suites red then green per finding); then as before: studio-load layer 3 addendum: the generic post-load refresh except now fails the job instead of stranding it loading (API test red then green); then as before: studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  by: "claude/self-hosted-sampling"
+  at: "2026-10-04T21:20:00Z"
+  details: "Self-hosted sampling (2026-10-04): new Sampling per model section; the tables, refresh registration and admission passages name the sampling columns, the litellm_params values and the changed-sampling refusal."
+  method: "Self-hosted sampling (2026-10-04): wrote the section against services/endpoints.py set_model_sampling, _register_models and self_hosted_route_refusal, db/tables/endpoints.py and gateway_routes.py, worker studio_admission.py _frozen_route_refusal, and the recorded probes under .notes/plans/probes/2026-10-04-studio-sampling. Earlier: OKF sweep (2026-10-02): read the topology diagram against adapters/ec2_lane.py (Ec2HarborRunner subclasses LocalHarborRunner) and adapters/local_runner.py gateway_runtime env delivery. Earlier: AWS Batch retired (2026-10-02): read against service.py admit() (no AWS ranked admission) and studio_admission.py; worker studio suites green. Earlier: Alias review round (2026-09-30): a retired name the gateway keeps is tracked as the legacy name or the rename is undone (_track_kept in endpoints.py); test_a_retired_name_the_gateway_keeps_stays_on_the_row_for_revoke and test_two_kept_names_undo_the_rename_and_retire_the_new_one red then green, test_a_refused_new_alias_keeps_the_old_names_and_deletes_nothing covers the existing rollback. Earlier: Self-hosted alias quant (2026-09-30): alias derivation row, diagram, endpoint_models columns (legacy_gateway_alias, reasoning_efforts, default_reasoning_effort), job_gateway_routes reasoning facts and the new Alias lifecycle section rewritten; read against self_hosted.py gateway_alias/alias_fits/legacy_gateway_alias, endpoints.py refresh_endpoint/_realias/_detach/_register_models/owned_alias_facts/endpoint_catalog, studio_admission.py _ALIAS_MATCH, migration 20260930_self_hosted_alias_quant; endpoint/self-hosted-run/studio suites red then green per behavior. Earlier: Runner code per job (2026-09-23): reviewed against this note after a change to a file this concept is also mapped to (the runner image now carries only the toolchain; the 233c-2 rebuild queue, its settings, schema fields and job column are removed); nothing this note documents changed. Earlier: PR 479 review rounds 1-3 (2026-09-23): the frozen-route check runs for every Studio-routed candidate from durable facts (not the process-local load registry), ignores a stale DISCONNECTED status under require_live=False, and sees a Studio-side reload because _refresh_lane_facts now persists the live gguf_variant (StudioStatus.gguf_variant); begin_load keeps a failed task exclusive until its flag clear lands; read against studio_admission.py, endpoints.py owned_alias_facts, studio_control.py (api and ge_core adapter). Earlier: ticket 440 (2026-09-23): the Studio load counts as dispatched before load_model is awaited so an uncertain outcome clears loaded flags, and first admission onto a worker-auto-loaded alias re-runs self_hosted_route_refusal (snapshot match, probe age skipped); read against studio_control.py begin_load, ge_core adapters/studio_control.py load_model, studio_admission.py studio_admission_for_tick, endpoints.py owned_alias_facts/self_hosted_route_refusal, run_group_retries.py. Earlier: CodeRabbit outside-diff finding on PR 430: corrected two passages this note got wrong after 423 -- submission refuses an unloaded alias only when the endpoint is not worker-loadable (every ServerKind but UNSLOTH_STUDIO), and studioLoadRefusal no longer blocks Launch on loaded:false, verified against self_hosted_route_refusal and harness-routing.ts. Earlier: 423: an unloaded (or staged, loaded=NULL) Studio target now loads itself at admission instead of blocking Run -- studio_admission_for_tick starts the load via the same begin_load/refresh_endpoint path the manual Load button uses, holds the job with a visible wait reason, protects an in-use endpoint from eviction, bounds a hung load at 15 minutes, and fails the job on a Studio load error; the web launcher and task workbench both offer \"Load and run\" with a row naming the model and any model it will swap out.; then as before: PR 419 r7 (head 6eecaf8b, 2026-09-16T22:41:31Z): dated and undated re-probe candidates share one rotation past the user's last-tried endpoint (Codex P2, one red-then-green test, one earlier test adapted to the rotation contract); API endpoint/self-hosted/roster/judge/catalog/studio suites 200 green; then as before: PR 419 r6 (head 5ab3bb5a, 2026-09-16T22:31:26Z): dated and undated re-probe candidates each take turns past the user's last-tried endpoint, and cursors of users idle past CATALOG_FRESH are pruned (Codex P2 x2, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 199 green; then as before: PR 419 r5 (head 3f479df7, 2026-09-16T22:19:34Z): undated endpoints rotate past a per-user cursor, the stale-candidate pass selects endpoint columns only (no model rows), and full re-registration is decided from the endpoint reloaded under the lock (Codex P2 x3, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 197 green; then as before: PR 419 r4 (head d986c766, 2026-09-16T22:10:07Z): the read deadline also bounds vanished-model gateway detaches, undated (failed) endpoints are probed after dated stale peers, an undated endpoint re-registers its whole catalog, and a probe dated by another refresh while waiting for the lock is kept rather than repeated (Codex P1 x1, P2 x3, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 194 green; then as before: PR 419 r3 (head 7f0e217f, 2026-09-16T21:56:28Z): one monotonic deadline bounds every remote stage of an on-read re-probe (resolver, secret store, probe, each gateway registration), the on-read path try-locks the endpoint, a refused or unconfirmed registration keeps its rows (unconfirmed hidden until re-registered) and restores the probe date instead of rolling back, and the backoff map prunes expired entries and clears successes (CodeRabbit Major x1, Codex P2 x2, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 190 green; then as before: PR 419 r2 (head fee28569, 2026-09-16T21:26:51Z): the on-read re-probe is bounded to 4 s per read with in-flight waiters, rollback on a refused registration, endpoint-local failures isolated, and change-only gateway registration (Codex P1 x4, P2 x1, one red-then-green test each); API endpoint/self-hosted/roster/judge/catalog/studio suites 178 green; then as before: endpoint re-probe on read (head 4588edea, 2026-09-16T21:08:54Z): the roster and judge routes re-probe a public endpoint whose probe aged past CATALOG_FRESH before building the self-hosted catalog, with a 2-minute per-process backoff after a failed attempt; relay endpoints untouched (three API tests red then green, endpoint/self-hosted/roster/judge suites 149 green); then as before: PR 410 review round 1: seven Codex findings fixed -- live Studio status refresh throttled per endpoint, unstamped RUNNING jobs charged conservatively, terminal_status/quota-wait RUNNING rows excluded from used lanes, admission candidates share store.claim's readiness predicate, n_concurrent_trials excluded from duplicate-submission intent and stripped on retry/clone, runner-wide concurrency cap joins the reservation min, a partial-refresh commit failure also fails the job (worker + API suites red then green per finding); then as before: studio-load layer 3 addendum: the generic post-load refresh except now fails the job instead of stranding it loading (API test red then green); then as before: studio-load layer 3: lane-admission ceiling and worker exclude_job_ids wiring added, job.state ordering fix noted (worker suite + API self-hosted/studio-control suites red then green); then as before: PR 409 r3: terminal progress poll (loaded/failed/idle) does the final loaded/loadOptions refresh, and give-up wires endpoints.refresh (web tests red then green); then as before: studio-load layer 2: web unit/RTL suite (client, form, module, agent-selector, launcher, harness-routing) red then green per behavior, pnpm lint and type-check clean, no live probe; then as before: studio-load layer 1: added load/unload lifecycle step, process-local job registry noted; then as before: PR 401 r5: a superseded edit's reprobe is refused under the lock before mutating (API test red then green); then as before: PR 401 r4: update_endpoint returns an explicit routing-changed flag; a label-only edit never probes even when the endpoint is undated (API test red then green); then as before: PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -117,7 +117,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   `context_length`, `loaded`,
   `model_format`, `quantization`, `declared_quantization` (owner-typed when
   the server advertises none; a probed value wins; runs pin the effective
-  one), `training_context_length`,
+  one), `sampling_temperature`, `sampling_top_p`, `sampling_top_k` (the owner's
+  sampling, null for the server's default; see Sampling per model),
+  `training_context_length`,
   `parameter_count`, `size_bytes`, `parallel_slots`, `speculative_decoding`,
   `server_build`,
   `judge_certified_at`, `judge_certification_reason`, `seen_at`,
@@ -127,8 +129,11 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 - `job_gateway_routes` freezes `model_quantization` and
   `judge_model_quantization` beside the aliases, and, for a self-hosted agent
   model, `model_supports_reasoning` and `model_default_reasoning_effort`, which
-  both retry paths copy and `RunRead.model_reasoning` projects. A retry is refused when the
-  live alias now points at a different quantization. A regrade that switches to a
+  both retry paths copy and `RunRead.model_reasoning` projects, and the model's
+  sampling (`model_sampling_temperature`, `model_sampling_top_p`,
+  `model_sampling_top_k`), which `RunRead.model_sampling` projects. A retry is
+  refused when the live alias now points at a different quantization or the model's
+  sampling differs from the frozen one. A regrade that switches to a
   self-hosted judge gets a judge-only row (ticket 445, `_regrade_judge_route`):
   `model` and `judge_model` are both the judge alias, so admission waits on the
   judge's endpoint alone and the agent's model need not be loaded to grade.
@@ -171,8 +176,8 @@ rows are never rewritten.
    `endpoint_models`, register each model on LiteLLM
    (`model_name` = alias, `litellm_params.model = openai/<model_id>`,
    `api_base = <target>/v1`, `api_key` = upstream token or `"none"`,
-   `drop_params = true`, costs `0.0`, `model_info` tagged with user and
-   endpoint) through `POST /model/update`, falling back to `/model/new` only
+   `drop_params = true`, costs `0.0`, the owner's sampling values when set,
+   `model_info` tagged with user and endpoint) through `POST /model/update`, falling back to `/model/new` only
    when the gateway reports the model missing; delete models that
    disappeared. `last_probe_at` dates the catalog, so only a successful probe
    writes it; a failure clears it to null and records `probe_reason` instead,
@@ -276,9 +281,9 @@ rows are never rewritten.
    registry, so a restarted worker, a sibling worker, or a reload from
    Studio's own UI is judged the same; the live refresh also persists the
    active `gguf_variant` into `EndpointModel.quantization`, so a Studio-side
-   reload to another build is visible. A changed quantization or a cleared
-   judge certification fails the job, non-retryable, naming the alias and
-   both quantizations. A failed load's task keeps its endpoint exclusive
+   reload to another build is visible. A changed quantization, changed sampling
+   or a cleared judge certification fails the job, non-retryable, naming the
+   alias and both values. A failed load's task keeps its endpoint exclusive
    until its flag clear has landed (`begin_load`). The worker (`ge_worker/studio_admission.py`)
    reads each PENDING job's self-hosted aliases off `job_gateway_routes`
    (`model`, `judge_model`), sums `n_concurrent_trials` already reserved on
@@ -438,6 +443,72 @@ on a manual load already in flight. An unloaded Studio target instead raises a
 `studioLoadNotices` line naming what will load and what it swaps out, and the
 button reads "Load and run". Per-endpoint lane/context persistence beyond the
 load request is layer 3.
+
+## Sampling per model (2026-10-04)
+
+A model's owner sets temperature, top-p and top-k for runs on it
+(`PUT …/models/{alias}/sampling`, `set_model_sampling`). The fields are the rows
+of `SAMPLING_FIELDS` in `ge_core/models/sampling.py`: each row states its type,
+range and the gateway protocols that carry it, and every model read returns the
+rows (`sampling_fields`), so the web renders them without naming a field. A value
+is stored in one typed column per field, because authored tables hold no jsonb,
+so a new field is a registry row plus a migration.
+
+The values go into the deployment's `litellm_params`, which LiteLLM sends when a
+request carries none. Measured on 2026-10-04 against Unsloth Studio through the
+platform gateway (LiteLLM 1.97.0), reading llama-server's `/slots` after each
+request:
+
+| Request | What llama-server ran |
+| --- | --- |
+| Deployment 0.33 / 0.77 / top-k 7, request has none | 0.33 / 0.77 / 7 |
+| Same deployment, request sends 0.21 / 0.66 / 9 | the request's values |
+| Anthropic route (`/v1/messages`), value from any source | temperature and top-p as sent, top-k 0 |
+| `/model/update` with a value removed | the stored `litellm_params` no longer hold it |
+
+A sampling flag given to Studio at load (`llama_extra_args`) does not reach a
+request sent through Studio's API. Studio puts its own values on each request
+(temperature 1.0, top-k 0, top-p 1.0, min-p 0.01 for the model measured), so
+sampling is set per request and never at load.
+
+Three rules keep the recorded value the one that ran:
+
+- Submission freezes on `job_gateway_routes` the values the route's protocol
+  carries (`carried_sampling`: a Claude Code run does not record top-k), both
+  retry paths copy them, and `self_hosted_route_refusal` with
+  `require_snapshot_match` refuses a retry or a queued job once the model's
+  carried values differ, as it does for quantization. A regrade's judge-only
+  route freezes the judge model's values the same way.
+- `set_model_sampling` returns at once when the values equal the stored ones
+  (no gateway call), refuses a change while a job using the model as agent or
+  judge is pending or running, registers with the gateway before it keeps the
+  value, and voids the judge certification when the values change. When the
+  gateway does not confirm the registration it may still have applied it, so the
+  old value stays stored and the row is hidden (`disappeared_at`) until a refresh
+  registers the stored values again; no run can record them in between.
+- A submission, a retry and a regrade read the model's values under the same
+  per-endpoint advisory lock a change takes (`_hold_sampling`, held until the
+  transaction ends), so a job cannot freeze values a concurrent change replaces,
+  and the change sees the job when it counts unfinished runs.
+- A ported agent that sends its own sampling is handed the run's instead. Its
+  `CustomAgentBinding.run_sampling_fields` row (EnterpriseBench and APEX SWE,
+  both a built-in temperature of 0.1) makes submission write
+  `sampling_<field>` into `agents[].kwargs`, and the runner admits those
+  against the registry (`ge_core/harbor/sampling_kwargs.py`). The tuple is part
+  of the agent's source identity (`custom_agent_source_sha256`, declaration
+  schema 4).
+- Top-k is capped at 2147483647, the largest value its INTEGER columns hold, so
+  a larger one is a validation refusal and never a database error.
+
+A self-hosted judge's deployment samples the grading calls, so its values are
+frozen too, in `job_gateway_routes.judge_model_sampling_*` (`judge_sampling`,
+on the OpenAI protocol the verifier uses), copied by both retry paths, compared
+by `self_hosted_route_refusal` and returned as `JobRead.judge_model_sampling`.
+
+Not covered: top-k for Anthropic-protocol agents. A run group's comparison
+fingerprint hashes the frozen model and judge sampling when set
+(`execution_snapshot`), so groups sampled differently are separate cohorts. A
+self-hosted trial still resolves no per-trial evaluation configuration.
 
 ## Known shortcomings and follow-ups (2026-09-02)
 

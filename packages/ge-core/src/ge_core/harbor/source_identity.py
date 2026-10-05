@@ -112,7 +112,7 @@ def custom_agent_source_sha256(
         for relative in source_paths
     }
     declaration = {
-        "schema_version": 3,
+        "schema_version": 4,
         "name": binding.name,
         "import_path": binding.import_path,
         "upstream_revision": binding.upstream_revision,
@@ -121,6 +121,7 @@ def custom_agent_source_sha256(
         "gateway_channel": binding.gateway_channel.as_mapping(),
         "admission_blocker": binding.admission_blocker,
         "routing_symbol": binding.routing_symbol,
+        "run_sampling_fields": list(binding.run_sampling_fields),
         "files": files,
     }
     payload = json.dumps(declaration, sort_keys=True, separators=(",", ":"))

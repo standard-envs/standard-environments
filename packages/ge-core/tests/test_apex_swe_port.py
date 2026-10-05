@@ -320,6 +320,24 @@ async def test_malformed_terminal_action_is_recorded_for_recovery(apex_run):
     assert evidence["native_result"]["success"] is False
 
 
+def test_the_runs_sampling_replaces_the_built_in_temperature(tmp_path):
+    """The run's values beat the source 0.1 and a configured value, except where the
+    policy forces 1."""
+    assert _agent(tmp_path).orchestrator_extra_args["temperature"] == 0.1
+    run = _agent(tmp_path, sampling_temperature=0.6, sampling_top_p=0.95)
+    assert run.orchestrator_extra_args["temperature"] == 0.6
+    assert run.orchestrator_extra_args["top_p"] == 0.95
+    configured = _agent(
+        tmp_path,
+        sampling_temperature=0.6,
+        orchestrator_extra_args={"temperature": 0.2},
+    )
+    assert configured.orchestrator_extra_args["temperature"] == 0.6
+    # A model that only accepts temperature 1 keeps it.
+    fixed = _agent(tmp_path, model_name="openai/gpt-5.4", sampling_temperature=0.6)
+    assert fixed.orchestrator_extra_args["temperature"] == 1.0
+
+
 def test_provider_prefixed_model_defaults_and_context_limits():
     from ge_core.benchmark_agents.apex_swe_model import context_limit, request_options
 

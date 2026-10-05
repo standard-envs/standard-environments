@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
@@ -312,6 +313,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
                 JobGatewayRoute.judge_model,
                 JobGatewayRoute.model_quantization,
                 JobGatewayRoute.judge_model_quantization,
+                JobGatewayRoute.protocol,
+                *sampling_columns(JobGatewayRoute, "model_sampling_"),
+                *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
             )
             .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
             .where(JobSubmission.job_id == job_id)
@@ -319,7 +323,11 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
     ).one_or_none()
     if row is None:
         return None
-    submitted_by, model, judge_model, quantization, judge_quantization = row
+    submitted_by, model, judge_model, quantization, judge_quantization, protocol = row[
+        :6
+    ]
+    # The model's sampling columns, then the judge's, each in registry order.
+    sampling = row[6:]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -327,6 +335,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=judge_quantization,
+        model_sampling=sampling_from(sampling[: len(sampling) // 2]),
+        judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
+        protocol=protocol,
         require_snapshot_match=True,
         require_live=False,
     )

@@ -1,0 +1,226 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import type { EndpointModel, SamplingField } from "@/contracts";
+
+import { ModelSamplingForm } from "./model-sampling-form";
+
+const ENDPOINT_ID = "1a2b3c4d-0000-4000-8000-000000000001";
+const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+
+// The three rows the API returns today (services/api routers/endpoints.py).
+const FIELDS: readonly SamplingField[] = [
+  {
+    name: "temperature",
+    label: "Temperature",
+    description: "Randomness of each token choice; 0 always picks the likeliest.",
+    kind: "float",
+    minimum: 0,
+    maximum: 2,
+    exclusiveMinimum: false,
+    protocols: ["openai_compatible", "anthropic_compatible"],
+  },
+  {
+    name: "top_p",
+    label: "Top-p",
+    description: "Sample only from the likeliest tokens that add up to this share.",
+    kind: "float",
+    minimum: 0,
+    maximum: 1,
+    exclusiveMinimum: true,
+    protocols: ["openai_compatible", "anthropic_compatible"],
+  },
+  {
+    name: "top_k",
+    label: "Top-k",
+    description: "Sample only from this many likeliest tokens; 0 turns it off.",
+    kind: "int",
+    minimum: 0,
+    maximum: 2147483647,
+    exclusiveMinimum: false,
+    protocols: ["openai_compatible"],
+  },
+];
+
+function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
+  return {
+    modelId: "qwen/qwen3.8-27b",
+    displayName: "Qwen 3.8 27B",
+    gatewayAlias: ALIAS,
+    harborModelName: `openai/${ALIAS}`,
+    supportsTools: true,
+    supportsVision: false,
+    supportsReasoning: null,
+    contextLength: 40553,
+    loaded: false,
+    modelFormat: "gguf",
+    quantization: "UD-IQ1_M",
+    declaredQuantization: null,
+    quantizationSource: "probed",
+    trainingContextLength: 262144,
+    parameterCount: null,
+    sizeBytes: null,
+    parallelSlots: null,
+    speculativeDecoding: null,
+    serverBuild: null,
+    judgeCertified: false,
+    seenAt: "2026-09-02T10:00:00Z",
+    loadOptions: null,
+    sampling: null,
+    samplingFields: FIELDS,
+    ...overrides,
+  };
+}
+
+function type(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label, { exact: false }), {
+    target: { value },
+  });
+}
+
+describe("ModelSamplingForm", () => {
+  it("renders one field per registry row, so a new row needs no web change", () => {
+    const extra: SamplingField = {
+      name: "min_p",
+      label: "Min-p",
+      description: "Drop tokens below this share of the likeliest one.",
+      kind: "float",
+      minimum: 0,
+      maximum: 1,
+      exclusiveMinimum: false,
+      protocols: ["openai_compatible"],
+    };
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model({ samplingFields: [...FIELDS, extra] })}
+        onSave={vi.fn()}
+      />,
+    );
+    for (const label of ["Temperature", "Top-p", "Top-k", "Min-p"]) {
+      expect(screen.getByLabelText(label, { exact: false })).toBeTruthy();
+    }
+  });
+
+  it("saves the typed values and sends a blank field as null", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={onSave} />);
+    type("Temperature", "0.6");
+    type("Top-p", "0.95");
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(ENDPOINT_ID, ALIAS, {
+        temperature: 0.6,
+        top_p: 0.95,
+        top_k: null,
+      }),
+    );
+  });
+
+  it("shows the model's saved values and clears one by blanking it", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model({ sampling: { temperature: 0.6, top_k: 20 } })}
+        onSave={onSave}
+      />,
+    );
+    const temperature = screen.getByLabelText("Temperature", { exact: false });
+    expect((temperature as HTMLInputElement).value).toBe("0.6");
+    expect(screen.getByRole("button", { name: "Save sampling" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    type("Temperature", "");
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(ENDPOINT_ID, ALIAS, {
+        temperature: null,
+        top_p: null,
+        top_k: 20,
+      }),
+    );
+  });
+
+  it.each([
+    ["Temperature", "2.5", "Temperature must be 0 to 2"],
+    ["Top-p", "0", "Top-p must be above 0, up to 1"],
+    ["Top-k", "1.5", "Top-k must be a whole number"],
+    ["Top-k", "-1", "Top-k must be 0 to 2147483647"],
+    ["Temperature", "warm", "Temperature must be a number"],
+  ])("refuses %s %s with its range and does not save", (label, value, message) => {
+    const onSave = vi.fn();
+    render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={onSave} />);
+    type(label, value);
+    expect(screen.getByRole("status").textContent).toBe(message);
+    const save = screen.getByRole("button", { name: "Save sampling" });
+    expect(save).toHaveProperty("disabled", true);
+    fireEvent.submit(screen.getByRole("form"));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("describes each field and says top-k is not applied on the Anthropic protocol", () => {
+    render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />);
+    const hint = (label: string) => {
+      const input = screen.getByLabelText(label, { exact: false });
+      return document.getElementById(input.getAttribute("aria-describedby") ?? "")
+        ?.textContent;
+    };
+    expect(hint("Temperature")).toContain("0 to 2.");
+    expect(hint("Temperature")).not.toContain("Anthropic");
+    expect(hint("Top-k")).toContain("such as Claude Code");
+  });
+
+  it("shows the server's refusal and keeps what was typed", async () => {
+    const onSave = vi
+      .fn()
+      .mockRejectedValue(new Error("1 unfinished run(s) on Qwen 3.8 27B froze its current sampling"));
+    render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={onSave} />);
+    type("Temperature", "0.6");
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("unfinished run"),
+    );
+    const temperature = screen.getByLabelText("Temperature", { exact: false });
+    expect((temperature as HTMLInputElement).value).toBe("0.6");
+  });
+
+  it("reports unsaved and in-flight edits so a launch can wait for the save", async () => {
+    let finish: () => void = () => {};
+    const onSave = vi.fn(
+      () => new Promise<void>((resolve) => { finish = resolve; }),
+    );
+    const pending = vi.fn();
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onSave={onSave}
+        onPendingChange={pending}
+      />,
+    );
+    // Each form reports under its own id, so two forms on one model stay apart.
+    const formId = expect.any(String);
+    expect(pending).toHaveBeenLastCalledWith(false, formId);
+    type("Temperature", "0.6");
+    expect(pending).toHaveBeenLastCalledWith(true, formId);
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+    // Still pending while the save is in flight, though the edit is submitted.
+    expect(pending).toHaveBeenLastCalledWith(true, formId);
+    finish();
+    await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false, formId));
+    expect(new Set(pending.mock.calls.map((call) => call[1])).size).toBe(1);
+  });
+
+  it("renders nothing for a model whose read carries no registry rows", () => {
+    const { container } = render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model({ samplingFields: [] })}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+});

@@ -16,10 +16,10 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/model_providers.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/harbor-harness-provider-matrix.md as a source and superseded document, deleted with the docs/ tree. Body unchanged. Earlier: OKF sweep (2026-10-02): Corrected the direct-API catalog opt-in (catalog_credential_kinds, not SUPPORTS_OAUTH), the credentials route (GET /settings/credentials), the self-hosted alias shape (digest only on collision), the platform-proof admission rule, the antigravity-cli release row, and the split 488 sentence."
-  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: OKF sweep (2026-10-02): read the routing, direct-API catalog, self-hosted route and harness versions passages against harness-routing.ts, model_catalogs.py, provider_http_catalogs.py, model_providers.py, routers/settings.py, models/self_hosted.py, harness_registry.py and harness_releases.py. Earlier: agy review fixes (2026-10-02): launch_options_for marks a bound efforts option required from the row's effort_required, so only agy's base is held to a tier; read against launch_options.launch_options_for and model_providers (the agy row's effort_required)."
+  by: "claude/self-hosted-sampling"
+  at: "2026-10-04T21:20:00Z"
+  details: "Self-hosted sampling (2026-10-04): the launch-options passage names the sampling kwargs group the runner splits off, and that the launcher's sampling fields come from the model."
+  method: "Self-hosted sampling (2026-10-04): read against adapters/local_runner.py _render_config, harbor/sampling_kwargs.py, harbor/custom_agents.py run_sampling_fields and web components/agent-selector.tsx (the model-sampling launch step). Earlier: Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: OKF sweep (2026-10-02): read the routing, direct-API catalog, self-hosted route and harness versions passages against harness-routing.ts, model_catalogs.py, provider_http_catalogs.py, model_providers.py, routers/settings.py, models/self_hosted.py, harness_registry.py and harness_releases.py. Earlier: agy review fixes (2026-10-02): launch_options_for marks a bound efforts option required from the row's effort_required, so only agy's base is held to a tier; read against launch_options.launch_options_for and model_providers (the agy row's effort_required)."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -436,7 +436,12 @@ option into an enum over `effort_values`, and a picked catalog model narrows it
 further at admission. `admit_launch_options` coerces values by kind and refuses
 anything undeclared, denied, mistyped or outside the model's tiers; the local
 runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
-pin bump surfaces a new flag with no edit outside the policy table. Layer 2
+pin bump surfaces a new flag with no edit outside the policy table. Two
+platform-owned groups are split off first and admitted by their own rows: a
+harness's continuation kwargs, and (2026-10-04) the `sampling_<field>` kwargs of
+a ported agent whose `CustomAgentBinding.run_sampling_fields` declares them. The
+launcher renders a self-hosted target's sampling fields from the model's
+`sampling_fields`, not from the agent's options. Layer 2
 publishes the options on the roster and accepts them at submission; layer 3
 renders them generically and retires `model_effort`.
 

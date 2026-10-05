@@ -150,6 +150,7 @@ describe("action capabilities", () => {
     "endpoints.refresh",
     "endpoints.certifyJudge",
     "endpoints.declareQuantization",
+    "endpoints.setSampling",
     "endpoints.load",
     "endpoints.unload",
     "endpoints.loadProgress",

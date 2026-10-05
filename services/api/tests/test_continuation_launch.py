@@ -94,6 +94,29 @@ def test_an_unsupported_agent_launches_single_turn_and_is_recorded() -> None:
     assert single_turn["agents"] == [{"name": "codex"}]
 
 
+def test_the_runs_sampling_reaches_only_an_agent_that_sends_its_own() -> None:
+    """EnterpriseBench sends a built-in temperature, so it is handed the run's;
+    goose sends none and is left to the gateway deployment's values."""
+    subject = SimpleNamespace(archive_digest="sha256:" + "a" * 64)
+    sampling = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
+
+    config = task_job_config(
+        subject,
+        agents=["enterprisebench-react", "goose"],
+        model_sampling=sampling,
+    )
+
+    assert config["agents"] == [
+        {
+            "name": "enterprisebench-react",
+            "kwargs": {"sampling_temperature": 0.6, "sampling_top_p": 0.95},
+        },
+        {"name": "goose"},
+    ]
+    unset = task_job_config(subject, agents=["enterprisebench-react"])
+    assert unset["agents"] == [{"name": "enterprisebench-react"}]
+
+
 def test_the_run_read_projects_the_record_and_ignores_a_malformed_one() -> None:
     """RunRead.continuation mirrors the job record; a malformed one reads as absent."""
     record = {"requested": True, "applied": ["codex"], "unsupported": ["aider"]}
@@ -375,3 +398,70 @@ def test_children_differing_only_in_continuation_share_one_execution_plan() -> N
     assert len(plans) == 1
     assert next(iter(plans)).agent_kwargs == ()
     assert execution_snapshot(mixed).agent_kwargs == ()
+
+
+def test_a_ported_agents_run_sampling_does_not_split_the_execution_plan() -> None:
+    """Submission writes `sampling_<field>` only on an agent that declares it, and
+    the route records the values, so a mixed child still shares one plan."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    alias = "openai/sh-1a2b3c4d-qwen"
+    mixed = _child(
+        [
+            {
+                "name": "enterprisebench-react",
+                "model_name": alias,
+                "kwargs": {"sampling_temperature": 0.6},
+            },
+            {"name": "goose", "model_name": alias},
+        ]
+    )
+
+    assert execution_snapshot(mixed).agent_kwargs == ()
+
+
+def _fingerprint(child: SimpleNamespace) -> str:
+    """The comparison fingerprint of a one-task group whose children match `child`."""
+    from ge_api.services.run_groups import (
+        _group_comparison_fingerprint,
+        execution_snapshot,
+    )
+
+    prepared = SimpleNamespace(source_digest="sha256:" + "a" * 64, tasks=())
+    return _group_comparison_fingerprint(
+        prepared,  # type: ignore[arg-type]
+        execution_snapshot(child),  # type: ignore[arg-type]
+        "sha256:" + "b" * 64,
+        {},
+        [],
+        [],
+    ).digest
+
+
+def _route(model_sampling=None, judge_model_sampling=None) -> SimpleNamespace:
+    """The frozen gateway route fields `execution_snapshot` reads."""
+    return SimpleNamespace(
+        model_sampling=model_sampling, judge_model_sampling=judge_model_sampling
+    )
+
+
+def test_a_groups_frozen_sampling_is_part_of_its_comparison_fingerprint() -> None:
+    """Groups on one self-hosted model with different sampling are not one
+    cohort; a group with none keeps the fingerprint it had before sampling."""
+    agents = [{"name": "goose", "model_name": "openai/sh-1a2b3c4d-qwen"}]
+
+    def group(route: SimpleNamespace | None) -> SimpleNamespace:
+        child = _child(agents)
+        child.gateway_route = route
+        return child
+
+    unset = _fingerprint(group(_route()))
+    warm = _fingerprint(group(_route({"temperature": 0.6})))
+    hot = _fingerprint(group(_route({"temperature": 1.0})))
+    judged = _fingerprint(group(_route({"temperature": 0.6}, {"temperature": 0.2})))
+
+    assert len({unset, warm, hot, judged}) == 4
+    assert warm == _fingerprint(group(_route({"temperature": 0.6})))
+    # No sampling set hashes exactly as a route did before the columns existed.
+    legacy = _fingerprint(group(SimpleNamespace()))
+    assert unset == legacy

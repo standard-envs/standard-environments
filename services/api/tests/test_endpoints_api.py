@@ -3760,3 +3760,343 @@ async def test_changed_effort_levels_void_judge_certification(
     models = await _refresh_models(client, endpoint_id, headers)
     assert models[QWEN]["reasoning_efforts"] == ["low", "high"]
     assert models[QWEN]["judge_certified"] is False
+
+
+# -- Sampling set by the owner -----------------------------------------------
+
+
+def _registered_params(seen, alias: str) -> dict[str, Any]:
+    """The `litellm_params` of the last deployment registration for `alias`."""
+    bodies = [
+        body
+        for path, body in seen
+        if path == "/model/new" and body["model_name"] == alias
+    ]
+    return bodies[-1]["litellm_params"]
+
+
+async def test_setting_sampling_stores_it_and_re_registers_the_deployment(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """A save stores the values, registers them in `litellm_params` and keeps every
+    other param."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    before = _registered_params(relay_services, alias)
+    assert not {"temperature", "top_p", "top_k"} & set(before)
+
+    saved = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+        json={"sampling": {"temperature": 0.6, "top_p": 0.95}},
+        headers=headers,
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["sampling"] == {"temperature": 0.6, "top_p": 0.95}
+    params = _registered_params(relay_services, alias)
+    assert params["temperature"] == 0.6
+    assert params["top_p"] == 0.95
+    assert "top_k" not in params
+    assert {key: params[key] for key in before} == before
+    listed = await client.get("/settings/endpoints", headers=headers)
+    (model,) = listed.json()[0]["models"]
+    assert model["sampling"] == {"temperature": 0.6, "top_p": 0.95}
+
+
+async def test_a_model_read_lists_the_sampling_fields_the_registry_holds(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Every model read returns the registry rows the web renders fields from."""
+    headers = as_user(users["contributor"])
+    await _registered_studio_alias(client, api_app, headers)
+    listed = await client.get("/settings/endpoints", headers=headers)
+    (model,) = listed.json()[0]["models"]
+    assert model["sampling"] is None
+    fields = {field["name"]: field for field in model["sampling_fields"]}
+    assert list(fields) == ["temperature", "top_p", "top_k"]
+    assert fields["temperature"]["minimum"] == 0
+    assert fields["temperature"]["maximum"] == 2
+    assert fields["top_p"]["exclusive_minimum"] is True
+    assert fields["top_k"]["kind"] == "int"
+    assert fields["top_k"]["protocols"] == ["openai_compatible"]
+
+
+async def test_clearing_a_sampling_value_removes_it_from_the_next_registration(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """A null or omitted field is cleared in the row and in the next registration."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling"
+    await client.put(
+        url, json={"sampling": {"temperature": 0.6, "top_k": 20}}, headers=headers
+    )
+
+    kept = await client.put(
+        url, json={"sampling": {"temperature": None, "top_k": 20}}, headers=headers
+    )
+    assert kept.json()["sampling"] == {"top_k": 20}
+    params = _registered_params(relay_services, alias)
+    assert params["top_k"] == 20
+    assert "temperature" not in params
+
+    cleared = await client.put(url, json={"sampling": {}}, headers=headers)
+    assert cleared.json()["sampling"] is None
+    assert "top_k" not in _registered_params(relay_services, alias)
+
+
+@pytest.mark.parametrize(
+    ("sampling", "named"),
+    [
+        ({"temperature": 2.5}, "temperature"),
+        ({"top_p": 0}, "top_p"),
+        ({"top_k": -1}, "top_k"),
+        ({"min_p": 0.05}, "min_p"),
+    ],
+)
+async def test_a_sampling_value_outside_the_registry_is_refused_by_name(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    relay_services,
+    sampling: dict[str, float],
+    named: str,
+) -> None:
+    """A bad value is a 422 naming the field: no gateway call, nothing stored."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    registrations = len(relay_services)
+
+    refused = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+        json={"sampling": sampling},
+        headers=headers,
+    )
+
+    assert refused.status_code == 422
+    assert named in refused.text
+    assert len(relay_services) == registrations
+    listed = await client.get("/settings/endpoints", headers=headers)
+    assert listed.json()[0]["models"][0]["sampling"] is None
+
+
+async def test_sampling_is_refused_on_another_users_model_and_an_unknown_alias(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Another user's endpoint is 403 and an unknown alias is 404."""
+    endpoint_id, alias = await _registered_studio_alias(
+        client, api_app, as_user(users["contributor"])
+    )
+    other = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+        json={"sampling": {"temperature": 0.6}},
+        headers=as_user(users["admin"]),
+    )
+    assert other.status_code == 403
+    unknown = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/sh-00000000-missing/sampling",
+        json={"sampling": {"temperature": 0.6}},
+        headers=as_user(users["contributor"]),
+    )
+    assert unknown.status_code == 404
+
+
+async def test_a_refresh_keeps_the_stored_sampling_and_registers_it_again(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """A refresh neither drops the stored values nor registers without them."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+        json={"sampling": {"temperature": 0.6}},
+        headers=headers,
+    )
+    relay_services.clear()
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+
+    (model,) = refreshed.json()["models"]
+    assert model["sampling"] == {"temperature": 0.6}
+    assert _registered_params(relay_services, alias)["temperature"] == 0.6
+
+
+async def test_an_unconfirmed_sampling_save_hides_the_model_until_a_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services, session
+) -> None:
+    """The gateway may have applied a save it did not confirm, so the model is
+    not runnable until a refresh registers the stored values again."""
+    from ge_api.services.endpoints import owned_alias_facts
+
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    services = _proxy_answering(api_app, lambda request: httpx.Response(500, json={}))
+    try:
+        refused = await client.put(
+            f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+            json={"sampling": {"temperature": 0.6}},
+            headers=headers,
+        )
+    finally:
+        api_app.state.services = services
+    assert refused.status_code == 409
+    assert "refresh" in refused.json()["detail"]
+    runnable = await owned_alias_facts(
+        session, user_id=users["contributor"], aliases=[alias]
+    )
+    assert runnable == {}
+    relay_services.clear()
+
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+
+    (model,) = refreshed.json()["models"]
+    assert model["sampling"] is None
+    assert "temperature" not in _registered_params(relay_services, alias)
+
+
+async def test_repeating_the_stored_sampling_makes_no_gateway_call(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """A repeated save (a client retrying a lost reply) changes nothing, so a
+    gateway that is refusing at that moment cannot hide the model."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling"
+    body = {"sampling": {"temperature": 0.6}}
+    assert (await client.put(url, json=body, headers=headers)).status_code == 200
+    services = _proxy_answering(api_app, lambda request: httpx.Response(500, json={}))
+    try:
+        repeated = await client.put(url, json=body, headers=headers)
+    finally:
+        api_app.state.services = services
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["sampling"] == {"temperature": 0.6}
+    listed = await client.get("/settings/endpoints", headers=headers)
+    assert [m["gateway_alias"] for m in listed.json()[0]["models"]] == [alias]
+
+
+async def test_a_sampling_change_and_a_run_snapshot_wait_for_each_other(
+    isolated_engine,
+) -> None:
+    """Whichever of a submission's snapshot and a sampling change starts first
+    finishes first, so a run never freezes values a concurrent save replaces."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import EndpointModel, ModelEndpoint, User
+    from ge_api.services.endpoints import owned_alias_facts, set_model_sampling
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await setup.flush()
+        # The rows a refresh writes for a connected public endpoint and one model.
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="studio",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://models.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_seen_at=now,
+            last_probe_at=now,
+        )
+        setup.add(endpoint)
+        await setup.flush()
+        alias = f"sh-{endpoint.endpoint_id.hex[:8]}-model"
+        setup.add(
+            EndpointModel(
+                endpoint_id=endpoint.endpoint_id,
+                model_id="model",
+                display_name="Model",
+                gateway_alias=alias,
+                seen_at=now,
+            )
+        )
+
+    async def save(session, temperature: float) -> None:
+        """Change the model's sampling the way the route does, without a gateway."""
+        owned = await session.get(ModelEndpoint, endpoint.endpoint_id)
+        await set_model_sampling(
+            session,
+            None,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            None,
+            owned,
+            gateway_alias=alias,
+            sampling={"temperature": temperature},
+        )
+
+    def snapshot(session):
+        """Read the model's facts the way a submission does."""
+        return owned_alias_facts(
+            session, user_id="owner", aliases=[alias], hold_sampling=True
+        )
+
+    # A submission read its snapshot first: the change waits for it to commit.
+    async with factory() as saver:
+        async with factory() as submitter, submitter.begin():
+            assert (await snapshot(submitter))[alias].sampling is None
+            await saver.begin()
+            change = asyncio.create_task(save(saver, 0.6))
+            await asyncio.sleep(0.3)
+            assert not change.done()
+        await change
+        await saver.commit()
+
+    # A change started first: the submission waits and freezes the new values.
+    async with factory() as submitter:
+        async with factory() as saver, saver.begin():
+            await save(saver, 0.2)
+            await submitter.begin()
+            read = asyncio.create_task(snapshot(submitter))
+            await asyncio.sleep(0.3)
+            assert not read.done()
+        assert (await read)[alias].sampling == {"temperature": 0.2}
+        await submitter.rollback()
+
+    # Another user naming this alias holds nothing: the owner's change proceeds.
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="other", role=Role.CONTRIBUTOR, display_name="Other"))
+    async with factory() as outsider, outsider.begin():
+        named = await owned_alias_facts(
+            outsider, user_id="other", aliases=[alias], hold_sampling=True
+        )
+        assert named == {}
+        async with factory() as saver, saver.begin():
+            await asyncio.wait_for(save(saver, 0.4), timeout=5)
+
+
+async def test_changed_sampling_voids_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """Changing the values clears the certification like any served-model change."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    row = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    assert row is not None
+    row.judge_certified_at = datetime.now(UTC)
+    await session.commit()
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling"
+
+    changed = await client.put(
+        url, json={"sampling": {"temperature": 0.6}}, headers=headers
+    )
+
+    assert changed.json()["judge_certified"] is False
+    assert "certify again" in changed.json()["judge_certification_reason"]

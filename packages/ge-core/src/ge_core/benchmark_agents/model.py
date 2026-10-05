@@ -165,6 +165,26 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
     )
 
 
+def with_run_sampling(
+    values: dict[str, Any] | None,
+    *,
+    temperature: float | None,
+    top_p: float | None,
+) -> dict[str, Any] | None:
+    """*values* with the run's set sampling laid over it, so the run's value
+    replaces a configured or built-in one; unchanged when the run sets none."""
+    run = {
+        name: value
+        for name, value in (("temperature", temperature), ("top_p", top_p))
+        if value is not None
+    }
+    if not run:
+        return values
+    if values is not None and not isinstance(values, dict):
+        raise TypeError("orchestrator_extra_args must be a dictionary or None")
+    return {**(values or {}), **run}
+
+
 def completion_options(values: dict[str, Any] | None) -> dict[str, Any]:
     if values is not None and not isinstance(values, dict):
         raise TypeError("orchestrator_extra_args must be a dictionary or None")

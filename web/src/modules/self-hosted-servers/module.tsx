@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
+import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import type {
   AgentVerdict,
@@ -45,6 +46,7 @@ type Props = ModuleProps<
   | "endpoints.refresh"
   | "endpoints.certifyJudge"
   | "endpoints.declareQuantization"
+  | "endpoints.setSampling"
   | "endpoints.load"
   | "endpoints.unload"
   | "endpoints.loadProgress"
@@ -184,6 +186,20 @@ export default function SelfHostedServers({
           onLoad={actions["endpoints.load"]}
           onUnload={actions["endpoints.unload"]}
           onLoadProgress={actions["endpoints.loadProgress"]}
+          onSetSampling={async (endpointId, alias, sampling) => {
+            // The row may be gone once the list re-reads, so the card keeps the reason.
+            const key = `sampling:${alias}`;
+            setError((current) => (current?.key === key ? null : current));
+            try {
+              await actions["endpoints.setSampling"](endpointId, alias, sampling);
+            } catch (caught) {
+              setError({
+                key,
+                message: caught instanceof Error ? caught.message : "The request failed.",
+              });
+              throw caught;
+            }
+          }}
         />
       ))}
 
@@ -239,6 +255,7 @@ function EndpointRow({
   onLoad,
   onUnload,
   onLoadProgress,
+  onSetSampling,
 }: {
   endpoint: ModelEndpoint;
   allowRevoke: boolean;
@@ -251,6 +268,7 @@ function EndpointRow({
   onLoad: Props["actions"]["endpoints.load"];
   onUnload: Props["actions"]["endpoints.unload"];
   onLoadProgress: Props["actions"]["endpoints.loadProgress"];
+  onSetSampling: Props["actions"]["endpoints.setSampling"];
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -367,6 +385,7 @@ function EndpointRow({
               onLoad={onLoad}
               onUnload={onUnload}
               onLoadProgress={onLoadProgress}
+              onSetSampling={onSetSampling}
               onLoaded={onRefresh}
             />
           ))}
@@ -387,6 +406,7 @@ function ModelRow({
   onLoad,
   onUnload,
   onLoadProgress,
+  onSetSampling,
   onLoaded,
 }: {
   model: EndpointModel;
@@ -399,6 +419,7 @@ function ModelRow({
   onLoad: Props["actions"]["endpoints.load"];
   onUnload: Props["actions"]["endpoints.unload"];
   onLoadProgress: Props["actions"]["endpoints.loadProgress"];
+  onSetSampling: Props["actions"]["endpoints.setSampling"];
   onLoaded: () => void;
 }) {
   const [declared, setDeclared] = useState("");
@@ -470,6 +491,15 @@ function ModelRow({
           >
             {declaring ? "Clearing…" : "Clear declared quantization"}
           </Button>
+        ) : null}
+        {!revoked && model.samplingFields?.length ? (
+          <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">
+            <ModelSamplingForm
+              endpointId={endpointId}
+              model={model}
+              onSave={onSetSampling}
+            />
+          </div>
         ) : null}
         {!revoked && model.loadOptions ? (
           <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">

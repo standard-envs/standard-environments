@@ -44,6 +44,7 @@ import {
   fetchCredentialModels,
   type CredentialModelListing,
 } from "@/data/client";
+import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
 import {
@@ -65,6 +66,7 @@ import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
+  findSelfHostedModel,
   findStudioLoadModel,
   probeReasonLabel,
   selfHostedSource,
@@ -724,6 +726,8 @@ export function AgentSelector({
   onLoadStudioProgress,
   onStudioLoadSettled,
   onStudioLoadActive,
+  onSetModelSampling,
+  onModelSamplingPending,
   pickHarnessVersions = false,
   onLoadAgentModels,
   onRelist,
@@ -772,6 +776,18 @@ export function AgentSelector({
   onStudioLoadSettled?: (endpointId: string) => Promise<void> | void;
   /** Mirrors a Studio form's in-flight load per alias, for the launch gate. */
   onStudioLoadActive?: (gatewayAlias: string, active: boolean) => void;
+  /** Saves a self-hosted model's sampling for the runs about to launch. */
+  onSetModelSampling?: (
+    endpointId: string,
+    gatewayAlias: string,
+    sampling: Readonly<Record<string, number | null>>,
+  ) => Promise<void>;
+  /** Mirrors one sampling form's unsaved or in-flight edits to the launch gate. */
+  onModelSamplingPending?: (
+    gatewayAlias: string,
+    pending: boolean,
+    formId: string,
+  ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
@@ -1892,6 +1908,35 @@ export function AgentSelector({
                   </>
                 ) : null}
               </div>
+              {selfHostedTarget && endpoints && onSetModelSampling
+                ? (() => {
+                    const found = findSelfHostedModel(
+                      endpoints,
+                      target.providerModelId,
+                    );
+                    if (!found?.model.samplingFields?.length) return null;
+                    return (
+                      <div
+                        data-launch-step="model-sampling"
+                        className="grid min-w-0 gap-1"
+                      >
+                        <ModelSamplingForm
+                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                          endpointId={found.endpointId}
+                          model={found.model}
+                          onSave={onSetModelSampling}
+                          onPendingChange={(pending, formId) =>
+                            onModelSamplingPending?.(
+                              found.model.gatewayAlias,
+                              pending,
+                              formId,
+                            )
+                          }
+                        />
+                      </div>
+                    );
+                  })()
+                : null}
               {selfHostedTarget &&
               endpoints &&
               onLoadStudioModel &&

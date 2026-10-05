@@ -11,7 +11,9 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
+from ge_core.models.sampling import SamplingValues
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
 
@@ -196,6 +198,11 @@ class EndpointModel(Base):
     quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: Typed by the owner when the server advertises none; a probe still wins.
     declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: The owner's sampling, sent by the deployment when a request has none;
+    #: one column per `SAMPLING_FIELDS` row, read whole through `sampling`.
+    sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
+    sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
+    sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
     training_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     parameter_count: Mapped[int | None] = mapped_column(sa.BigInteger)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
@@ -219,3 +226,13 @@ class EndpointModel(Base):
     @property
     def effective_quantization(self) -> str | None:
         return self.quantization or self.declared_quantization
+
+    @property
+    def sampling(self) -> SamplingValues | None:
+        """The owner's set values; None when every field uses the server default."""
+        return read_sampling(self, "sampling_")
+
+    @sampling.setter
+    def sampling(self, values: SamplingValues | None) -> None:
+        """Replace the whole of the model's sampling."""
+        write_sampling(self, "sampling_", values)

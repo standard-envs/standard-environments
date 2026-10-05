@@ -51,7 +51,9 @@ or qualify a launchable agent registry entry.
 separate think and action model requests and the source's 0.1 temperature, 8,192
 token default, five-attempt linear 15-second backoff and a line-prefixed,
 action-only observation stop string. It retries timeout, connection, rate-limit
-and server failures; permanent request errors fail immediately. Usage counts one
+and server failures; permanent request errors fail immediately. A run on a
+self-hosted model with sampling set passes `sampling_temperature` and
+`sampling_top_p`, which replace the source temperature and any configured value. Usage counts one
 logical phase, so recovered physical retries are not separately represented.
 
 The direct agent requires one nonempty stdio MCP catalog, rejects action-name
@@ -892,6 +894,10 @@ Protected route, credential, header, message, tool, retry and `drop_params`
 overrides fail openly. The two exact source context-1m models retain their beta
 header; Anthropic and Google thinking retain the pinned budgets, and Anthropic
 thinking forces temperature 1.
+
+A run on a self-hosted model with sampling set passes `sampling_temperature` and
+`sampling_top_p`. They replace the source temperature and any configured value,
+except where the policy forces temperature 1.
 
 Reasoning request syntax uses Harbor's pure explicit-route split, loaded
 LiteLLM model-cost provider metadata for bare names, and Harbor's pinned alias

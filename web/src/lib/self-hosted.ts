@@ -202,10 +202,19 @@ export function findStudioLoadModel(
   endpoints: readonly ModelEndpoint[],
   gatewayAlias: string | undefined,
 ): { endpointId: string; model: EndpointModel } | undefined {
+  const found = findSelfHostedModel(endpoints, gatewayAlias);
+  return found?.model.loadOptions ? found : undefined;
+}
+
+/** The endpoint and model behind a run-surface alias, on any server kind. */
+export function findSelfHostedModel(
+  endpoints: readonly ModelEndpoint[],
+  gatewayAlias: string | undefined,
+): { endpointId: string; model: EndpointModel } | undefined {
   if (!gatewayAlias) return undefined;
   for (const endpoint of endpoints) {
     const model = endpoint.models.find((m) => m.gatewayAlias === gatewayAlias);
-    if (model?.loadOptions) return { endpointId: endpoint.id, model };
+    if (model) return { endpointId: endpoint.id, model };
   }
   return undefined;
 }

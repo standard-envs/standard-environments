@@ -39,6 +39,7 @@ from ge_core.benchmark_agents.model import (
     Usage,
     completion_options,
     scoped_model_kwargs,
+    with_run_sampling,
 )
 from ge_core.benchmark_agents.task_tools import HarborTaskTools, TaskToolError
 from ge_core.harbor.source_identity import (
@@ -156,6 +157,8 @@ class EnterpriseBenchAgent(BaseAgent):
         system_prompt: str | None = None,
         agent_config_values: dict[str, Any] | None = None,
         orchestrator_extra_args: dict[str, Any] | None = None,
+        sampling_temperature: float | None = None,
+        sampling_top_p: float | None = None,
         extra_env: dict[str, str] | None = None,
         load_trajectory: str | Path | None = None,
         environment_logs_dir: PurePosixPath | None = None,
@@ -189,8 +192,13 @@ class EnterpriseBenchAgent(BaseAgent):
         requested_options = dict(orchestrator_extra_args or {})
         if "stop" in requested_options:
             raise ValueError("EnterpriseBench action stop sequences are policy-owned")
+        # The run's sampling replaces the source's 0.1 and any configured value.
         self.orchestrator_extra_args = completion_options(
-            {"temperature": 0.1, "max_tokens": 8192, **requested_options}
+            with_run_sampling(
+                {"temperature": 0.1, "max_tokens": 8192, **requested_options},
+                temperature=sampling_temperature,
+                top_p=sampling_top_p,
+            )
         )
         self.max_steps = int(config["max_steps"])
         self.max_cycles = int(config["max_cycles"])

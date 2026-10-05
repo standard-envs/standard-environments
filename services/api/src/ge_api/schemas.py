@@ -31,6 +31,8 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    StrictFloat,
+    StrictInt,
     StringConstraints,
     computed_field,
     field_serializer,
@@ -85,6 +87,7 @@ from ge_core.models.review import (
     ReviewState,
     SubmissionTarget,
 )
+from ge_core.models.sampling import SamplingValues, validate_sampling
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import (
     GateCredentialPolicy,
@@ -1247,6 +1250,10 @@ class JobSubmissionRead(BaseModel):
     submitted_by: str | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
+    #: The self-hosted model's sampling frozen at submission; null is its default.
+    model_sampling: dict[str, float | int] | None = None
+    #: The same for a self-hosted judge; null when it had none or the judge is not one.
+    judge_model_sampling: dict[str, float | int] | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store
@@ -2199,6 +2206,20 @@ class StudioLoadOptionsRead(BaseModel):
     server_build: str | None
 
 
+class SamplingFieldRead(BaseModel):
+    """One sampling field a model's owner may set, as the registry states it."""
+
+    name: str
+    label: str
+    description: str
+    kind: Literal["float", "int"]
+    minimum: float
+    maximum: float | None
+    exclusive_minimum: bool
+    #: Gateway protocols whose requests carry the field to the server.
+    protocols: list[str]
+
+
 class EndpointModelRead(BaseModel):
     model_id: str
     display_name: str
@@ -2232,6 +2253,9 @@ class EndpointModelRead(BaseModel):
     disappeared_at: datetime | None
     #: Prefill for the Studio launcher; null for every other server kind.
     load_options: StudioLoadOptionsRead | None = None
+    #: The owner's sampling for runs on this model; null is the server's default.
+    sampling: dict[str, float | int] | None = None
+    sampling_fields: list[SamplingFieldRead] = Field(default_factory=list)
 
 
 class EndpointModelDeclare(BaseModel):
@@ -2241,6 +2265,25 @@ class EndpointModelDeclare(BaseModel):
 
     #: Required so an omitted field never clears; null clears explicitly.
     declared_quantization: str | None = Field(max_length=100)
+
+
+class EndpointModelSamplingSet(BaseModel):
+    """The whole of a model's sampling: a field left out or null is cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sampling: dict[str, StrictFloat | StrictInt | None]
+
+    @field_validator("sampling")
+    @classmethod
+    def _within_the_registry(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Refuse an unknown field or an out-of-range value, naming the field."""
+        validate_sampling(value)
+        return value
+
+    def values(self) -> SamplingValues:
+        """The set values in their stored form, with cleared fields left out."""
+        return validate_sampling(self.sampling)
 
 
 class EndpointRead(BaseModel):
@@ -2932,6 +2975,8 @@ class RunRead(BaseModel):
     #: A self-hosted run's build and stated reasoning, frozen on its gateway route.
     model_quantization: str | None = None
     model_reasoning: SelfHostedReasoningRead | None = None
+    #: The self-hosted model's sampling frozen at submission; null is its default.
+    model_sampling: dict[str, float | int] | None = None
     #: Set when the run asked to continue until budget; None is single-turn.
     continuation: RunContinuationRead | None = None
 

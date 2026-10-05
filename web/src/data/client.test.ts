@@ -3043,6 +3043,8 @@ describe("self-hosted endpoints (ticket 144)", () => {
             judgeCertified: false,
             seenAt: "2026-09-02T10:05:00Z",
             loadOptions: null,
+            sampling: null,
+            samplingFields: [],
           },
         ],
       },
@@ -3324,6 +3326,95 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
       ggufVariant: "UD-IQ1_M",
       speculativeDecoding: true,
       serverBuild: "b10840-58670d128",
+    });
+  });
+
+  it("maps a model's sampling and the registry's fields", async () => {
+    const wire = {
+      endpoint_id: ENDPOINT_ID,
+      label: "studio box",
+      access: "relay",
+      server_kind: "unsloth_studio",
+      public_url: null,
+      relay_port: 20000,
+      has_upstream_key: true,
+      anthropic_dialect: true,
+      status: "connected",
+      created_at: "2026-09-02T10:00:00Z",
+      last_seen_at: "2026-09-02T10:05:00Z",
+      last_probe_at: "2026-09-02T10:05:00Z",
+      revoked_at: null,
+      probe_reason: null,
+      models: [
+        {
+          model_id: "qwen/qwen3.8-27b",
+          display_name: "Qwen 3.8 27B",
+          gateway_alias: ALIAS,
+          harbor_model_name: `openai/${ALIAS}`,
+          supports_tools: true,
+          supports_vision: false,
+          supports_reasoning: null,
+          context_length: 40553,
+          loaded: true,
+          judge_certified: false,
+          judge_certified_at: null,
+          judge_certification_reason: null,
+          seen_at: "2026-09-02T10:05:00Z",
+          disappeared_at: null,
+          sampling: { temperature: 0.6, top_p: 0.95 },
+          sampling_fields: [
+            {
+              name: "top_k",
+              label: "Top-k",
+              description: "Sample only from this many likeliest tokens; 0 turns it off.",
+              kind: "int",
+              minimum: 0,
+              maximum: null,
+              exclusive_minimum: false,
+              protocols: ["openai_compatible"],
+            },
+          ],
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify([wire]), { status: 200 })),
+    );
+
+    const [endpoint] = await client.fetchEndpoints();
+
+    expect(endpoint.models[0].sampling).toEqual({ temperature: 0.6, top_p: 0.95 });
+    expect(endpoint.models[0].samplingFields).toEqual([
+      {
+        name: "top_k",
+        label: "Top-k",
+        description: "Sample only from this many likeliest tokens; 0 turns it off.",
+        kind: "int",
+        minimum: 0,
+        maximum: null,
+        exclusiveMinimum: false,
+        protocols: ["openai_compatible"],
+      },
+    ]);
+  });
+
+  it("puts a model's sampling with cleared fields as null", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.setEndpointModelSampling(ENDPOINT_ID, ALIAS, {
+      temperature: 0.6,
+      top_k: null,
+    });
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toMatch(
+      new RegExp(`/settings/endpoints/${ENDPOINT_ID}/models/${ALIAS}/sampling$`),
+    );
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body)).toEqual({
+      sampling: { temperature: 0.6, top_k: null },
     });
   });
 

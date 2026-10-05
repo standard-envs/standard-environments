@@ -421,6 +421,19 @@ def test_direct_admission_blocker_changes_its_source_identity() -> None:
     assert custom_agent_source_sha256(blocked) != custom_agent_source_sha256(binding)
 
 
+def test_run_sampling_fields_change_a_direct_agents_source_identity() -> None:
+    """The binding decides which request parameters the agent takes from a run."""
+    from ge_core.harbor.custom_agents import (
+        CUSTOM_AGENT_BINDINGS,
+        custom_agent_source_sha256,
+    )
+
+    binding = next(b for b in CUSTOM_AGENT_BINDINGS if not b.run_sampling_fields)
+    bound = replace(binding, run_sampling_fields=("temperature",))
+
+    assert custom_agent_source_sha256(bound) != custom_agent_source_sha256(binding)
+
+
 def test_direct_admission_plan_uses_the_local_litellm_import_map(
     monkeypatch: pytest.MonkeyPatch, fresh_registry_time: datetime
 ) -> None:

@@ -3810,6 +3810,54 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(screen.getByLabelText(/context length/i)).toBeInTheDocument();
   });
 
+  it("shows the sampling fields for any self-hosted model and saves through the action", async () => {
+    const user = userEvent.setup();
+    const onSetModelSampling = vi.fn(async () => {});
+    const pending = vi.fn();
+    // `loadOptions` null: a server kind with no load form still gets sampling.
+    const endpoint = studioEndpoint(null);
+    const withSampling: ModelEndpoint = {
+      ...endpoint,
+      models: endpoint.models.map((row) => ({
+        ...row,
+        sampling: { temperature: 0.6 },
+        samplingFields: [
+          {
+            name: "temperature",
+            label: "Temperature",
+            description: "Randomness of each token choice.",
+            kind: "float" as const,
+            minimum: 0,
+            maximum: 2,
+            exclusiveMinimum: false,
+            protocols: ["openai_compatible", "anthropic_compatible"],
+          },
+        ],
+      })),
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([studioAgent()])}
+        targets={[{ harness: "goose", providerModelId: ALIAS }]}
+        onTargetsChange={vi.fn()}
+        endpoints={[withSampling]}
+        onSetModelSampling={onSetModelSampling}
+        onModelSamplingPending={pending}
+      />,
+    );
+    const form = screen.getByRole("form", { name: /^Sampling for / });
+    const temperature = within(form).getByLabelText(/Temperature/);
+    expect(temperature).toHaveValue("0.6");
+    expect(screen.queryByLabelText(/context length/i)).toBeNull();
+    await user.clear(temperature);
+    await user.type(temperature, "1");
+    expect(pending).toHaveBeenLastCalledWith(ALIAS, true, expect.any(String));
+    await user.click(within(form).getByRole("button", { name: "Save sampling" }));
+    expect(onSetModelSampling).toHaveBeenCalledWith(endpoint.id, ALIAS, {
+      temperature: 1,
+    });
+  });
+
   it("re-checks endpoint state through onStudioLoadSettled when polling gives up (PR 409 round 3)", async () => {
     vi.useFakeTimers();
     const settled = vi.fn(async () => {});

@@ -156,6 +156,11 @@ export interface ActionMap {
     gatewayAlias: string,
     declaredQuantization: string | null,
   ) => Promise<void>;
+  "endpoints.setSampling": (
+    endpointId: string,
+    gatewayAlias: string,
+    sampling: Readonly<Record<string, number | null>>,
+  ) => Promise<void>;
   /** `undefined` is a host that omitted this write (NOOP_SYNC), per
    *  `endpoints.create`; the form treats it as "unavailable here". */
   "endpoints.load": (
@@ -228,6 +233,7 @@ export const ACTION_CAPABILITY: Readonly<
   "endpoints.refresh": null,
   "endpoints.certifyJudge": null,
   "endpoints.declareQuantization": null,
+  "endpoints.setSampling": null,
   "endpoints.load": null,
   "endpoints.unload": null,
   "endpoints.loadProgress": null,

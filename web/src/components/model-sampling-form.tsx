@@ -1,0 +1,174 @@
+"use client";
+
+/**
+ * Sampling for runs on one self-hosted model. The fields come from the API's
+ * registry (`model.samplingFields`); a blank field uses the server's default.
+ */
+
+import { useEffect, useId, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { EndpointModel, SamplingField, SamplingValues } from "@/contracts";
+
+const FIELD =
+  "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
+const ANTHROPIC = "anthropic_compatible";
+const ACTION_UNAVAILABLE = "Sampling cannot be saved in this view.";
+
+export interface ModelSamplingFormProps {
+  endpointId: string;
+  model: EndpointModel;
+  onSave: (
+    endpointId: string,
+    gatewayAlias: string,
+    sampling: Readonly<Record<string, number | null>>,
+  ) => Promise<void>;
+  /** Mirrors unsaved or in-flight edits under this form's own id, so a launch
+   *  gate can wait for the save and tell two forms on one model apart. */
+  onPendingChange?: (pending: boolean, formId: string) => void;
+}
+
+/** The accepted range in words, e.g. "0 to 2" or "above 0, up to 1". */
+function rangeText(field: SamplingField): string {
+  const lower = field.exclusiveMinimum
+    ? `above ${field.minimum}`
+    : `${field.minimum}`;
+  if (field.maximum === null) return `${lower} or more`;
+  return field.exclusiveMinimum
+    ? `${lower}, up to ${field.maximum}`
+    : `${lower} to ${field.maximum}`;
+}
+
+/** A typed value as the number to save, `null` for blank, or why it is refused. */
+function parseField(
+  field: SamplingField,
+  text: string,
+): { value: number | null } | { error: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return { value: null };
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return { error: `${field.label} must be a number` };
+  if (field.kind === "int" && !Number.isInteger(value)) {
+    return { error: `${field.label} must be a whole number` };
+  }
+  const below = field.exclusiveMinimum
+    ? value <= field.minimum
+    : value < field.minimum;
+  if (below || (field.maximum !== null && value > field.maximum)) {
+    return { error: `${field.label} must be ${rangeText(field)}` };
+  }
+  return { value };
+}
+
+function stored(sampling: SamplingValues | null | undefined, name: string): string {
+  const value = sampling?.[name];
+  return value === undefined ? "" : String(value);
+}
+
+export function ModelSamplingForm({
+  endpointId,
+  model,
+  onSave,
+  onPendingChange,
+}: ModelSamplingFormProps) {
+  const fields = model.samplingFields ?? [];
+  const baseId = useId();
+  // Edits are kept per field; an untouched field follows the model's saved value.
+  const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const text = (field: SamplingField) =>
+    edits[field.name] ?? stored(model.sampling, field.name);
+  const dirty = fields.some(
+    (field) => text(field).trim() !== stored(model.sampling, field.name),
+  );
+  const pending = saving || dirty;
+  const onPendingChangeRef = useRef(onPendingChange);
+  useEffect(() => {
+    onPendingChangeRef.current = onPendingChange;
+  });
+  useEffect(() => {
+    onPendingChangeRef.current?.(pending, baseId);
+  }, [pending, baseId]);
+  // An unmount mid-save clears the gate, which is safe: the server serializes a
+  // save with a submission (`_hold_sampling`), so a run launched then waits for
+  // the save and freezes its values (review, 2026-10-04).
+  useEffect(() => () => onPendingChangeRef.current?.(false, baseId), [baseId]);
+  if (fields.length === 0) return null;
+
+  const parsed = fields.map((field) => ({ field, result: parseField(field, text(field)) }));
+  const firstError = parsed.find(({ result }) => "error" in result)?.result;
+
+  async function save() {
+    const sampling: Record<string, number | null> = {};
+    for (const { field, result } of parsed) {
+      if ("error" in result) return;
+      sampling[field.name] = result.value;
+    }
+    setSaving(true);
+    setFailure(null);
+    try {
+      await onSave(endpointId, model.gatewayAlias, sampling);
+      setEdits({});
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : ACTION_UNAVAILABLE);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      className="grid min-w-0 gap-1"
+      aria-label={`Sampling for ${model.displayName}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div className="grid grid-cols-3 items-start gap-1.5">
+        {fields.map((field) => {
+          const hintId = `${baseId}-${field.name}`;
+          return (
+            <label key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
+              {field.label}
+              <input
+                className={FIELD}
+                inputMode="decimal"
+                placeholder="server default"
+                value={text(field)}
+                disabled={saving}
+                aria-describedby={hintId}
+                onChange={(event) =>
+                  setEdits((current) => ({ ...current, [field.name]: event.target.value }))
+                }
+              />
+              <span id={hintId} className="text-[10px] leading-snug text-faint">
+                {rangeText(field)}. {field.description}
+                {field.protocols.includes(ANTHROPIC)
+                  ? ""
+                  : " Not applied for agents that use the Anthropic protocol, such as Claude Code."}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <Button
+          type="submit"
+          variant="ghost"
+          size="sm"
+          disabled={saving || !dirty || firstError !== undefined}
+        >
+          {saving ? "Saving…" : "Save sampling"}
+        </Button>
+        <p className="min-w-0 text-[10.5px] text-faint" role="status">
+          {firstError && "error" in firstError
+            ? firstError.error
+            : failure ??
+              "Sent on every request of a run that does not set its own. Blank uses the server default."}
+        </p>
+      </div>
+    </form>
+  );
+}

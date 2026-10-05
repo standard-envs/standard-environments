@@ -2299,6 +2299,18 @@ export function useVault(
         );
         await invalidatePrivateMetadata();
       },
+      "endpoints.setSampling": async (
+        endpointId: string,
+        gatewayAlias: string,
+        sampling: Readonly<Record<string, number | null>>,
+      ) => {
+        // A save the gateway did not confirm hides the model: re-read either way.
+        try {
+          await api.setEndpointModelSampling(endpointId, gatewayAlias, sampling);
+        } finally {
+          await invalidatePrivateMetadata();
+        }
+      },
       "endpoints.load": async (
         endpointId: string,
         gatewayAlias: string,

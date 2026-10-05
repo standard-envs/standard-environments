@@ -84,6 +84,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.endpoints import (
     SelfHostedAliasFacts,
+    judge_sampling,
     owned_alias_facts,
     self_hosted_route_refusal,
 )
@@ -133,6 +134,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
+from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
 from ge_core.models.credential import (
@@ -161,6 +163,7 @@ from ge_core.models.platform_gateway_providers import (
     normalize_platform_gateway_model,
 )
 from ge_core.models.review import ReviewState
+from ge_core.models.sampling import SamplingValues, carried_sampling
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -284,6 +287,8 @@ class PlatformGatewayIntent:
     judge_model_quantization: str | None = None
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
+    model_sampling: SamplingValues | None = None
+    judge_model_sampling: SamplingValues | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -307,6 +312,8 @@ class PlatformGatewayIntent:
             self.judge_model_quantization,
             self.credential_id,
             self.upstream_model,
+            self.model_sampling or None,
+            self.judge_model_sampling or None,
         )
 
     def route_row(
@@ -326,6 +333,8 @@ class PlatformGatewayIntent:
             judge_model_quantization=self.judge_model_quantization,
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
+            model_sampling=self.model_sampling,
+            judge_model_sampling=self.judge_model_sampling,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -459,6 +468,7 @@ def _platform_gateway_intent(
         )
     facts = self_hosted or {}
     model_quantization: str | None = None
+    model_sampling: SamplingValues | None = None
     reasoning: tuple[bool | None, str | None] = (None, None)
     try:
         if is_self_hosted_alias(model):
@@ -481,6 +491,11 @@ def _platform_gateway_intent(
                 facts[model].default_reasoning_effort,
             )
             plan = registry.self_hosted_plan(harnesses, model)
+            # Only what the route's protocol carries is recorded: top-k set on
+            # the model never reaches the server on the Anthropic route.
+            model_sampling = carried_sampling(
+                facts[model].sampling, plan.protocol.value
+            )
         else:
             if not is_platform_gateway_model(model):
                 raise JobSubmissionRefused(
@@ -503,6 +518,8 @@ def _platform_gateway_intent(
         judge_model_quantization=judge_model_quantization,
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
+        model_sampling=model_sampling,
+        judge_model_sampling=judge_sampling(facts, judge_model),
     )
 
 
@@ -642,6 +659,7 @@ async def _litellm_byok_intent(
             ),
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
+            judge_model_sampling=judge_sampling(self_hosted, judge_model),
             credential_id=credential.credential_id,
             credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
@@ -698,6 +716,7 @@ async def _litellm_byok_intent(
         plan=plan,
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
+        judge_model_sampling=judge_sampling(self_hosted, judge_model),
         credential_id=credential.credential_id,
         credential_secret_ref=admitted_ref,
         provider=credential.provider,
@@ -812,7 +831,11 @@ async def _readmit_self_hosted_route(
         judge_model=source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
+        model_sampling=source.model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
+        protocol=source.protocol,
         require_snapshot_match=True,
+        hold_sampling=True,
     )
     if reason is not None:
         raise JobSubmissionRefused(reason)
@@ -858,6 +881,8 @@ async def _retry_gateway_route(
         judge_model_quantization=source.judge_model_quantization,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
+        model_sampling=source.model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),
@@ -907,7 +932,9 @@ async def _regrade_judge_route(
     assert judge_selector is not None
     outer = provider.judge_route_wrapper or provider.harbor_model_prefix
     alias = judge_selector.removeprefix(f"{outer}/")
-    facts = await owned_alias_facts(session, user_id=user_id, aliases=[alias])
+    facts = await owned_alias_facts(
+        session, user_id=user_id, aliases=[alias], hold_sampling=True
+    )
     judge_model, quantization = _gateway_judge_intent(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
@@ -920,6 +947,9 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
+        # `model` is the judge here, so admission compares both to its sampling.
+        model_sampling=judge_sampling(facts, judge_model),
+        judge_model_sampling=judge_sampling(facts, judge_model),
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
@@ -2366,6 +2396,8 @@ def _incompatible_active_fields(
             active.gateway_route.judge_model_quantization,
             active.gateway_route.credential_id,
             active.gateway_route.upstream_model,
+            active.gateway_route.model_sampling or None,
+            active.gateway_route.judge_model_sampling or None,
         )
         if active.gateway_route is not None
         else None
@@ -2483,6 +2515,7 @@ def task_job_config(
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
     continuation: ContinuationPlan | None = None,
+    model_sampling: SamplingValues | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2542,6 +2575,10 @@ def task_job_config(
         mapped = continuation.kwargs.get(entry["name"]) if continuation else None
         if mapped:
             entry.setdefault("kwargs", {}).update(mapped)
+        # An agent that sends its own sampling is handed the run's instead.
+        sampling = run_sampling_kwargs(entry["name"], model_sampling)
+        if sampling:
+            entry.setdefault("kwargs", {}).update(sampling)
         version = (harness_versions or {}).get(entry["name"])
         release = harness_release(entry["name"])
         if version is not None and release is not None:
@@ -2669,7 +2706,12 @@ async def submit_task_job(
         if is_self_hosted_alias(value)
     }
     self_hosted_facts = (
-        await owned_alias_facts(session, user_id=submitted_by, aliases=named_aliases)
+        await owned_alias_facts(
+            session,
+            user_id=submitted_by,
+            aliases=named_aliases,
+            hold_sampling=True,
+        )
         if submitted_by is not None and named_aliases
         else {}
     )
@@ -3100,6 +3142,7 @@ async def submit_task_job(
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         agent_kwargs=agent_kwargs,
+        model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,
         release_digests=digests,
         continuation=plan_continuation(

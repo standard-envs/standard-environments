@@ -4,6 +4,7 @@ import type { Run } from "@/data/runs-client";
 
 import {
   runContinuationLabel,
+  runSamplingLabel,
   runModelLabel,
   runReasoningLabel,
 } from "./completed-runs-table";
@@ -90,6 +91,16 @@ describe("runReasoningLabel", () => {
         }),
       ),
     ).toBe("model default: high");
+  });
+});
+
+describe("runSamplingLabel", () => {
+  it("names the sampling a run froze and stays silent for the server default", () => {
+    expect(runSamplingLabel(run())).toBeNull();
+    expect(runSamplingLabel(run({ modelSampling: {} }))).toBeNull();
+    expect(
+      runSamplingLabel(run({ modelSampling: { temperature: 0.6, top_p: 0.95 } })),
+    ).toBe("temperature 0.6 · top_p 0.95");
   });
 });
 

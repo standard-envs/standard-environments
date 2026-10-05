@@ -25,10 +25,10 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/local-docker-pin-build-contexts"
-  at: "2026-10-03T18:06:36Z"
-  details: "Docker-lane image pins (2026-10-03): one clause on how the pinned Docker environment projects. Earlier: OKF sweep (2026-10-02): the backfill CLI is ge-ingest; task lookup reads stored tasks first and a host bundle root only when named; the attempts axis has four outcomes with no_answer a subset of scored; void is defined by the run_groups.py query; trial-artifacts staging noted."
-  method: "Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
+  by: "claude/self-hosted-sampling"
+  at: "2026-10-04T21:20:00Z"
+  details: "Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
+  method: "Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -311,8 +311,11 @@ resolved configuration labels, keeping unresolved targets visible without
 repeating targets already represented by resolved configurations.
 
 A self-hosted run never resolves an evaluation configuration, so `RunRead` also
-carries `model_quantization` and `model_reasoning` (`supports`, `default_effort`)
-read from its frozen `job_gateway_routes` row, null for any non-self-hosted route.
+carries `model_quantization`, `model_reasoning` (`supports`, `default_effort`)
+and, since 2026-10-04, `model_sampling` (the set fields only, null for the server's
+default), read from its frozen `job_gateway_routes` row, null for any
+non-self-hosted route. The completed-runs view shows the sampling under the model
+(`runSamplingLabel`).
 The completed-runs view appends `· <quant>` to the submitted alias unless the
 alias already ends in the quant, and replaces `provider default` with the model's
 stated reasoning: `model default: <effort>`, `model default (reasoning)`, or
