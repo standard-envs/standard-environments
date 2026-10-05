@@ -86,7 +86,7 @@ dependencies = [
 ]
 
 [build-system]
-requires = ["hatchling==1.32.4"]
+requires = ["hatchling==1.32.0"]
 build-backend = "hatchling.build"
 
 # The `harbor` extra is a PEP 508 direct reference (`harbor @ git+...@<sha>`),
