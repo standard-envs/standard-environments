@@ -192,6 +192,31 @@ function writeTrial(
 }
 
 describe("trial extraction credential boundary", () => {
+  it.each([
+    "agent/trajectory.json",
+    "result.json",
+    "lock.json",
+    "verifier/reward.json",
+    "verifier/reward-details.json",
+    "agent",
+    "verifier",
+  ])("refuses an artifact symlink outside its job: %s", (artifact) => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-link-escape-"));
+    const jobDir = join(root, "job");
+    const outDir = join(root, "out");
+    writeTrial(jobDir);
+    const path = join(jobDir, "widget__ABC123", artifact);
+    const outside = join(root, "job-sibling-artifact");
+    if (existsSync(path)) renameSync(path, outside);
+    else writeFileSync(outside, JSON.stringify({ marker: "outside-job-data" }));
+    symlinkSync(outside, path);
+
+    expect(() => extractTrials([jobDir], { outputRoot: outDir })).toThrow(
+      /artifact path escapes its Harbor job/,
+    );
+    expect(readdirSync(join(outDir, "trials"))).toEqual([]);
+  });
+
   it("scrubs escaped and structured auth material before stored bytes are written", () => {
     const root = temporaryRoot(join(tmpdir(), "ge-extract-"));
     const jobDir = join(root, "job");

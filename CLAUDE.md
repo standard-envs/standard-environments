@@ -30,7 +30,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Dependencies and migrations
 
 1. Pin every dependency with `==`.
-2. Every new or updated package must be at least 14 days old when resolved.
+2. Every new or updated package must be at least 14 days old when resolved, except a principal-approved Aikido security fix with recorded advisories and an exact version or fixed release cutoff.
 3. Keep exactly one Alembic head.
 
 ## Database

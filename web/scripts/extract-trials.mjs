@@ -35,7 +35,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -50,10 +50,16 @@ const OUT_VERDICTS = join(ROOT, "src", "data", "real", "verdicts.json");
 const OUT_GATES = join(ROOT, "src", "data", "real", "gates.json");
 const GATE_SNAPSHOT_SOURCE = "validity_gate_results via ValidityGateRead";
 
-function readJson(path, artifactKind) {
+/** Read an artifact only when its canonical path remains inside its job. */
+function readJson(path, artifactKind, jobRoot) {
   if (!existsSync(path)) return null;
+  const canonical = realpathSync(path);
+  const withinJob = relative(jobRoot, canonical);
+  if (withinJob === ".." || withinJob.startsWith(`..${sep}`) || isAbsolute(withinJob)) {
+    throw new Error("artifact path escapes its Harbor job");
+  }
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    return JSON.parse(readFileSync(canonical, "utf8"));
   } catch {
     // A trial still being written has a truncated trajectory.json. That is a
     // real state (§8.4i tails a *running* trial), not a reason to abort the run.
@@ -180,24 +186,30 @@ function normalizeSourceIdentity(value, replacements, field = null) {
   return value;
 }
 
+/** Collect job-confined artifacts and normalize their public identities. */
 function collect(jobDir, taskIdentities) {
   const records = [];
+  const sourceJobIdentity = resolve(jobDir);
+  const canonicalJobIdentity = realpathSync(sourceJobIdentity);
   for (const entry of readdirSync(jobDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(jobDir, entry.name);
-    const trajectory = readJson(join(dir, "agent", "trajectory.json"), "trajectory");
+    const trajectory = readJson(
+      join(dir, "agent", "trajectory.json"), "trajectory", canonicalJobIdentity,
+    );
     if (!trajectory) continue;
 
-    const result = readJson(join(dir, "result.json"), "result");
-    const lock = readJson(join(dir, "lock.json"), "lock");
-    const reward = readJson(join(dir, "verifier", "reward.json"), "reward");
+    const result = readJson(join(dir, "result.json"), "result", canonicalJobIdentity);
+    const lock = readJson(join(dir, "lock.json"), "lock", canonicalJobIdentity);
+    const reward = readJson(
+      join(dir, "verifier", "reward.json"), "reward", canonicalJobIdentity,
+    );
     const rewardDetails = readJson(
       join(dir, "verifier", "reward-details.json"),
       "reward details",
+      canonicalJobIdentity,
     );
 
-    const sourceJobIdentity = resolve(jobDir);
-    const canonicalJobIdentity = realpathSync(sourceJobIdentity);
     const id = trialId(result, entry.name);
     const safeJobIdentity = stableJobIdentity(result);
     const sourceTrialIdentity = resolve(dir);

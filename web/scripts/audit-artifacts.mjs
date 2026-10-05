@@ -649,6 +649,8 @@ export function auditArtifactPaths(
   paths,
   { exactSecrets = [], copyTo = null, writeArtifact = writeFileSync } = {},
 ) {
+  // Aikido 43678202: roots are operator-selected CLI inputs, not HTTP parameters.
+  // Descendant symlinks are reported without reading them; copies quarantine them.
   const roots = paths.map((path) => resolve(path));
   if (roots.length === 0) throw new TypeError("at least one artifact path is required");
   const destination = copyTo === null ? null : resolve(copyTo);
