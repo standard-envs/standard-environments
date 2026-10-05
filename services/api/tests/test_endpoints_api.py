@@ -626,7 +626,10 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
         refused = await client.post(
             f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
         )
-        assert refused.status_code == 409 and "alpha" in refused.text
+        assert refused.status_code == 409
+        # The owner reads the model's own name, never the internal gateway alias.
+        assert "Alpha" in refused.json()["detail"]
+        assert "sh-" not in refused.json()["detail"]
         listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
         # The deployment that did register has its row; the refused one does not.
         assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
@@ -4207,3 +4210,52 @@ async def test_a_refused_legacy_deployment_is_logged_under_its_own_name(
         lines
     )
     assert not any("refused sh-0000-new" in line for line in lines), lines
+
+
+async def test_a_refresh_registers_one_model_at_a_time(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Each gateway write reloads the pod's whole router; overlapping writes race."""
+    import asyncio
+
+    headers = as_user(users["contributor"])
+    three = json.loads(json.dumps(LMSTUDIO_V1))
+    three["models"] += [
+        {"type": "llm", "key": "alpha", "display_name": "Alpha"},
+        {"type": "llm", "key": "beta", "display_name": "Beta"},
+    ]
+    api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (200, three)
+    in_flight = peak = 0
+
+    async def gateway(request: httpx.Request) -> httpx.Response:
+        """Record how many registrations overlap."""
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+        ),
+    )
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        done = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert done.status_code == 200, done.text
+        assert peak == 1
+    finally:
+        api_app.state.services = services

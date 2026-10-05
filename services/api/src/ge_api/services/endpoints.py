@@ -1226,13 +1226,14 @@ async def refresh_endpoint(
             )
     await session.flush()
     if refused or unconfirmed:
-        names = ", ".join(sorted(row.gateway_alias for row in refused + unconfirmed))
+        names = ", ".join(sorted(row.display_name for row in refused + unconfirmed))
         raise EndpointRefused(f"the gateway did not confirm {names}; refresh again")
     return endpoint, result
 
 
-#: Gateway registrations in flight per refresh; each targets a distinct alias.
-_GATEWAY_CONCURRENCY = 8
+#: One gateway write at a time: each reloads the pod's whole router, and overlapping
+#: reloads made LiteLLM report saved models as not live (2026-10-05).
+_GATEWAY_CONCURRENCY = 1
 
 
 async def _register_models(
@@ -1555,7 +1556,7 @@ async def _register_sampling(
         # refresh, so no run records the stored ones until a refresh re-registers.
         row.disappeared_at = datetime.now(UTC)
         raise EndpointRefused(
-            f"the gateway did not confirm sampling for {row.gateway_alias}; "
+            f"the gateway did not confirm sampling for {row.display_name}; "
             "refresh the endpoint to restore the model"
         )
 

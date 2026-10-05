@@ -935,3 +935,31 @@ async def test_a_key_too_uniform_to_mask_drops_the_detail() -> None:
 
     assert caught.value.status_code == 500
     assert caught.value.detail is None
+
+
+async def test_an_update_saved_before_the_pod_reloads_counts_as_registered() -> None:
+    """LiteLLM 1.97.0: the DB write is durable; only this pod's reload lagged."""
+    saved = (
+        "Model update was saved to the database, but the model id(s) ['sh-a'] are not "
+        "live in this pod's router after the reload and are not being served by this "
+        "pod. Other pods reload on their own interval."
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer every update with the reload-degraded 500."""
+        assert request.url.path == "/model/update"
+        return httpx.Response(500, json={"error": {"message": saved, "code": "500"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        await proxy.add_model(
+            ModelRegistration(
+                alias="sh-a",
+                upstream_model="openai/m",
+                api_base="https://studio.example/v1",
+                user_id="u",
+                endpoint_id=UUID(int=1),
+            )
+        )

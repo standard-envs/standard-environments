@@ -315,10 +315,16 @@ class LiteLlmProxyClient:
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()
         response = await self._request(
-            "POST", "/model/update", json=payload, accept_missing_model=True
+            "POST",
+            "/model/update",
+            json=payload,
+            accept_missing_model=True,
+            accept_saved_not_live=True,
         )
         if self._is_missing_model_response(response):
-            await self._request("POST", "/model/new", json=payload)
+            await self._request(
+                "POST", "/model/new", json=payload, accept_saved_not_live=True
+            )
 
     async def delete_model(self, alias: str) -> None:
         await self._request(
@@ -612,6 +618,7 @@ class LiteLlmProxyClient:
         json: Mapping[str, Any] | None = None,
         accept_missing_key: bool = False,
         accept_missing_model: bool = False,
+        accept_saved_not_live: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         if self._identity_token_provider is not None:
@@ -645,7 +652,12 @@ class LiteLlmProxyClient:
             missing_model = accept_missing_model and self._is_missing_model_response(
                 response
             )
-            if not (missing_key or missing_model):
+            saved = accept_saved_not_live and self._is_saved_not_live_response(response)
+            if saved:
+                logger.info(
+                    "gateway saved %s; its pod had not reloaded it yet", endpoint
+                )
+            if not (missing_key or missing_model or saved):
                 response.raise_for_status()
         except httpx.HTTPError as exc:
             status = (
@@ -684,6 +696,21 @@ class LiteLlmProxyClient:
             isinstance(error, dict)
             and error.get("code") == "404"
             and "No keys found" in str(error.get("message", ""))
+        )
+
+    @staticmethod
+    def _is_saved_not_live_response(response: httpx.Response) -> bool:
+        """LiteLLM 1.97.0's reload-degraded 500: the DB write is durable, and only the
+        handling pod's reload lagged (model_management_endpoints.py:1993)."""
+        if response.status_code != 500:
+            return False
+        try:
+            error = response.json().get("error")
+        except (AttributeError, ValueError):
+            return False
+        message = error.get("message") if isinstance(error, dict) else None
+        return isinstance(message, str) and bool(
+            re.match(r"Model \w+ was saved to the database, but ", message)
         )
 
     @staticmethod
