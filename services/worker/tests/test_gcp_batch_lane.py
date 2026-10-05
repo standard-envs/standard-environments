@@ -328,3 +328,36 @@ async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> Non
     assert await service.admit() == []
     await session.refresh(waiting)
     assert waiting.status is RunStatus.PENDING
+
+
+async def test_the_vm_ceiling_binds_a_default_lane_that_holds_vms(
+    session, users
+) -> None:
+    """With `GE_RUNNER__ENVIRONMENT=gcpbatch` the VM lane is this worker's default, so
+    its claims take the local branch; `max_concurrent_vms` bounds that branch too."""
+    from dataclasses import replace
+
+    from test_durability import FakeRunner, make_service
+
+    from ge_core.config import Settings
+    from ge_worker.settings import WorkerSettings
+    from ge_worker.testing import make_admissible
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        WorkerSettings(kinds=["harbor_run"], max_concurrent_vms=1, max_running_jobs=10),
+    )
+    service._services = replace(
+        service._services,
+        settings=Settings(runner={"environment": "gcpbatch"}),
+        runners={},
+    )
+    first = await _enqueue(session, "gcpbatch")
+    second = await _enqueue(session, "gcpbatch")
+    await make_admissible(session)
+    await session.commit()
+
+    admitted = await service.admit()
+
+    assert len(admitted) == 1 and set(admitted) <= {first.job_id, second.job_id}

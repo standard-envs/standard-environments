@@ -4947,6 +4947,11 @@ class JobService:
                 # gcpbatch, and `lanes.py` has no shared row with `uses_vm` False. A
                 # lane that holds no VM gets its own cap with its row, not this one.
                 cap_remote = cap_vms if remote else 0
+                # A default lane whose job holds a VM (gcpbatch as the default) claims
+                # through the local branch and is bounded by both caps.
+                local_holds_vm = local in VM_LANES
+                if local_holds_vm:
+                    cap_local = min(cap_local, cap_vms)
                 await self._warn_if_capacity_exhausted(
                     session,
                     running_count=running_local,
@@ -5001,6 +5006,9 @@ class JobService:
                         )
                         if claimed is not None:
                             cap_local -= 1
+                            if local_holds_vm:
+                                cap_vms -= 1
+                                cap_remote = min(cap_remote, cap_vms)
                     if claimed is None and cap_remote > 0:
                         claimed = await store.claim(
                             session,
@@ -5014,6 +5022,8 @@ class JobService:
                         if claimed is not None:
                             cap_remote -= 1
                             cap_vms -= 1
+                            if local_holds_vm:
+                                cap_local = min(cap_local, cap_vms)
                     if claimed is None:
                         break
                     _reserve_admitted_trials(claimed)
