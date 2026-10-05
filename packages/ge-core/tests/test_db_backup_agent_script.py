@@ -934,6 +934,16 @@ def test_a_drive_agent_from_before_mirrors_must_name_its_mirror_folder(
     assert not (Path(mac.env["HOME"]) / "Backups").exists()
 
 
+def test_a_mirror_folder_shared_with_the_cas_is_refused(mac: Mac) -> None:
+    """Review: one folder would take its own lock twice and block every mirror."""
+    mac.env["GE_BACKUP_MIRROR_DEST"] = mac.env["GE_BACKUP_CAS_DEST"]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRROR_DEST" in done.stderr
+
+
 def test_a_malformed_mirror_is_refused_before_installing(mac: Mac) -> None:
     """A mirror is bucket/prefix, with no '..' to climb out of the mirror folder."""
     mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/../etc"

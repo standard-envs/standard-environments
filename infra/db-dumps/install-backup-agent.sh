@@ -50,6 +50,11 @@ if [[ -z "${GE_BACKUP_MIRROR_DEST:-}" &&
   exit 2
 fi
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
+# Each folder takes its own lock, and one run cannot hold the same folder's lock twice.
+if [[ "${mirror_dest%/}" == "${cas_dest%/}" ]]; then
+  echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
+  exit 2
+fi
 # jobs/ is the batch bucket's run data (manifests, transcripts) and exists nowhere else.
 mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/skill2env}"
 [[ "${mirrors}" =~ [^[:space:]] ]] || {
