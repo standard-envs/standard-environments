@@ -229,20 +229,33 @@ def test_an_unchecked_copy_left_by_a_killed_run_is_checked_next_night(mac: Mac) 
     """A killed run's marker stays, so its copies are hashed by the next night."""
     copy = _bucket(mac, b"wrong bytes", b"wrong bytes")
     os.utime(copy, (CREATED, CREATED))
-    since = mac.root / "ge-cas" / ".ge-cas-since"
-    since.touch()
-    os.utime(since, (time.time() - 100, time.time() - 100))
+    before = mac.root / "ge-cas" / ".ge-cas-before"
+    before.write_text("")  # the killed run's listing, taken before its copy
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 1
-    assert not copy.exists() and not since.exists()
+    assert not copy.exists() and not before.exists()
 
 
 def test_first_copies_are_checked_whatever_gcloud_prints(mac: Mac) -> None:
     """PR 703 review: new files are found on disk, not in gcloud's progress lines."""
     copy = _bucket(mac, b"wrong bytes under a good name", None)
     mac.env["FAKE_QUIET"] = "1"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+
+
+def test_first_copies_are_checked_whatever_the_disk_clock_records(mac: Mac) -> None:
+    """PR 703 review: on a coarse-timestamp drive a copy can tie a marker's time."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+    # A leftover time marker not older than the copy, as a 2 s clock can make it.
+    marker = mac.root / "ge-cas" / ".ge-cas-since"
+    marker.touch()
+    os.utime(marker, (time.time() + 3600, time.time() + 3600))
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 

@@ -77,11 +77,11 @@ cas_prepare() {
 # names; a verified local copy is never replaced, and nothing good is ever deleted.
 cas_copy() {
   local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256" status=0
-  local since="${cas_dest}/.ge-cas-since" fresh="${cas_dest}/.ge-cas-fresh"
+  local before="${cas_dest}/.ge-cas-before" fresh="${cas_dest}/.ge-cas-fresh"
   local copylog="${cas_dest}/.ge-cas-copy.log" differ="${cas_dest}/.ge-cas-differ"
-  # Every file changed after this marker (find compares to the nanosecond) is hashed; a killed
-  # run leaves it, so its copies are checked next night.
-  [[ -f "${since}" ]] || touch "${since}"
+  # What was here before the copy; anything else afterwards is a first copy to hash, whatever the
+  # drive's clock. A killed run leaves this list, so its copies are checked next night.
+  [[ -f "${before}" ]] || find "${dst}" -type f | LC_ALL=C sort >"${before}"
   # Pass 1 copies only what is missing. It keeps fd 8: while it writes here, no run may start.
   gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >"${copylog}" 2>&1 &
   copier=$!
@@ -104,7 +104,7 @@ cas_copy() {
   copier=""
   # Under the floor, repairs would only add more; the marker keeps the new copies for next night.
   [[ -z "${cas_note}" ]] || return 1
-  find "${dst}" -type f -newercm "${since}" >"${fresh}"
+  find "${dst}" -type f | LC_ALL=C sort | LC_ALL=C comm -13 "${before}" - >"${fresh}"
   # Pass 2 lists local files whose size or mtime differ from the cloud's, in a file: a long list
   # in the environment would exceed macOS's exec limit.
   if ! gcloud storage rsync --recursive --dry-run "${src}" "${dst}" >"${differ}" 2>&1 8>&-; then
@@ -112,7 +112,7 @@ cas_copy() {
     rm -f "${differ}"
     return 1
   fi
-  GE_CAS_SINCE="${since}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
+  GE_CAS_BEFORE="${before}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
     GE_CAS_FLOOR_KB="${floor_kb}" python3 - <<'PY' 8>&- ||
 import datetime, hashlib, os, re, subprocess, sys, tempfile
 
@@ -149,7 +149,7 @@ for local in fresh:
         print(f"ge-backup: {local} did not hash to its name; removed the fresh copy")
         failed = True
 os.remove(os.environ["GE_CAS_FRESH"])
-os.remove(os.environ["GE_CAS_SINCE"])
+os.remove(os.environ["GE_CAS_BEFORE"])
 
 def fetch(url, local, name):
     """Download *url* into a temporary file of this run's own; its path if it hashes to *name*."""
