@@ -19,11 +19,13 @@ The phase host authenticates Docker to the configured Artifact Registry host bef
 
 Hosted provisioning is deferred to the infrastructure owners; this feature ships no Terraform resources.
 If they later provision isolated phase identities, assign them to `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` after hosted acceptance.
+Both settings validate service-account email syntax during configuration loading, before a runner can write credentials or launch work. Valid email syntax does not attest IAM permissions or job-scoped access.
 The generation identity can read inputs and write generation objects; the validation identity writes validation objects and accepted CAS bundles, and receives no user credential.
 Neither phase can overwrite control state or the other phase's result receipt; the worker owns that journal.
 Native Codex may append only a changed, valid same-account login to its sealed conversion secret; the worker compares the original launch login against the current owner vault under credential locks before publishing a replacement.
 The worker must reconcile the owner login and delete the private login channel before validation starts.
 The status transition waits for both durable reconciliation and a cleared secret version, including when deletion fails or a worker restarts.
+A missing generation job alone does not permit login reconciliation or deletion: it also needs a bound generation receipt or durable stop evidence. Launch rereads the login barrier after admission and refuses generation if reconciliation has completed.
 
 ## Isolation and resource policy
 
@@ -44,7 +46,7 @@ Each task is limited to 10,000 entries and 128 MiB; the archive permits eight ta
 Archive export and extraction enforce that aggregate bound and reject escaping paths, links and special files.
 A separate compressed bound includes tar and gzip overhead; validation reads at most that bound plus one byte before extraction.
 The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and cleanup sweep survive worker restarts; sweeps report and retain jobs and secrets absent from this database.
-Recovery refuses a new launch when its configured project or region differs from the persisted intent, leaving the journal intact. Restoring the matching configuration permits recovery; already running jobs remain pollable at their saved names. Completion receipts are limited to 4096 bytes before JSON parsing.
+Recovery refuses a new launch when its configured project or region differs from the persisted intent, leaving the journal intact. Restoring the matching configuration permits recovery; already running jobs remain pollable at their saved names. Completion receipts are limited to 4096 bytes and validation results to 64 KiB before JSON parsing.
 Known inactive live jobs are cancelled immediately; evidence retention applies only after a job becomes terminal.
 Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
 

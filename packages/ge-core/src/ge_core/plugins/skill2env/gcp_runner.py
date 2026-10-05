@@ -39,6 +39,7 @@ from ge_core.runner_contract import image_contract_digest, worker_runner_contrac
 
 SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
 MAX_GCP_AUTH_BYTES = 64 * 1024
+MAX_GCP_RESULT_BYTES = 64 * 1024
 
 
 def object_name(job_id: UUID, phase: str, file: str) -> str:
@@ -417,6 +418,14 @@ class Skill2EnvGcpRunner:
         await self._apply_auth_completion(state)
         if state.cancel_requested:
             return
+        if generation:
+            current = await self._state(self._handle(state))
+            if current.cancel_requested:
+                return
+            if current.auth_reconciled or current.secret_version is None:
+                raise ValueError(
+                    "Skill2Env generation credential was reconciled before launch"
+                )
         if self._batch_name(state.job_id, state.phase) != state.batch_name:
             raise ValueError("Skill2Env launch location differs from persisted intent")
         created_name = state.batch_name
@@ -442,11 +451,7 @@ class Skill2EnvGcpRunner:
         # never requires reading an already deleted login.
         if state.secret_version is None or state.auth_reconciled:
             return None
-        try:
-            view = await c.batch.get_job(self._phase_name(state, "generation"))
-        except BatchJobMissing:
-            view = None
-        if view is not None and view.state not in TERMINAL_STATES:
+        if not await self._generation_stopped(state):
             return None
         read = getattr(c.secrets, "read_secret_version", None)
         if read is None:
@@ -467,11 +472,7 @@ class Skill2EnvGcpRunner:
         state = ConversionHandle.model_validate_json(handle.external_ref or "")
         if state.secret_version is None:
             return
-        try:
-            view = await c.batch.get_job(self._phase_name(state, "generation"))
-        except BatchJobMissing:
-            view = None
-        if view is not None and view.state not in TERMINAL_STATES:
+        if not await self._generation_stopped(state):
             return
         state.auth_reconciled = True
         await self._save(state)
@@ -479,6 +480,22 @@ class Skill2EnvGcpRunner:
         await c.named.write(object_name(job_id, "control", "auth-deleted.json"), b"{}")
         state.secret_version = None
         await self._save(state)
+
+    async def _generation_stopped(self, state: ConversionHandle) -> bool:
+        """Require terminal provider state or durable proof for an absent creator."""
+        c = await self._clients()
+        try:
+            view = await c.batch.get_job(self._phase_name(state, "generation"))
+        except BatchJobMissing:
+            if (
+                state.auth_reconciled
+                or state.cancel_requested
+                or state.error
+                or state.status in (RunStatus.FAILED, RunStatus.CANCELLED)
+            ):
+                return True
+            return await self._phase_done(state.job_id, "generation")
+        return view.state in TERMINAL_STATES
 
     async def _phase_done(self, job_id: UUID, phase: str) -> bool:
         """Read completion only when its durable receipt binds this job and phase."""
@@ -607,9 +624,13 @@ class Skill2EnvGcpRunner:
         if state.status is not RunStatus.SUCCEEDED:
             return {}
         c = await self._clients()
-        result = GenerationResult.model_validate_json(
-            await c.named.read(object_name(state.job_id, "validation", "result.json"))
+        raw = await c.named.read_prefix(
+            object_name(state.job_id, "validation", "result.json"),
+            MAX_GCP_RESULT_BYTES + 1,
         )
+        if len(raw) > MAX_GCP_RESULT_BYTES:
+            raise ValueError("Skill2Env validation result is too large")
+        result = GenerationResult.model_validate_json(raw)
         if result.job_id != handle.job_id:
             raise ValueError("Skill2Env result identity mismatch")
         return result.model_dump(mode="json")

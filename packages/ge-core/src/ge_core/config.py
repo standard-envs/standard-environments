@@ -44,6 +44,8 @@ from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
 
+SERVICE_ACCOUNT_EMAIL_PATTERN = r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
+
 
 def _default_data_dir() -> Path:
     """Local state lives under the working directory by default.
@@ -815,12 +817,9 @@ class RunnerCloudBuildSettings(BaseModel):
     toolchain_image: str = Field(
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$"
     )
-    service_account: str = Field(
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
-    )
+    service_account: str = Field(pattern=SERVICE_ACCOUNT_EMAIL_PATTERN)
     controller_service_account: str | None = Field(
-        default=None,
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$",
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
@@ -895,8 +894,12 @@ class Skill2EnvSettings(BaseModel):
     generator_image: str | None = None
     validation_image: str | None = None
     codex_image: str | None = None
-    generation_service_account: str | None = None
-    validation_service_account: str | None = None
+    generation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
+    validation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
     isolation_policy_version: str | None = None
     machine_type: str = "n2-custom-8-16384"
     cpus: int = Field(default=8, ge=1, le=32)

@@ -161,7 +161,9 @@ async def test_skill2env_secret_requests_scoped_rotation_capability(harness):
     secrets.ensure_secret = ensure
     await runner.submit(spec)
     assert ensure.await_args.kwargs.get("allow_version_add") is True
-    assert ensure.await_args.kwargs["accessor"] == "creator@example.com"
+    assert (
+        ensure.await_args.kwargs["accessor"] == "creator@proj.iam.gserviceaccount.com"
+    )
 
 
 @pytest.mark.parametrize("allow", [False, True])

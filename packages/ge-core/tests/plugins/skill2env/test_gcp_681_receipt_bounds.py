@@ -9,7 +9,9 @@ import pytest
 from test_runtime import harness as harness
 
 from ge_core.gcp_batch.registry import ImageResolveError, RegistryImageResolver
+from ge_core.plugins.skill2env.contracts import CandidateResult, GenerationResult
 from ge_core.plugins.skill2env.gcp_runner import ConversionHandle, object_name
+from ge_core.ports.runner import RunStatus
 
 
 async def test_production_resolver_refuses_public_sidecar_before_writes(harness):
@@ -75,3 +77,47 @@ async def test_runtime_receipt_uses_a_bounded_read(harness, monkeypatch):
     read.assert_not_called()
     prefix.assert_awaited_once()
     assert 0 < prefix.await_args.args[1] <= 4097
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_validation_result_collection_bounds_transport(
+    harness, monkeypatch, oversized
+):
+    """Eight-candidate results fit; one extra byte refuses before parsing."""
+    runner, _, _, named, request, spec = harness
+    handle = await runner.submit(spec)
+    state = ConversionHandle.model_validate_json(handle.external_ref)
+    state.phase, state.status = "validation", RunStatus.SUCCEEDED
+    await runner._save(state)
+    result = GenerationResult(
+        job_id=request.job_id,
+        owner_id=request.owner_id,
+        source_bundle_digest=request.source.bundle_digest,
+        candidates=[
+            CandidateResult(
+                variant=i,
+                task_name=f"generation-{request.job_id.hex}-v{i}",
+                status="skipped",
+                reason_code="creator_skipped",
+            )
+            for i in range(8)
+        ],
+    )
+    raw = result.model_dump_json().encode()
+    limit = 64 * 1024
+    await named.write(
+        object_name(request.job_id, "validation", "result.json"),
+        raw + b" " * (limit + int(oversized) - len(raw)),
+    )
+    read = AsyncMock(wraps=named.read)
+    prefix = AsyncMock(wraps=named.read_prefix)
+    monkeypatch.setattr(named, "read", read)
+    monkeypatch.setattr(named, "read_prefix", prefix)
+    if oversized:
+        with pytest.raises(ValueError, match="result.*too large"):
+            await runner.collect(handle)
+    else:
+        assert await runner.collect(handle) == result.model_dump(mode="json")
+    result_name = object_name(request.job_id, "validation", "result.json")
+    assert all(call.args[0] != result_name for call in read.await_args_list)
+    prefix.assert_awaited_once_with(result_name, limit + 1)

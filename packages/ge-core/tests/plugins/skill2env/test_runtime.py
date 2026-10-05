@@ -56,8 +56,8 @@ def harness(tmp_path):
             generator_image=image,
             validation_image=image,
             codex_image=image,
-            generation_service_account="creator@example.com",
-            validation_service_account="validator@example.com",
+            generation_service_account="creator@proj.iam.gserviceaccount.com",
+            validation_service_account="validator@proj.iam.gserviceaccount.com",
             isolation_policy_version="1",
         ),
     )
@@ -128,7 +128,7 @@ async def test_phase_transition_recovers_remote_state_without_validation_credent
     runner, batch, secrets, named, request, spec = harness
     handle = await runner.submit(spec)
     assert len(batch.requests) == 1
-    assert batch.requests[0].service_account == "creator@example.com"
+    assert batch.requests[0].service_account == "creator@proj.iam.gserviceaccount.com"
     assert "owner-token" not in handle.external_ref
     state = ConversionHandle.model_validate_json(handle.external_ref)
     batch.set_state(state.batch_name, "SUCCEEDED")
@@ -149,7 +149,7 @@ async def test_phase_transition_recovers_remote_state_without_validation_credent
     current = await resumed.status(handle)
     assert len(batch.requests) == 2
     assert batch.requests[1].secret_env == {}
-    assert batch.requests[1].service_account == "validator@example.com"
+    assert batch.requests[1].service_account == "validator@proj.iam.gserviceaccount.com"
     assert current.status is RunStatus.RUNNING
     await resumed.status(handle)
     assert len(batch.requests) == 2
@@ -257,7 +257,7 @@ async def test_edited_version_bypasses_creator_and_credential(harness):
     await runner.submit(spec)
     assert len(batch.requests) == 1
     assert batch.requests[0].secret_env == {}
-    assert batch.requests[0].service_account == "validator@example.com"
+    assert batch.requests[0].service_account == "validator@proj.iam.gserviceaccount.com"
     assert not secrets.payloads
 
 

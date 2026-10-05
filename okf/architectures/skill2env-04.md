@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T21:11:56Z"
-  method: "PR 681: read provider recovery, receipt bounds, hosted readiness, creator memory and production registry refusals against code. The combined affected suites pass 1311 checks with one Docker case excluded. This batch has eight causal preflight failures, ten causal location failures and three causal receipt failures before unchanged assertions pass. The real fake-login Docker control passed separately on preceding a94094f18 with local Codex 0.146.0-assets1. No new live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
+  at: "2026-10-05T21:34:20Z"
+  method: "PR 681: read provider recovery, receipt/result bounds, hosted readiness, phase account syntax and pending-create login retention against code. All 1362 affected Skill2Env/settings/Batch/runner-builder checks pass with one Docker case excluded. The latest unchanged regressions fail two result transport cases, six pending-auth cases and ten identity loading cases before their fixes, then pass. Previous causal batches and the real fake-login Docker control remain documented at their dated heads. No new live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -79,3 +79,9 @@ Launch rechecks durable cancellation after readiness, wheel staging and admissio
 Recovery refuses a configured launch namespace that differs from the persisted intent, before readiness or writes, and rechecks after admission. The unchanged journal permits recovery when matching settings are restored; existing jobs remain pollable at their saved names. Completion reads take at most 4097 bytes and reject receipts exceeding 4096 bytes before JSON parsing.
 
 The production image resolver refuses non-Artifact Registry hosts before HTTP or token access. Its regression verifies refusal before phase writes; the public-sidecar port test uses an injected capable resolver and does not establish production public-registry support.
+
+Validation result transport is bounded at 64 KiB before schema parsing. A complete eight-candidate result at the boundary remains accepted; one extra byte is refused. Both checks fail before the bound and pass unchanged afterward.
+
+Rotation reads and release share a generation-stop check. An absent provider job requires a bound generation receipt or durable stop evidence; a pending create retains its login. Launch rereads the durable credential barrier after admission and refuses a generation whose login was reconciled meanwhile.
+
+Both phase account settings reuse the runner-builder service-account email pattern at construction. Direct and environment-loaded typos cannot construct runner settings. Harness account values now match the actual provider email shape; this validates syntax, not IAM authority.
