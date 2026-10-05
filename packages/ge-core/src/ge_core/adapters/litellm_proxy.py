@@ -29,7 +29,11 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
-from ge_core.scrubber import CredentialTooShort, require_credential_shape
+from ge_core.scrubber import (
+    CredentialTooShort,
+    is_sensitive_key,
+    require_credential_shape,
+)
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
@@ -54,6 +58,15 @@ def rotated_model_id(info: Mapping[str, Any]) -> str:
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
+
+
+def _secret_values(value: Any, key: str = "") -> list[str]:
+    """Every string under a credential-named key, so an echo of it is masked exactly."""
+    if isinstance(value, Mapping):
+        return [s for k, v in value.items() for s in _secret_values(v, str(k))]
+    if isinstance(value, list | tuple):
+        return [s for item in value for s in _secret_values(item, key)]
+    return [value] if isinstance(value, str) and value and is_sensitive_key(key) else []
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -644,10 +657,11 @@ class LiteLlmProxyClient:
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
             body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
+            sent = [self._master_key, *_secret_values(json)]
             raise LiteLlmProxyError(
                 f"LiteLLM {endpoint}{suffix}",
                 status_code=status,
-                detail=shape_scrub(body)[:300] or None,
+                detail=shape_scrub(body, sent)[:300] or None,
             ) from None
         return response
 
