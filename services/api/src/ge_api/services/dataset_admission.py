@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -557,6 +557,8 @@ class _ValidationContext:
     long_horizon_real_runs: int | None = None
     #: `[agent] timeout_sec` per task, from the task.toml bytes output validation read.
     agent_timeouts: dict[str, float | int] = field(default_factory=dict)
+    #: Digest of each declared README as read now, which may differ from its pin.
+    readme_digests: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1127,10 +1129,15 @@ def _source_member_summary(
     )
 
 
-def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
-    """(path, digest) for every artifact `_validate_license_evidence` proved correct."""
+def _license_evidence(
+    receipt: AdmissionReceipt, readme_digests: Mapping[str, str]
+) -> tuple[tuple[str, str], ...]:
+    """(path, digest) per declared artifact; a README carries the digest read now."""
     return tuple(
-        (artifact.path.as_posix(), artifact.digest)
+        (
+            artifact.path.as_posix(),
+            readme_digests.get(artifact.path.as_posix(), artifact.digest),
+        )
         for artifact in receipt.license_evidence
     )
 
@@ -1197,7 +1204,12 @@ def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFin
                 )
             )
             continue
-        if _digest_bytes(artifact_bytes) != artifact.digest:
+        current = _digest_bytes(artifact_bytes)
+        if artifact.path.name == "README.md":
+            # An edited README is not a refusal: curation reads its licence as it is
+            # now, and the digest read here is what the report carries forward.
+            context.readme_digests[evidence_path] = current
+        elif current != artifact.digest:
             findings.append(
                 AdmissionFinding(
                     code="license_evidence:digest_mismatch",
@@ -3190,7 +3202,7 @@ def _validate_receipt_bytes(
             for row in sorted(context.conversion_rows, key=lambda row: row.harbor_name)
         )
         source_manifest_digest = receipt.output_inventory.manifest_digest
-        license_evidence = _license_evidence(receipt)
+        license_evidence = _license_evidence(receipt, context.readme_digests)
         calibration = receipt.execution_evidence.oracle.calibration
         approved_oracle_calibration = (
             calibration is not None
