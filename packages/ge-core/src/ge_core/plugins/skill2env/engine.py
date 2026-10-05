@@ -64,6 +64,8 @@ MAX_INVENTORY_BYTES = 64 * 1024
 
 def task_digest(root: Path) -> str:
     """Use Harbor's content hash to match trial locks and portfolio versions."""
+    # The pinned Harbor Packager reads only the root ignore file; nested files
+    # are ordinary task content and cannot change its filtering rules.
     if (root / ".gitignore").exists():
         raise ValueError("candidate root cannot override Harbor's content inventory")
     return "sha256:" + Packager.compute_content_hash(root)[0]
@@ -282,7 +284,8 @@ async def validate_candidates(
     """Retain exact bytes passing credential-free Oracle and NOP trials."""
     if auditor is None:
         raise ValueError("a secured Harbor auditor is required")
-    validate_regular_tree(
+    await asyncio.to_thread(
+        validate_regular_tree,
         candidate_root,
         max_files=MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1,
         max_bytes=MAX_VARIANTS * MAX_CANDIDATE_BYTES + MAX_INVENTORY_BYTES,
@@ -324,7 +327,7 @@ async def validate_candidates(
         ):
             raise ValueError("candidate paths overlap")
         paths.append(relative)
-    bundle = load_skill_bundle(work_dir / "source")
+    bundle = await asyncio.to_thread(load_skill_bundle, work_dir / "source")
     if bundle.digest != request.source.bundle_digest.removeprefix("sha256:"):
         raise ValueError("validation source snapshot differs from admitted request")
     candidates = []
@@ -352,9 +355,9 @@ async def validate_candidates(
         if root == candidate_root or not root.is_relative_to(candidate_root):
             raise ValueError("candidate path escapes its inventory")
         try:
-            validate_regular_tree(root)
+            await asyncio.to_thread(validate_regular_tree, root)
             original_config = (root / "task.toml").read_bytes()
-            before_digest = task_digest(root)
+            before_digest = await asyncio.to_thread(task_digest, root)
             if request.revalidate_task_id:
                 if before_digest != request.revalidate_task_digest:
                     raise ValueError(
@@ -406,7 +409,8 @@ async def validate_candidates(
                     resolver,
                     build_allowed_hosts,
                 )
-            checked = TaskPostChecker().check(
+            checked = await asyncio.to_thread(
+                TaskPostChecker().check,
                 root,
                 expected_name=name,
                 bundle=bundle,
@@ -434,15 +438,15 @@ async def validate_candidates(
                 continue
             if request.revalidate_task_id:
                 (root / "task.toml").write_bytes(original_config)
-                if task_digest(root) != before_digest:
+                if await asyncio.to_thread(task_digest, root) != before_digest:
                     raise ValueError("auditor mutated the pinned revalidation task")
                 if (
                     await asyncio.to_thread(archive_digest, root)
                     != request.revalidate_archive_digest
                 ):
                     raise ValueError("auditor mutated the pinned revalidation archive")
-            validate_regular_tree(root)
-            digest = task_digest(root)
+            await asyncio.to_thread(validate_regular_tree, root)
+            digest = await asyncio.to_thread(task_digest, root)
             try:
                 stored = await storage.put_dir_layered(root)
             except Exception:

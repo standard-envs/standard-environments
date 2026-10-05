@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T19:39:32Z"
-  method: "PR 680: read the added runner-policy paragraph against validation injection, the published phase runtime SecuredHarborTrialRunner and GE SourceDockerEnvironment/TaskImageBuilder. The offline-upstream-override finding names a different runner from the admitted path. All six phase runner configuration cases pass; no live Harbor or cloud execution is claimed."
+  at: "2026-10-05T19:57:10Z"
+  method: "PR 680: read validation scans, bundle loading, hashing and postchecks against their sequential thread offloads, and root-ignore filtering against the pinned Harbor Packager. All nine unchanged heartbeat cases fail before the offloads and pass after; all 912 affected Skill2Env/source-image checks pass. No live Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -50,3 +50,5 @@ The shared auditor resolver permits at most 16 distinct image dependencies per c
 Creation validates the creator’s realized archetype and verifier against the sampled primary and fallback choices before authoring or checking the task. Retained metadata records those realized values and the sampled presentation axes. Validation preserves the recognized `postcheck_failed` inventory code; unknown diagnostics become the bounded `creation_failed` code.
 
 The phase runtime injects `SecuredHarborTrialRunner`, which selects GE’s `SourceDockerEnvironment` without the upstream runner’s offline Compose overlay. Its `TaskImageBuilder` reads the recorded build-network policy for both role builds. The legacy offline runner does not establish allowlist behavior, and the validator has no implicit auditor fallback.
+
+Validation runs tree scans, source-bundle loading, Harbor content hashing and deterministic postchecks in worker threads, sequentially, so bounded candidate I/O does not block event-loop heartbeats. Nine regressions require an actual loop callback while each operation is pending, including exact-version revalidation. The pinned Harbor Packager reads only the root `.gitignore`; nested ignore files cannot alter its filtering rules.

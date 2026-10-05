@@ -150,6 +150,75 @@ async def test_validator_requires_secured_auditor(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    "operation,index,revalidate",
+    [
+        ("scan", 0, False),
+        ("scan", 1, False),
+        ("scan", 2, False),
+        ("hash", 0, False),
+        ("hash", 1, False),
+        ("hash", 1, True),
+        ("hash", 2, True),
+        ("postcheck", 0, False),
+        ("bundle", 0, False),
+    ],
+)
+async def test_validation_keeps_event_loop_responsive(
+    tmp_path, monkeypatch, operation, index, revalidate
+):
+    """A heartbeat must execute while each expensive validation operation is pending."""
+    import asyncio
+    from threading import Event
+
+    request, candidates, root = handoff(tmp_path)
+    storage = LocalFileStorage(tmp_path / "store")
+    if revalidate:
+        resolver = engine.BuildAuditor()
+        monkeypatch.setattr(
+            resolver,
+            "_resolve_bases",
+            lambda refs: dict.fromkeys(refs, "sha256:" + "b" * 64),
+        )
+        engine.prepare_task_for_validation(root, request, 0, resolver, ())
+        archive = await storage.put_dir_layered(root)
+        request = request.model_copy(
+            update={
+                "revalidate_task_id": uuid4(),
+                "revalidate_task_digest": engine.task_digest(root),
+                "revalidate_archive_digest": archive.digest,
+            }
+        )
+    else:
+        monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    target, name = {
+        "scan": (engine, "validate_regular_tree"),
+        "hash": (engine, "task_digest"),
+        "postcheck": (engine.TaskPostChecker, "check"),
+        "bundle": (engine, "load_skill_bundle"),
+    }[operation]
+    original = getattr(target, name)
+    loop = asyncio.get_running_loop()
+    calls = []
+    heartbeat = Event()
+
+    def observed(*args, **kwargs):
+        """Require a real loop heartbeat before the selected operation resumes."""
+        selected = len(calls) == index
+        calls.append(True)
+        if selected:
+            loop.call_soon_threadsafe(heartbeat.set)
+            assert heartbeat.wait(2), "validation blocked the event loop heartbeat"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, observed)
+    result = await engine.validate_candidates(
+        request, tmp_path, candidates, storage, auditor=Auditor()
+    )
+    assert result.candidates[0].status == "retained"
+    assert heartbeat.is_set() and len(calls) > index
+
+
 @pytest.mark.parametrize("path", ["../source", "/etc", "task/../../source"])
 async def test_candidate_path_escape_refused(tmp_path, path):
     """An untrusted generation inventory cannot read outside its task handoff."""
