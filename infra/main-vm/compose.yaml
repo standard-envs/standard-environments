@@ -13,8 +13,10 @@ x-control-plane: &control-plane
   restart: unless-stopped
   logging: *logging
   env_file: /etc/ge/control-plane.env
-  volumes:
-    - /mnt/ge-data:/data
+  # The one folder a control-plane process may write (GE_DATA_DIR): memory, capped,
+  # private to the image's user, gone with the container. No host data path is bound.
+  tmpfs:
+    - /run/ge:rw,exec,nosuid,nodev,size=512m,mode=0700,uid=65532,gid=65532
 
 # Each client opens Cloud SQL in-process with IAM login (#583); no proxy or socket.
 x-database: &database
@@ -36,7 +38,6 @@ services:
     <<: *control-plane
     environment: *temporal
     volumes:
-      - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
       - type: bind
         source: /etc/ge/runner-publications
@@ -52,7 +53,6 @@ services:
       <<: *temporal
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
     volumes:
-      - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
         source: /etc/ge/runner-publications

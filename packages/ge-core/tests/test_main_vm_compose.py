@@ -194,3 +194,54 @@ def test_build_admission_private_key_is_worker_only_and_read_only() -> None:
         assert "GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE" not in service.get(
             "environment", {}
         )
+
+
+#: The declared scratch folder: every data-dir path the control plane reaches is here.
+SCRATCH = "/run/ge"
+
+
+def _volume_source(volume: str | dict[str, Any]) -> str:
+    """The host side of a bind, in either compose spelling."""
+    return volume["source"] if isinstance(volume, dict) else volume.split(":")[0]
+
+
+def _image_user() -> str:
+    """The uid the control-plane image runs as, from its Dockerfile."""
+    dockerfile = (ROOT / "images" / "control-plane" / "Dockerfile").read_text()
+    (uid,) = re.findall(r"^USER (\d+):\d+$", dockerfile, flags=re.MULTILINE)
+    return uid
+
+
+def test_no_service_binds_a_host_data_path() -> None:
+    """Every bind is configuration under /etc/ge; the data disk is bound nowhere."""
+    sources = {
+        name: [_volume_source(volume) for volume in service.get("volumes", [])]
+        for name, service in _services().items()
+    }
+
+    assert all(
+        source.startswith("/etc/ge/") for bound in sources.values() for source in bound
+    ), sources
+
+
+def test_each_control_plane_service_writes_only_capped_memory() -> None:
+    """api, worker and identity-sync each get one tmpfs at the scratch folder: capped,
+    private to the image's user, and gone with the container."""
+    for name in ("api", "worker", "identity-sync"):
+        (mount,) = _services()[name]["tmpfs"]
+        target, _, raw = mount.partition(":")
+        options = dict(option.partition("=")[::2] for option in raw.split(","))
+
+        assert target == SCRATCH, name
+        assert re.fullmatch(r"\d+[mg]", options["size"]), (name, options)
+        assert options["mode"] == "0700", (name, options)
+        assert options["uid"] == options["gid"] == _image_user(), (name, options)
+
+
+def test_the_data_dir_is_the_scratch_folder() -> None:
+    """Production's `GE_DATA_DIR` is the tmpfs, so no data-dir path reaches a disk."""
+    lines = (COMPOSE.parent / "env.example").read_text().splitlines()
+
+    assert [line for line in lines if line.startswith("GE_DATA_DIR=")] == [
+        f"GE_DATA_DIR={SCRATCH}"
+    ]
