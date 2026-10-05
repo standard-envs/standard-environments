@@ -963,3 +963,39 @@ async def test_an_update_saved_before_the_pod_reloads_counts_as_registered() -> 
                 endpoint_id=UUID(int=1),
             )
         )
+
+
+async def test_a_reload_that_dropped_other_models_is_accepted_but_warned(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Review: the write is durable either way, but a degraded pod must be visible."""
+    collateral = (
+        "Model update was saved to the database, but the reload it triggered degraded "
+        "this pod's serving state. Previously served model id(s) "
+        "['cheaperinference/x'] are also no longer being served by this pod. "
+        "Other pods reload on their own "
+        "interval."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the update with the collateral reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": collateral}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        logger = "ge_core.adapters.litellm_proxy"
+        with caplog.at_level(logging.WARNING, logger=logger):
+            await proxy.add_model(
+                ModelRegistration(
+                    alias="sh-a",
+                    upstream_model="openai/m",
+                    api_base="https://studio.example/v1",
+                    user_id="u",
+                    endpoint_id=UUID(int=1),
+                )
+            )
+
+    warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("cheaperinference/x" in line for line in warned), warned

@@ -314,6 +314,9 @@ class LiteLlmProxyClient:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()
+        # Review (2026-10-05): a "saved to the database" 500 counts as registered by
+        # design; the write is durable and each pod serves it after its own reload
+        # interval, so the model stays visible (principal: "dont hide models").
         response = await self._request(
             "POST",
             "/model/update",
@@ -654,8 +657,12 @@ class LiteLlmProxyClient:
             )
             saved = accept_saved_not_live and self._is_saved_not_live_response(response)
             if saved:
-                logger.info(
-                    "gateway saved %s; its pod had not reloaded it yet", endpoint
+                # The write is durable; a degraded pod is still worth seeing.
+                said = shape_scrub(
+                    response.text, [self._master_key, *_secret_values(json)]
+                )
+                logger.warning(
+                    "gateway saved %s but its pod lagged: %s", endpoint, said[:600]
                 )
             if not (missing_key or missing_model or saved):
                 response.raise_for_status()
