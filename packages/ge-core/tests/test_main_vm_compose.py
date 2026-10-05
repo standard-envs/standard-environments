@@ -238,6 +238,16 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
         assert options["uid"] == options["gid"] == _image_user(), (name, options)
 
 
+def test_a_control_plane_container_can_write_nowhere_else() -> None:
+    """The root filesystem is read-only, so a write outside the tmpfs fails instead
+    of landing in the container layer on the VM's boot disk; library temp files
+    follow `TMPDIR` into the tmpfs, since a read-only root leaves no `/tmp`."""
+    for name in ("api", "worker", "identity-sync"):
+        service = _services()[name]
+        assert service["read_only"] is True, name
+        assert service["environment"]["TMPDIR"] == SCRATCH, name
+
+
 def test_the_data_dir_is_the_scratch_folder() -> None:
     """Compose sets `GE_DATA_DIR` to the tmpfs it mounts, in one file, and the secret's
     template does not: a value there could name a folder no container has."""

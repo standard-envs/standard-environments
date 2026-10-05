@@ -3972,3 +3972,14 @@ def test_a_worker_with_a_home_keeps_harbors_environment_unchanged(
     env = runner._child_env(spec, runner.job_dir(spec.job_id))
 
     assert "HOME" not in env
+
+
+def test_a_runner_that_never_runs_a_job_makes_no_work_dir(tmp_path: Path) -> None:
+    """Every API and worker builds this runner at startup, the hosted ones too, where
+    no local job ever runs: the first job makes the work dir, not the constructor."""
+    work_dir = tmp_path / "never-created"
+
+    runner = LocalHarborRunner(work_dir, harbor_bin="harbor")
+
+    assert runner.job_dir(uuid4()).parent == work_dir.resolve()
+    assert not work_dir.exists()

@@ -13,6 +13,8 @@ x-control-plane: &control-plane
   restart: unless-stopped
   logging: *logging
   env_file: /etc/ge/control-plane.env
+  # A write anywhere but the tmpfs fails, instead of landing on the VM's boot disk.
+  read_only: true
   # The one folder a control-plane process may write (GE_DATA_DIR): memory, capped,
   # private to the image's user, gone with the container. No host data path is bound.
   tmpfs:
@@ -21,8 +23,10 @@ x-control-plane: &control-plane
 # Each client opens Cloud SQL in-process with IAM login (#583); no proxy or socket.
 x-database: &database
   GE_API_CLOUD_SQL_INSTANCE: ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
-  # Set here, beside the tmpfs it names, so the two cannot drift; wins over env_file.
+  # Set here, beside the tmpfs they name, so they cannot drift; wins over env_file.
+  # TMPDIR too: the read-only root has no writable /tmp for a library's temp files.
   GE_DATA_DIR: /run/ge
+  TMPDIR: /run/ge
 
 # Each process presents its own certificate (KTD3); startup.sh places the pairs.
 x-temporal: &temporal
