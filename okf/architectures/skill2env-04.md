@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T20:18:46Z"
-  method: "PR 681: read recovery, owner-login barriers, provider locations, registry readiness, reward sidecars and memory allocation against the current code. Unchanged causal regressions fail 11 recovery cases, 13 runtime cases and 8 settings/IAM cases before their fixes. The combined affected suites pass 1259 checks with one Docker case excluded, and the real fake-login Docker control passes separately using local Codex 0.146.0-assets1. No live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
+  at: "2026-10-05T20:43:13Z"
+  method: "PR 681: read recovery, owner-login barriers, provider locations, registry readiness, reward sidecars and memory allocation against the current code. Unchanged causal regressions fail 11 recovery cases, 13 runtime cases and 8 settings/IAM cases before their fixes. The current combined affected suites pass 1283 checks with one Docker case excluded, and the real fake-login Docker control passes separately using local Codex 0.146.0-assets1. No live Harbor, IAM or cloud VM execution is claimed. The second review batch adds 15 causal launch/reconcile regressions and three causal shared-default regressions, all red before unchanged green after. Shared per-phase identity scope remains an unresolved infrastructure decision."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -71,3 +71,7 @@ Readiness requires the configured registry login for private Codex child images.
 The configured cloud identities remain shared per phase, not isolated per job. Hosted admission is unbound and disabled; per-job identity and storage authority require the infrastructure owner's decision before hosted enablement. No IAM apply, VM launch or cloud acceptance is claimed by these local fake-channel checks.
 
 The fake-login Docker control uses an owned offline network container, matching the enforced creator namespace; setup and cleanup commands pass through the inference probe unchanged. Direct, symlink and procfs credential reads are denied, workspace writes remain usable, and both owned containers are removed. This control invokes no model or cloud API.
+
+Hosted creator defaults copy the shared generation-host tuple. Build defaults derive Docker Hub transport hosts from the shared registry policy, including Cloudflare and R2 delivery, and retain the existing package-manager hosts. Explicit host overrides and independent mutable settings lists remain supported.
+
+Launch rechecks durable cancellation after readiness, wheel staging and admission, then cancels a VM created across the remaining race. Stale handle saves retain the recorded terminal cancellation. Orphan reconciliation probes each known inactive handle's exact phase names across provider-region changes and refuses foreign ownership labels.

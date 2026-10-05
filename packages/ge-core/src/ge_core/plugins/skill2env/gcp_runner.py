@@ -43,6 +43,9 @@ MAX_GCP_AUTH_BYTES = 64 * 1024
 
 def object_name(job_id: UUID, phase: str, file: str) -> str:
     """Return the phase-scoped object path used by VM IAM restrictions."""
+    # Conversion objects use the plugin prefix by the operator's storage contract.
+    # Harbor run purge selects only harbor_run jobs; moving these paths would
+    # not make conversion data eligible for deletion.
     return f"skill2env/{phase}/{job_id}/{file}"
 
 
@@ -188,6 +191,19 @@ class Skill2EnvGcpRunner:
             object_name(state.job_id, "control", "cancel-requested.json")
         ):
             state.cancel_requested = True
+            try:
+                raw = await c.named.read(
+                    object_name(state.job_id, "control", "handle.json")
+                )
+            except NamedObjectMissing:
+                pass
+            else:
+                current = ConversionHandle.model_validate_json(raw)
+                if current.cancel_requested and current.status in (
+                    RunStatus.CANCELLED,
+                    RunStatus.FAILED,
+                ):
+                    state.status, state.error = current.status, current.error
         if await c.named.exists(
             object_name(state.job_id, "control", "auth-deleted.json")
         ):
@@ -392,10 +408,20 @@ class Skill2EnvGcpRunner:
         )
         assert self._admit_phase is not None
         await self._admit_phase(request)
+        await self._apply_auth_completion(state)
+        if state.cancel_requested:
+            return
+        created_name = self._batch_name(state.job_id, state.phase)
         try:
-            await c.batch.create_job(request)
-        except BatchJobExists:
-            await c.batch.get_job(state.batch_name)
+            created_name = (await c.batch.create_job(request)).name
+        except BatchJobExists as exc:
+            created_name = exc.name
+            await c.batch.get_job(created_name)
+        finally:
+            await self._apply_auth_completion(state)
+            if state.cancel_requested:
+                with contextlib.suppress(BatchJobMissing):
+                    await c.batch.cancel_job(created_name)
 
     async def read_auth_rotation(self, job_id: UUID) -> tuple[str, str] | None:
         """Read login versions only after the authoring VM stopped."""
@@ -613,6 +639,30 @@ class Skill2EnvGcpRunner:
         views = await c.batch.list_jobs(
             'labels.ge-skill2env-managed="true"', regions=[region]
         )
+        seen = {view.name for view in views}
+        for job_id in sorted(known - active):
+            handle = await self.read_handle(job_id)
+            if handle is None:
+                continue
+            state = ConversionHandle.model_validate_json(handle.external_ref or "")
+            if state.job_id != job_id:
+                raise ValueError("Skill2Env handle identity mismatch")
+            for phase in ("generation", "validation"):
+                name = self._phase_name(state, phase)
+                if name in seen:
+                    continue
+                try:
+                    view = await c.batch.get_job(name)
+                except BatchJobMissing:
+                    continue
+                seen.add(name)
+                if (
+                    view.labels.get("ge-job-id") != str(job_id)
+                    or view.labels.get("ge-skill2env-managed") != "true"
+                ):
+                    report.foreign_jobs.append(view.name)
+                    continue
+                views.append(view)
         for view in views:
             raw_id = view.labels.get("ge-job-id")
             try:

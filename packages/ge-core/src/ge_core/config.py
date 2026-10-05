@@ -863,6 +863,30 @@ class RunnerPublicationSettings(BaseModel):
     build_work_dir: Path | None = None
 
 
+def _default_generation_allowed_hosts() -> list[str]:
+    """Copy the shared creator egress registry for each settings instance."""
+    from ge_core.plugins.skill2env.contracts import DEFAULT_GENERATION_HOSTS
+
+    return list(DEFAULT_GENERATION_HOSTS)
+
+
+def _default_build_allowed_hosts() -> list[str]:
+    """Combine shared Docker Hub transport hosts with package-manager egress."""
+    from ge_core.harbor.source_network import registry_fetch_policy
+
+    docker_hub = registry_fetch_policy({"docker_hub": "docker.io/library/python"})
+    return [
+        *docker_hub.allowed_hosts,
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+    ]
+
+
 class Skill2EnvSettings(BaseModel):
     """Operator-controlled isolation and resource limits for private conversion VMs."""
 
@@ -880,34 +904,10 @@ class Skill2EnvSettings(BaseModel):
     max_run_seconds: int = Field(default=86400, ge=60, le=86400)
     max_parallel_workers: int = Field(default=4, ge=1, le=4)
     generation_allowed_hosts: list[str] = Field(
-        default_factory=lambda: [
-            "chatgpt.com",
-            "auth.openai.com",
-            "api.openai.com",
-            "github.com",
-            "raw.githubusercontent.com",
-            "pypi.org",
-            "files.pythonhosted.org",
-            "registry.npmjs.org",
-            "docs.python.org",
-            "developer.nvidia.com",
-        ]
+        default_factory=_default_generation_allowed_hosts
     )
 
-    build_allowed_hosts: list[str] = Field(
-        default_factory=lambda: [
-            "registry-1.docker.io",
-            "auth.docker.io",
-            "production.cloudfront.docker.com",
-            "deb.debian.org",
-            "security.debian.org",
-            "archive.ubuntu.com",
-            "security.ubuntu.com",
-            "pypi.org",
-            "files.pythonhosted.org",
-            "registry.npmjs.org",
-        ]
-    )
+    build_allowed_hosts: list[str] = Field(default_factory=_default_build_allowed_hosts)
 
     def missing(self) -> list[str]:
         """Explain incomplete deployment authority before admitting any conversion."""
