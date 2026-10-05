@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T21:11:56Z"
-  method: "PR 681: read the contracts memory helper, settings readiness and runtime allocation together; the helper is shared without importing execution into readiness. Eight unchanged preflight regressions fail before the fix, then all 13 new preflight cases and the combined 1311 affected checks pass. Earlier package evidence remains dated in the body; no new live Harbor or cloud execution is claimed."
+  at: "2026-10-05T22:18:53Z"
+  method: "PR 681: read the shared creator-memory helper and fixed validation CPU/RAM constants against settings and runtime. The default validation overrides remain 2 CPUs and 4096 MiB. The combined 1464 affected checks pass with one Docker case excluded; the real local fake-login filesystem and private-network controls pass separately. These controls invoke no model or cloud API."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -83,7 +83,7 @@ The image auditor pins continued FROM instructions with the parser used to inven
 
 The contracts define the passing validation summary once; the trusted writer and importer use that same immutable mapping.
 
-The contracts also hold the creator memory reserve and per-worker minimum. Hosted readiness and the phase runtime use the same calculation, so a budget the creator cannot run is refused before credentials or capacity are allocated.
+The contracts also hold the creator memory reserve, per-worker minimum and fixed Harbor validation CPU/RAM limits. Hosted readiness and the phase runtime use the same calculation, so a budget the creator cannot run is refused before credentials or capacity are allocated.
 
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 

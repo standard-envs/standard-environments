@@ -40,7 +40,12 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
+from ge_core.gcp_batch.placement import (
+    DEFAULT_US_ZONES,
+    PlacementCandidate,
+    machine_memory_mb,
+    machine_vcpus,
+)
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
 
@@ -916,7 +921,12 @@ class Skill2EnvSettings(BaseModel):
         """Explain incomplete deployment authority before admitting any conversion."""
         from ge_core.harbor.image_sources import ImageSourceError
         from ge_core.harbor.source_network import build_network_policy
-        from ge_core.plugins.skill2env.contracts import creator_memory_limit_mb
+        from ge_core.plugins.skill2env.contracts import (
+            CREATOR_MEMORY_RESERVE_MB,
+            VALIDATION_CPUS,
+            VALIDATION_MEMORY_MB,
+            creator_memory_limit_mb,
+        )
 
         missing = []
         if not self.enabled:
@@ -929,6 +939,19 @@ class Skill2EnvSettings(BaseModel):
             if self.isolation_policy_version != "1":
                 missing.append("isolation_policy_version")
             return missing
+        try:
+            vcpus = machine_vcpus(self.machine_type)
+            memory_mb = machine_memory_mb(self.machine_type)
+        except ValueError:
+            missing.append("machine_type")
+        else:
+            if max(self.cpus, VALIDATION_CPUS) > vcpus:
+                missing.append("cpus")
+            if (
+                max(self.memory_mb, VALIDATION_MEMORY_MB + CREATOR_MEMORY_RESERVE_MB)
+                > memory_mb
+            ):
+                missing.append("memory_mb")
         for name in ("generation_allowed_hosts", "build_allowed_hosts"):
             hosts = getattr(self, name)
             try:

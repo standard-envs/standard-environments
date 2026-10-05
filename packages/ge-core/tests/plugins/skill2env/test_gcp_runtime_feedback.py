@@ -101,7 +101,7 @@ async def test_generation_receipt_waits_for_both_durable_auth_barriers(
     admitted, reconciled, secret_present
 ):
     """Neither reconciliation alone nor deletion alone permits the validation phase."""
-    runner, batch, _, _, _, _ = admitted
+    runner, batch, secrets, _, _, _ = admitted
     handle, state = await _generation_done(admitted)
     state.auth_reconciled = reconciled
     if not secret_present:
@@ -113,7 +113,16 @@ async def test_generation_receipt_waits_for_both_durable_auth_barriers(
         code=runner._code,
         admit_phase=runner._admit_phase,
     )
-    current = await restarted.status(handle)
+    delete = secrets.delete_secret
+    if reconciled:
+        secrets.delete_secret = AsyncMock(
+            side_effect=RuntimeError("secret delete failed")
+        )
+        with pytest.raises(RuntimeError, match="secret delete failed"):
+            await restarted.status(handle)
+        current = await restarted.read_handle(handle.job_id)
+    else:
+        current = await restarted.status(handle)
     durable = await restarted.read_handle(handle.job_id)
     assert (
         ConversionHandle.model_validate_json(current.external_ref).phase == "generation"
@@ -123,10 +132,37 @@ async def test_generation_receipt_waits_for_both_durable_auth_barriers(
     )
     assert current.status is RunStatus.RUNNING
     assert len(batch.requests) == 1
+    assert state.secret_id in secrets.payloads
+    if reconciled:
+        secrets.delete_secret = delete
+        current = await restarted.status(handle)
+        assert (
+            ConversionHandle.model_validate_json(current.external_ref).phase
+            == "validation"
+        )
+        assert len(batch.requests) == 2 and not secrets.payloads
+
+
+async def test_missing_creator_with_receipt_and_lost_version_keeps_owner_barrier(
+    admitted,
+):
+    """A retained receipt proves a creator ran even when its version journal is lost."""
+    runner, batch, secrets, _, request, _ = admitted
+    handle, state = await _generation_done(admitted)
+    state.secret_version = None
+    await runner._save(state)
+    batch.jobs.pop(state.batch_name)
+    assert await runner.read_auth_rotation(request.job_id) is None
+    await runner.release_auth_rotation(request.job_id)
+    current = await runner.status(handle)
+    saved = ConversionHandle.model_validate_json(current.external_ref)
+    assert saved.phase == "generation" and not saved.auth_reconciled
+    assert current.status is RunStatus.RUNNING and len(batch.requests) == 1
+    assert state.secret_id in secrets.payloads and not secrets.deleted
 
 
 async def test_secret_delete_retry_survives_restart_before_validation(admitted):
-    """A failed login deletion retains the durable barrier until an explicit retry."""
+    """A failed login deletion retains the barrier until status retries cleanup."""
     runner, batch, secrets, _, request, _ = admitted
     handle, state = await _generation_done(admitted)
     delete = secrets.delete_secret
@@ -139,13 +175,14 @@ async def test_secret_delete_retry_survives_restart_before_validation(admitted):
         code=runner._code,
         admit_phase=runner._admit_phase,
     )
-    waiting = await restarted.status(handle)
+    with pytest.raises(RuntimeError, match="secret delete failed"):
+        await restarted.status(handle)
+    waiting = await restarted.read_handle(handle.job_id)
     saved = ConversionHandle.model_validate_json(waiting.external_ref)
     assert saved.phase == "generation"
     assert saved.auth_reconciled and saved.secret_version == state.secret_version
     assert len(batch.requests) == 1
     secrets.delete_secret = delete
-    await restarted.release_auth_rotation(request.job_id)
     current = await restarted.status(handle)
     assert (
         ConversionHandle.model_validate_json(current.external_ref).phase == "validation"
@@ -182,7 +219,7 @@ async def test_recent_terminal_evidence_still_obeys_retention(admitted):
     runner, batch, _, _, request, spec = admitted
     handle = await runner.submit(spec)
     state = ConversionHandle.model_validate_json(handle.external_ref)
-    batch.set_state(state.batch_name, "SUCCEEDED")
+    batch.set_state(state.batch_name, "SUCCEEDED", at=datetime.now(UTC))
     state.auth_reconciled = True
     await runner._save(state)
     batch.jobs[state.batch_name] = replace(
@@ -191,9 +228,11 @@ async def test_recent_terminal_evidence_still_obeys_retention(admitted):
     await runner.reconcile([], [request.job_id])
     assert not batch.deleted
     assert not batch.cancelled
+    expired = datetime.now(UTC) - timedelta(days=30)
     batch.jobs[state.batch_name] = replace(
         batch.jobs[state.batch_name],
-        create_time=datetime.now(UTC) - timedelta(days=30),
+        create_time=expired,
+        events=(replace(batch.jobs[state.batch_name].events[-1], time=expired),),
     )
     await runner.reconcile([], [request.job_id])
     assert batch.deleted == [state.batch_name]

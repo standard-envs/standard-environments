@@ -35,6 +35,8 @@ MAX_CANDIDATE_BYTES = 128 * 1024**2
 # Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
 CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
 MIN_CREATOR_MEMORY_MB = 6
+VALIDATION_CPUS = 2
+VALIDATION_MEMORY_MB = 4096
 DEFAULT_GENERATION_HOSTS = (
     "chatgpt.com",
     "auth.openai.com",

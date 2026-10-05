@@ -25,7 +25,7 @@ Neither phase can overwrite control state or the other phase's result receipt; t
 Native Codex may append only a changed, valid same-account login to its sealed conversion secret; the worker compares the original launch login against the current owner vault under credential locks before publishing a replacement.
 The worker must reconcile the owner login and delete the private login channel before validation starts.
 The status transition waits for both durable reconciliation and a cleared secret version, including when deletion fails or a worker restarts.
-A missing generation job alone does not permit login reconciliation or deletion: it also needs a bound generation receipt or durable stop evidence. Launch rereads the login barrier after admission and refuses generation if reconciliation has completed.
+A missing generation job alone does not permit login reconciliation or deletion: it also needs a bound generation receipt or durable stop evidence. Stopped pre-launch intents without a recorded version delete the exact job secret before becoming terminal; status retries interrupted deletion without depending on a rotation callback. Credential creation rechecks durable stop state before and after the provider call, removing a late secret if release won. Launch rereads the login barrier after admission and refuses generation if reconciliation has completed.
 
 ## Isolation and resource policy
 
@@ -41,13 +41,13 @@ Oracle/NOP use GE's disposable source builder, immutable base-image approvals, r
 Generated shell code remains untrusted; passing Oracle/NOP is runtime acceptance, not publication security approval.
 
 Defaults allow four concurrent creators, eight VM CPUs, 16 GiB RAM, and a 24-hour conversion deadline; each creator receives a proportional CPU/RAM allocation and a 512-process cap.
-Readiness and the runtime share a memory check: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator.
+Readiness and the runtime share a memory check: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator. Hosted readiness bounds declared CPU/RAM budgets by the selected custom VM shape and requires room for the fixed 2-CPU, 4096-MiB validation workload plus that memory reserve. Predefined and shared-core shapes whose RAM cannot be established locally are refused; custom shapes with `-ext` remain supported.
 Each task is limited to 10,000 entries and 128 MiB; the archive permits eight task trees, their containing directories, and a 64 KiB inventory.
 Archive export and extraction enforce that aggregate bound and reject escaping paths, links and special files.
 A separate compressed bound includes tar and gzip overhead; validation reads at most that bound plus one byte before extraction.
 The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and cleanup sweep survive worker restarts; sweeps report and retain jobs and secrets absent from this database.
 Recovery refuses a new launch when its configured project or region differs from the persisted intent, leaving the journal intact. Restoring the matching configuration permits recovery; already running jobs remain pollable at their saved names. Completion receipts are limited to 4096 bytes and validation results to 64 KiB before JSON parsing.
-Known inactive live jobs are cancelled immediately; evidence retention applies only after a job becomes terminal.
+Known inactive live jobs are cancelled immediately. Terminal evidence retention starts at the final provider event time, falling back to creation time only when no events exist.
 Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
 
 ## Acceptance before enabling

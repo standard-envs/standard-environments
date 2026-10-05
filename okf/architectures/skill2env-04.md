@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T21:34:20Z"
-  method: "PR 681: read provider recovery, receipt/result bounds, hosted readiness, phase account syntax and pending-create login retention against code. All 1362 affected Skill2Env/settings/Batch/runner-builder checks pass with one Docker case excluded. The latest unchanged regressions fail two result transport cases, six pending-auth cases and ten identity loading cases before their fixes, then pass. Previous causal batches and the real fake-login Docker control remain documented at their dated heads. No new live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
+  at: "2026-10-05T22:18:53Z"
+  method: "PR 681: verified pre-launch login cleanup, late-creation fencing, deletion retries, preservation of owner reconciliation after a VM or receipt, custom-shape capacity bounds and event-based terminal retention against code. All 1464 affected checks pass with one Docker case excluded; real local fake-login filesystem and private-network controls also pass. The owner retained existing run isolation for current single-owner exploratory use, without IAM integration. Hosted admission remains unbound; no model or cloud job was run."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -24,6 +24,7 @@ covers:
   - "packages/ge-core/src/ge_core/config.py"
   - "packages/ge-core/src/ge_core/deployment_switches.py"
   - "packages/ge-core/src/ge_core/gcp_batch/client.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/placement.py"
   - "packages/ge-core/src/ge_core/gcp_batch/testing.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/gcp_runner.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
@@ -46,7 +47,7 @@ The secured Harbor adapter refuses missing or multiple trial results, trial exce
 
 Archive transfer uses a bounded object prefix and a separate compressed ceiling for tar and gzip overhead. Creator hosts pass the canonical network-policy parser before proxy startup; the phase host logs Docker into the trusted registry before private pulls.
 
-The Batch adapter normalises network paths, resolves sidecar digests and cancels inactive live jobs before applying terminal retention. Validation waits for durable owner-login reconciliation and deletion. Every launch requires a trusted admission callback; an unbound runner refuses configured hosted execution before code, secret or job writes.
+The Batch adapter normalises network paths, resolves sidecar digests and cancels inactive live jobs before applying terminal retention. Retention starts at the final provider event time, with creation time used only when events are absent. Validation waits for durable owner-login reconciliation and deletion. Every launch requires a trusted admission callback; an unbound runner refuses configured hosted execution before code, secret or job writes.
 
 Initial credential creation is preceded by a durable secret intent. Retrying interrupted creation reuses the exact provider payload, and recovery cannot launch generation without a saved version. A separate completion object preserves login deletion across stale journal writes from different workers.
 
@@ -62,13 +63,13 @@ Archive export and extraction allow the validator’s aggregate handoff: eight t
 
 Hosted creator and build hosts pass the canonical network-policy parser during readiness, before secret or Batch writes. Secret accessor and optional generation-version-add bindings commit in one policy update using the fetched etag; complete policies remain untouched. Offline protobuf regressions enforce this behavior.
 
-Secured Oracle/NOP acceptance rejects terminal or malformed root and step reward-error sidecars. Readiness and runtime share the creator memory calculation: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator. Impossible limits refuse before credential or capacity writes.
+Secured Oracle/NOP acceptance rejects terminal or malformed root and step reward-error sidecars. Readiness and runtime share the creator memory calculation: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator. Impossible limits refuse before credential or capacity writes. Hosted readiness also bounds declared CPU/RAM by the selected custom VM shape and requires the fixed validator workload plus host/network reserve to fit; locally unverifiable predefined and shared-core shapes are refused.
 
-Cancellation has a separate durable marker that stale handle writes cannot erase. Recovery honors bound completion receipts when provider retention removes a phase job. Deadlines prevent a fresh validation launch; failed or cancelled generation waits for owner-login reconciliation before terminal cleanup. Runtime and rotation probes retain the handle's original provider location, and malformed managed job labels appear in foreign-job reports. Fixtures complete the owner-login barrier before asserting terminal cleanup and keep their original refusal and retention assertions.
+Cancellation has a separate durable marker that stale handle writes cannot erase. Recovery honors bound completion receipts when provider retention removes a phase job. Deadlines prevent a fresh validation launch; failed or cancelled launched generation waits for owner-login reconciliation before terminal cleanup. Runtime and rotation probes retain the handle's original provider location, and malformed managed job labels appear in foreign-job reports. Fixtures complete the owner-login barrier before asserting terminal cleanup and keep their original refusal and retention assertions.
 
 Readiness requires the configured registry login for private Codex child images. Trusted operator images may use another Codex release; the upstream version pin covers the default generated image. Revalidation follows the inventory path independently of the generated task name. Login release journals reconciliation before deletion, so a lost deletion acknowledgement can retry without rereading the deleted secret.
 
-The configured cloud identities remain shared per phase, not isolated per job. Hosted admission is unbound and disabled; per-job identity and storage authority require the infrastructure owner's decision before hosted enablement. No IAM apply, VM launch or cloud acceptance is claimed by these local fake-channel checks.
+The owner retained existing run isolation and shared phase identities for the current single-owner exploratory deployment. Only the trusted host receives that identity; generated workloads have enforced network isolation without cloud credentials or a Docker socket. Future multi-user runs still require owner-scoped authority through GE's run integration. This decision adds no IAM integration or provisioning; hosted admission remains unbound. A compromised-host scenario is distinct from a demonstrated sandbox access path.
 
 The fake-login Docker control uses an owned offline network container, matching the enforced creator namespace; setup and cleanup commands pass through the inference probe unchanged. Direct, symlink and procfs credential reads are denied, workspace writes remain usable, and both owned containers are removed. This control invokes no model or cloud API.
 
@@ -82,6 +83,6 @@ The production image resolver refuses non-Artifact Registry hosts before HTTP or
 
 Validation result transport is bounded at 64 KiB before schema parsing. A complete eight-candidate result at the boundary remains accepted; one extra byte is refused. Both checks fail before the bound and pass unchanged afterward.
 
-Rotation reads and release share a generation-stop check. An absent provider job requires a bound generation receipt or durable stop evidence; a pending create retains its login. Launch rereads the durable credential barrier after admission and refuses a generation whose login was reconciled meanwhile.
+Rotation reads and release share a generation-stop check. An absent provider job requires a bound generation receipt or durable stop evidence; a pending create retains its login. Stopped pre-launch no-version intents delete the exact job secret, and status retries interrupted deletion without an external rotation callback. A missing version after a provider VM or bound completion receipt still waits for owner reconciliation. Credential creation checks durable stop state before and after its provider call; a late secret cannot resurrect released login state. Launch rereads the durable credential barrier after admission and refuses a generation whose login was reconciled meanwhile.
 
 Both phase account settings reuse the runner-builder service-account email pattern at construction. Direct and environment-loaded typos cannot construct runner settings. Harness account values now match the actual provider email shape; this validates syntax, not IAM authority.

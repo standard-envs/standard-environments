@@ -324,16 +324,33 @@ class Skill2EnvGcpRunner:
 
     async def _ensure_auth(self, state: ConversionHandle, auth: str) -> None:
         """Create or adopt the login secret recorded in the durable intent."""
+        current = await self._state(self._handle(state))
+        if (
+            current.auth_reconciled
+            or current.cancel_requested
+            or current.error
+            or current.status in (RunStatus.FAILED, RunStatus.CANCELLED)
+        ):
+            raise ValueError("Skill2Env credential creation stopped")
         c = await self._clients()
         account = self.settings.skill2env.generation_service_account
         assert account is not None
-        state.secret_version = await c.secrets.ensure_secret(
+        version = await c.secrets.ensure_secret(
             state.secret_id,
             auth.encode(),
             accessor=account,
             labels={"ge-skill2env-managed": "true", "ge-job-id": str(state.job_id)},
             allow_version_add=True,
         )
+        current = await self._state(self._handle(state))
+        if (
+            current.auth_reconciled
+            or current.error
+            or current.status in (RunStatus.FAILED, RunStatus.CANCELLED)
+        ):
+            await c.secrets.delete_secret(state.secret_id)
+            raise ValueError("Skill2Env credential creation stopped")
+        state.secret_version = version
 
     async def _launch(self, state: ConversionHandle) -> None:
         """Create or adopt one fresh phase VM, with no credential in validation."""
@@ -401,6 +418,8 @@ class Skill2EnvGcpRunner:
             boot_image=g.boot_image,
             boot_disk_gb=g.boot_disk_gb,
             provisioning_model="STANDARD",
+            # The current exploratory deployment is single-owner; only the
+            # trusted phase host receives this identity, not skill containers.
             service_account=account,
             machine_type=s.machine_type,
             max_run_seconds=remaining,
@@ -470,8 +489,19 @@ class Skill2EnvGcpRunner:
         if handle is None:
             return
         state = ConversionHandle.model_validate_json(handle.external_ref or "")
-        if state.secret_version is None:
+        if state.secret_version is None and await c.named.exists(
+            object_name(job_id, "control", "auth-deleted.json")
+        ):
             return
+        if state.secret_version is None and not state.auth_reconciled:
+            # A creator or receipt may have used a login whose version was lost.
+            try:
+                await c.batch.get_job(self._phase_name(state, "generation"))
+            except BatchJobMissing:
+                if await self._phase_done(job_id, "generation"):
+                    return
+            else:
+                return
         if not await self._generation_stopped(state):
             return
         state.auth_reconciled = True
@@ -569,6 +599,10 @@ class Skill2EnvGcpRunner:
                 state.error = "Skill2Env phase VM failed"
             if view is not None and view.state == "CANCELLED":
                 state.cancel_requested = True
+            if state.secret_version is None or state.auth_reconciled:
+                await self._save(state)
+                await self.release_auth_rotation(state.job_id)
+                state = await self._state(self._handle(state))
             if not state.auth_reconciled or state.secret_version is not None:
                 state.status = RunStatus.RUNNING
                 return await self._save(state)
@@ -711,11 +745,8 @@ class Skill2EnvGcpRunner:
             if view.state not in TERMINAL_STATES:
                 await c.batch.cancel_job(view.name)
                 continue
-            age = (
-                (datetime.now(UTC) - view.create_time).total_seconds()
-                if view.create_time
-                else 0
-            )
+            ended = view.events[-1].time if view.events else view.create_time
+            age = (datetime.now(UTC) - ended).total_seconds() if ended else 0
             if job_id in known and age < self.settings.gcpbatch.job_retention_seconds:
                 continue
             handle = await self.read_handle(job_id)
