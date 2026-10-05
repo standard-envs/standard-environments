@@ -8,6 +8,7 @@ import re
 import subprocess
 import tomllib
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,10 @@ TMPDIR_USE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
 REDIRECTION = re.compile(r"\d*[<>]{1,2}&?\s*\S*")
 #: A Markdown fence: its run of backticks or tildes, then the rest of the line.
 FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
+#: A list item's marker and the space after it; what follows is the item's content.
+LIST_ITEM = re.compile(r" *(?:[-*+]|\d+[.)]) +")
+#: An empty quoted word, kept through quote removal so `-p ""` reads as no folder.
+EMPTY_WORD = "\0"
 #: Node's `tmpdir` by name: a call, or the import an alias would hide behind.
 JS_TMPDIR = re.compile(r"\btmpdir\b")
 
@@ -98,11 +103,17 @@ def kind(path: str, text: str = "") -> str | None:
 
 
 def _names_a_folder(arguments: str) -> bool:
-    """Whether a `mktemp` call says where its file goes: `-p`, `--tmpdir=` or a
-    template with a folder in it."""
+    """Whether a `mktemp` call says where its file goes: `-p` or `--tmpdir=` with a
+    value that is not empty, or a template with a folder in it."""
     arguments = REDIRECTION.sub(" ", arguments)
+    for empty in ('""', "''"):
+        arguments = arguments.replace(empty, f" {EMPTY_WORD} ")
     words = arguments.replace('"', " ").replace("'", " ").split()
-    flagged = any(w == "-p" or w.startswith(("--tmpdir=", "-p/")) for w in words)
+    # An option with an empty value falls back to `$TMPDIR`, then `/tmp`.
+    values = [after for word, after in pairwise(words) if word == "-p"]
+    values += [w.removeprefix("--tmpdir=") for w in words if w.startswith("--tmpdir=")]
+    flagged = any(value and value != EMPTY_WORD for value in values)
+    flagged = flagged or any(w.startswith("-p/") for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
 
 
@@ -122,21 +133,47 @@ def _closes(fence: re.Match[str], opener: str) -> bool:
     return same and not fence.group(2).strip()
 
 
-def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
-    """The lines that are instructions: a doc's fenced code blocks, or a code file's
-    lines that are not whole-line comments."""
+def _doc_code_lines(text: str) -> Iterator[tuple[int, str]]:
+    """A doc's code: the lines inside a fence, and the lines of an indented block (four
+    columns past the text around it, after a blank line)."""
     opener = ""  # the fence that opened the block being read, if any
-    for number, line in enumerate(text.splitlines(), 1):
+    content = 0  # the column a list item's text starts at; 0 outside a list
+    after_blank, in_block = True, False
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.expandtabs(4)
         stripped = line.lstrip()
-        if file_kind == "doc":
-            fence = FENCE.match(stripped)
-            if not opener:
-                opener = fence.group(1) if fence else ""
-            elif fence and _closes(fence, opener):
+        fence = FENCE.match(stripped)
+        if opener:
+            if fence and _closes(fence, opener):
                 opener = ""
             else:
-                yield number, line
-        elif not stripped.startswith("//" if file_kind == "js" else "#"):
+                yield number, raw
+        elif fence:
+            opener, in_block = fence.group(1), False
+        elif not stripped:
+            after_blank = True
+            continue
+        else:
+            indent = len(line) - len(stripped)
+            in_block = (after_blank or in_block) and indent >= content + 4
+            item = None if in_block else LIST_ITEM.match(line)
+            if in_block:
+                yield number, raw
+            elif item:
+                content = len(item.group(0))
+            elif after_blank and indent < content:
+                content = 0
+        after_blank = False
+
+
+def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
+    """The lines that are instructions: a doc's code blocks, or a code file's lines
+    that are not whole-line comments."""
+    if file_kind == "doc":
+        yield from _doc_code_lines(text)
+        return
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.lstrip().startswith("//" if file_kind == "js" else "#"):
             yield number, line
 
 
@@ -352,6 +389,20 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ('import { tmpdir as systemTmp } from "node:os";\n', "js", ["tmpdir"]),
         ("const root = os.tmpdir ();\n", "js", ["tmpdir"]),
         ("const tmpdirName = join(home, cacheTmpdir);\n", "js", []),
+        ('work="$(mktemp -p "")"\n', "code", ["mktemp"]),
+        ("mktemp -p '' ge.XXXXXX\n", "code", ["mktemp"]),
+        ('mktemp --tmpdir="" ge.XXXXXX\n', "code", ["mktemp"]),
+        ("mktemp --tmpdir= ge.XXXXXX\n", "code", ["mktemp"]),
+        ("mktemp -d -p\n", "code", ["mktemp"]),
+        ('mktemp -p "${HOME}/.cache/ge" ge.XXXXXX\n', "code", []),
+        ("mktemp --tmpdir=/opt/ge ge.XXXXXX\n", "code", []),
+        ("Run:\n\n    curl -o /tmp/out https://example.test\n", "doc", ["/tmp"]),
+        ("Run:\n\n\tmktemp -d\n\n\tmktemp -d\n", "doc", ["mktemp", "mktemp"]),
+        ("Run:\n    mktemp continues the sentence above\n", "doc", []),
+        ("- step\n\n    never under `/tmp`, as prose in the item\n", "doc", []),
+        ("- step\n\n      curl -o /tmp/out https://example.test\n", "doc", ["/tmp"]),
+        ("1. step\n\n   - nested\n\n     prose naming /tmp\n", "doc", []),
+        ("- step\n\nBack to prose.\n\n    mktemp -d\n", "doc", ["mktemp"]),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(
