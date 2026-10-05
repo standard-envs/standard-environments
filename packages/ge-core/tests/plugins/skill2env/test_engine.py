@@ -40,6 +40,7 @@ def handoff(tmp_path, *, path="task", variants=None):
     root.mkdir(parents=True)
     for directory, name, text in [
         ("environment", "Dockerfile", "FROM alpine:3.20\n"),
+        ("tests", "Dockerfile", "FROM alpine:3.20\n"),
         ("tests", "test.sh", "#!/bin/sh\nexit 0\n"),
         ("tests", "rubric.md", "The expected sample artifact exists."),
         ("solution", "solve.sh", "#!/bin/sh\nexit 0\n"),

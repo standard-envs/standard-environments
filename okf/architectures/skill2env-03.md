@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T16:55:55Z"
-  method: "Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
+  at: "2026-10-05T17:36:55Z"
+  method: "Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -36,3 +36,5 @@ Revalidation reads the edited task’s build policy and refuses hosts outside th
 The parent handoff permits up to eight independently bounded task trees plus a 64 KiB inventory, with aggregate entry and byte limits scaled to that count. Each task keeps the 10,000-entry and 128 MiB limits; links, special files and an oversized inventory are refused before audit. Sparse-file and reduced-count regression fixtures exercise these limits without running Harbor.
 
 Revalidation requires every inspected base and external image reference to carry the same content digest as its approval before calling the auditor or storing an archive. Registry mirrors with equal digests remain accepted; different base or external COPY digests and unpinned aliases are refused. These refusal tests use controlled audit rewards and local storage; they do not establish cloud or live Harbor acceptance.
+
+The controlled task fixture includes `tests/Dockerfile`, matching the separate verifier environment written by the authoritative config. The registry fixture supplies both raw manifest bytes and image configs for the same immutable reference. A digest mismatch must raise the deterministic `BuildAuditError` with its exact mismatch message, rather than the transient registry error.
