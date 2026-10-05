@@ -14,6 +14,8 @@ locals {
     "storage.googleapis.com",
     "logging.googleapis.com",
     "iam.googleapis.com",
+    # The worker is impersonated (OQ4), and minting its token calls this API.
+    "iamcredentials.googleapis.com",
   ]
 }
 
@@ -21,6 +23,12 @@ resource "google_project_service" "apis" {
   for_each           = toset(local.apis)
   service            = each.value
   disable_on_destroy = false
+}
+
+# Enabled until 2026-10-05 by the retired EC2 lane's registry-puller file.
+moved {
+  from = google_project_service.registry_identity["iamcredentials.googleapis.com"]
+  to   = google_project_service.apis["iamcredentials.googleapis.com"]
 }
 
 # ---------------------------------------------------------------- network --

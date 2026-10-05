@@ -15,9 +15,9 @@ sources:
   - resource: "services/api/src/ge_api/services/run_group_lanes.py"
 verified:
   by: "claude/retire-ec2-lane"
-  at: "2026-10-05T17:39:01Z"
-  details: "Retired (2026-10-05): the note is a tombstone; every module, test, Terraform root and setting it described is deleted in the same change."
-  method: "Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, retired_lane_refusal), run_group_lanes.py (no ec2 ExecutionLane), jobs.grading_source_refusal and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds only the retired_lane_refusal docstring in config.py and a digest in dataset_admission.py, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
+  at: "2026-10-05T18:50:33Z"
+  details: "IAM Credentials API kept (2026-10-05, PR 723 review): the registry-puller bullet says the API moved into the Batch root's own list. Earlier: Retired (2026-10-05): the note is a tombstone; every module, test, Terraform root and setting it described is deleted in the same change."
+  method: "IAM Credentials API kept (2026-10-05): read against infra/gcpbatch/main.tf (local.apis and the moved block) and worker_impersonators; terraform test in infra/gcpbatch failed tests/worker_identity.tftest.hcl before the list entry and passes after (3 passed). Earlier: Retired (2026-10-05): read against lanes.py (no ec2 row), config.py (no RunnerEnvironment.EC2, no Ec2Settings, retired_lane_refusal), run_group_lanes.py (no ec2 ExecutionLane), jobs.grading_source_refusal and round_completion._source_job; checked that git grep -i ec2 over packages/ge-core/src, services/*/src and cli/src finds only the retired_lane_refusal docstring in config.py and a digest in dataset_admission.py, that test_the_retired_ec2_lane_is_no_runner_environment, test_a_stored_retired_lane_is_refused_by_name_on_every_deployment, test_a_historical_ec2_source_is_refused_as_a_retired_lane, test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name and test_completion_refuses_a_round_only_a_retired_lane_produced pass, and that prod held three ec2 jobs, all failed, none unfinished (read-only query, 2026-10-05)."
   status: pass
 stale_after: "2027-04-05"
 related:
@@ -65,7 +65,9 @@ What went with it:
 - `infra/aws-ec2/` (security group, IAM role and policy, account IMDSv2 defaults) and the
   `ge-registry-puller` service account with its grants (`infra/gcpbatch/registry_puller.tf`,
   the main VM's token-creator binding). Nothing else minted a registry token for a VM
-  outside GCP.
+  outside GCP. That file also enabled the IAM Credentials API, which the keyless Batch
+  worker's impersonation calls, so `infra/gcpbatch/main.tf` now lists it with the root's
+  other APIs and a `moved` block keeps the state entry.
 - `openssh-client` in the control-plane image, and `ec2` in production's
   `GE_RUNNER__ALLOWED_LANES`, which is `["gcpbatch"]` again.
 - The `boto3` pin (with `botocore`, `s3transfer` and `jmespath` in `uv.lock`). No AWS lane
