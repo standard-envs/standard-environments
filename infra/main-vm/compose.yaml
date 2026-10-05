@@ -17,6 +17,10 @@ x-control-plane: &control-plane
   read_only: true
   # The one folder a control-plane process may write (GE_DATA_DIR): memory, capped,
   # private to the image's user, gone with the container. No host data path is bound.
+  # No /data mount (Codex, #727): run folders recorded under /data (3 ec2 and 40
+  # gcpbatch rows on 2026-10-05) stay on the detached disk until its removal, which
+  # needs the principal's yes. Until then a purge of those rows deletes their bucket
+  # side only, as it already does for every row whose folder is on another machine.
   tmpfs:
     - /run/ge:rw,exec,nosuid,nodev,size=512m,mode=0700,uid=65532,gid=65532
 
@@ -58,6 +62,9 @@ services:
     environment:
       <<: *temporal
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
+      # No host queue: its marker, lock and run trees would sit on this worker's disk.
+      # Set here so it arrives with the tmpfs, not at the next secret write.
+      GE_WORKER_SERVES: '["shared","control"]'
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
