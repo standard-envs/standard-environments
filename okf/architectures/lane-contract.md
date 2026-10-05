@@ -4,7 +4,7 @@ title: "Lane Contract: What an Execution Lane Must Do"
 description: "The rule every execution lane follows (the control plane launches and polls, a machine the lane starts runs Harbor and ships its files to GCS), where GCP Batch implements each part, and why the EC2 lane failed it."
 resource: "packages/ge-core/src/ge_core/lanes.py"
 tags: [lanes, execution, architecture]
-timestamp: "2026-10-05T19:11:11Z"
+timestamp: "2026-10-05T20:28:01Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/lanes.py"
@@ -12,7 +12,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/ports/runner_state.py"
 verified:
   by: "claude/control-plane-host-state"
-  at: "2026-10-05T19:11:11Z"
+  at: "2026-10-05T20:28:01Z"
   details: "New note (2026-10-05): the lane rule from CLAUDE.md Production rule 2, the eight parts of the contract with the GCP Batch code that does each, what the retired EC2 lane did instead, and the open design questions for a replacement."
   method: "Read against lanes.py (LaneSpec, QueueScope, LANES), ports/runner_state.py (HandleStore), ports/runner.py (PhaseTreeSource), gcp_batch/runner.py (run_phase and its module docstring), gcp_batch/manifest.py (PhaseManifest, SecretPayload, done.json), gcp_batch/credentials.py (impersonation), adapters/gcp_batch_runner.py (read_typed_handle, phase_tree, reconcile), images/batch-runner/Dockerfile (the bootstrap entrypoint), ge_worker/schedules.py (remote-lane-reconcile) and deployment_switches.py; test_production_allows_no_lane_that_runs_on_the_control_plane passes."
   status: pass
@@ -94,7 +94,12 @@ principal's notes (`2026-10-03-ec2-runner-model-plan.md`). It leaves these open:
 - A provider whose sandbox Harbor drives over an API (a hosted sandbox service, for example)
   still needs a runner host that is not the control plane: something must run Harbor, hold
   the output tree while a phase runs, and ship it. The contract above applies to that host.
+- The claim cap: the worker's claim loop gives every registered remote lane the
+  concurrent-VM ceiling (`JobService` in `services/worker/src/ge_worker/service.py`), which
+  is right while GCP Batch is the only one. A lane whose running job holds no VM needs its
+  own cap, decided with its row.
 
-A new lane costs one `LaneSpec` row, a runner module the bootstrap can start, an
+A new lane costs one `LaneSpec` row, a runner module the bootstrap can start, its
+registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory.py`), an
 `ExecutionLane` row for the API's readiness and image policy
 (`services/api/src/ge_api/services/run_group_lanes.py`), and its settings.
