@@ -26,17 +26,32 @@ else
   failed+=("database dump")
 fi
 
-# CAS objects are named by their SHA-256. Pass 1 copies only objects this Mac lacks, never
-# replacing a file; pass 2 repairs a local copy whose size or mtime differs from the cloud's.
-# Only the files pass 2 lists are hashed, never all ~350 GiB. Neither pass deletes anything.
+# CAS objects live under sha256/, each named by its SHA-256; staging/ holds in-flight uploads
+# and is not backed up. Pass 1 copies objects this Mac lacks and never replaces a file; every
+# copy is listed in .ge-cas-unverified first and hashed after, so a killed run is checked next
+# night. Pass 2 lists local files whose size or mtime differ and repairs them with verified
+# bytes. Only new or listed files are hashed, never all ~350 GiB, and nothing is ever deleted
+# except a fresh copy that failed its hash.
+# Review (2026-10-04): same-size, same-mtime bit rot is not scanned for here; a periodic full
+# hash is a separate scheduled job the principal decides on, not part of the nightly copy.
 cas_copy() {
-  gcloud storage rsync --recursive --no-clobber "gs://${cas_bucket}" "${cas_dest}" || return 1
-  local listed
-  listed="$(gcloud storage rsync --recursive --dry-run "gs://${cas_bucket}" "${cas_dest}" 2>&1)" ||
+  local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256"
+  local pending="${cas_dest}/.ge-cas-unverified" listed status=0
+  # One run at a time: the unverified list and repairs belong to the run holding the lock.
+  exec 8>>"${cas_dest}/.ge-backup.lock"
+  python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null || {
+    log "another backup run holds ${cas_dest}"
     return 1
-  GE_CAS_DIFFER="$(printf '%s\n' "${listed}" |
-    sed -n 's|^Would copy \(gs://[^#]*\)#[0-9]* to file://\(.*\)$|\1	\2|p')" python3 - <<'PY'
-import datetime, hashlib, os, subprocess, sys
+  }
+  mkdir -p "${dst}"
+  if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1; then
+    tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
+    status=1
+  fi
+  listed="$(gcloud storage rsync --recursive --dry-run "${src}" "${dst}" 2>&1)" || return 1
+  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER="$(printf '%s\n' "${listed}" |
+    sed -n 's|^Would copy \(gs://[^#]*\)#[0-9]* to file://\(.*\)$|\1	\2|p')" python3 - <<'PY' ||
+import datetime, hashlib, os, re, subprocess, sys, tempfile
 
 def cloud(url):
     """The object's creation time (rsync's mtime for a copy) and size, or None."""
@@ -51,6 +66,7 @@ def cloud(url):
     return when, int(size)
 
 def digest(path):
+    """The hex SHA-256 of the file at *path*, read in 1 MiB blocks."""
     sha = hashlib.sha256()
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -58,6 +74,17 @@ def digest(path):
     return sha.hexdigest()
 
 failed = False
+pending = os.environ["GE_CAS_PENDING"]
+copied = re.compile(r"^Copying (gs://\S+?)(?:#\d+)? to file://(.+)$")
+with open(pending) as handle:
+    fresh = [m.group(2) for m in map(copied.match, handle.read().splitlines()) if m]
+for local in fresh:
+    if os.path.exists(local) and digest(local) != os.path.basename(local):
+        os.remove(local)  # a first copy with no earlier good copy behind it
+        print(f"ge-backup: {local} did not hash to its name; removed the fresh copy")
+        failed = True
+os.remove(pending)
+
 for line in filter(None, os.environ["GE_CAS_DIFFER"].splitlines()):
     url, local = line.split("\t")
     name = os.path.basename(local)
@@ -70,19 +97,22 @@ for line in filter(None, os.environ["GE_CAS_DIFFER"].splitlines()):
         print(f"ge-backup: {url} differs from the verified local copy; kept the local copy")
         failed = True
         continue
-    part = f"{local}.partial"
+    # Each run downloads to its own file, so overlapping repairs never share one.
+    handle, part = tempfile.mkstemp(dir=os.path.dirname(local), prefix=f".{name}.")
+    os.close(handle)
     fetched = meta and subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0
     if fetched and digest(part) == name:
         os.utime(part, (meta[0], meta[0]))
         os.replace(part, local)
         print(f"ge-backup: repaired {name}")
         continue
-    if os.path.exists(part):
-        os.remove(part)
+    os.remove(part)
     print(f"ge-backup: {url} did not hash to its name; local copy left as it was")
     failed = True
 sys.exit(1 if failed else 0)
 PY
+    status=1
+  return "${status}"
 }
 
 if [[ ! -d "${cas_dest}" ]]; then

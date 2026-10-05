@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import plistlib
@@ -66,10 +67,13 @@ for name in sorted(os.listdir(bucket)):
     ):
         continue
     if "--dry-run" in args:
-        print(f"Would copy gs://{{os.environ['FAKE_BUCKET']}}/{{name}}#17 to file://{{local}}")
+        url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
+        print(f"Would copy {{url}}#17 to file://{{local}}")
     else:
         shutil.copy(source, local)
         os.utime(local, ({created}, {created}))
+        url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
+        print(f"Copying {{url}} to file://{{local}}", file=sys.stderr)
 """
 
 GOOD = b"task bundle bytes"
@@ -141,7 +145,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
-    cas = f"gs://{CAS} {mac.root / 'ge-cas'}"
+    cas = f"gs://{CAS}/sha256 {mac.root / 'ge-cas' / 'sha256'}"
     assert mac.calls() == [
         "dump.sh ",
         f"gcloud storage rsync --recursive --no-clobber {cas}",
@@ -157,7 +161,8 @@ def _bucket(mac: Mac, cloud: bytes, local: bytes | None) -> Path:
     mac.env["FAKE_BUCKET"] = CAS
     (mac.root / "bucket").mkdir()
     (mac.root / "bucket" / NAME).write_bytes(cloud)
-    copy = mac.root / "ge-cas" / NAME
+    copy = mac.root / "ge-cas" / "sha256" / NAME
+    copy.parent.mkdir()
     if local is not None:
         copy.write_bytes(local)
     return copy
@@ -194,6 +199,70 @@ def test_a_damaged_local_copy_is_repaired_with_verified_bytes(mac: Mac) -> None:
     assert done.returncode == 0, done.stderr
     assert copy.read_bytes() == GOOD
     assert [p.name for p in copy.parent.iterdir()] == [NAME]
+
+
+def test_a_new_object_whose_bytes_fail_its_name_never_enters_the_backup(
+    mac: Mac,
+) -> None:
+    """PR 703 security review: a first copy is hashed before the night counts it."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+    assert "did not hash to its name" in done.stdout + done.stderr
+
+
+def test_an_unchecked_copy_left_by_a_killed_run_is_checked_next_night(mac: Mac) -> None:
+    """Copies are listed before checking, so a run killed in between is caught later."""
+    copy = _bucket(mac, b"wrong bytes", b"wrong bytes")
+    os.utime(copy, (CREATED, CREATED))
+    pending = mac.root / "ge-cas" / ".ge-cas-unverified"
+    pending.write_text(f"Copying gs://{CAS}/sha256/{NAME} to file://{copy}\n")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists() and not pending.exists()
+
+
+def test_a_repair_never_touches_another_runs_temporary_file(mac: Mac) -> None:
+    """PR 703 review: overlapping runs each repair through their own temporary file."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    other = copy.parent / f"{NAME}.partial"
+    other.write_bytes(b"another run's download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD
+    assert other.read_bytes() == b"another run's download"
+
+
+def test_a_second_run_leaves_the_cas_step_to_the_first(mac: Mac) -> None:
+    """PR 703 review: overlapping runs never share the unverified list or a repair."""
+    with (mac.root / "ge-cas" / ".ge-backup.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert "another backup run" in done.stdout
+    assert not any(call.startswith("gcloud") for call in mac.calls())
+
+
+def test_a_failed_copy_shows_gclouds_error_in_the_log(mac: Mac) -> None:
+    """Pass 1 output feeds the unverified list; on failure its tail reaches the log."""
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        "#!/bin/sh\necho 'ERROR: Reauthentication required.' >&2\nexit 1\n",
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert "Reauthentication required" in done.stderr
 
 
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
@@ -267,7 +336,7 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
-    assert (mac.root / "ge-cas" / "object").stat().st_mode & 0o077 == 0
+    assert (mac.root / "ge-cas" / "sha256" / "object").stat().st_mode & 0o077 == 0
 
 
 def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
