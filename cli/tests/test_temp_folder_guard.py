@@ -20,7 +20,10 @@ APP_ROOTS = (
     "services/worker/src/ge_worker/",
     "packages/ge-core/src/ge_core/",
 )
-CODE_SUFFIXES = frozenset({".sh", ".toml", ".service"})
+CODE_SUFFIXES = frozenset({".sh", ".toml", ".service", ".yml", ".yaml"})
+#: JavaScript tooling (build scripts, configs); the web app's own source is not read.
+JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts"})
+WEB_SOURCE = "web/src/"
 #: `tempfile` calls that pick the OS temp folder unless given `dir=`.
 TEMPFILE_CALLS = frozenset(
     {
@@ -35,33 +38,51 @@ TEMPFILE_CALLS = frozenset(
 )
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
 TMP_PATH = re.compile(r"(?<![\w.}])/(?:private/|var/)?tmp(?![\w-])")
-#: `mktemp` where a command starts, with its arguments.
-MKTEMP = re.compile(r"(?:^|[;&|(`=]|\$\()\s*mktemp\b([^\n;|&)`]*)")
+#: `mktemp` where a command starts, behind `sudo`, `command`, `exec` or `env` too.
+MKTEMP = re.compile(
+    r"(?:^|[;&|(`=]|\$\()\s*"
+    r"(?:(?:sudo|command|exec|env)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
+    r"mktemp\b([^\n;|&)`]*)"
+)
+#: Node's `os.tmpdir()`, which names the OS temp folder.
+JS_TMPDIR = re.compile(r"\btmpdir\(")
 
 
 def _is_test(path: str) -> bool:
     """Whether *path* is test code, which may name temp folders as data."""
     parts = Path(path).parts
-    return bool({"tests", "__tests__"} & set(parts)) or parts[-1].startswith("test_")
+    named = parts[-1].startswith("test_") or ".test." in parts[-1]
+    return bool({"tests", "__tests__"} & set(parts)) or named
+
+
+def _is_test_data(path: str) -> bool:
+    """Whether *path* is a fixture a test reads, not a script anyone runs."""
+    return _is_test(path) and bool({"data", "fixtures"} & set(Path(path).parts[:-1]))
 
 
 def kind(path: str, text: str = "") -> str | None:
-    """`python`, `code`, `doc` or None for a tracked path this guard does not read;
-    *text* lets a script with no extension be known by its `#!` line."""
+    """`python`, `js`, `code`, `doc` or None for a tracked path this guard does not
+    read; *text* lets a script with no extension be known by its `#!` line."""
     name = Path(path).name
-    if path.startswith(APP_ROOTS) or _is_test(path):
+    shell = name.endswith(".sh") or ("." not in name and text.startswith("#!"))
+    if path.startswith((*APP_ROOTS, WEB_SOURCE)) or _is_test_data(path):
         return None
+    if _is_test(path):
+        # A test's shell script runs commands on the machine; its Python names data.
+        return "code" if shell else None
     if name.endswith(".md"):
         return "doc"
     if name.endswith(".py"):
         return "python"
+    if Path(path).suffix in JS_SUFFIXES:
+        return "js"
     is_code = (
         Path(path).suffix in CODE_SUFFIXES
         or name == "Makefile"
         or name.startswith("Dockerfile")
         or name.endswith(".Dockerfile")
         or path.startswith(".githooks/")
-        or ("." not in name and text.startswith("#!"))
+        or shell
     )
     return "code" if is_code else None
 
@@ -87,7 +108,7 @@ def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
                 fenced = not fenced
             elif fenced:
                 yield number, line
-        elif not stripped.startswith("#"):
+        elif not stripped.startswith("//" if file_kind == "js" else "#"):
             yield number, line
 
 
@@ -97,11 +118,19 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
         tree = ast.parse(text)
     except SyntaxError:
         return []
+    # Local name -> the `tempfile` symbol it stands for, and the module's own aliases.
     imported = {
-        alias.asname or alias.name
+        alias.asname or alias.name: alias.name
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom) and node.module == "tempfile"
         for alias in node.names
+    }
+    modules = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "tempfile"
     }
     found = []
     for node in ast.walk(tree):
@@ -111,13 +140,13 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
         from_module = (
             isinstance(func, ast.Attribute)
             and isinstance(func.value, ast.Name)
-            and func.value.id == "tempfile"
+            and func.value.id in modules
         )
         name = (
             func.attr
             if from_module
-            else func.id
-            if isinstance(func, ast.Name) and func.id in imported
+            else imported.get(func.id)
+            if isinstance(func, ast.Name)
             else None
         )
         if name in TEMPFILE_CALLS and not any(k.arg == "dir" for k in node.keywords):
@@ -127,13 +156,15 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
 
 def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
     """Each `(line, name)` where *text* names the OS temp folder (`/tmp`), calls
-    `mktemp` without a folder (`mktemp`) or Python `tempfile` without `dir=`."""
+    `mktemp` or Python `tempfile` without a folder, or Node's `tmpdir()`."""
     found = []
     for number, line in _read_lines(text, file_kind):
         if TMP_PATH.search(line):
             found.append((number, "/tmp"))
         if any(not _names_a_folder(m.group(1)) for m in MKTEMP.finditer(line)):
             found.append((number, "mktemp"))
+        if file_kind == "js" and JS_TMPDIR.search(line):
+            found.append((number, "tmpdir"))
     if file_kind == "python":
         found += _folderless_tempfile_calls(text)
     return sorted(found)
@@ -234,6 +265,16 @@ def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
             "python",
             [],
         ),
+        ("import tempfile as tf\nwork = tf.mkdtemp()\n", "python", ["tempfile"]),
+        ("from tempfile import mkdtemp as mk\nwork = mk()\n", "python", ["tempfile"]),
+        ("from tempfile import mkdtemp as mk\nwork = mk(dir=root)\n", "python", []),
+        ('work="$(command mktemp -d)"\n', "code", ["mktemp"]),
+        ("sudo mktemp\n", "code", ["mktemp"]),
+        ("env LC_ALL=C mktemp -d\n", "code", ["mktemp"]),
+        ("sudo mktemp -d /opt/ge-relay/x.XXXXXX\n", "code", []),
+        ("      - run: curl -o /tmp/tool.tgz https://example.test\n", "code", ["/tmp"]),
+        ('const root = mkdtempSync(join(tmpdir(), "ge-"));\n', "js", ["tmpdir"]),
+        ("// tmpdir() is never used here\n", "js", []),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(
@@ -253,13 +294,20 @@ def test_the_guard_reads_commands_and_not_prose(
         ("services/api/src/ge_api/main.py", None),
         ("cli/tests/test_cli.py", None),
         ("web/src/app/page.tsx", None),
+        ("infra/control-plane/tests/test_migrate_ge_database.sh", "code"),
+        ("cli/example/demo-mcp/tests/test.sh", "code"),
+        ("tests/fixtures/task-bundles/q3-ledger-reconcile/tests/test.sh", None),
+        ("services/api/tests/data/harbor-dataset-v1/tasks/x/solution/solve.sh", None),
+        (".github/workflows/ci.yml", "code"),
+        ("web/scripts/extract-trials.mjs", "js"),
+        ("web/scripts/extract-trials.test.mjs", None),
     ],
 )
 def test_the_guard_reads_tools_and_docs_and_leaves_the_app_and_tests(
     path: str, expected: str | None
 ) -> None:
-    """Dockerfiles by either naming, scripts and docs are read; the app's source (its
-    own AST guard) and test code are not."""
+    """Dockerfiles by either naming, scripts (a test's shell script too), workflows and
+    docs are read; the app's source, Python and JS tests and test data are not."""
     assert kind(path) == expected
 
 

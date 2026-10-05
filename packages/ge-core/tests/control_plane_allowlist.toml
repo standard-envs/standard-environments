@@ -338,7 +338,7 @@ reason = "credential-free validation stores exact task bytes only after secured 
 
 # == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
 # A tool, script or doc command that uses the OS temp folder: `/tmp`, `mktemp` or
-# Python `tempfile` with no folder. Each row says where the file runs.
+# `tempfile` with no folder, or Node's `tmpdir()`. Each row says where the file runs.
 
 [[outside]]
 path = "images/batch-runner/Dockerfile"
@@ -364,6 +364,11 @@ reason = "image build steps: files a layer writes and removes inside the build c
 path = "cli/example/demo-computer/environment/Dockerfile"
 names = ["/tmp"]
 reason = "an example task's image build: a path inside the task container"
+
+[[outside]]
+path = "cli/example/composed-two-mcp/tests/test.sh"
+names = ["/tmp"]
+reason = "an example task's verifier: it reads the artifact path inside its task container"
 
 [[outside]]
 path = "cli/example/composed-two-mcp/task.toml"
