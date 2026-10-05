@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +63,9 @@ if args[:2] == ["storage", "cp"]:
     shutil.copy(os.path.join(bucket, os.path.basename(args[2])), args[3])
     sys.exit(0)
 dest = args[-1]
+if "--dry-run" in args and os.environ.get("FAKE_DRYRUN_FREE_GIB"):
+    with open(os.path.join(root, "free-gib"), "w") as free:
+        free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
 for name in sorted(os.listdir(bucket)):
     source, local = os.path.join(bucket, name), os.path.join(dest, name)
     same = os.path.exists(local) and os.path.getsize(local) == os.path.getsize(source)
@@ -151,6 +157,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
     assert mac.calls() == [
         "dump.sh ",
         f"gcloud storage rsync --recursive --no-clobber {cas}",
+        "gcloud holds the lock fd",
         f"gcloud storage rsync --recursive --dry-run {cas}",
     ]
     assert "backup complete" in done.stdout
@@ -242,12 +249,49 @@ def test_a_repair_never_touches_another_runs_temporary_file(mac: Mac) -> None:
     assert other.read_bytes() == b"another run's download"
 
 
-def test_gcloud_never_inherits_the_cas_lock(mac: Mac) -> None:
-    """PR 703 review: a transfer outliving a stopped run must not keep the lock."""
+def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
+    """PR 703 review: a copy still writing keeps the folder; nothing else holds it."""
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
-    assert not any("holds the lock fd" in call for call in mac.calls())
+    calls = mac.calls()
+    holders = [calls[i - 1] for i, c in enumerate(calls) if "holds the lock fd" in c]
+    assert len(holders) == 1 and "--no-clobber" in holders[0]
+
+
+def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
+    """PR 703 review: SIGTERM never leaves a copy running once the run has exited."""
+    pid_file = mac.root / "copier.pid"
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        f'#!/bin/sh\ncase "$*" in *no-clobber*) echo $$ >{pid_file}\n'
+        "  exec sleep 30;; esac\n",
+    )
+    run = subprocess.Popen(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    copier = None
+    try:
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                copier = int(pid_file.read_text())
+                break
+            time.sleep(0.1)
+        assert copier is not None
+        run.send_signal(signal.SIGTERM)
+        run.wait(timeout=15)
+        time.sleep(0.5)
+        with pytest.raises(ProcessLookupError):
+            os.kill(copier, 0)
+    finally:
+        run.kill()
+        if copier is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(copier, signal.SIGKILL)
 
 
 def test_a_second_run_leaves_the_cas_step_to_the_first(mac: Mac) -> None:
@@ -320,6 +364,20 @@ def test_the_repair_list_never_travels_in_the_environment(mac: Mac) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     counts = (mac.root / "listed-env").read_text().split()
     assert counts and set(counts) == {"0"}
+
+
+def test_repairs_stop_when_the_disk_falls_under_the_floor(mac: Mac) -> None:
+    """PR 703 review: repair downloads respect the free-space floor too."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 60)
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env["FAKE_DRYRUN_FREE_GIB"] = "40"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD[:4]
+    assert "free" in done.stdout + done.stderr
 
 
 def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
@@ -555,6 +613,8 @@ def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> Non
     assert mac.run(INSTALL).returncode == 0
     assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "400"
 
+    # A fresh install without the variable gets the default.
+    (Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist").unlink()
     del mac.env["GE_BACKUP_MIN_FREE_GB"]
     assert mac.run(INSTALL).returncode == 0
     assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
@@ -570,6 +630,49 @@ def test_a_mistyped_floor_is_refused_before_installing(mac: Mac, floor: str) -> 
     assert done.returncode == 2
     assert "GE_BACKUP_MIN_FREE_GB" in done.stderr
     assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
+
+
+def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
+    """PR 703 review: rerunning the installer never resets an external-drive setup."""
+    drive = mac.root / "Volumes" / "Backup4TB"
+    (drive / "ge-db").mkdir(parents=True)
+    (drive / "ge-cas").mkdir()
+    first = {
+        "GE_DB_DUMP_DEST": str(drive / "ge-db"),
+        "GE_BACKUP_CAS_DEST": str(drive / "ge-cas"),
+        "GE_BACKUP_MIN_FREE_GB": "400",
+        "GE_BACKUP_HOUR": "6",
+    }
+    mac.env.update(first)
+    assert mac.run(INSTALL).returncode == 0
+    for name in first:
+        del mac.env[name]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    agent = _agent(mac)
+    assert agent["StartCalendarInterval"] == {"Hour": 6, "Minute": 0}
+    for name in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+        assert agent["EnvironmentVariables"][name] == first[name]
+    assert not (Path(mac.env["HOME"]) / "Backups").exists()
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
+
+
+def test_a_mistyped_hour_leaves_the_installed_agent_untouched(mac: Mac) -> None:
+    """PR 703 review: a bad GE_BACKUP_HOUR is refused before the plist is touched."""
+    assert mac.run(INSTALL).returncode == 0
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    before = plist.read_bytes()
+    mac.env["GE_BACKUP_HOUR"] = "4am"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_HOUR" in done.stderr
+    assert plist.read_bytes() == before
 
 
 def test_installing_creates_the_default_folders(mac: Mac) -> None:

@@ -11,6 +11,7 @@ min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
 floor_kb=$((min_free_gb * 1024 * 1024))
 space_check_seconds="${GE_BACKUP_SPACE_CHECK_SECONDS:-10}"
 cas_note=""
+copier=""
 
 # Print a UTC-stamped line to the agent's log.
 log() {
@@ -27,6 +28,15 @@ free_kb() {
   [[ "${kb}" =~ ^[0-9]+$ ]] || return 1
   echo "${kb}"
 }
+
+# Stop the background copy, if one is running, and wait for it to exit.
+stop_copier() {
+  [[ -n "${copier}" ]] || return 0
+  kill "${copier}" 2>/dev/null
+  wait "${copier}" 2>/dev/null
+}
+# A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
+trap 'stop_copier; exit 143' TERM INT HUP
 
 # Raise a macOS notification; best-effort, since a headless session has no Notification Center.
 notify() {
@@ -63,9 +73,10 @@ cas_copy() {
     status=1
   fi
   # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
-  # copies are checked next night. `8>&-`: a transfer outliving this run must not keep the lock.
-  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1 8>&- &
-  local copier=$! free waited=0
+  # copies are checked next night. It keeps fd 8: while it writes here, no other run may start.
+  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1 &
+  copier=$!
+  local free waited=0
   # Uploads are not size-capped, so the floor is watched while copying, not only before.
   while kill -0 "${copier}" 2>/dev/null; do
     sleep 1
@@ -81,6 +92,9 @@ cas_copy() {
     tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
     status=1
   fi
+  copier=""
+  # Under the floor, repairs would only add more; the unverified list waits for the next night.
+  [[ -z "${cas_note}" ]] || return 1
   # Pass 2 lists local files whose size or mtime differ from the cloud's, in a file: a long list
   # in the environment would exceed macOS's exec limit.
   if ! gcloud storage rsync --recursive --dry-run "${src}" "${dst}" >"${differ}" 2>&1 8>&-; then
@@ -88,7 +102,8 @@ cas_copy() {
     rm -f "${differ}"
     return 1
   fi
-  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER_FILE="${differ}" python3 - <<'PY' ||
+  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER_FILE="${differ}" GE_CAS_FLOOR_KB="${floor_kb}" \
+    python3 - <<'PY' 8>&- ||
 import datetime, hashlib, os, re, subprocess, sys, tempfile
 
 def cloud(url):
@@ -137,7 +152,15 @@ def fetch(url, local, name):
     os.remove(part)
     return None
 
+floor = int(os.environ["GE_CAS_FLOOR_KB"])
 for url, local in differ:
+    free = subprocess.run(["df", "-Pk", os.path.dirname(local)], capture_output=True, text=True)
+    lines = free.stdout.splitlines()
+    kb = lines[1].split()[3] if free.returncode == 0 and len(lines) > 1 else ""
+    if not kb.isdigit() or int(kb) < floor:
+        print(f"ge-backup: repairs stopped, {kb or 'unknown'} KiB free is under the floor")
+        failed = True
+        break
     name = os.path.basename(local)
     meta = cloud(url)
     good = os.path.exists(local) and digest(local) == name

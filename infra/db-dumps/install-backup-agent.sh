@@ -5,6 +5,25 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
+agents="${HOME}/Library/LaunchAgents"
+plist="${agents}/${label}.plist"
+# A reinstall keeps what the installed agent uses unless the caller sets it again.
+if [[ -f "${plist}" ]]; then
+  while IFS='=' read -r key value; do
+    [[ -n "${!key:-}" ]] || export "${key}=${value}"
+  done < <(python3 - "${plist}" <<'PY'
+import plistlib, sys
+
+agent = plistlib.load(open(sys.argv[1], "rb"))
+env = agent.get("EnvironmentVariables", {})
+for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+    if env.get(key):
+        print(f"{key}={env[key]}")
+if "Hour" in agent.get("StartCalendarInterval", {}):
+    print(f"GE_BACKUP_HOUR={agent['StartCalendarInterval']['Hour']}")
+PY
+  )
+fi
 # Read one Terraform output of the control-plane root.
 output() {
   terraform -chdir="${here}/../control-plane/dev" output -raw "$1"
@@ -18,6 +37,10 @@ backups="${HOME}/Backups"
 db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
 hour="${GE_BACKUP_HOUR:-4}"
+[[ "${hour}" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || {
+  echo "GE_BACKUP_HOUR must be an hour from 0 to 23, not ${hour}" >&2
+  exit 2
+}
 min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
 # Plain decimal, at most six digits: bash reads a leading 0 as octal, and a huge value overflows.
 [[ "${min_free_gb}" =~ ^(0|[1-9][0-9]{0,5})$ ]] || {
@@ -35,8 +58,6 @@ for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
 done
 
 support="${HOME}/Library/Application Support/ge-backup"
-agents="${HOME}/Library/LaunchAgents"
-plist="${agents}/${label}.plist"
 mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"
 install -m 0755 "${here}/dump.sh" "${support}/dump.sh"
 install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
@@ -57,12 +78,12 @@ python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "GE_DB_DUMP_IMPERSONATE=${dump_account}" "GE_DB_DUMP_DEST=${db_dest}" \
   "GE_BACKUP_CAS_BUCKET=${cas_bucket}" "GE_BACKUP_CAS_DEST=${cas_dest}" \
   "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" <<'PY'
-import plistlib, sys
+import os, plistlib, sys
 
 path, label, script, hour, search, log, *pairs = sys.argv[1:]
 env = dict(pair.split("=", 1) for pair in pairs)
 env["PATH"] = search
-with open(path, "wb") as handle:
+with open(f"{path}.new", "wb") as handle:
     plistlib.dump({
         "Label": label,
         "ProgramArguments": ["/bin/bash", script],
@@ -71,6 +92,7 @@ with open(path, "wb") as handle:
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }, handle)
+os.replace(f"{path}.new", path)  # a failed write never leaves the installed plist empty
 PY
 
 domain="gui/$(id -u)"
