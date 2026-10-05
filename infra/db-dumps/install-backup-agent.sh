@@ -14,7 +14,8 @@ import plistlib, sys
 
 agent = plistlib.load(open(sys.argv[1], "rb"))
 env = agent.get("EnvironmentVariables", {})
-for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB",
+            "GE_BACKUP_MIRROR_DEST", "GE_BACKUP_MIRRORS"):
     if env.get(key):
         print(f"{key}={env[key]}")
 if "Hour" in agent.get("StartCalendarInterval", {}):
@@ -41,6 +42,16 @@ cas_bucket="${GE_BACKUP_CAS_BUCKET:-${instance%%:*}-cas}"
 backups="${HOME}/Backups"
 db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
+mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
+# jobs/ is the batch bucket's run data (manifests, transcripts) and exists nowhere else.
+mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/skill2env}"
+for spec in ${mirrors}; do
+  segment='[A-Za-z0-9._-]+'
+  [[ "${spec}" =~ ^[a-z0-9][a-z0-9._-]*/${segment}(/${segment})*$ && "${spec}" != *..* ]] || {
+    echo "GE_BACKUP_MIRRORS entries must be bucket/prefix, not ${spec}" >&2
+    exit 2
+  }
+done
 hour="${GE_BACKUP_HOUR:-4}"
 [[ "${hour}" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || {
   echo "GE_BACKUP_HOUR must be an hour from 0 to 23, not ${hour}" >&2
@@ -67,7 +78,8 @@ mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"
 install -m 0755 "${here}/dump.sh" "${support}/dump.sh"
 install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
 # The default folders are created here; a custom one (an external drive) never is.
-for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}"; do
+for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}" \
+  "GE_BACKUP_MIRROR_DEST:${mirror_dest}"; do
   name="${pair%%:*}" folder="${pair#*:}"
   if [[ -z "${!name:-}" ]]; then
     (umask 077 && mkdir -p "${folder}")
@@ -82,7 +94,8 @@ python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "GE_DB_DUMP_INSTANCE=${instance}" "GE_DB_DUMP_USER=${dump_user}" \
   "GE_DB_DUMP_IMPERSONATE=${dump_account}" "GE_DB_DUMP_DEST=${db_dest}" \
   "GE_BACKUP_CAS_BUCKET=${cas_bucket}" "GE_BACKUP_CAS_DEST=${cas_dest}" \
-  "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" <<'PY'
+  "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" "GE_BACKUP_MIRROR_DEST=${mirror_dest}" \
+  "GE_BACKUP_MIRRORS=${mirrors}" <<'PY'
 import os, plistlib, sys
 
 path, label, script, hour, search, log, *pairs = sys.argv[1:]
@@ -103,4 +116,5 @@ PY
 domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
 launchctl bootstrap "${domain}" "${plist}"
-echo "installed ${label}: daily at ${hour}:00 into ${db_dest} and ${cas_dest}; log ~/Library/Logs/ge-backup.log"
+echo "installed ${label}: daily at ${hour}:00 into ${db_dest}, ${cas_dest} and ${mirror_dest}"
+echo "log: ~/Library/Logs/ge-backup.log"

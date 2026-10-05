@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The nightly local backup: the database dump, then new CAS objects copied to this Mac.
-# Both always run; any failure exits non-zero and raises a macOS notification.
+# The nightly local backup: the database dump, new CAS objects, then each mirrored bucket prefix
+# (GE_BACKUP_MIRRORS). All always run; any failure exits non-zero and raises a notification.
 set -uo pipefail
 umask 077 # run data and the dump stay readable only by this user
 
@@ -10,7 +10,9 @@ cas_dest="${GE_BACKUP_CAS_DEST:?GE_BACKUP_CAS_DEST is required}"
 min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
 floor_kb=$((min_free_gb * 1024 * 1024))
 space_check_seconds="${GE_BACKUP_SPACE_CHECK_SECONDS:-10}"
-cas_note=""
+mirrors="${GE_BACKUP_MIRRORS:-}"
+mirror_dest="${GE_BACKUP_MIRROR_DEST:-}"
+copy_note=""
 copier=""
 
 # Print a UTC-stamped line to the agent's log.
@@ -38,6 +40,31 @@ stop_copier() {
 # A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
 trap 'stop_copier; exit 143' TERM INT HUP
 
+# Run a copy command in the background, output to $2, stopping it when the disk holding $1 falls
+# under the floor (uploads are not size-capped); the copy keeps any lock fd this run holds.
+watched_copy() {
+  local dir="$1" out="$2" free waited=0 status=0
+  shift 2
+  "$@" >"${out}" 2>&1 &
+  copier=$!
+  while kill -0 "${copier}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    ((waited % space_check_seconds == 0)) || continue
+    if ! free="$(free_kb "${dir}")" || ((free < floor_kb)); then
+      kill "${copier}" 2>/dev/null
+      status=1 # even if the copy ends on its own before the signal lands
+      copy_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
+    fi
+  done
+  if ! wait "${copier}"; then
+    tail -n 20 "${out}" >&2
+    status=1
+  fi
+  copier=""
+  return "${status}"
+}
+
 # Raise a macOS notification; best-effort, since a headless session has no Notification Center.
 notify() {
   osascript -e "display notification \"$1\" with title \"GE backup failed\"" 2>/dev/null || true
@@ -53,8 +80,6 @@ fi
 # Review (2026-10-04): same-size, same-mtime bit rot is not scanned for here; a periodic full
 # hash is a separate scheduled job the principal decides on, not part of the nightly copy.
 
-# Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
-# names; a verified local copy is never replaced, and nothing good is ever deleted.
 # Take the CAS lock and clear repair downloads a killed run left, before any space check counts
 # them; one run at a time, so the marker and repairs belong to the run holding the lock.
 cas_prepare() {
@@ -83,27 +108,10 @@ cas_copy() {
   # drive's clock. A killed run leaves this list, so its copies are checked next night.
   [[ -f "${before}" ]] || find "${dst}" -type f | LC_ALL=C sort >"${before}"
   # Pass 1 copies only what is missing. It keeps fd 8: while it writes here, no run may start.
-  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >"${copylog}" 2>&1 &
-  copier=$!
-  local free waited=0
-  # Uploads are not size-capped, so the floor is watched while copying, not only before.
-  while kill -0 "${copier}" 2>/dev/null; do
-    sleep 1
-    waited=$((waited + 1))
-    ((waited % space_check_seconds == 0)) || continue
-    if ! free="$(free_kb "${dst}")" || ((free < floor_kb)); then
-      kill "${copier}" 2>/dev/null
-      status=1 # even if the copy ends on its own before the signal lands
-      cas_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
-    fi
-  done
-  if ! wait "${copier}"; then
-    tail -n 20 "${copylog}" >&2
-    status=1
-  fi
-  copier=""
-  # Under the floor, repairs would only add more; the marker keeps the new copies for next night.
-  [[ -z "${cas_note}" ]] || return 1
+  watched_copy "${dst}" "${copylog}" \
+    gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" || status=1
+  # Under the floor, repairs would only add more; the before-list keeps them for next night.
+  [[ -z "${copy_note}" ]] || return 1
   # pipefail: a listing that fails never passes for "nothing new"; the before-list stays.
   if ! find "${dst}" -type f | LC_ALL=C sort | LC_ALL=C comm -13 "${before}" - >"${fresh}"; then
     log "could not list ${dst} to find this run's copies; they are checked next night"
@@ -217,8 +225,42 @@ elif ((free < floor_kb)); then
 elif cas_copy; then
   log "CAS copy ok"
 else
-  [[ -z "${cas_note}" ]] || log "CAS copy: ${cas_note}"
-  failed+=("CAS copy${cas_note:+ (${cas_note})}")
+  [[ -z "${copy_note}" ]] || log "CAS copy: ${copy_note}"
+  failed+=("CAS copy${copy_note:+ (${copy_note})}")
+fi
+
+# Copy each mirror (bucket/prefix) as it is into <mirror dest>/<bucket>/<prefix>: run state that
+# changes while a job runs, so a newer cloud file replaces the local one; nothing is deleted.
+mirror_copy() {
+  local spec="$1" dst="${mirror_dest}/$1"
+  mkdir -p "${dst}"
+  watched_copy "${dst}" "${mirror_dest}/.ge-mirror-copy.log" \
+    gcloud storage rsync --recursive "gs://${spec}" "${dst}"
+}
+
+if [[ -n "${mirrors}" ]]; then
+  if [[ ! -d "${mirror_dest}" ]]; then
+    log "mirror destination ${mirror_dest:-unset} is missing (drive not mounted?)"
+    failed+=("mirrors")
+  elif ! { exec 7>>"${mirror_dest}/.ge-backup.lock"; } 2>/dev/null; then
+    log "cannot open the lock in ${mirror_dest}"
+    failed+=("mirrors")
+  elif ! python3 -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
+    log "another backup run holds ${mirror_dest}"
+    failed+=("mirrors")
+  else
+    for spec in ${mirrors}; do
+      copy_note=""
+      if ! free="$(free_kb "${mirror_dest}")" || ((free < floor_kb)); then
+        log "mirror ${spec} skipped: ${free:-unknown} KiB free, under the ${min_free_gb} GiB floor"
+        failed+=("mirror ${spec} (disk nearly full)")
+      elif mirror_copy "${spec}"; then
+        log "mirror ${spec} ok"
+      else
+        failed+=("mirror ${spec}${copy_note:+ (${copy_note})}")
+      fi
+    done
+  fi
 fi
 
 if ((${#failed[@]})); then

@@ -636,6 +636,75 @@ def test_enough_disk_copies_as_usual(mac: Mac) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+BATCH = "general-envs-poc-20260824-batch"
+
+
+def _mirrors(mac: Mac) -> Path:
+    """Mirror the batch bucket's jobs/ and skill2env/ into a fresh mirror folder."""
+    dest = mac.root / "ge-mirror"
+    dest.mkdir()
+    mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/jobs {BATCH}/skill2env"
+    mac.env["GE_BACKUP_MIRROR_DEST"] = str(dest)
+    return dest
+
+
+def test_each_mirror_is_copied_as_is_after_the_cas(mac: Mac) -> None:
+    """jobs/ changes while a run lives, so newer cloud files replace local ones."""
+    dest = _mirrors(mac)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    rsyncs = [c for c in mac.calls() if c.startswith("gcloud storage rsync")]
+    assert rsyncs[-2:] == [
+        f"gcloud storage rsync --recursive gs://{BATCH}/jobs {dest}/{BATCH}/jobs",
+        f"gcloud storage rsync --recursive gs://{BATCH}/skill2env "
+        f"{dest}/{BATCH}/skill2env",
+    ]
+    assert (dest / BATCH / "jobs").stat().st_mode & 0o777 == 0o700
+
+
+def test_a_failed_mirror_fails_the_night_and_notifies(mac: Mac) -> None:
+    """A mirror that cannot copy is named in the alert."""
+    _mirrors(mac)
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        'case "$*" in *batch/jobs*) exit 1;; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [c for c in mac.calls() if c.startswith("osascript")]
+    assert notes and f"mirror {BATCH}/jobs" in notes[0]
+
+
+def test_mirrors_respect_the_free_space_floor(mac: Mac) -> None:
+    """Below the floor no mirror starts, and the night alerts."""
+    _mirrors(mac)
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 40)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not any("batch/" in c for c in mac.calls() if c.startswith("gcloud"))
+
+
+def test_a_missing_mirror_folder_is_never_created(mac: Mac) -> None:
+    """An unmounted drive's mirror folder is not recreated on the boot disk."""
+    unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-mirror"
+    mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/jobs"
+    mac.env["GE_BACKUP_MIRROR_DEST"] = str(unmounted)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not unmounted.parent.exists()
+
+
 def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
     """A missing CAS folder (an unmounted drive) is neither created nor synced."""
     unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-cas"
@@ -716,9 +785,12 @@ def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
     drive = mac.root / "Volumes" / "Backup4TB"
     (drive / "ge-db").mkdir(parents=True)
     (drive / "ge-cas").mkdir()
+    (drive / "ge-mirror").mkdir()
     first = {
         "GE_DB_DUMP_DEST": str(drive / "ge-db"),
         "GE_BACKUP_CAS_DEST": str(drive / "ge-cas"),
+        "GE_BACKUP_MIRROR_DEST": str(drive / "ge-mirror"),
+        "GE_BACKUP_MIRRORS": f"{BATCH}/jobs",
         "GE_BACKUP_MIN_FREE_GB": "400",
         "GE_BACKUP_HOUR": "6",
     }
@@ -732,7 +804,13 @@ def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
     assert done.returncode == 0, done.stderr
     agent = _agent(mac)
     assert agent["StartCalendarInterval"] == {"Hour": 6, "Minute": 0}
-    for name in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+    for name in (
+        "GE_DB_DUMP_DEST",
+        "GE_BACKUP_CAS_DEST",
+        "GE_BACKUP_MIN_FREE_GB",
+        "GE_BACKUP_MIRROR_DEST",
+        "GE_BACKUP_MIRRORS",
+    ):
         assert agent["EnvironmentVariables"][name] == first[name]
     assert not (Path(mac.env["HOME"]) / "Backups").exists()
     mac.env["GE_BACKUP_HOUR"] = "7"
@@ -766,6 +844,28 @@ def test_a_mistyped_hour_leaves_the_installed_agent_untouched(mac: Mac) -> None:
     assert done.returncode == 2
     assert "GE_BACKUP_HOUR" in done.stderr
     assert plist.read_bytes() == before
+
+
+def test_the_agent_mirrors_the_batch_buckets_jobs_and_skill2env(mac: Mac) -> None:
+    """The run data under jobs/ lives only in the batch bucket, so it is mirrored."""
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    env = _agent(mac)["EnvironmentVariables"]
+    assert env["GE_BACKUP_MIRRORS"] == f"{BATCH}/jobs {BATCH}/skill2env"
+    mirror = Path(mac.env["HOME"]) / "Backups/ge-mirror"
+    assert env["GE_BACKUP_MIRROR_DEST"] == str(mirror)
+    assert mirror.is_dir() and mirror.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_malformed_mirror_is_refused_before_installing(mac: Mac) -> None:
+    """A mirror is bucket/prefix, with no '..' to climb out of the mirror folder."""
+    mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/../etc"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRRORS" in done.stderr
 
 
 def test_installing_creates_the_default_folders(mac: Mac) -> None:
