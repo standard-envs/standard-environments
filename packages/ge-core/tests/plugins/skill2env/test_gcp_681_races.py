@@ -174,8 +174,8 @@ async def test_post_create_cancel_failure_remains_visible(validation, monkeypatc
 async def test_cancel_uses_create_namespace_after_region_change(
     validation, monkeypatch, outcome
 ):
-    """Cleanup targets the actual create namespace after a persisted region changes."""
-    runner, batch, _, _, request, _ = validation
+    """Recovery refuses changed locations before any provider create is possible."""
+    runner, batch, _, named, request, _ = validation
     state = ConversionHandle(
         job_id=request.job_id,
         phase="validation",
@@ -183,15 +183,16 @@ async def test_cancel_uses_create_namespace_after_region_change(
         batch_name=runner._batch_name(request.job_id, "validation"),
         secret_id=f"ge-skill2env-{request.job_id}",
     )
-    handle = await runner._save(state)
+    await runner._save(state)
+    journal_name = object_name(request.job_id, "control", "handle.json")
+    original = await named.read(journal_name)
     runner.settings.gcpbatch.region = "us-west1"
-    entered, resume = asyncio.Event(), asyncio.Event()
     create = batch.create_job
+    attempts = []
 
-    async def delayed_create(phase_request):
-        """Return the exact provider name independently of the persisted old intent."""
-        entered.set()
-        await resume.wait()
+    async def provider_create(phase_request):
+        """Detect an attempted mismatched create regardless of its eventual reply."""
+        attempts.append(phase_request)
         view = await create(phase_request)
         if outcome == "uncertain":
             raise OSError("create response lost")
@@ -199,21 +200,12 @@ async def test_cancel_uses_create_namespace_after_region_change(
             raise BatchJobExists(view.name)
         return view
 
-    monkeypatch.setattr(batch, "create_job", delayed_create)
-    launch = asyncio.create_task(runner._launch(state))
-    try:
-        await asyncio.wait_for(entered.wait(), 5)
-        assert (await runner.cancel(handle)).status is RunStatus.CANCELLED
-    finally:
-        resume.set()
-    if outcome == "uncertain":
-        with pytest.raises(OSError, match="create response lost"):
-            await launch
-    else:
-        await launch
-    actual_name = runner._batch_name(request.job_id, "validation")
-    assert batch.cancelled == [actual_name]
-    assert batch.jobs[actual_name].state == "CANCELLED"
+    monkeypatch.setattr(batch, "create_job", provider_create)
+    with pytest.raises(ValueError, match="launch location.*persisted"):
+        await runner._launch(state)
+    assert not attempts and not batch.requests and not batch.jobs
+    assert not batch.cancelled
+    assert await named.read(journal_name) == original
 
 
 @pytest.mark.parametrize("move_project", [False, True])

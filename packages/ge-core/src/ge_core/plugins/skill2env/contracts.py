@@ -32,6 +32,9 @@ MAX_VARIANTS = 8
 PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
 MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
+# Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
+CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
+MIN_CREATOR_MEMORY_MB = 6
 DEFAULT_GENERATION_HOSTS = (
     "chatgpt.com",
     "auth.openai.com",
@@ -56,6 +59,14 @@ PASSING_VALIDATION_SUMMARY = MappingProxyType(
         "quality_check_passed": False,
     }
 )
+
+
+def creator_memory_limit_mb(memory_mb: int, max_parallel_workers: int) -> int:
+    """Bound each creator while reserving host and network-helper memory."""
+    limit = (memory_mb - CREATOR_MEMORY_RESERVE_MB) // max_parallel_workers
+    if limit < MIN_CREATOR_MEMORY_MB:
+        raise ValueError("insufficient creator memory after host/network reserve")
+    return limit
 
 
 def iter_regular_tree(

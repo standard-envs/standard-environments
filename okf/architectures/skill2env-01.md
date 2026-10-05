@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T19:03:05Z"
-  method: "PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
+  at: "2026-10-05T21:11:56Z"
+  method: "PR 681: read the contracts memory helper, settings readiness and runtime allocation together; the helper is shared without importing execution into readiness. Eight unchanged preflight regressions fail before the fix, then all 13 new preflight cases and the combined 1311 affected checks pass. Earlier package evidence remains dated in the body; no new live Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -82,6 +82,8 @@ The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision 
 The image auditor pins continued FROM instructions with the parser used to inventory bases; heredoc bodies remain unchanged. Successful registry responses with different manifest bytes are refused immediately. Creator retries use native CLI error events and stderr, excluding agent messages. Boundary tests cover regular-tree limits, partial revalidation authority and model-default parity.
 
 The contracts define the passing validation summary once; the trusted writer and importer use that same immutable mapping.
+
+The contracts also hold the creator memory reserve and per-worker minimum. Hosted readiness and the phase runtime use the same calculation, so a budget the creator cannot run is refused before credentials or capacity are allocated.
 
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 

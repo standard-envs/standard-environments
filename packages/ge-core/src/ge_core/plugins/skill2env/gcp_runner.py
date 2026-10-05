@@ -110,6 +110,8 @@ class Skill2EnvGcpRunner:
         c = await self._clients()
         if c.images is None:
             raise ValueError("Skill2Env image inspection unavailable")
+        # The production resolver refuses non-Artifact Registry hosts before writes;
+        # public-image tests inject a resolver that supports those hosts.
         sidecar = self.settings.gcpbatch.egress_sidecar_image
         assert sidecar is not None
         if "@sha256:" in sidecar:
@@ -344,6 +346,10 @@ class Skill2EnvGcpRunner:
             raise ValueError("Skill2Env conversion deadline exceeded")
         if state.phase == "generation" and state.secret_version is None:
             raise ValueError("Skill2Env credential creation is incomplete")
+        # Batch clients fix their project; current networks may name another region.
+        # Rewriting the journal could hide a VM created by an earlier worker.
+        if self._batch_name(state.job_id, state.phase) != state.batch_name:
+            raise ValueError("Skill2Env launch location differs from persisted intent")
         await self.ensure_ready()
         c = await self._clients()
         s, g = self.settings.skill2env, self.settings.gcpbatch
@@ -411,7 +417,9 @@ class Skill2EnvGcpRunner:
         await self._apply_auth_completion(state)
         if state.cancel_requested:
             return
-        created_name = self._batch_name(state.job_id, state.phase)
+        if self._batch_name(state.job_id, state.phase) != state.batch_name:
+            raise ValueError("Skill2Env launch location differs from persisted intent")
+        created_name = state.batch_name
         try:
             created_name = (await c.batch.create_job(request)).name
         except BatchJobExists as exc:
@@ -476,9 +484,13 @@ class Skill2EnvGcpRunner:
         """Read completion only when its durable receipt binds this job and phase."""
         c = await self._clients()
         try:
-            raw = await c.named.read(object_name(job_id, phase, "done.json"))
+            raw = await c.named.read_prefix(
+                object_name(job_id, phase, "done.json"), 4097
+            )
         except NamedObjectMissing:
             return False
+        if len(raw) > 4096:
+            raise ValueError("Skill2Env completion receipt is too large")
         done = json.loads(raw)
         if (
             not isinstance(done, dict)

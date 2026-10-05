@@ -12,8 +12,9 @@ Both phases ship wheels through `GcpBatchClients.tree_cas` and read them from `C
 Configure `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` with the returned immutable image reference, and configure `GE_SKILL2ENV__CODEX_IMAGE` with the separately built upstream generator image at an immutable digest.
 The outer image starts `ge_core.plugins.skill2env.runtime`; rebuild images that
 still name `ge_core.skill2env.runtime`. Its entrypoint and toolchain labels are
-checked before submission; the native Codex version must match the vendored upstream runner's version check.
+checked before submission. The default generated Codex image uses the upstream version pin; trusted operator images may use another release.
 Readiness resolves `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` to an immutable digest and each phase receives that verified reference.
+The production image resolver accepts Artifact Registry hosts and refuses other registries before writing credentials or jobs. Tests that inject a public-capable resolver verify that port's behavior; they do not establish production public-registry support.
 The phase host authenticates Docker to the configured Artifact Registry host before pulling the private sidecar and Codex images.
 
 Hosted provisioning is deferred to the infrastructure owners; this feature ships no Terraform resources.
@@ -33,15 +34,17 @@ The creator uses a Codex permission profile that extends workspace access and de
 A startup probe uses fake login bytes and refuses conversion when the host cannot enforce that profile; the network root is created with mode 0700 before its public policy files.
 GE's packet-filtered allowlist proxy enforces creator network access.
 The proxy denies private IPv4/IPv6, cloud metadata, and direct socket bypass; configure additional reviewed public documentation hosts through `GE_SKILL2ENV__GENERATION_ALLOWED_HOSTS`.
-The canonical policy parser rejects malformed or excessive hosts before starting the proxy; an empty list keeps the creator offline.
+Hosted readiness checks both creator and build hosts with the canonical policy parser before writing credentials or consuming capacity; an empty creator list keeps it offline.
 Oracle/NOP use GE's disposable source builder, immutable base-image approvals, reviewed build-host allowlists, and Harbor's no-network runtime policy.
 Generated shell code remains untrusted; passing Oracle/NOP is runtime acceptance, not publication security approval.
 
 Defaults allow four concurrent creators, eight VM CPUs, 16 GiB RAM, and a 24-hour conversion deadline; each creator receives a proportional CPU/RAM allocation and a 512-process cap.
+Readiness and the runtime share a memory check: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator.
 Each task is limited to 10,000 entries and 128 MiB; the archive permits eight task trees, their containing directories, and a 64 KiB inventory.
 Archive export and extraction enforce that aggregate bound and reject escaping paths, links and special files.
 A separate compressed bound includes tar and gzip overhead; validation reads at most that bound plus one byte before extraction.
 The remote control journal, deterministic Batch names, separate completion receipts, cancel intent, token reconciliation, and cleanup sweep survive worker restarts; sweeps report and retain jobs and secrets absent from this database.
+Recovery refuses a new launch when its configured project or region differs from the persisted intent, leaving the journal intact. Restoring the matching configuration permits recovery; already running jobs remain pollable at their saved names. Completion receipts are limited to 4096 bytes before JSON parsing.
 Known inactive live jobs are cancelled immediately; evidence retention applies only after a job becomes terminal.
 Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
 

@@ -146,8 +146,8 @@ async def test_private_sidecar_refuses_missing_or_mismatched_login(harness, host
     assert [name async for name in named.names("", limit=10)] == []
 
 
-async def test_public_sidecar_does_not_require_registry_login(harness):
-    """Public sidecars still admit when no Artifact Registry login is configured."""
+async def test_injected_public_resolver_does_not_require_registry_login(harness):
+    """An injected public-capable resolver admits without an Artifact Registry login."""
     runner, batch, _, _, _, spec = harness
     runner.settings.gcpbatch.registry_host = None
     await runner.submit(spec)

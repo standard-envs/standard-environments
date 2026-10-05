@@ -913,6 +913,7 @@ class Skill2EnvSettings(BaseModel):
         """Explain incomplete deployment authority before admitting any conversion."""
         from ge_core.harbor.image_sources import ImageSourceError
         from ge_core.harbor.source_network import build_network_policy
+        from ge_core.plugins.skill2env.contracts import creator_memory_limit_mb
 
         missing = []
         if not self.enabled:
@@ -925,15 +926,18 @@ class Skill2EnvSettings(BaseModel):
             if self.isolation_policy_version != "1":
                 missing.append("isolation_policy_version")
             return missing
+        for name in ("generation_allowed_hosts", "build_allowed_hosts"):
+            hosts = getattr(self, name)
+            try:
+                build_network_policy(
+                    {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
+                )
+            except ImageSourceError:
+                missing.append(name)
         try:
-            build_network_policy(
-                {
-                    "mode": "allowlist" if self.build_allowed_hosts else "none",
-                    "allowed_hosts": self.build_allowed_hosts,
-                }
-            )
-        except ImageSourceError:
-            missing.append("build_allowed_hosts")
+            creator_memory_limit_mb(self.memory_mb, self.max_parallel_workers)
+        except ValueError:
+            missing.append("creator_memory")
         for name in ("generator_image", "validation_image", "codex_image"):
             value = getattr(self, name)
             if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):

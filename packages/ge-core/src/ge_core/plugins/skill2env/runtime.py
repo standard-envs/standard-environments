@@ -25,6 +25,7 @@ from ge_core.plugins.skill2env.contracts import (
     MAX_VARIANTS,
     PROGRESS_STATUSES,
     GenerationInput,
+    creator_memory_limit_mb,
     iter_regular_tree,
 )
 from ge_core.plugins.skill2env.gcp_runner import (
@@ -35,8 +36,6 @@ from ge_core.plugins.skill2env.gcp_runner import (
 
 MAX_HANDOFF_FILES = MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1
 MAX_HANDOFF_BYTES = MAX_VARIANTS * MAX_CANDIDATE_BYTES + 64 * 1024
-# Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
-CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
 
 # Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
 MAX_CANDIDATE_ARCHIVE_BYTES = (
@@ -248,13 +247,9 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             else None
         )
         if phase == "generation":
-            creator_memory_mb = (
-                policy["memory_mb"] - CREATOR_MEMORY_RESERVE_MB
-            ) // policy["max_parallel_workers"]
-            if creator_memory_mb < 6:
-                raise ValueError(
-                    "insufficient creator memory after host/network reserve"
-                )
+            creator_memory_mb = creator_memory_limit_mb(
+                policy["memory_mb"], policy["max_parallel_workers"]
+            )
         work.mkdir(parents=True, mode=0o700, exist_ok=True)
         source = await materialise_bundle(
             storage, request.source.manifest_digest, work / "source-cache"

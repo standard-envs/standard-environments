@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T20:43:13Z"
-  method: "PR 681: read recovery, owner-login barriers, provider locations, registry readiness, reward sidecars and memory allocation against the current code. Unchanged causal regressions fail 11 recovery cases, 13 runtime cases and 8 settings/IAM cases before their fixes. The current combined affected suites pass 1283 checks with one Docker case excluded, and the real fake-login Docker control passes separately using local Codex 0.146.0-assets1. No live Harbor, IAM or cloud VM execution is claimed. The second review batch adds 15 causal launch/reconcile regressions and three causal shared-default regressions, all red before unchanged green after. Shared per-phase identity scope remains an unresolved infrastructure decision."
+  at: "2026-10-05T21:11:56Z"
+  method: "PR 681: read provider recovery, receipt bounds, hosted readiness, creator memory and production registry refusals against code. The combined affected suites pass 1311 checks with one Docker case excluded. This batch has eight causal preflight failures, ten causal location failures and three causal receipt failures before unchanged assertions pass. The real fake-login Docker control passed separately on preceding a94094f18 with local Codex 0.146.0-assets1. No new live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -60,9 +60,9 @@ Both phase launches ship worker wheels through `GcpBatchClients.tree_cas` and se
 
 Archive export and extraction allow the validator’s aggregate handoff: eight task trees bounded independently at 10,000 entries and 128 MiB, their containing directories, and a 64 KiB inventory. The compressed ceiling derives from that aggregate byte and entry budget. Per-task validation still applies after extraction.
 
-Hosted build hosts pass the canonical network-policy parser during readiness, before secret or Batch writes. Secret accessor and optional generation-version-add bindings commit in one policy update using the fetched etag; complete policies remain untouched. Offline protobuf regressions enforce this behavior.
+Hosted creator and build hosts pass the canonical network-policy parser during readiness, before secret or Batch writes. Secret accessor and optional generation-version-add bindings commit in one policy update using the fetched etag; complete policies remain untouched. Offline protobuf regressions enforce this behavior.
 
-Secured Oracle/NOP acceptance rejects terminal or malformed root and step reward-error sidecars. Generation reserves 2 GiB for the host and Docker plus two 256 MiB network helpers before dividing creator memory; impossible limits refuse before Docker setup.
+Secured Oracle/NOP acceptance rejects terminal or malformed root and step reward-error sidecars. Readiness and runtime share the creator memory calculation: reserve 2 GiB for the host and Docker plus two 256 MiB network helpers, then require at least 6 MiB per creator. Impossible limits refuse before credential or capacity writes.
 
 Cancellation has a separate durable marker that stale handle writes cannot erase. Recovery honors bound completion receipts when provider retention removes a phase job. Deadlines prevent a fresh validation launch; failed or cancelled generation waits for owner-login reconciliation before terminal cleanup. Runtime and rotation probes retain the handle's original provider location, and malformed managed job labels appear in foreign-job reports. Fixtures complete the owner-login barrier before asserting terminal cleanup and keep their original refusal and retention assertions.
 
@@ -75,3 +75,7 @@ The fake-login Docker control uses an owned offline network container, matching 
 Hosted creator defaults copy the shared generation-host tuple. Build defaults derive Docker Hub transport hosts from the shared registry policy, including Cloudflare and R2 delivery, and retain the existing package-manager hosts. Explicit host overrides and independent mutable settings lists remain supported.
 
 Launch rechecks durable cancellation after readiness, wheel staging and admission, then cancels a VM created across the remaining race. Stale handle saves retain the recorded terminal cancellation. Orphan reconciliation probes each known inactive handle's exact phase names across provider-region changes and refuses foreign ownership labels.
+
+Recovery refuses a configured launch namespace that differs from the persisted intent, before readiness or writes, and rechecks after admission. The unchanged journal permits recovery when matching settings are restored; existing jobs remain pollable at their saved names. Completion reads take at most 4097 bytes and reject receipts exceeding 4096 bytes before JSON parsing.
+
+The production image resolver refuses non-Artifact Registry hosts before HTTP or token access. Its regression verifies refusal before phase writes; the public-sidecar port test uses an injected capable resolver and does not establish production public-registry support.
