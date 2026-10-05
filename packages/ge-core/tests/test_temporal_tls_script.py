@@ -104,11 +104,14 @@ def test_key_material_an_interrupted_run_left_is_removed_by_the_next(run) -> Non
     is still running, however old."""
     stale = run.work_root / f"tls.{_dead_pid()}.stale"
     live = run.work_root / f"tls.{os.getpid()}.live"
-    for folder in (stale, live):
+    recycled = run.work_root / f"tls.{os.getpid()}.recycled"
+    for folder in (stale, live, recycled):
         folder.mkdir(parents=True)
         (folder / "ca-key.pem").write_text("key")
-    two_hours_ago = time.time() - 7200
+    two_hours_ago, two_days_ago = time.time() - 7200, time.time() - 172800
     os.utime(live, (two_hours_ago, two_hours_ago))
+    # A pid can be reused by an unrelated process: no run lasts a day, so age decides.
+    os.utime(recycled, (two_days_ago, two_days_ago))
 
     run("init")
 

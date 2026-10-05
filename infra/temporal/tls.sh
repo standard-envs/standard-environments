@@ -12,11 +12,12 @@ p="${TLS_SECRET_PREFIX}"
 umask 077
 mkdir -p "${HOME}/.cache/ge-ops"
 # A killed run cannot run its trap: clear each folder whose owner (the pid in its name)
-# is no longer running. A run still in progress keeps its folder, however old.
+# is no longer running, and any a day old, since a pid can be reused and no run lasts one.
 for left in "${HOME}/.cache/ge-ops"/tls.*; do
   owner="${left##*/tls.}"
   [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -rf -- "${left}"
 done
+find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mtime +0 -exec rm -rf {} +
 work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.$$.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 

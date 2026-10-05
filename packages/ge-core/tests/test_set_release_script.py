@@ -177,11 +177,19 @@ def test_a_token_file_an_interrupted_run_left_is_removed_by_the_next(vm: VM) -> 
     work_root.mkdir(parents=True)
     finished = subprocess.Popen(["true"])
     finished.wait()
-    live = f"auth.{os.getpid()}.live"
-    for name in (f"auth.{finished.pid}.stale", f"release.{finished.pid}.stale", live):
+    live, recycled = f"auth.{os.getpid()}.live", f"auth.{os.getpid()}.recycled"
+    names = (
+        f"auth.{finished.pid}.stale",
+        f"release.{finished.pid}.stale",
+        live,
+        recycled,
+    )
+    for name in names:
         (work_root / name).write_text("Authorization: Bearer old\n")
-    two_hours_ago = time.time() - 7200
+    two_hours_ago, two_days_ago = time.time() - 7200, time.time() - 172800
     os.utime(work_root / live, (two_hours_ago, two_hours_ago))
+    # A pid can be reused by an unrelated process: no run lasts a day, so age decides.
+    os.utime(work_root / recycled, (two_days_ago, two_days_ago))
     vm.set_state(_release("1111111", "b"), "1111111 healthy")
     vm.bucket.next_report = "2222222 healthy"
 

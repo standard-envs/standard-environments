@@ -5,11 +5,13 @@ The lock prevents cross-worktree process discovery from poisoning test results.
 
 import fcntl
 import os
+import pwd
 import subprocess
 import sys
 import time
 
-_CACHE = os.path.join(os.path.expanduser("~"), ".cache")
+# The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
+_CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
 #: Fixed per user and blind to `TMPDIR`, so every worktree takes the same lock.
 LOCK_DIRECTORY = os.path.join(_CACHE, "ge-gate")
 

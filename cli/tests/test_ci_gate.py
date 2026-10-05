@@ -262,7 +262,9 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"tools"}, False),
-        (["README.md"], set(), False),
+        # A doc's code blocks are read by the temp-folder guard in cli/tests.
+        (["README.md"], {"tools"}, False),
+        ([".gitignore"], set(), False),
     ],
 )
 def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
@@ -309,7 +311,7 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     new.parent.mkdir(parents=True)
     git("mv", str(old), str(new))
     git("commit", "-qm", "move between surfaces")
-    (tmp_path / "README.md").write_text("later metadata-only commit\n")
+    (tmp_path / ".gitattributes").write_text("# later metadata-only commit\n")
     git("add", ".")
     git("commit", "-qm", "later commit")
     head = git("rev-parse", "HEAD")

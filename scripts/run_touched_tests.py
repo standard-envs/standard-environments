@@ -150,12 +150,9 @@ def _is_okf_note(path: str) -> bool:
 
 
 def _is_metadata(path: str) -> bool:
-    """Whether a changed path has no test surface; docs/ is retired, so never."""
-    if path.startswith("docs/"):
-        return False
-    return not _is_okf_note(path) and (
-        path in {".gitignore", ".gitattributes"} or path.endswith(".md")
-    )
+    """Whether a changed path has no test surface: a doc's code blocks are read by the
+    temp-folder guard, so only git's own files qualify."""
+    return path in {".gitignore", ".gitattributes"}
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
@@ -205,6 +202,9 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     ]
     if not production:
         return ("contracts", "OKF checks") if notes else ("", "touched tests")
+    if all(path.endswith(".md") for path in production):
+        # A doc outside okf/ has no static check; the guard in cli/tests reads it.
+        return ("contracts", "OKF checks") if notes else ("", "doc guard")
     if all(path.startswith("web/") for path in production):
         # The OKF coverage policy governs web files too.
         return "contracts lint-web", "web static checks"
@@ -270,11 +270,21 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     for path in paths:
         if test_kind(path) is not None or _is_okf_note(path):
             continue
+        if path.endswith(".md"):
+            # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
+            # a folder also runs the suites that name its path.
+            python_roots.append("cli/tests")
+            if "/" in path:
+                python_roots.extend(_suites_naming(path))
+            continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))
         elif path.startswith("web/"):
             web = True
-        elif path == "Makefile" or path.startswith(
+            if not path.startswith("web/src/"):
+                # Web tooling outside the app's source is read by the temp-folder guard.
+                python_roots.append("cli/tests")
+        elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
             python_roots.append("cli/tests")

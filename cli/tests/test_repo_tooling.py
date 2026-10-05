@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -76,6 +77,28 @@ def test_suite_lock_path_ignores_process_temp_directory_overrides(
 
     assert first == suite_lock.lock_path(uid=501)
     assert first == str(Path.home() / ".cache" / "ge-gate" / "ge-full-suite-501.lock")
+
+
+def test_the_suite_lock_follows_the_account_and_not_home(tmp_path: Path) -> None:
+    """One user's suites take one lock even when a wrapper hands a run another `HOME`:
+    the folder comes from the account's home, which the environment cannot move."""
+    scripts = Path(__file__).parents[2] / "scripts"
+    account_home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    shown = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import suite_lock; print(suite_lock.lock_path(uid=501))",
+        ],
+        env={**os.environ, "PYTHONPATH": str(scripts), "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert shown.stdout.strip() == str(
+        account_home / ".cache" / "ge-gate" / "ge-full-suite-501.lock"
+    )
 
 
 def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
@@ -987,6 +1010,26 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
 
     assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
     assert "contracts check-py" not in output
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "infra/relay/README.md",
+        "README.md",
+        "web/scripts/extract-gates.mjs",
+        "mise.toml",
+    ),
+)
+def test_pre_push_runs_the_temp_folder_guard_for_every_file_it_reads(
+    tmp_path: Path, path: str
+):
+    """The guard reads doc code blocks, JS tooling and `mise.toml`; a push that changes
+    only one of them still runs the suite that holds it."""
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert any("<cli/tests>" in call for call in calls), calls
+    assert "no application test surface" not in output
 
 
 def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path):

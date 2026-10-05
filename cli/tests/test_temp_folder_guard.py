@@ -50,12 +50,12 @@ NAMED_ONLY = re.compile(
 #: `$TMPDIR` (or `$TEMP`, `$TMP`) read as a path: the caller's temp folder, which is
 #: the OS one by default. All three are reported under the name `TMPDIR`.
 TMPDIR_USE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
-#: Node's `os.tmpdir()`, which names the OS temp folder.
 #: A redirection and its target, which are not `mktemp` arguments.
 REDIRECTION = re.compile(r"\d*[<>]{1,2}&?\s*\S*")
 #: A Markdown fence: its run of backticks or tildes, then the rest of the line.
 FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
-JS_TMPDIR = re.compile(r"\btmpdir\(")
+#: Node's `tmpdir` by name: a call, or the import an alias would hide behind.
+JS_TMPDIR = re.compile(r"\btmpdir\b")
 
 
 def _is_test(path: str) -> bool:
@@ -349,6 +349,9 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("      - run: curl -o /tmp/tool.tgz https://example.test\n", "code", ["/tmp"]),
         ('const root = mkdtempSync(join(tmpdir(), "ge-"));\n', "js", ["tmpdir"]),
         ("// tmpdir() is never used here\n", "js", []),
+        ('import { tmpdir as systemTmp } from "node:os";\n', "js", ["tmpdir"]),
+        ("const root = os.tmpdir ();\n", "js", ["tmpdir"]),
+        ("const tmpdirName = join(home, cacheTmpdir);\n", "js", []),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(
