@@ -69,6 +69,13 @@ def _secret_values(value: Any, key: str = "") -> list[str]:
     return [value] if isinstance(value, str) and value and is_sensitive_key(key) else []
 
 
+def _gateway_text(body: str, sent: list[str]) -> str:
+    """The gateway's text with sent secrets masked; empty when scrub could not mask one
+    (too short or uniform), so no log or error ever carries a sent value."""
+    said = shape_scrub(body, sent)
+    return "" if any(s in said for s in sent) else said
+
+
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
 
@@ -661,7 +668,7 @@ class LiteLlmProxyClient:
             saved = accept_saved_not_live and self._is_saved_not_live_response(response)
             if saved:
                 # The write is durable; a degraded pod is still worth seeing.
-                said = shape_scrub(
+                said = _gateway_text(
                     response.text, [self._master_key, *_secret_values(json)]
                 )
                 logger.warning(
@@ -679,13 +686,7 @@ class LiteLlmProxyClient:
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
             body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
-            sent = [self._master_key, *_secret_values(json)]
-            detail = shape_scrub(body, sent)
-            # scrub skips a key too uniform to mask safely; then keep no text. Review
-            # (2026-10-05): shorter keys are not checked, since upstream keys must pass
-            # require_credential_shape at entry and both master keys are 43 characters.
-            if any(len(s) >= 8 and s in detail for s in sent):
-                detail = ""
+            detail = _gateway_text(body, [self._master_key, *_secret_values(json)])
             raise LiteLlmProxyError(
                 f"LiteLLM {endpoint}{suffix}",
                 status_code=status,

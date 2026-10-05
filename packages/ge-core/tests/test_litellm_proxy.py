@@ -1029,3 +1029,39 @@ async def test_a_byok_route_saved_but_not_live_still_fails() -> None:
                     output_cost_per_token=0.0,
                 )
             )
+
+
+async def test_a_saved_answer_never_logs_a_key_scrub_could_not_mask(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PR 730 review: the saved-branch warning keeps the error path's leftover check."""
+    key = "aaaaaaaaaaaa"
+    saved = (
+        f"Model update was saved to the database, but the model id(s) ['{key}'] are "
+        "not live in this pod's router after the reload and are not being served by "
+        "this pod."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Echo the uniform key inside the reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": saved}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        logger = "ge_core.adapters.litellm_proxy"
+        with caplog.at_level(logging.WARNING, logger=logger):
+            await proxy.add_model(
+                ModelRegistration(
+                    alias="sh-a",
+                    upstream_model="openai/m",
+                    api_base="https://studio.example/v1",
+                    api_key=SecretStr(key),
+                    user_id="u",
+                    endpoint_id=UUID(int=1),
+                )
+            )
+
+    assert caplog.records, "the saved answer is still logged"
+    assert all(key not in r.getMessage() for r in caplog.records)
