@@ -301,7 +301,10 @@ class Skill2EnvGcpRunner:
             s.generation_service_account if generation else s.validation_service_account
         )
         assert image and account and g.region and g.bucket
-        environment = await self._code.env(c.batch_cas, f"gs://{g.bucket}")
+        assert c.tree_cas is not None, "no client for the shared CAS"
+        environment = await self._code.env(
+            c.tree_cas, f"gs://{self.settings.storage.bucket}"
+        )
         environment.update(
             {
                 "GE_SKILL2ENV_BUCKET": g.bucket,

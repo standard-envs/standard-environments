@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T17:29:02Z"
-  method: "Read journal recovery, scoped secret rights, registry readiness and provider bounds against code; 432 targeted fake-channel regressions passed without cloud access."
+  at: "2026-10-05T17:24:39Z"
+  method: "Shared wheel CAS (2026-10-05): read only the new storage-channel paragraph against Skill2EnvGcpRunner._launch and the ordinary Batch _code_env path. The unchanged two-phase regression failed on the batch store URL before the fix; 89 local phase checks pass after the fix and updating a streamed stat fixture with main's link-count field. These checks do not verify live IAM or hosted execution. Earlier: Read journal recovery, scoped secret rights, registry readiness and provider bounds against code; 432 targeted fake-channel regressions passed without cloud access."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -55,3 +55,5 @@ Artifact Registry sidecars require the matching Docker login host during readine
 Skill2Env requests version-add rights only for its generation identity on the job-owned secret. Existing secret clients retain accessor-only defaults. Reconciliation reports malformed managed secret IDs as foreign resources and preserves them for operator review.
 
 Mock regressions cover these boundaries without cloud resources or credentials. Shared estate admission and hosted acceptance remain unimplemented; local phase tests cannot establish either.
+
+Both phase launches ship worker wheels through `GcpBatchClients.tree_cas` and set `CODE_STORE_ENV` to `gs://{settings.storage.bucket}`, matching the ordinary Batch runner. Task trees use the same shared CAS bucket. Control records remain in the Batch bucket under `skill2env/control/<job>/`. The two-phase regression uses distinct CAS stores and checks actual wheel bytes in the shared store and their absence from the Batch store.

@@ -8,6 +8,7 @@ This adapter runs NVIDIA Research's [Skill2Env](https://github.com/NVlabs/Skill2
 
 Build the trusted outer image using `scripts/build_batch_runner_image.py --provider skill2env`; its dedicated registry repository is `skill2env-runner`.
 The `skill2env` Dockerfile target contains GE's locked Harbor toolchain and bootstrap; the worker ships its own wheels through the existing content-addressed `RunnerCode` channel for every phase.
+Both phases ship wheels through `GcpBatchClients.tree_cas` and read them from `CODE_STORE_ENV=gs://{settings.storage.bucket}`, the same shared CAS bucket used by `GE_SKILL2ENV_CAS_BUCKET`. Control records stay in the Batch bucket under `skill2env/control/<job>/`. Neither phase uploads wheels to the Batch bucket's `sha256/` prefix.
 Configure `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` with the returned immutable image reference, and configure `GE_SKILL2ENV__CODEX_IMAGE` with the separately built upstream generator image at an immutable digest.
 The outer image starts `ge_core.plugins.skill2env.runtime`; rebuild images that
 still name `ge_core.skill2env.runtime`. Its entrypoint and toolchain labels are
@@ -44,6 +45,8 @@ Known inactive live jobs are cancelled immediately; evidence retention applies o
 Revalidation of an edited private version uses only the credential-free validation VM and cannot repin or rewrite the selected bytes.
 
 ## Acceptance before enabling
+
+Confirm both phase identities can read shared CAS objects in a real conversion. Compare the Batch bucket's newest `sha256/` object before and after that run; no new wheel may appear there. Local tests check separate CAS stores and actual wheel bytes, but live read permissions and the no-new-object check remain pending.
 
 Wire the trusted phase-admission callback into the estate's shared capacity accounting and verify both phases against concurrent ordinary Batch jobs.
 Mock callbacks exercise launch ordering here; they do not establish quota pacing or hosted capacity admission.

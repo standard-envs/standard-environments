@@ -35,6 +35,7 @@ from ge_core.plugins.skill2env.gcp_runner import (
 )
 from ge_core.plugins.skill2env.runtime import archive_candidates, extract_candidates
 from ge_core.ports.runner import JobSpec, RunStatus, RuntimeState
+from ge_core.runner_bootstrap import CODE_STORE_ENV, CODE_WHEELS_ENV
 from ge_core.runner_code import RunnerCode
 
 
@@ -76,7 +77,8 @@ def harness(tmp_path):
         batch=batch,
         secrets=secrets,
         named=named,
-        batch_cas=LocalFileStorage(tmp_path / "cas"),
+        batch_cas=LocalFileStorage(tmp_path / "batch-cas"),
+        tree_cas=LocalFileStorage(tmp_path / "cas"),
     )
 
     async def clients():
@@ -170,6 +172,22 @@ async def test_phase_transition_recovers_remote_state_without_validation_credent
     final = await resumed.status(handle)
     assert final.status is RunStatus.SUCCEEDED
     assert await resumed.collect(final) == result.model_dump(mode="json")
+    channels = await runner._clients()
+    assert channels.tree_cas is not None
+    for phase_request in batch.requests:
+        assert phase_request.plain_env[CODE_STORE_ENV] == "gs://cas"
+        assert (
+            phase_request.plain_env["GE_SKILL2ENV_BUCKET"]
+            == runner.settings.gcpbatch.bucket
+        )
+        assert phase_request.plain_env["GE_SKILL2ENV_CAS_BUCKET"] == "cas"
+        for wheel in phase_request.plain_env[CODE_WHEELS_ENV].split():
+            _, digest = wheel.split("=", 1)
+            assert (
+                await channels.tree_cas.get_bytes(digest)
+                == b"PK\x03\x04 a built ge-core wheel"
+            )
+            assert not await channels.batch_cas.exists(digest)
     await resumed.discard_secrets(request.job_id)
     assert not secrets.payloads
 
@@ -725,7 +743,7 @@ def test_candidate_traversal_stops_when_the_shared_entry_cap_is_exceeded(
                     is_symlink=lambda: False,
                     is_file=lambda: True,
                     is_dir=lambda: False,
-                    stat=lambda: SimpleNamespace(st_size=1),
+                    stat=lambda: SimpleNamespace(st_size=1, st_nlink=1),
                 )
 
     monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 2)
