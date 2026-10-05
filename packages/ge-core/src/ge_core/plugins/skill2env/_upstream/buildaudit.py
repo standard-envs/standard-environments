@@ -230,7 +230,8 @@ def _dockerfile_instruction_spans(dockerfile: str) -> list[tuple[str, int, int]]
         end = start
         while line.rstrip().endswith(escape) and not line.rstrip().endswith(escape * 2):
             line = line.rstrip()[:-1]
-            for _end, continuation in lines:
+            for consumed, continuation in lines:
+                end = consumed
                 if continuation.strip() and not continuation.lstrip().startswith("#"):
                     line += continuation
                     break

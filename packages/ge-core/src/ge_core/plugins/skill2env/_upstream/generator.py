@@ -238,10 +238,12 @@ class ContainerizedCodexRunner:
         self._prepared = False
         self._active_processes: set[subprocess.Popen[str]] = set()
         self._active_lock = threading.Lock()
+        self._cancelled = threading.Event()
 
     def cancel_all(self) -> None:
-        """Terminate every currently active creator or planner process."""
+        """Refuse queued launches and terminate active creator or planner processes."""
         with self._active_lock:
+            self._cancelled.set()
             processes = list(self._active_processes)
         for process in processes:
             if process.poll() is None:
@@ -773,6 +775,7 @@ class ContainerizedCodexRunner:
                 phase=phase,
             )
         with self._worker_slots:
+            self._check_cancelled()
             return self._execute_codex(
                 workspace=workspace,
                 prompt=prompt,
@@ -783,6 +786,13 @@ class ContainerizedCodexRunner:
                 variant_index=variant_index,
                 phase=phase,
             )
+
+    def _check_cancelled(self) -> None:
+        """Refuse execution once the runner or shared tracker is cancelled."""
+        if self._cancelled.is_set() or (
+            self.tracker is not None and self.tracker.cancelled
+        ):
+            raise GeneratorError("cancelled", "Codex invocation cancelled")
 
     def _execute_codex(
         self,
@@ -798,6 +808,7 @@ class ContainerizedCodexRunner:
     ) -> str:
         """Run native Codex in Docker with isolated login state and redacted durable
         streams."""
+        self._check_cancelled()
         workspace = workspace.resolve()
         # Host-owned HOME inside the bind mount so a non-root container user
         # can write ephemeral state, and so created task files stay writable
@@ -858,21 +869,21 @@ class ContainerizedCodexRunner:
         transcript_parts: list[str] = []
         stderr_parts: list[str] = []
         try:
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
+            with self._active_lock:
+                self._check_cancelled()
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+                self._active_processes.add(process)
         except OSError as exc:
             raise GeneratorError(
                 "docker_execution_failed", scrubber(str(exc))
             ) from None
-
-        with self._active_lock:
-            self._active_processes.add(process)
 
         stdout_targets = [transcript_path]
         if durable_stdout is not None and durable_stdout != transcript_path:
@@ -955,22 +966,22 @@ class ContainerizedCodexRunner:
 MAX_AXIS_POOL_COMBOS = 5
 
 
-def _read_control_json(path: Path) -> object:
-    """Read bounded creator JSON through a regular, single-link descriptor."""
+def _read_control_json(path: Path, *, max_bytes: int = MAX_CONTROL_BYTES) -> object:
+    """Read bounded JSON through a regular, single-link descriptor."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as handle:
         info = os.fstat(handle.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
             or info.st_nlink != 1
-            or info.st_size > MAX_CONTROL_BYTES
+            or info.st_size > max_bytes
         ):
             raise OSError(
-                "creator control file must be regular, unlinked and at most 64 KiB"
+                f"JSON file must be regular, single-link and at most {max_bytes} bytes"
             )
-        raw = handle.read(MAX_CONTROL_BYTES + 1)
-        if len(raw) > MAX_CONTROL_BYTES:
-            raise OSError("creator control file exceeds 64 KiB")
+        raw = handle.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise OSError(f"JSON file exceeds {max_bytes} bytes")
     return json.loads(raw)
 
 

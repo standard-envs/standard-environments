@@ -16,7 +16,7 @@ from typing import Any
 from ..contracts import MAX_CANDIDATE_BYTES, validate_regular_tree
 from .buildaudit import BuildAuditor, task_digest
 from .bundle import BundleError, load_skill_bundle
-from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner
+from .generator import MAX_WORKFLOWS, ContainerizedCodexRunner, _read_control_json
 from .models import GenerationSummary
 from .output import safe_name, write_corpus_manifest, write_json_atomic
 from .pipeline import PipelineConfig, SkillPipeline
@@ -25,6 +25,7 @@ from .tracker import RunTracker, make_job_id, utc_now
 from .validation import DEFAULT_MAX_TASK_SIZE_MIB, REQUIRED_FILES, TaskPostChecker
 
 DONE_MARKER = ".skill2env_done.json"
+MAX_CORPUS_MANIFEST_BYTES = 8 * 1024**2
 # This upstream CLI resumes completed partial batches without regenerating successes.
 # GE does not call this scheduler; its importer checks exact per-variant receipts.
 FINISHED_STATUSES = {"retained", "retained_partial", "skipped"}
@@ -497,8 +498,8 @@ def _merge_prior_manifest(
     """Merge fresh manifest entries with unchanged accepted receipts."""
     manifest_path = output_root / "_corpus_manifest.json"
     try:
-        prior = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        prior = _read_control_json(manifest_path, max_bytes=MAX_CORPUS_MANIFEST_BYTES)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return attempts
     new_names = {
         str(attempt.get("task_name"))

@@ -434,6 +434,7 @@ def test_native_redaction_covers_durable_stderr_and_launch_errors(
     durable_stdout = tmp_path / "durable-stdout"
     durable_stderr = tmp_path / "durable-stderr"
     fake_tracker = SimpleNamespace(
+        cancelled=False,
         job_id_for=lambda *args: "owned",
         log_paths=lambda *args: (durable_stdout, durable_stderr),
     )

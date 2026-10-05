@@ -100,7 +100,8 @@ class RunTracker:
             not resolved_root.is_dir() or any(resolved_root.iterdir())
         ):
             raise ValueError("run state directory must be new or empty")
-        resolved_root.mkdir(parents=True, exist_ok=True)
+        resolved_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        resolved_root.chmod(0o700)
         jobs_list = [dict(job) for job in jobs]
         started_at = utc_now()
         for job in jobs_list:
