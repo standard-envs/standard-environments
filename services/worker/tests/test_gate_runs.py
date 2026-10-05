@@ -1957,6 +1957,7 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
         submission_has_lock = asyncio.Event()
         finalizer_entered = asyncio.Event()
         release_submission = asyncio.Event()
+        submission_pid: list[int] = []
 
         async def submit_first() -> UUID:
             async with factory() as isolated:
@@ -1965,6 +1966,9 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                     sa.select(Task).where(Task.task_id == task_id).with_for_update()
                 )
                 assert task is not None
+                submission_pid.append(
+                    await isolated.scalar(sa.text("SELECT pg_backend_pid()"))
+                )
                 submission = await open_submission(isolated, principal, task_id)
                 submission_has_lock.set()
                 await release_submission.wait()
@@ -1988,23 +1992,39 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                 await drive(service)
                 await drive(service)
 
+        # Every wait below is on an event or a lock state, never on elapsed time. A
+        # regression blocks or raises, so the 60s bounds are hang guards only.
         submission_task = asyncio.create_task(submit_first())
         submission_ready = asyncio.create_task(submission_has_lock.wait())
         done, _ = await asyncio.wait(
             {submission_task, submission_ready},
-            timeout=2,
+            timeout=60,
             return_when=asyncio.FIRST_COMPLETED,
         )
         if submission_task in done:
             await submission_task
         assert submission_ready in done, "submission did not acquire the task lock"
         finalizer_task = asyncio.create_task(finalize_regate())
-        await asyncio.wait_for(finalizer_entered.wait(), timeout=2)
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(finalizer_task), timeout=0.1)
+        await asyncio.wait_for(finalizer_entered.wait(), timeout=60)
+        # The finalizer must be parked on a lock held by the submission session.
+        async with engine.connect() as probe:
+            while True:
+                assert not finalizer_task.done(), "regate finished past the task lock"
+                blocked = await probe.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE "
+                        ":pid = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"pid": submission_pid[0]},
+                )
+                # Activity stats are snapshotted per transaction; end it to re-read.
+                await probe.rollback()
+                if blocked:
+                    break
+                await asyncio.sleep(0.05)
         release_submission.set()
         pinned_history_id, _ = await asyncio.wait_for(
-            asyncio.gather(submission_task, finalizer_task), timeout=4
+            asyncio.gather(submission_task, finalizer_task), timeout=60
         )
 
         async with factory() as verify:

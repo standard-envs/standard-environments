@@ -1,7 +1,7 @@
 """Preparation waits free VM capacity and preserve failure before cancellation."""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -75,6 +75,8 @@ async def test_no_vm_preparation_hold_frees_capacity_but_keeps_its_group_cap(
             environment="gcpbatch",
             submitted_by=users["reviewer"],
         )
+        # One transaction gives both rows the same now(); order them explicitly.
+        other.available_at = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=index)
         other.workflow_run_id = f"other-owner-{index}"
         other.wait_reason = "capacity"
         other.runner_image_workflow_id = synthetic_preparation_identity()
