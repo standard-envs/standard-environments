@@ -55,42 +55,40 @@ root = os.environ["FAKE_ROOT"]
 with open(os.path.join(root, "calls"), "a") as log:
     log.write("gcloud " + " ".join(args) + "\\n")
 bucket = os.path.join(root, "bucket")
-if args[:3] == ["storage", "objects", "describe"]:
-    size = os.path.getsize(os.path.join(bucket, os.path.basename(args[3])))
-    print(f"2026-08-29T04:59:12+0000\\t{{size}}")
-    sys.exit(0)
+prefix = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/"
+# Keys nest as production writes them: sha256/ab/cd/<digest>.
+keys = sorted(
+    os.path.relpath(os.path.join(top, name), bucket)
+    for top, _, names in os.walk(bucket) for name in names
+)
 if args[:3] == ["storage", "objects", "list"]:
     if os.environ.get("FAKE_DRYRUN_FREE_GIB"):
         with open(os.path.join(root, "free-gib"), "w") as free:
             free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
-    for name in sorted(os.listdir(bucket)):
-        size = os.path.getsize(os.path.join(bucket, name))
-        print(f"sha256/{{name}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+    for key in keys:
+        size = os.path.getsize(os.path.join(bucket, key))
+        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
     sys.exit(0)
 if args[:2] == ["storage", "cp"]:
-    shutil.copy(os.path.join(bucket, os.path.basename(args[2])), args[3])
+    shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
     sys.exit(0)
 dest = args[-1]
-if "--dry-run" in args and os.environ.get("FAKE_DRYRUN_FREE_GIB"):
-    with open(os.path.join(root, "free-gib"), "w") as free:
-        free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
-for name in sorted(os.listdir(bucket)):
-    source, local = os.path.join(bucket, name), os.path.join(dest, name)
+for key in keys:
+    source, local = os.path.join(bucket, key), os.path.join(dest, key)
     same = os.path.exists(local) and os.path.getsize(local) == os.path.getsize(source)
     if os.path.exists(local) and (
         "--no-clobber" in args or (same and int(os.path.getmtime(local)) == {created})
     ):
         continue
     if "--dry-run" in args:
-        url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
         if not os.environ.get("FAKE_QUIET"):
-            print(f"Would copy {{url}}#17 to file://{{local}}")
+            print(f"Would copy {{prefix}}{{key}}#17 to file://{{local}}")
     else:
+        os.makedirs(os.path.dirname(local), exist_ok=True)
         shutil.copy(source, local)
         os.utime(local, ({created}, {created}))
-        url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
         if not os.environ.get("FAKE_QUIET"):
-            print(f"Copying {{url}} to file://{{local}}", file=sys.stderr)
+            print(f"Copying {{prefix}}{{key}} to file://{{local}}", file=sys.stderr)
 """
 
 GOOD = b"task bundle bytes"
@@ -180,10 +178,11 @@ def _bucket(mac: Mac, cloud: bytes, local: bytes | None) -> Path:
     script = BUCKET_GCLOUD.format(python=sys.executable, created=CREATED)
     _fake(mac.root / "bin", "gcloud", script)
     mac.env["FAKE_BUCKET"] = CAS
-    (mac.root / "bucket").mkdir()
-    (mac.root / "bucket" / NAME).write_bytes(cloud)
-    copy = mac.root / "ge-cas" / "sha256" / NAME
-    copy.parent.mkdir()
+    key = Path(NAME[:2]) / NAME[2:4] / NAME  # production's sha256/ab/cd/<digest>
+    (mac.root / "bucket" / key).parent.mkdir(parents=True)
+    (mac.root / "bucket" / key).write_bytes(cloud)
+    copy = mac.root / "ge-cas" / "sha256" / key
+    copy.parent.mkdir(parents=True)
     if local is not None:
         copy.write_bytes(local)
     return copy
