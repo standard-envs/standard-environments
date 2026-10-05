@@ -1979,6 +1979,9 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
         async def finalize_regate() -> None:
             await submission_has_lock.wait()
             async with factory() as isolated:
+                # This 2s lock_timeout does not bound the wait on the submission's lock:
+                # with that wait held for 3s and for 6s the test still passes (PR 711).
+                # SET LOCAL lasts only for the transaction it is set in.
                 await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
                 service = make_service(
                     isolated,
