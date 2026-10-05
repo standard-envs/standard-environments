@@ -1247,39 +1247,47 @@ async def _register_models(
     refused and the rows whose registration the `deadline` cut short."""
     gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
 
-    async def one(row: EndpointModel) -> None:
+    async def one(row: EndpointModel) -> tuple[str, Exception] | None:
+        """Register each of the row's names; the first that fails, with its error."""
         async with gate:
             for name in _deployment_names(row):
-                await _within(
-                    deadline,
-                    proxy.add_model(
-                        ModelRegistration(
-                            alias=name,
-                            upstream_model=f"openai/{row.model_id}",
-                            api_base=f"{target.base_url}/v1",
-                            api_key=SecretStr(upstream_key) if upstream_key else None,
-                            user_id=endpoint.user_id,
-                            endpoint_id=endpoint.endpoint_id,
-                            sampling=row.sampling or {},
-                        )
-                    ),
-                )
+                try:
+                    await _within(
+                        deadline,
+                        proxy.add_model(
+                            ModelRegistration(
+                                alias=name,
+                                upstream_model=f"openai/{row.model_id}",
+                                api_base=f"{target.base_url}/v1",
+                                api_key=SecretStr(upstream_key)
+                                if upstream_key
+                                else None,
+                                user_id=endpoint.user_id,
+                                endpoint_id=endpoint.endpoint_id,
+                                sampling=row.sampling or {},
+                            )
+                        ),
+                    )
+                except (LiteLlmProxyError, TimeoutError) as exc:
+                    return name, exc
+        return None
 
     outcomes = await asyncio.gather(*(one(row) for row in rows), return_exceptions=True)
     refused: list[EndpointModel] = []
     unconfirmed: list[EndpointModel] = []
     for row, outcome in zip(rows, outcomes, strict=True):
-        if isinstance(outcome, LiteLlmProxyError):
-            reason = f": {outcome.detail}" if outcome.detail else ""
-            logger.warning(
-                "gateway refused %s: %s%s", row.gateway_alias, outcome, reason
-            )
-            refused.append(row)
-        elif isinstance(outcome, TimeoutError):
-            logger.warning("gateway did not answer for %s in time", row.gateway_alias)
-            unconfirmed.append(row)
-        elif isinstance(outcome, BaseException):
+        if isinstance(outcome, BaseException):
             raise outcome
+        if outcome is None:
+            continue
+        name, error = outcome
+        if isinstance(error, LiteLlmProxyError):
+            reason = f": {error.detail}" if error.detail else ""
+            logger.warning("gateway refused %s: %s%s", name, error, reason)
+            refused.append(row)
+        else:
+            logger.warning("gateway did not answer for %s in time", name)
+            unconfirmed.append(row)
     return refused, unconfirmed
 
 

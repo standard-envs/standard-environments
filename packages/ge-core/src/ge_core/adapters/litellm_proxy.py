@@ -659,7 +659,9 @@ class LiteLlmProxyClient:
             body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
             sent = [self._master_key, *_secret_values(json)]
             detail = shape_scrub(body, sent)
-            # scrub skips a key too uniform to mask safely; then keep no text.
+            # scrub skips a key too uniform to mask safely; then keep no text. Review
+            # (2026-10-05): shorter keys are not checked, since upstream keys must pass
+            # require_credential_shape at entry and both master keys are 43 characters.
             if any(len(s) >= 8 and s in detail for s in sent):
                 detail = ""
             raise LiteLlmProxyError(

@@ -4160,3 +4160,50 @@ async def test_changed_sampling_voids_judge_certification(
 
     assert changed.json()["judge_certified"] is False
     assert "certify again" in changed.json()["judge_certification_reason"]
+
+
+async def test_a_refused_legacy_deployment_is_logged_under_its_own_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PR 729 review: the log names the deployment that failed, not the row's alias."""
+    import uuid
+
+    from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint
+    from ge_api.services.endpoints import _register_models
+    from ge_core.adapters.self_hosted_probe import ProbeTarget
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        """Accept the current alias and refuse the legacy one."""
+        name = json.loads(request.content)["model_name"]
+        if name == "sh-0000-old":
+            return httpx.Response(500, json={"error": {"message": "legacy broke"}})
+        return httpx.Response(200, json={})
+
+    endpoint_id = uuid.uuid4()
+    endpoint = ModelEndpoint(endpoint_id=endpoint_id, user_id="owner")
+    row = EndpointModel(
+        endpoint_id=endpoint_id,
+        model_id="m",
+        gateway_alias="sh-0000-new",
+        legacy_gateway_alias="sh-0000-old",
+    )
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+    )
+    with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+        refused, unconfirmed = await _register_models(
+            proxy,
+            endpoint,
+            ProbeTarget("https://box.example", "203.0.113.9"),
+            None,
+            [row],
+        )
+
+    assert refused == [row] and unconfirmed == []
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("sh-0000-old" in line and "legacy broke" in line for line in lines), (
+        lines
+    )
+    assert not any("refused sh-0000-new" in line for line in lines), lines
