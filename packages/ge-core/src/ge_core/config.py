@@ -22,17 +22,14 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 from enum import StrEnum
 from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     field_validator,
     model_validator,
@@ -81,8 +78,6 @@ class RunnerEnvironment(StrEnum):
     #: Not a Harbor provider: the GE lane that runs the whole trial inside a
     #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
     GCPBATCH = "gcpbatch"
-    #: Harbor's EC2 environment: a fresh AWS VM per trial environment, driven over SSH.
-    EC2 = "ec2"
 
 
 class QueueBackend(StrEnum):
@@ -222,6 +217,9 @@ class RunnerSettings(BaseModel):
 
     def lane_refusal(self, provider: str) -> str | None:
         """Why this deployment will not launch on `provider`, or None."""
+        if provider not in set(RunnerEnvironment):
+            # A stored row can name a lane that has since left (awsbatch, ec2).
+            return f"the {provider} lane is retired: no worker runs it"
         if self.allowed_lanes is None or provider in self.allowed_lanes:
             return None
         allowed = ", ".join(sorted(self.allowed_lanes))
@@ -714,88 +712,6 @@ class SecretsSettings(BaseModel):
 DEFAULT_MAX_CREDENTIALS_PER_USER = 20
 
 
-class Ec2InstanceType(BaseModel):
-    """One size the EC2 lane may launch: the next size is a row, never a code edit."""
-
-    model_config = ConfigDict(frozen=True)
-    name: str = Field(pattern=r"^[a-z0-9-]+\.[a-z0-9]+$")
-    vcpus: int = Field(ge=1)
-    memory_mib: int = Field(ge=512)
-
-
-#: The lane's sizes and disk cap; `infra/aws-ec2` bounds its IAM policy by this file.
-EC2_LANE = json.loads(files("ge_core").joinpath("ec2_lane.json").read_text())
-
-
-class Ec2Settings(BaseModel):
-    """The EC2 lane's estate, from `infra/aws-ec2` outputs (`GE_EC2__*`)."""
-
-    region: str = "us-east-2"
-    security_group_id: str | None = None
-    #: The keyless worker role, assumed with this host's Google identity token.
-    role_arn: str | None = None
-    web_identity_audience: str | None = None
-    #: Impersonated for a reader-only registry token each trial VM logs in with.
-    registry_puller: str | None = None
-    ami_parameter: str = (
-        "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3"
-        "/ami-id"
-    )
-    #: A VM's own shutdown timer, so a dead worker never leaves it billing.
-    max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
-    #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
-    max_disk_gib: int = Field(default=EC2_LANE["max_disk_gib"], ge=100, le=16384)
-    #: Cap on one artifact download from a trial VM; it streams to the worker's disk.
-    max_artifact_mib: int = Field(default=4096, ge=1, le=65536)
-    instance_types: tuple[Ec2InstanceType, ...] = tuple(
-        Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
-    )
-
-    @model_validator(mode="after")
-    def _within_the_role_policy(self) -> Ec2Settings:
-        """Overrides may narrow the lane, never widen it: the role's IAM policy allows
-        only `ec2_lane.json`'s sizes and disk cap, and denies anything else."""
-        allowed = {Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]}
-        if self.max_disk_gib > EC2_LANE["max_disk_gib"]:
-            raise ValueError(
-                f"max_disk_gib {self.max_disk_gib} exceeds ec2_lane.json's "
-                f"{EC2_LANE['max_disk_gib']}, the role policy's volume cap"
-            )
-        # Whole rows, so a known name cannot claim more vCPUs or memory than it has.
-        if unknown := sorted(
-            row.name for row in self.instance_types if row not in allowed
-        ):
-            raise ValueError(
-                f"instance types {unknown} do not match ec2_lane.json's rows, which "
-                "the role policy allows and admission sizes by"
-            )
-        return self
-
-    _REQUIRED = (
-        "security_group_id",
-        "role_arn",
-        "web_identity_audience",
-        "registry_puller",
-    )
-
-    def missing(self) -> list[str]:
-        """Setting names still unset, spelled as their environment variables."""
-        return [
-            f"GE_EC2__{name.upper()}"
-            for name in self._REQUIRED
-            if not (getattr(self, name) or "").strip()
-        ]
-
-    def size_for(self, vcpus: int, memory_mib: int) -> Ec2InstanceType | None:
-        """The smallest configured size that holds the frozen task, or None."""
-        fitting = [
-            row
-            for row in self.instance_types
-            if row.vcpus >= vcpus and row.memory_mib >= memory_mib
-        ]
-        return min(fitting, key=lambda row: (row.vcpus, row.memory_mib), default=None)
-
-
 def _is_loopback(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -895,7 +811,6 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
-    ec2: Ec2Settings = Field(default_factory=Ec2Settings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.

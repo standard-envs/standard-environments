@@ -93,26 +93,6 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
     return references
 
 
-def compose_built_services(root: TaskPath) -> list[str]:
-    """Compose services Harbor would build from a `build:` context, whose base images
-    no digest freeze covers (`image_references` reads only `image:` values)."""
-    import yaml
-
-    built = []
-    for text in _compose_texts(root):
-        try:
-            document = yaml.safe_load(text)
-        except yaml.YAMLError:
-            continue
-        services = document.get("services") if isinstance(document, dict) else None
-        for name, service in (
-            (services or {}).items() if isinstance(services, dict) else ()
-        ):
-            if isinstance(service, dict) and "build" in service:
-                built.append(f"compose service {name}")
-    return built
-
-
 def image_references(
     raw: dict[str, Any],
     dockerfiles: Mapping[str, str],

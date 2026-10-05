@@ -37,6 +37,7 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
+from ge_core.lanes import lane
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
@@ -196,12 +197,24 @@ async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmissio
             .limit(SOURCE_JOB_LIMIT)
         )
     ).all()
+    retired: set[str] = set()
     for job in jobs:
+        try:
+            lane(job.environment)
+        except KeyError:
+            # A lane that has since left (awsbatch, ec2): nothing can replay it.
+            retired.add(job.environment)
+            continue
         try:
             execution_snapshot(job)
         except RunGroupRefused:
             continue
         return job
+    if retired:
+        raise RoundCompletionRefused(
+            f"this round ran only on a retired lane ({', '.join(sorted(retired))}),"
+            " so there is no launch to replay"
+        )
     raise RoundCompletionRefused(
         "no platform run produced this round (for example, only CLI imports),"
         " so there is no launch to replay"

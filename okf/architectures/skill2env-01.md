@@ -9,9 +9,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/contracts.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-04T23:14:00Z"
-  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases pass and combined package, image-source and task-build checks pass 546. A native Codex conversion was retained after Oracle 1 and NOP 0; a real solver scored 1 on all five checks without changing its accepted digest. All 37 new review-regression cases yield 28 failures and 9 passing controls on the published original; all pass on the fixes. Real Docker helper bootstrap, anonymous pinned-config inspection and bounded sandbox probing passed. Ruff and mypy now cover the converter."
+  by: "claude/retire-ec2-lane"
+  at: "2026-10-05T17:41:55Z"
+  method: "EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases pass and combined package, image-source and task-build checks pass 546. A native Codex conversion was retained after Oracle 1 and NOP 0; a real solver scored 1 on all five checks without changing its accepted digest. All 37 new review-regression cases yield 28 failures and 9 passing controls on the published original; all pass on the fixes. Real Docker helper bootstrap, anonymous pinned-config inspection and bounded sandbox probing passed. Ruff and mypy now cover the converter."
+  details: "EC2 lane retired (2026-10-05): attestation only; control_plane_allowlist.toml loses its build_ec2_runner row and no skill2env row moves."
   status: pass
 stale_after: "2027-01-01"
 related:

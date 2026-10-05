@@ -292,11 +292,11 @@ async def test_launch_refusals_do_not_become_transient_preparation_holds(
         await service._prepared_launch_runner(job, preparation[4])
 
 
-@pytest.mark.parametrize("environment", ["ec2", "docker", "gcpbatch"])
+@pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
 async def test_host_vm_skips_image_preparation_but_image_vm_requires_capability(
     preparation, monkeypatch, environment
 ):
-    """Host-driven Harbor needs no runner image even when its job holds a VM."""
+    """Host-driven Harbor needs no runner image."""
     service, job, _, _, session, _ = preparation
     runner = object()
     job.environment = environment
@@ -348,11 +348,11 @@ def _evaluate_admission_predicate(expression, environment, **overrides):
 
 @pytest.mark.parametrize("requests", [None, {"gcpbatch": "current"}])
 def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests):
-    """EC2 capacity admission needs no image marker; GCP still needs current proof."""
+    """Host-lane admission needs no image marker; GCP still needs current proof."""
     expression = sa.and_(
         *store.claim_readiness_conditions(datetime.now(UTC), runner_requests=requests)
     )
-    assert _evaluate_admission_predicate(expression, "ec2")
+    assert _evaluate_admission_predicate(expression, "docker")
     assert not _evaluate_admission_predicate(expression, "gcpbatch")
     assert _evaluate_admission_predicate(
         expression,
@@ -371,7 +371,7 @@ async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
     session.execute = AsyncMock()
     await service._invalidate_runner_preparations(session, {"gcpbatch": "current"})
     statement = session.execute.await_args.args[0]
-    assert not _evaluate_admission_predicate(statement.whereclause, "ec2")
+    assert not _evaluate_admission_predicate(statement.whereclause, "docker")
     assert _evaluate_admission_predicate(statement.whereclause, "gcpbatch")
 
 

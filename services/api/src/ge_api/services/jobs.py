@@ -2624,7 +2624,7 @@ def stored_sandbox_kwargs(
     environment: str, environment_kwargs: dict[str, Any] | None
 ) -> dict[str, Any]:
     """*environment_kwargs* as a row stores and rebuilds them, so a replay compares
-    what was persisted (EC2's `resources` survive only as columns)."""
+    what was persisted (an empty `images` map is stored as no rows)."""
     row = JobSubmission(environment=environment, **sandbox_columns(environment_kwargs))
     return row.environment_kwargs
 

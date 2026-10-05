@@ -358,6 +358,24 @@ async def test_completion_refuses_a_round_no_platform_run_produced(
     assert "no platform run produced this round" in refused.json()["detail"]
 
 
+async def test_completion_refuses_a_round_only_a_retired_lane_produced(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round whose only source ran on the retired `ec2` lane is refused naming the
+    lane; replaying it used to fail as an unknown execution lane."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    children[0].environment = "ec2"
+    await session.commit()
+
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "this round ran only on a retired lane (ec2), so there is no launch to replay"
+    )
+
+
 async def test_completion_requires_a_signed_in_caller(
     client, session, users, fake_catalogs, visitors_app
 ) -> None:

@@ -27,6 +27,9 @@ FORBIDDEN = re.compile(
     r"|\bs3_(?:endpoint_url|access_key|secret_key|region)\b"
     r"|\b(?:bundle_bucket|artifact_bucket)\b"
     r"|\b(?:boto3|botocore)\b"
+    r"|\bEc2[A-Z][A-Za-z]*\b"
+    r"|\bGE_EC2__[A-Z0-9_]*\b"
+    r"|\b(?:ec2_lane|ec2_environment|ec2_session_probe|aws_federation)\b"
 )
 FIXED_UV_CUTOFF = re.compile(
     r'^[A-Za-z0-9_.-]+\s*=\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"\s*$'
@@ -84,20 +87,7 @@ def _owned_surfaces() -> list[Path]:
     return sorted(files)
 
 
-def _aws_sdk_owner(path: Path) -> bool:
-    relative = path.relative_to(REPO_ROOT).as_posix()
-    return relative in {
-        "packages/ge-core/pyproject.toml",
-        "uv.lock",
-        # The EC2 lane (2026-10-02): keyless role session, VM probe, launch and reap.
-        "packages/ge-core/src/ge_core/aws_federation.py",
-        "packages/ge-core/src/ge_core/ec2_session_probe.py",
-        "packages/ge-core/src/ge_core/adapters/ec2_lane.py",
-        "packages/ge-core/src/ge_core/harbor/ec2_environment.py",
-    }
-
-
-def test_legacy_object_store_removed_and_aws_sdk_confined_to_batch() -> None:
+def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
     findings: list[str] = []
     scanned = _owned_surfaces()
     assert scanned
@@ -115,12 +105,7 @@ def test_legacy_object_store_removed_and_aws_sdk_confined_to_batch() -> None:
         for line_number, line in enumerate(lines, 1):
             if line.startswith("["):
                 toml_section = line.strip()
-            checked = (
-                re.sub(r"\b(?:boto3|botocore)\b", "aws_sdk", line)
-                if _aws_sdk_owner(path)
-                else line
-            )
-            if match := _forbidden_surface_match(checked, toml_section):
+            if match := _forbidden_surface_match(line, toml_section):
                 findings.append(
                     f"{path.relative_to(REPO_ROOT)}:{line_number}: {match.group(0)}"
                 )
@@ -139,15 +124,24 @@ def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:
     assert match.group(0) == "boto3"
 
 
-def test_aws_sdk_exception_does_not_restore_the_api_storage_backend() -> None:
-    # The GCP runner bootstrap reads only `gs://` since the S3 CAS was retired.
-    assert not _aws_sdk_owner(
-        REPO_ROOT / "packages/ge-core/src/ge_core/runner_bootstrap.py"
-    )
-    assert not _aws_sdk_owner(REPO_ROOT / "services/api/src/ge_api/settings.py")
-    assert not _aws_sdk_owner(REPO_ROOT / "packages/ge-core/src/ge_core/config.py")
+def test_the_aws_sdk_is_forbidden_in_the_lock_and_every_project_file() -> None:
+    """No AWS lane is left (2026-10-05), so no file may pin or import the SDK."""
+    for line in ('    "boto3==1.43.78",', 'name = "botocore"', "import boto3"):
+        match = _forbidden_surface_match(line, "")
+        assert match is not None and match.group(0) in {"boto3", "botocore"}
     match = _forbidden_surface_match('s3_endpoint_url = "http://example"', "")
     assert match is not None and match.group(0) == "s3_endpoint_url"
+
+
+def test_the_retired_ec2_lane_leaves_no_setting_or_module_name() -> None:
+    """Retired 2026-10-05: its settings, env names and modules are forbidden."""
+    for line in (
+        "GE_EC2__ROLE_ARN=arn:aws:iam::123456789012:role/ge-ec2-worker",
+        "from ge_core.config import Ec2Settings",
+        "from ge_core.adapters import ec2_lane",
+        "from ge_core import aws_federation",
+    ):
+        assert _forbidden_surface_match(line, "") is not None, line
 
 
 def test_no_script_drives_the_retired_aws_estate() -> None:
