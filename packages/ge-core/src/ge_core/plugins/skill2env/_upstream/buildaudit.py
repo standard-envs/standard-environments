@@ -609,6 +609,8 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
             and "@sha256:" not in reference
         ):
             image_start, image_end = match.span(1)
+            # line is the joined logical instruction, not the first physical line.
+            # Rewrite it before clearing consumed continuations to keep valid syntax.
             lines[start] = (
                 line[:image_start]
                 + f"{reference}@{digests[reference]}"

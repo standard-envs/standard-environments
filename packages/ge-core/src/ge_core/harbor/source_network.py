@@ -76,6 +76,10 @@ def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
     hosts: set[str] = set()
     for reference in images.values():
         host, separator, port = reference.split("/", 1)[0].partition(":")
+        if host == "docker.io" and separator:
+            raise ImageSourceError(
+                "Docker Hub image references must omit explicit ports"
+            )
         if separator and port not in ("80", "443"):
             raise ImageSourceError(
                 "approved registry transport supports only ports 80 and 443"

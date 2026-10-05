@@ -36,12 +36,20 @@ def test_registry_transport_extracts_hostname_without_rewriting_approval(port):
     assert images == {"base:1": reference}
 
 
-def test_port_qualified_docker_hub_keeps_auth_and_layer_hosts():
-    """Explicit HTTPS Docker Hub still needs its token and layer delivery endpoints."""
-    plain = {"base:1": "docker.io/library/alpine@sha256:" + "a" * 64}
-    explicit = {"base:1": "docker.io:443/library/alpine@sha256:" + "a" * 64}
-    assert registry_fetch_policy(explicit) == registry_fetch_policy(plain)
-    assert "auth.docker.io" in registry_fetch_policy(explicit).allowed_hosts
+@pytest.mark.parametrize("port", ["80", "443"])
+def test_explicit_docker_hub_port_is_refused_before_builder_allocation(tmp_path, port):
+    """An explicit port is not Docker Hub's canonical registry transport alias."""
+    root = _task(tmp_path / "task", "RUN true")
+    config = root / "task.toml"
+    config.write_text(
+        config.read_text().replace("docker.io/library", f"docker.io:{port}/library")
+    )
+    state = tmp_path / "state"
+    with pytest.raises(TaskImageBuildError, match="Docker Hub.*port"):
+        TaskImageBuilder(
+            inspect_image_sources(root), "environment", tmp_path / "events", state
+        )
+    assert not state.exists()
 
 
 @pytest.mark.parametrize("port", ["5000", "0", "65536"])
