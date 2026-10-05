@@ -4055,7 +4055,7 @@ async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
 
 def _as_the_ec2_lane_wrote_it(source: JobSubmission) -> None:
     """Shape *source* like prod's three ec2 rows (2026-10-03): no GCP estate, a sized
-    instance, and an output folder on the VM's disk that no longer exists."""
+    instance, and an output folder path on the hosted VM's disk, absent here."""
     source.environment = "ec2"
     source.sandbox_project_id = None
     source.sandbox_region = None
@@ -4091,7 +4091,7 @@ async def test_a_historical_ec2_source_is_refused_as_a_retired_lane(
     assert listed.status_code == 200, listed.text
     assert job.status_code == 200, job.text
     assert job.json()["environment"] == "ec2"
-    # Its output folder was on the retired VM disk; the page reads without it.
+    # Its output folder lived only on the hosted VM's disk; the page reads without it.
     assert logs.status_code == 200, logs.text
     assert detail.status_code == 200, detail.text
     assert detail.json()["grading_retryable"] is False

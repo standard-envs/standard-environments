@@ -49,8 +49,9 @@ Retired on 2026-10-05. The lane ran each trial on its own EC2 VM through Harbor'
 `EC2Environment`, but Harbor itself ran inside the worker on the control-plane VM and
 drove each trial VM over SSH. That put a trial's process, its handle and its whole output
 tree on the control plane's data disk, and the lane shipped no phase output to GCS. The
-control plane is meant to hold nothing: files live in GCS and rows in Cloud SQL. The lane
-was live for three days and ran three production jobs, all of which failed.
+control plane is meant to keep no files or rows of its own. Files live in GCS and rows in
+Cloud SQL. The lane was live for three days and ran three production jobs, all of which
+failed.
 
 What went with it:
 

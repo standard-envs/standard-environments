@@ -142,13 +142,14 @@ re-mints every client.
   unset old new
   ```
 - The VM runs no trial. The EC2 lane (2026-10-02 to 2026-10-05) ran Harbor in this VM's
-  worker and drove each trial's AWS VM over SSH; it is retired
-  ([tombstone](../architectures/aws-ec2-lane.md)), and with it `openssh-client` in the
-  image, the four `GE_EC2__*` values and the token-creator grant on `ge-registry-puller`.
-  The image still gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`),
-  because Harbor expands `~` on import. The grep above drops a stale `GE_EC2__` or
-  `GE_AWSBATCH` line; the retired AWS Batch lane's `ge-main-awsbatch-credentials` secret
-  and its `/etc/ge/aws` mount went on 2026-10-02.
+  worker and drove each trial's AWS VM over SSH. It is retired
+  ([tombstone](../architectures/aws-ec2-lane.md)). Three things left with it:
+  `openssh-client` in the image, the four `GE_EC2__*` values, and the token-creator grant
+  on `ge-registry-puller`. The grep above drops a stale `GE_EC2__` or `GE_AWSBATCH` line.
+- The image still gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`),
+  because Harbor expands `~` on import.
+- The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its `/etc/ge/aws`
+  mount went on 2026-10-02.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
   only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
