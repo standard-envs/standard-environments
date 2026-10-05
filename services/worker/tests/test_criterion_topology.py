@@ -437,6 +437,23 @@ def test_r6a_topology_divert_fail_closed_matrix(case: str) -> None:
     assert (DIVERTED if diverted else FAIL_CLOSED) == expected
 
 
+@pytest.mark.parametrize(
+    ("kind", "supported"), [("docker", True), ("ec2", False), ("gke", False)]
+)
+def test_only_a_docker_lock_is_a_proven_topology(kind: str, supported: bool) -> None:
+    """The EC2 lane is retired (2026-10-05): a lock naming `ec2` is as unproven as
+    any other non-Docker environment and diverts to the compatibility path."""
+    trial = _trial_dir(SUPPORTED_CONTROL)
+    lock = json.loads((trial / "lock.json").read_text())
+    lock["environment"]["type"] = kind
+    pinned = harbor_evidence._PinnedTrialBytes(  # noqa: SLF001
+        (trial / "result.json").read_bytes(), json.dumps(lock).encode()
+    )
+
+    assert harbor_evidence._confirms_supported_topology(pinned) is supported  # noqa: SLF001
+    assert harbor_evidence._declares_unsupported_topology(pinned) is not supported  # noqa: SLF001
+
+
 def test_r6a_fail_closed_matrix_holds_through_the_public_caller(
     tmp_path: Path,
 ) -> None:

@@ -12973,8 +12973,7 @@
             "default": "docker",
             "enum": [
               "docker",
-              "gcpbatch",
-              "ec2"
+              "gcpbatch"
             ],
             "title": "Provider",
             "type": "string"

@@ -6,10 +6,16 @@ import importlib
 from enum import StrEnum
 
 import pytest
+from pydantic import ValidationError
 
 import ge_core.config
 import ge_core.lanes
-from ge_core.config import RunnerEnvironment, TemporalSettings
+from ge_core.config import (
+    RunnerEnvironment,
+    RunnerSettings,
+    Settings,
+    TemporalSettings,
+)
 from ge_core.lanes import (
     LANES,
     REMOTE_PHASE_LANES,
@@ -30,11 +36,12 @@ def test_every_runner_environment_has_one_lane_row() -> None:
 def test_a_runner_environment_without_a_row_refuses_at_import(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A new `RunnerEnvironment` member with no `LaneSpec` row fails the import."""
+
     class Extended(StrEnum):
         DOCKER = "docker"
         GKE = "gke"
         GCPBATCH = "gcpbatch"
-        EC2 = "ec2"
         MODAL = "modal"
 
     monkeypatch.setattr(ge_core.config, "RunnerEnvironment", Extended)
@@ -47,20 +54,20 @@ def test_a_runner_environment_without_a_row_refuses_at_import(
 
 
 def test_local_lanes_run_on_their_host_and_hold_no_vm() -> None:
+    """docker and gke are the host lanes: Harbor runs on the worker, with no VM."""
     for environment in ("docker", "gke"):
         spec = lane(environment)
         assert spec.queue_scope == QueueScope.HOST
         assert not spec.uses_vm
-    # EC2 runs Harbor here too and only its VMs are remote (KTD4).
-    assert {"docker", "gke", "ec2"} == WORKER_LOCAL_ENVIRONMENTS
+    assert {"docker", "gke"} == WORKER_LOCAL_ENVIRONMENTS
 
 
 def test_batch_lanes_are_shared_and_count_against_the_vm_ceiling() -> None:
+    """gcpbatch is the one shared lane: it holds a VM and ships its phase output."""
     spec = lane("gcpbatch")
     assert spec.queue_scope == QueueScope.SHARED
     assert spec.uses_vm
-    assert {"gcpbatch"} == REMOTE_PHASE_LANES
-    assert {"gcpbatch", "ec2"} == VM_LANES
+    assert VM_LANES == REMOTE_PHASE_LANES == {"gcpbatch"}
 
 
 def test_the_retired_aws_batch_lane_is_no_runner_environment() -> None:
@@ -68,6 +75,32 @@ def test_the_retired_aws_batch_lane_is_no_runner_environment() -> None:
     assert "awsbatch" not in {member.value for member in RunnerEnvironment}
     with pytest.raises(KeyError, match="awsbatch"):
         lane("awsbatch")
+
+
+def test_the_retired_ec2_lane_is_no_runner_environment() -> None:
+    """Retired 2026-10-05: it ran Harbor and kept each run's files on the worker."""
+    assert "ec2" not in {member.value for member in RunnerEnvironment}
+    with pytest.raises(KeyError, match="ec2"):
+        lane("ec2")
+
+
+def test_a_stale_ec2_lane_setting_is_refused_by_name() -> None:
+    """A deployment still allowing `ec2` fails at startup, naming the value."""
+    with pytest.raises(ValidationError, match="ec2"):
+        RunnerSettings(allowed_lanes=["gcpbatch", "ec2"])
+    assert "ec2" not in Settings.model_fields
+
+
+@pytest.mark.parametrize("allowed", [None, ["gcpbatch"], ["docker", "gcpbatch"]])
+def test_a_stored_retired_lane_is_refused_by_name_on_every_deployment(allowed) -> None:
+    """A retry or regrade of an old `ec2` or `awsbatch` row asks here before it
+    launches; unrestricted deployments accepted it and queued a job nothing ran."""
+    runner = RunnerSettings(allowed_lanes=allowed)
+    for retired in ("ec2", "awsbatch"):
+        assert runner.lane_refusal(retired) == (
+            f"the {retired} lane is retired: no worker runs it"
+        )
+    assert runner.lane_refusal("gcpbatch") is None
 
 
 def test_an_unknown_environment_is_refused() -> None:
