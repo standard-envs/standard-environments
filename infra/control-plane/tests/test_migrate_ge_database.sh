@@ -109,6 +109,7 @@ terraform() {
 }
 export -f terraform
 # Its own short folder: libpq refuses socket paths over 103 bytes.
+mkdir -p "${HOME}/.cache"
 proxy_socket_root="$(mktemp -d "${HOME}/.cache/ge-pt.XXXXXX")"
 proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
 mkdir -m 700 -p "${proxy_socket_dir}"

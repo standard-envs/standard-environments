@@ -103,6 +103,49 @@ def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
     )
 
 
+def test_a_gate_temp_folder_already_chosen_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook checks a pushed commit out into a folder named `tree`; suites started
+    there keep the temp folder the gate chose for the worktree that pushed."""
+    suite_lock = _load_suite_lock()
+    chosen = Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+    monkeypatch.setenv("TMPDIR", str(chosen))
+    monkeypatch.chdir(tmp_path)
+
+    assert suite_lock.gate_temp_dir() == str(chosen)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "elsewhere"))
+    assert suite_lock.gate_temp_dir() == str(
+        Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+    )
+
+
+def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
+    tmp_path: Path,
+) -> None:
+    """The classifier's runs (suites, contracts, the pushed-tree checkout) take the one
+    folder `suite_lock.gate_temp_dir` names, whatever `TMPDIR` the caller had."""
+    scripts = Path(__file__).parents[2] / "scripts"
+    expected = Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+    program = (
+        "import os, run_touched_tests as gate;"
+        "print(gate.use_gate_temp_dir()); print(os.environ['TMPDIR'])"
+    )
+    try:
+        shown = subprocess.run(
+            [sys.executable, "-c", program],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(scripts), "TMPDIR": "/nowhere"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert shown.stdout.split() == [str(expected), str(expected)]
+        assert expected.is_dir()
+    finally:
+        shutil.rmtree(expected, ignore_errors=True)
+
+
 def test_the_suite_lock_makes_its_own_private_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -418,7 +461,7 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
@@ -1287,7 +1330,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1415,7 +1458,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"

@@ -14,6 +14,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+# Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
+try:
+    from suite_lock import gate_temp_dir
+except ModuleNotFoundError:
+    from scripts.suite_lock import gate_temp_dir
+
 PYTHON_TEST_ROOTS = (
     "packages/",
     "services/",
@@ -297,6 +303,15 @@ def test_label(paths: list[str]) -> str:
     return " + ".join(labels)
 
 
+def use_gate_temp_dir() -> Path:
+    """Point this run and everything it starts (suites, contracts, linters) at the
+    gate's own temp folder, never the OS one, and return it."""
+    scratch = Path(gate_temp_dir())
+    scratch.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(scratch)
+    return scratch
+
+
 def ensure_web_dependencies() -> None:
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
@@ -317,9 +332,7 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
-    # The gate's own folder, as `suite_lock.gate_temp_dir` names it; never the OS temp.
-    scratch = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
-    scratch.mkdir(parents=True, exist_ok=True)
+    scratch = use_gate_temp_dir()
     with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-", dir=scratch) as parent:
         tree = Path(parent) / "tree"
         run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
@@ -505,11 +518,13 @@ def main() -> int:
         return 0
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
+        use_gate_temp_dir()
         execute_groups(paths, groups, gate=True, full=args.full)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):
         return 1
     if not args.classify:
+        use_gate_temp_dir()
         execute_groups(paths, groups)
     return 0
 

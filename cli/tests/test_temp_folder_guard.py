@@ -3,6 +3,7 @@ folder, unless a row in `control_plane_allowlist.toml` says where that file runs
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import tomllib
@@ -19,7 +20,19 @@ APP_ROOTS = (
     "services/worker/src/ge_worker/",
     "packages/ge-core/src/ge_core/",
 )
-CODE_SUFFIXES = frozenset({".py", ".sh", ".toml", ".service"})
+CODE_SUFFIXES = frozenset({".sh", ".toml", ".service"})
+#: `tempfile` calls that pick the OS temp folder unless given `dir=`.
+TEMPFILE_CALLS = frozenset(
+    {
+        "TemporaryDirectory",
+        "mkdtemp",
+        "mkstemp",
+        "NamedTemporaryFile",
+        "TemporaryFile",
+        "SpooledTemporaryFile",
+        "gettempdir",
+    }
+)
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
 TMP_PATH = re.compile(r"(?<![\w.}])/(?:private/|var/)?tmp(?![\w-])")
 #: `mktemp` where a command starts, with its arguments.
@@ -32,18 +45,23 @@ def _is_test(path: str) -> bool:
     return bool({"tests", "__tests__"} & set(parts)) or parts[-1].startswith("test_")
 
 
-def kind(path: str) -> str | None:
-    """`code`, `doc` or None for a tracked path this guard does not read."""
+def kind(path: str, text: str = "") -> str | None:
+    """`python`, `code`, `doc` or None for a tracked path this guard does not read;
+    *text* lets a script with no extension be known by its `#!` line."""
     name = Path(path).name
     if path.startswith(APP_ROOTS) or _is_test(path):
         return None
     if name.endswith(".md"):
         return "doc"
+    if name.endswith(".py"):
+        return "python"
     is_code = (
         Path(path).suffix in CODE_SUFFIXES
         or name == "Makefile"
         or name.startswith("Dockerfile")
+        or name.endswith(".Dockerfile")
         or path.startswith(".githooks/")
+        or ("." not in name and text.startswith("#!"))
     )
     return "code" if is_code else None
 
@@ -51,6 +69,8 @@ def kind(path: str) -> str | None:
 def _names_a_folder(arguments: str) -> bool:
     """Whether a `mktemp` call says where its file goes: `-p`, `--tmpdir=` or a
     template with a folder in it."""
+    if re.search(r"\bTMPDIR\b", arguments):
+        return False  # the OS temp folder by another name
     words = arguments.replace('"', " ").replace("'", " ").split()
     flagged = any(w == "-p" or w.startswith(("--tmpdir=", "-p/")) for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
@@ -63,7 +83,7 @@ def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
         if file_kind == "doc":
-            if stripped.startswith("```"):
+            if stripped.startswith(("```", "~~~")):
                 fenced = not fenced
             elif fenced:
                 yield number, line
@@ -71,16 +91,52 @@ def _read_lines(text: str, file_kind: str) -> Iterator[tuple[int, str]]:
             yield number, line
 
 
+def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
+    """Each `tempfile` call in Python source that passes no `dir=`."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    imported = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "tempfile"
+        for alias in node.names
+    }
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        from_module = (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "tempfile"
+        )
+        name = (
+            func.attr
+            if from_module
+            else func.id
+            if isinstance(func, ast.Name) and func.id in imported
+            else None
+        )
+        if name in TEMPFILE_CALLS and not any(k.arg == "dir" for k in node.keywords):
+            found.append((node.lineno, "tempfile"))
+    return found
+
+
 def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
-    """Each `(line, name)` where *text* names the OS temp folder (`/tmp`) or calls
-    `mktemp` without a folder (`mktemp`)."""
+    """Each `(line, name)` where *text* names the OS temp folder (`/tmp`), calls
+    `mktemp` without a folder (`mktemp`) or Python `tempfile` without `dir=`."""
     found = []
     for number, line in _read_lines(text, file_kind):
         if TMP_PATH.search(line):
             found.append((number, "/tmp"))
         if any(not _names_a_folder(m.group(1)) for m in MKTEMP.finditer(line)):
             found.append((number, "mktemp"))
-    return found
+    if file_kind == "python":
+        found += _folderless_tempfile_calls(text)
+    return sorted(found)
 
 
 def _tracked() -> list[str]:
@@ -95,14 +151,14 @@ def _repo_uses() -> dict[str, list[tuple[int, str]]]:
     """Temp-folder uses by tracked path, for the files this guard reads."""
     uses = {}
     for path in _tracked():
-        file_kind = kind(path)
-        if file_kind is None or not (REPO / path).is_file():
+        if not (REPO / path).is_file():
             continue
         try:
             text = (REPO / path).read_text()
         except UnicodeDecodeError:
             continue
-        if found := temp_uses(text, file_kind):
+        file_kind = kind(path, text)
+        if file_kind is not None and (found := temp_uses(text, file_kind)):
             uses[path] = found
     return uses
 
@@ -124,7 +180,7 @@ def unallowed(uses: dict[str, list[tuple[int, str]]], rows: list[dict]) -> list[
 
 
 def test_nothing_outside_the_app_uses_the_os_temp_folder() -> None:
-    """A new `/tmp` path or folderless `mktemp` in tooling or a doc's commands fails."""
+    """A new `/tmp` path, folderless `mktemp` or `tempfile` call in tooling fails."""
     missing = unallowed(_repo_uses(), _rows())
 
     assert not missing, "\n".join(missing)
@@ -158,6 +214,26 @@ def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
         ('scratch="${HOME}/.cache/ge/tmp"\n', "code", []),
         ("Working files never go under `/tmp`.\n", "doc", []),
         ("```bash\ncurl -o /tmp/out https://example.test\n```\n", "doc", ["/tmp"]),
+        ("~~~sh\ncurl -o /tmp/out https://example.test\n~~~\n", "doc", ["/tmp"]),
+        ('work="$(mktemp -d "${TMPDIR}/ge.XXXXXX")"\n', "code", ["mktemp"]),
+        ('work="$(mktemp -p "$TMPDIR")"\n', "code", ["mktemp"]),
+        (
+            "import tempfile\nwith tempfile.TemporaryDirectory(prefix='ge-') as d:\n"
+            "    pass\n",
+            "python",
+            ["tempfile"],
+        ),
+        (
+            "from tempfile import mkdtemp\nwork = mkdtemp(prefix='ge-')\n",
+            "python",
+            ["tempfile"],
+        ),
+        (
+            "import tempfile\nwith tempfile.TemporaryDirectory(dir=root) as d:\n"
+            "    pass\n",
+            "python",
+            [],
+        ),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(
@@ -165,6 +241,33 @@ def test_the_guard_reads_commands_and_not_prose(
 ) -> None:
     """Paths and calls in commands are found; comments and a doc's prose are not."""
     assert [name for _, name in temp_uses(text, file_kind)] == names
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("infra/runner-builder/toolchain.Dockerfile", "code"),
+        ("images/batch-runner/Dockerfile", "code"),
+        ("scripts/suite_lock.py", "python"),
+        ("infra/relay/README.md", "doc"),
+        ("services/api/src/ge_api/main.py", None),
+        ("cli/tests/test_cli.py", None),
+        ("web/src/app/page.tsx", None),
+    ],
+)
+def test_the_guard_reads_tools_and_docs_and_leaves_the_app_and_tests(
+    path: str, expected: str | None
+) -> None:
+    """Dockerfiles by either naming, scripts and docs are read; the app's source (its
+    own AST guard) and test code are not."""
+    assert kind(path) == expected
+
+
+def test_a_script_with_no_extension_is_read_by_its_first_line() -> None:
+    """An image's runtime scripts carry no suffix; a data file with none is left."""
+    assert kind("images/minimal/runtime/ge-collect", "#!/bin/sh\nset -u\n") == "code"
+    assert kind("images/minimal/runtime/ge-collect", "plain data\n") is None
+    assert kind("services/api/tests/data/objects/09/6b", "#!/bin/sh\n") is None
 
 
 def test_a_row_for_a_file_that_no_longer_uses_it_is_reported() -> None:

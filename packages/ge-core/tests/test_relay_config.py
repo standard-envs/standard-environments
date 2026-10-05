@@ -60,3 +60,6 @@ def test_the_install_commands_name_the_pinned_release() -> None:
     assert f"{asset['sha256']}  /opt/ge-relay/frp.tar.gz" in readme, (
         "infra/relay/README.md does not check the pinned sha256"
     )
+    member = f"{asset['asset'].removesuffix('.tar.gz')}/frps"
+    extract = f"--no-same-owner --strip-components=1 {member}"
+    assert extract in readme, f"infra/relay/README.md does not extract {member} as root"

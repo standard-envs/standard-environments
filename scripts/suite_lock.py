@@ -22,9 +22,14 @@ def lock_path(*, uid: int | None = None) -> str:
 
 def gate_temp_dir(worktree: str | None = None) -> str:
     """Where a suite started from *worktree* keeps its throwaway files: named for the
-    worktree's folder, outside every git repo and the OS temp folder."""
-    name = os.path.basename(os.path.abspath(worktree or os.getcwd()))
-    return os.path.join(_CACHE, "ge-gate-tmp", name)
+    worktree's folder, or the gate folder the caller already runs in."""
+    root = os.path.join(_CACHE, "ge-gate-tmp")
+    inherited = os.path.abspath(os.environ.get("TMPDIR") or os.sep)
+    if worktree is None and os.path.dirname(inherited) == root:
+        return inherited
+    return os.path.join(
+        root, os.path.basename(os.path.abspath(worktree or os.getcwd()))
+    )
 
 
 def main() -> int:

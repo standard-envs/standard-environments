@@ -330,9 +330,8 @@ host = "OPEN"
 reason = "bounded local authoring intake spools selected source files under bundle_root before private CAS storage"
 
 # == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
-# A tool, script or doc command that names the OS temp folder (`/tmp`) or calls
-# `mktemp` with no folder. Each row says where the file runs; a row nothing matches
-# fails the test. Nothing here runs on an operator's or developer's machine.
+# A tool, script or doc command that uses the OS temp folder: `/tmp`, `mktemp` or
+# Python `tempfile` with no folder. Each row says where the file runs.
 
 [[outside]]
 path = "images/batch-runner/Dockerfile"
@@ -378,3 +377,53 @@ reason = "the main VM's release watcher: one poll's response, headers and token 
 path = "infra/temporal/provision.sh"
 names = ["mktemp"]
 reason = "the Temporal server VM's provisioning script: each download, render and log is removed by the step that made it"
+
+[[outside]]
+path = "infra/runner-builder/toolchain.Dockerfile"
+names = ["/tmp"]
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/minimal/runtime/ge-collect"
+names = ["/tmp"]
+reason = "runs inside a task container: the default path of the archive it hands back"
+
+[[outside]]
+path = "scripts/build_egress_sidecar_image.py"
+names = ["tempfile"]
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_gateway_runtime_image.py"
+names = ["tempfile"]
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_hosted_image.py"
+names = ["tempfile"]
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_batch_runner_image.py"
+names = ["tempfile"]
+reason = "an image build on the build box: the Harbor checkout and the build context, each removed when its step returns"
+
+[[outside]]
+path = "scripts/build_verifier_image.py"
+names = ["tempfile"]
+reason = "an image build on the build box: the rewardkit checkout, removed when the build returns"
+
+[[outside]]
+path = "scripts/validate_beast_wheel.py"
+names = ["tempfile"]
+reason = "a wheel check on the build box: the folder the wheel is installed into, removed when the check returns"
+
+[[outside]]
+path = "cli/src/ge_cli/_gate.py"
+names = ["tempfile"]
+reason = "the ge CLI on a task author's machine: one gate rung's Harbor jobs folder, in the caller's TMPDIR, removed when the rung returns"
+
+[[outside]]
+path = "cli/src/ge_cli/main.py"
+names = ["tempfile"]
+reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"
