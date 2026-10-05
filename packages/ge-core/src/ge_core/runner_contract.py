@@ -520,9 +520,14 @@ def hosted_metadata() -> dict[str, str]:
     return metadata
 
 
+class RequirementsUnavailable(RuntimeError):
+    """A checkout's dependency export failed; the reason is in the message."""
+
+
 @lru_cache(maxsize=1)
 def requirements_ingredient() -> str | None:
-    """This checkout's requirements digest, or `None` for a deployed install."""
+    """This checkout's requirements digest, `None` for an install with no checkout.
+    A failed export raises with its cause, and only a success is cached."""
     from ge_core.runner_code import export_requirements, requirements_digest
 
     root = repo_root()
@@ -530,8 +535,24 @@ def requirements_ingredient() -> str | None:
         return None
     try:
         return requirements_digest(export_requirements(root))
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except FileNotFoundError as exc:
+        raise RequirementsUnavailable(
+            f"uv not found on PATH: cannot export the requirements of {root}"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        status = (
+            f"signal {-exc.returncode}"
+            if exc.returncode < 0
+            else f"exit code {exc.returncode}"
+        )
+        stderr = str(exc.stderr).strip() or "(empty)"
+        raise RequirementsUnavailable(
+            f"{exc.cmd} ended with {status}; stderr: {stderr}"
+        ) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RequirementsUnavailable(
+            f"cannot export the requirements of {root}: {exc}"
+        ) from exc
 
 
 def contract_digest(
@@ -549,7 +570,7 @@ def contract_digest(
 
 def runner_contract_digest() -> str | None:
     """This process's contract: the Harbor pin, its dependency lock and the
-    bootstrap it expects; `None` when the lock cannot be read."""
+    bootstrap it expects; `None` without a checkout, an error if the lock fails."""
     requirements = requirements_ingredient()
     if requirements is None:
         return None
@@ -628,7 +649,10 @@ __all__ = [
     "bootstrap_ingredient",
     "harbor_commit_ingredient",
     "image_contract_digest",
+    "CheckoutSourceUnavailable",
     "repo_root",
+    "source_commit",
+    "RequirementsUnavailable",
     "requirements_ingredient",
     "runner_contract_digest",
     "worker_runner_contract_digest",

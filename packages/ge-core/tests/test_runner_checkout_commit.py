@@ -9,7 +9,9 @@ import pytest
 from ge_core import runner_contract
 from ge_core.runner_contract import (
     CheckoutSourceUnavailable,
+    RequirementsUnavailable,
     repo_root,
+    requirements_ingredient,
     source_commit,
 )
 from ge_core.runner_images import build_request
@@ -238,3 +240,102 @@ def test_git_missing_is_reported_not_hidden(
 
     with pytest.raises(CheckoutSourceUnavailable, match="rev-parse"):
         source_commit(repo)
+
+
+@pytest.fixture
+def requirements_checkout(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """A checkout whose requirements export is controlled by the test."""
+    requirements_ingredient.cache_clear()
+    monkeypatch.setattr("ge_core.runner_contract.repo_root", lambda cwd=None: repo)
+    yield repo
+    requirements_ingredient.cache_clear()
+
+
+def test_requirements_digest_is_unchanged_for_a_healthy_export(
+    requirements_checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The value is exactly requirements_digest of the export."""
+    from ge_core import runner_code
+
+    export = "foo==1 \\\n    --hash=sha256:abc\n"
+    monkeypatch.setattr(runner_code, "export_requirements", lambda root: export)
+
+    assert requirements_ingredient() == runner_code.requirements_digest(export)
+
+
+def test_a_missing_uv_says_so(
+    requirements_checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No uv executable is named as such, not reported as missing metadata."""
+    from ge_core import runner_code
+
+    def missing(root):
+        """uv is not on PATH."""
+        raise FileNotFoundError("uv")
+
+    monkeypatch.setattr(runner_code, "export_requirements", missing)
+
+    with pytest.raises(RequirementsUnavailable, match="uv not found on PATH"):
+        requirements_ingredient()
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected"), [(2, "exit code 2"), (-6, "signal 6")]
+)
+def test_a_failed_export_names_the_command_status_and_stderr(
+    requirements_checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    returncode: int,
+    expected: str,
+) -> None:
+    """A uv failure carries its command, exit code or signal, and stderr."""
+    from ge_core import runner_code
+
+    def fail(root):
+        """uv ends badly."""
+        raise subprocess.CalledProcessError(
+            returncode, ["uv", "export"], stderr="resolution failed"
+        )
+
+    monkeypatch.setattr(runner_code, "export_requirements", fail)
+
+    with pytest.raises(RequirementsUnavailable) as caught:
+        requirements_ingredient()
+
+    message = str(caught.value)
+    assert "uv" in message and expected in message and "resolution failed" in message
+
+
+def test_a_failure_is_not_cached_but_a_success_is(
+    requirements_checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One failed export must not poison the process; the next call retries."""
+    from ge_core import runner_code
+
+    calls = {"n": 0}
+
+    def flaky(root):
+        """Fail once, then succeed."""
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FileNotFoundError("uv")
+        return "foo==1\n"
+
+    monkeypatch.setattr(runner_code, "export_requirements", flaky)
+
+    with pytest.raises(RequirementsUnavailable):
+        requirements_ingredient()
+    first = requirements_ingredient()
+    assert first is not None and requirements_ingredient() == first
+    assert calls["n"] == 2
+
+
+def test_no_checkout_still_means_no_requirements(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deployed install with no checkout returns None and runs nothing."""
+    requirements_ingredient.cache_clear()
+    monkeypatch.setattr("ge_core.runner_contract.repo_root", lambda cwd=None: None)
+
+    assert requirements_ingredient() is None
+    requirements_ingredient.cache_clear()
