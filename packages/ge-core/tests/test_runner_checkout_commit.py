@@ -317,3 +317,28 @@ def test_an_unreadable_loose_ref_does_not_fall_through_to_packed_refs(
 
     with pytest.raises(OSError):
         runner_contract._commit_from_git_dir(repo)
+
+
+def test_a_gitfile_without_the_space_is_not_trusted(repo: Path, tmp_path: Path) -> None:
+    """git rejects `gitdir:` without a space, so the reader does too."""
+    worktree = tmp_path / "bad"
+    worktree.mkdir()
+    (worktree / ".git").write_text(f"gitdir:{repo / '.git'}\n")
+
+    assert runner_contract._commit_from_git_dir(worktree) is None
+
+
+def test_the_git_fallback_ignores_an_inherited_git_dir(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GIT_DIR set by a hook must not make git answer for another repository."""
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    (other / "x").write_text("x")
+    _git(other, "add", ".")
+    _git(other, "commit", "-q", "-m", "other")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setattr(runner_contract, "_commit_from_git_dir", lambda root: None)
+
+    assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")

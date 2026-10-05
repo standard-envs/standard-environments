@@ -47,6 +47,16 @@ class CheckoutSourceUnavailable(RuntimeError):
     """A checkout exists but its source commit could not be resolved."""
 
 
+#: Variables that point git at some other repository than `cwd`.
+_REPOSITORY_ENV = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    }
+)
 _HEX_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _MAX_REF_DEPTH = 8
 
@@ -61,9 +71,9 @@ def _git_dir_of(root: Path) -> Path | None:
         text = marker.read_text().strip()
     except OSError:
         return None
-    if not text.startswith("gitdir:"):
-        return None
-    target = Path(text.removeprefix("gitdir:").strip())
+    if not text.startswith("gitdir: "):
+        return None  # git itself rejects "gitdir:" without the space
+    target = Path(text.removeprefix("gitdir: ").strip())
     return target if target.is_absolute() else (root / target).resolve()
 
 
@@ -131,6 +141,7 @@ def _commit_from_git(root: Path) -> str:
         result = subprocess.run(
             command,
             cwd=root,
+            env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
