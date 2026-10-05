@@ -19,6 +19,10 @@ db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
 hour="${GE_BACKUP_HOUR:-4}"
 min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
+[[ "${min_free_gb}" =~ ^[0-9]+$ ]] || {
+  echo "GE_BACKUP_MIN_FREE_GB must be a whole number of GiB, not ${min_free_gb}" >&2
+  exit 2
+}
 
 search=""
 for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do

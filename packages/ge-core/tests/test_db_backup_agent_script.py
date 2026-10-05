@@ -560,6 +560,17 @@ def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> Non
     assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
 
 
+def test_a_mistyped_floor_is_refused_before_installing(mac: Mac) -> None:
+    """PR 703 review: a floor that is not a whole number never reaches the agent."""
+    mac.env["GE_BACKUP_MIN_FREE_GB"] = "50GB"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIN_FREE_GB" in done.stderr
+    assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
+
+
 def test_installing_creates_the_default_folders(mac: Mac) -> None:
     """The installer creates both default folders, mode 0700."""
     del mac.env["GE_BACKUP_CAS_DEST"]
