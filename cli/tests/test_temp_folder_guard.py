@@ -229,36 +229,40 @@ def _rows() -> list[dict]:
 
 
 def unallowed(uses: dict[str, list[tuple[int, str]]], rows: list[dict]) -> list[str]:
-    """`path:line name` for each use no row covers."""
-    allowed = {(row["path"], name) for row in rows for name in row["names"]}
-    return [
-        f"{path}:{line} {name}"
-        for path, found in sorted(uses.items())
-        for line, name in found
-        if (path, name) not in allowed
-    ]
+    """One line per file and name whose number of uses differs from its row's `uses`;
+    a use with no row counts against zero, so a new or a vanished use both show."""
+    found: dict[tuple[str, str], list[int]] = {}
+    for path, hits in uses.items():
+        for line, name in hits:
+            found.setdefault((path, name), []).append(line)
+    allowed = {
+        (row["path"], name): row["uses"] for row in rows for name in row["names"]
+    }
+    problems = []
+    for key in sorted(set(found) | set(allowed)):
+        lines = found.get(key, [])
+        if len(lines) != allowed.get(key, 0):
+            where = f" (lines {', '.join(map(str, lines))})" if lines else ""
+            problems.append(
+                f"{key[0]} {key[1]}: found {len(lines)}{where}, "
+                f"its row allows {allowed.get(key, 0)}"
+            )
+    return problems
 
 
 def test_nothing_outside_the_app_uses_the_os_temp_folder() -> None:
-    """A new `/tmp` path, folderless `mktemp` or `tempfile` call in tooling fails."""
-    missing = unallowed(_repo_uses(), _rows())
+    """A new `/tmp` path, folderless `mktemp` or `tempfile` call in tooling fails, in a
+    file with a row as much as in one without; so does a row its file outgrew."""
+    problems = unallowed(_repo_uses(), _rows())
 
-    assert not missing, "\n".join(missing)
+    assert not problems, "\n".join(problems)
 
 
-def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
-    """A stale row would quietly admit the next use; each row also needs a reason."""
-    uses = _repo_uses()
-    problems = []
-    for row in _rows():
-        if not row.get("reason"):
-            problems.append(f"{row['path']}: reason missing")
-        present = {name for _, name in uses.get(row["path"], [])}
-        problems += [
-            f"{row['path']} {name}" for name in row["names"] if name not in present
-        ]
+def test_every_outside_row_says_where_it_runs() -> None:
+    """Each row carries the reason its file may use the OS temp folder."""
+    unexplained = [row["path"] for row in _rows() if not row.get("reason")]
 
-    assert not problems, "stale or incomplete rows:\n" + "\n".join(problems)
+    assert not unexplained, "rows with no reason: " + ", ".join(unexplained)
 
 
 @pytest.mark.parametrize(
@@ -364,10 +368,21 @@ def test_a_script_with_no_extension_is_read_by_its_first_line() -> None:
     assert kind("services/api/tests/data/objects/09/6b", "#!/bin/sh\n") is None
 
 
-def test_a_row_for_a_file_that_no_longer_uses_it_is_reported() -> None:
-    """The stale-row check names a row whose file has no such use."""
-    rows = [{"path": "scripts/gone.sh", "names": ["mktemp"], "reason": "x"}]
-
-    assert unallowed({"scripts/new.sh": [(3, "mktemp")]}, rows) == [
-        "scripts/new.sh:3 mktemp"
+def test_a_row_covers_a_counted_number_of_uses_and_no_more() -> None:
+    """A second use in a file that already has a row is reported, as is a use with no
+    row and a row whose file no longer has the use."""
+    rows = [
+        {"path": "infra/boot.sh", "names": ["mktemp"], "uses": 1, "reason": "x"},
+        {"path": "scripts/gone.sh", "names": ["mktemp"], "uses": 1, "reason": "x"},
     ]
+    uses = {
+        "infra/boot.sh": [(3, "mktemp"), (9, "mktemp")],
+        "scripts/new.sh": [(4, "/tmp")],
+    }
+
+    assert unallowed(uses, rows) == [
+        "infra/boot.sh mktemp: found 2 (lines 3, 9), its row allows 1",
+        "scripts/gone.sh mktemp: found 0, its row allows 1",
+        "scripts/new.sh /tmp: found 1 (lines 4), its row allows 0",
+    ]
+    assert unallowed({"infra/boot.sh": [(3, "mktemp")]}, rows[:1]) == []
