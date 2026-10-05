@@ -545,8 +545,10 @@ interpolating reader against a non-interpolating oracle and invalidate unrelated
 
 Harbor runs the agent/world and private grader in separate containers. tests/ is the grader
 build context: write tests/Dockerfile with a public tagged base, pinned grading dependencies,
-and COPY . /tests. The grader starts offline and runs /tests/test.sh; it cannot access the
-agent container's live filesystem or processes. Never copy tests/, the rubric, or solution/
+and COPY . /tests. Harbor starts the grader offline with a keepalive command, then executes
+/tests/test.sh inside it. Do not set a nonempty ENTRYPOINT in tests/Dockerfile or run grading
+at container startup; ENTRYPOINT [] may clear an inherited entrypoint. The grader cannot access
+the agent container's live filesystem or processes. Never copy tests/, the rubric, or solution/
 into environment/. Public project tests and dependencies shared with environment/ must live
 under the fixed tests/public/ subtree; everything else in tests/ and all solution/ is private.
 Keep unchanged support files for private reference variants under tests/public/ too. Store

@@ -15,6 +15,7 @@ Small imperfections in generated data are tolerated by design.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -26,6 +27,8 @@ from typing import Any
 
 from harbor.models.task.config import VerifierEnvironmentMode
 from harbor.models.task.verifier_mode import resolve_task_verifier_mode
+
+from ge_core.harbor.image_sources import ImageSourceError, _dockerfile_instructions
 
 from .axes import TaskAxes
 from .models import ContractError, CreatorResult, SkillBundle
@@ -112,6 +115,10 @@ class TaskPostChecker:
         report.checks["scripts"] = len(errors) == before
 
         before = len(errors)
+        self._check_grader_startup(task_dir / "tests" / "Dockerfile", errors)
+        report.checks["grader_startup"] = len(errors) == before
+
+        before = len(errors)
         self._check_privacy(task_dir, dockerfile, bundle, errors)
         report.checks["privacy"] = len(errors) == before
 
@@ -174,6 +181,27 @@ class TaskPostChecker:
             return
         if resolve_task_verifier_mode(config) != VerifierEnvironmentMode.SEPARATE:
             errors.append("Skill2Env requires a separate verifier environment")
+
+    @staticmethod
+    def _check_grader_startup(path: Path, errors: list[str]) -> None:
+        """Keep grader recipes from replacing Harbor's container keepalive command."""
+        text = _read_text(path, errors)
+        try:
+            for instruction in _dockerfile_instructions(text):
+                parts = instruction.split(None, 1)
+                if parts[0].upper() != "ENTRYPOINT":
+                    continue
+                try:
+                    entrypoint = json.loads(parts[1]) if len(parts) > 1 else None
+                except json.JSONDecodeError:
+                    entrypoint = None
+                if entrypoint != []:
+                    errors.append(
+                        "tests/Dockerfile cannot set a nonempty ENTRYPOINT; "
+                        "Harbor keeps the grader alive, then executes /tests/test.sh"
+                    )
+        except ImageSourceError as exc:
+            errors.append(f"invalid tests/Dockerfile: {exc}")
 
     @staticmethod
     def _check_shell(path: Path, errors: list[str]) -> None:

@@ -118,3 +118,29 @@ def test_archived_config_cannot_redirect_output_into_private_grader(tmp_path):
     raw["artifacts"] = ["/tests"]
     with pytest.raises(HarborTaskConfigError, match="workspace"):
         validate_harbor_task_toml(toml.dumps(raw))
+
+
+@pytest.mark.parametrize(
+    "entrypoint, valid",
+    [
+        ('ENTRYPOINT ["/tests/test.sh"]\n', False),
+        ("ENTRYPOINT /tests/test.sh\n", False),
+        ('ENTRYPOINT ["sh", ' + chr(92) + '\n  "/tests/test.sh"]\n', False),
+        ("ENTRYPOINT []\n", True),
+        ("", True),
+        ('RUN <<EOF\nprintf "ENTRYPOINT /tests/test.sh"\nEOF\n', True),
+    ],
+)
+def test_private_grader_preserves_harbor_container_startup(tmp_path, entrypoint, valid):
+    """Harbor can keep the grader alive before executing its private test script."""
+    bundle = _bundle(tmp_path)
+    result = _result(sample_axes(bundle, 0))
+    task = _task(tmp_path / "task", bundle, result)
+    recipe = task / "tests/Dockerfile"
+    recipe.write_text(recipe.read_text() + entrypoint)
+    report = TaskPostChecker().check(
+        task, expected_name="review", bundle=bundle, creator_result=result
+    )
+    assert report.ok is valid, report.errors
+    if not valid:
+        assert any("ENTRYPOINT" in error for error in report.errors)
