@@ -339,35 +339,23 @@ def test_curator_refuses_a_license_file_edited_after_admission(
     assert caught.value.detail == "LICENSE"
 
 
-def test_curator_reads_an_edited_readme_as_it_is_now(tmp_path: Path) -> None:
-    """A README edited after admission publishes with the README's current licence."""
+def test_curator_refuses_a_readme_changed_after_admission_read_it(
+    tmp_path: Path,
+) -> None:
+    """Admission's reported README digest still pins what curation extracts from."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
     (source / "README.md").write_bytes(b"# Overview\n## License: MIT\n")
 
-    envelope = curate_dataset(
-        source,
-        tmp_path / "envelope",
-        license_evidence={"README.md": digest_bytes(b"# Overview\n")},
-    )
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            license_evidence={"README.md": digest_bytes(b"# what admission read\n")},
+        )
 
-    assert envelope.manifest.provenance.license_expression == "MIT"
-
-
-def test_curator_accepts_a_readme_added_after_admission(tmp_path: Path) -> None:
-    """An undeclared README that appeared is read as it is now, like an edited one."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
-    (source / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n")
-    (source / "README.md").write_bytes(b"# Overview\n## License: Apache-2.0\n")
-
-    envelope = curate_dataset(
-        source,
-        tmp_path / "envelope",
-        license_evidence={"LICENSE": digest_bytes((source / "LICENSE").read_bytes())},
-    )
-
-    assert envelope.manifest.provenance.license_expression == "Apache-2.0"
+    assert caught.value.code == "license_evidence_mismatch"
+    assert caught.value.detail == "README.md"
 
 
 def test_curator_bounds_the_total_license_text_it_reads(tmp_path: Path) -> None:
@@ -385,22 +373,6 @@ def test_curator_bounds_the_total_license_text_it_reads(tmp_path: Path) -> None:
         )
 
     assert caught.value.code == "license_evidence_too_large"
-
-
-def test_curator_still_refuses_a_declared_readme_that_is_gone(tmp_path: Path) -> None:
-    """Only the digest pin is relaxed: a declared README that vanished still refuses."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source,
-            tmp_path / "envelope",
-            license_evidence={"README.md": digest_bytes(b"# Overview\n")},
-        )
-
-    assert caught.value.code == "license_evidence_mismatch"
-    assert caught.value.detail == "README.md"
 
 
 def test_curator_refuses_a_license_file_that_appeared_after_admission(

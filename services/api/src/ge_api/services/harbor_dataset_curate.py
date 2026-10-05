@@ -934,12 +934,11 @@ def _dataset_readme_taxonomy(
 
 
 def _check_license_evidence(
-    path: PurePosixPath, content: bytes, evidence: Mapping[str, str], is_readme: bool
+    path: PurePosixPath, content: bytes, evidence: Mapping[str, str]
 ) -> None:
-    """Refuse a LICENSE file edited, added, or undeclared since admission (P2-a).
-    A README is read as it is now: an edit to it is not a refusal."""
-    if is_readme:
-        return
+    """Refuse a license file edited, added, or undeclared since admission (P2-a).
+    Admission reports the README digest it read, so a README that changed after
+    that read is still refused here."""
     if evidence.get(path.as_posix()) != digest_bytes(content):
         raise CurationRefused("license_evidence_mismatch", path.as_posix())
 
@@ -979,7 +978,7 @@ def _dataset_readme_license(
         if evidence_bytes > limits.max_license_evidence_bytes:
             raise CurationRefused("license_evidence_too_large", path.as_posix())
         read_paths.add(path.as_posix())
-        _check_license_evidence(path, content, license_evidence, is_readme)
+        _check_license_evidence(path, content, license_evidence)
         texts = readmes if is_readme else license_files
         texts[path.as_posix()] = content.decode("utf-8", errors="replace")
     _check_no_evidence_file_disappeared(license_evidence, read_paths)
