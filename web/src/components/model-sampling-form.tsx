@@ -31,15 +31,19 @@ export interface ModelSamplingFormProps {
   onPendingChange?: (pending: boolean, formId: string) => void;
 }
 
-// A maximum this large is the database column's limit, not a bound worth showing.
 const STORAGE_CAP = 2 ** 31 - 1;
+
+/** Whether the field's maximum is only the database column's limit, not a bound worth showing. */
+function storageCapped(field: SamplingField): boolean {
+  return field.maximum !== null && field.maximum >= STORAGE_CAP;
+}
 
 /** The accepted range in words, e.g. "0 to 2", "above 0, up to 1" or "0 or more". */
 function rangeText(field: SamplingField): string {
   const lower = field.exclusiveMinimum
     ? `above ${field.minimum}`
     : `${field.minimum}`;
-  if (field.maximum === null || field.maximum >= STORAGE_CAP) return `${lower} or more`;
+  if (field.maximum === null || storageCapped(field)) return `${lower} or more`;
   return field.exclusiveMinimum
     ? `${lower}, up to ${field.maximum}`
     : `${lower} to ${field.maximum}`;
@@ -69,7 +73,7 @@ function parseField(
     : value < field.minimum;
   if (below) return { error: `${field.label} must be ${rangeText(field)}` };
   if (field.maximum !== null && value > field.maximum) {
-    return field.maximum >= STORAGE_CAP
+    return storageCapped(field)
       ? { error: `${field.label} must be ${field.maximum} or less` }
       : { error: `${field.label} must be ${rangeText(field)}` };
   }

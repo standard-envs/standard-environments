@@ -18,6 +18,7 @@ export interface FieldHelpProps {
   align?: "left" | "right";
 }
 
+/** The "?" button for one field and the card it shows on hover, focus or click. */
 export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHelpProps) {
   const id = useId();
   const [pinned, setPinned] = useState(false);
@@ -27,10 +28,14 @@ export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHel
         type="button"
         aria-expanded={pinned}
         aria-describedby={id}
-        onClick={() => setPinned((open) => !open)}
+        onClick={(event) => {
+          // Safari and Firefox on macOS do not focus a clicked button; blur closes the card.
+          event.currentTarget.focus();
+          setPinned((open) => !open);
+        }}
         onBlur={() => setPinned(false)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setPinned(false);
+          if (event.key === "Escape") event.currentTarget.blur();
         }}
         className="grid size-3.5 cursor-help place-items-center rounded-full border border-border font-sans text-[9px] leading-none text-faint outline-none hover:border-accent hover:text-text focus-visible:border-accent focus-visible:text-text"
       >

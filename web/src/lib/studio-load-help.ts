@@ -1,7 +1,6 @@
 /**
- * What each Unsloth Studio load field does and what to type in it. Allowed values
- * are the ones Studio's `/v1/load` schema and llama-server's flag help listed on
- * 2026-10-04; the fields stay free text, so a newer server's value still works.
+ * What each Unsloth Studio load field does and what to type in it. Values are those
+ * Studio's `/v1/load` schema and llama-server's help listed on 2026-10-04; fields stay free text.
  */
 
 export interface LoadFieldHelp {

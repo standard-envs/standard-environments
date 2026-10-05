@@ -787,4 +787,30 @@ describe("StudioLoadForm field help", () => {
     expect(listed("Speculative decoding")).toContain("off");
     expect(screen.getByLabelText("Context length").getAttribute("list")).toBeNull();
   });
+
+  it("sends a value the suggestions do not list", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type("KV cache type", "q6_k");
+    type("Speculative decoding", "ngram-map");
+    type("GPU memory mode", "custom");
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(onLoad.mock.calls[0][2]).toMatchObject({
+      cacheTypeKv: "q6_k",
+      speculativeType: "ngram-map",
+      gpuMemoryMode: "custom",
+    });
+  });
 });
