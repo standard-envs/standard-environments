@@ -183,6 +183,8 @@ async def test_recent_terminal_evidence_still_obeys_retention(admitted):
     handle = await runner.submit(spec)
     state = ConversionHandle.model_validate_json(handle.external_ref)
     batch.set_state(state.batch_name, "SUCCEEDED")
+    state.auth_reconciled = True
+    await runner._save(state)
     batch.jobs[state.batch_name] = replace(
         batch.jobs[state.batch_name], create_time=datetime.now(UTC)
     )

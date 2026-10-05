@@ -199,6 +199,7 @@ async def test_vm_success_without_receipt_never_grants_validation(harness):
     handle = await runner.submit(spec)
     state = ConversionHandle.model_validate_json(handle.external_ref)
     batch.set_state(state.batch_name, "SUCCEEDED")
+    await runner.release_auth_rotation(handle.job_id)
     current = await runner.status(handle)
     assert current.status is RunStatus.FAILED
     assert "without its completion receipt" in current.error
@@ -232,6 +233,7 @@ async def test_cancel_waits_for_external_shutdown(harness):
         await runner.discard_secrets(request.job_id)
     state = ConversionHandle.model_validate_json(current.external_ref)
     batch.set_state(state.batch_name, "CANCELLED")
+    await runner.release_auth_rotation(request.job_id)
     final = await runner.status(current)
     assert final.status is RunStatus.CANCELLED
     assert len(batch.requests) == 1
@@ -343,6 +345,8 @@ async def test_outer_deadline_cancels_once_and_records_failure(harness):
     state.created_at -= timedelta(hours=25)
     await runner._save(state)
     current = await runner.status(handle)
+    await runner.release_auth_rotation(handle.job_id)
+    current = await runner.status(current)
     assert current.status is RunStatus.FAILED
     assert current.error == "Skill2Env conversion deadline exceeded"
     assert batch.cancel_attempts == 1
@@ -376,6 +380,8 @@ async def test_reconcile_still_cleans_known_terminal_conversion(harness):
     handle = await runner.submit(spec)
     conversion = ConversionHandle.model_validate_json(handle.external_ref)
     batch.set_state(conversion.batch_name, "SUCCEEDED")
+    conversion.auth_reconciled = True
+    await runner._save(conversion)
     report = await runner.reconcile([], [request.job_id])
     assert report.deleted_jobs == [conversion.batch_name]
     assert report.deleted_secrets == [f"ge-skill2env-{request.job_id}"]
@@ -805,6 +811,7 @@ def test_secured_harbor_refuses_incomplete_or_exceptional_trials(
     task.mkdir()
     rewards = {"artifact": 1.0}
     trial = SimpleNamespace(
+        trial_name="trial",
         exception_info="failed" if fault == "exception" else None,
         verifier_result=None
         if fault == "verifier"
@@ -818,7 +825,8 @@ def test_secured_harbor_refuses_incomplete_or_exceptional_trials(
         else [trial]
     )
     job = SimpleNamespace(
-        run=AsyncMock(return_value=SimpleNamespace(trial_results=trials))
+        job_dir=tmp_path / "jobs" / "oracle",
+        run=AsyncMock(return_value=SimpleNamespace(trial_results=trials)),
     )
     create = AsyncMock(return_value=job)
     monkeypatch.setattr(Job, "create", create)

@@ -911,6 +911,9 @@ class Skill2EnvSettings(BaseModel):
 
     def missing(self) -> list[str]:
         """Explain incomplete deployment authority before admitting any conversion."""
+        from ge_core.harbor.image_sources import ImageSourceError
+        from ge_core.harbor.source_network import build_network_policy
+
         missing = []
         if not self.enabled:
             missing.append("enabled")
@@ -922,6 +925,15 @@ class Skill2EnvSettings(BaseModel):
             if self.isolation_policy_version != "1":
                 missing.append("isolation_policy_version")
             return missing
+        try:
+            build_network_policy(
+                {
+                    "mode": "allowlist" if self.build_allowed_hosts else "none",
+                    "allowed_hosts": self.build_allowed_hosts,
+                }
+            )
+        except ImageSourceError:
+            missing.append("build_allowed_hosts")
         for name in ("generator_image", "validation_image", "codex_image"):
             value = getattr(self, name)
             if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):

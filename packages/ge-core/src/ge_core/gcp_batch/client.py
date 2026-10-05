@@ -486,31 +486,27 @@ class GoogleSecretClient:
             }
             role = "roles/secretmanager.secretAccessor"
             binding = next((b for b in policy.bindings if b.role == role), None)
+            changed = False
             if binding is None:
                 policy.bindings.add(role=role, members=sorted(members))
-                self._client.set_iam_policy(
-                    request={"resource": name, "policy": policy}
-                )
+                changed = True
             elif missing := sorted(members - set(binding.members)):
                 binding.members.extend(missing)
-                self._client.set_iam_policy(
-                    request={"resource": name, "policy": policy}
-                )
+                changed = True
             if allow_version_add:
                 role = "roles/secretmanager.secretVersionAdder"
                 member = f"serviceAccount:{accessor}"
                 binding = next((b for b in policy.bindings if b.role == role), None)
-                changed = True
                 if binding is None:
                     policy.bindings.add(role=role, members=[member])
+                    changed = True
                 elif member not in binding.members:
                     binding.members.append(member)
-                else:
-                    changed = False
-                if changed:
-                    self._client.set_iam_policy(
-                        request={"resource": name, "policy": policy}
-                    )
+                    changed = True
+            if changed:
+                self._client.set_iam_policy(
+                    request={"resource": name, "policy": policy}
+                )
             latest_name = f"{name}/versions/latest"
             try:
                 latest = self._client.access_secret_version(

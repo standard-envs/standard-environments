@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:28:45Z"
-  method: "PR 680 handoff follow-up: read the archive-bound paragraph against runtime export and extraction. Two 80 MiB candidates failed before the aggregate-limit fix; their inventory and exact file hashes now survive archive roundtrip. Existing compressed, expanded and entry refusal assertions retain separate limits. No VM or live Harbor acceptance is claimed. Earlier: Shared wheel CAS (2026-10-05): read only the new storage-channel paragraph against Skill2EnvGcpRunner._launch and the ordinary Batch _code_env path. The unchanged two-phase regression failed on the batch store URL before the fix; 89 local phase checks pass after the fix and updating a streamed stat fixture with main's link-count field. These checks do not verify live IAM or hosted execution. Earlier: Read journal recovery, scoped secret rights, registry readiness and provider bounds against code; 432 targeted fake-channel regressions passed without cloud access."
+  at: "2026-10-05T20:18:46Z"
+  method: "PR 681: read recovery, owner-login barriers, provider locations, registry readiness, reward sidecars and memory allocation against the current code. Unchanged causal regressions fail 11 recovery cases, 13 runtime cases and 8 settings/IAM cases before their fixes. The combined affected suites pass 1259 checks with one Docker case excluded, and the real fake-login Docker control passes separately using local Codex 0.146.0-assets1. No live Harbor, IAM or cloud VM execution is claimed. Shared per-phase identity scope remains an unresolved infrastructure decision."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -59,3 +59,15 @@ Mock regressions cover these boundaries without cloud resources or credentials. 
 Both phase launches ship worker wheels through `GcpBatchClients.tree_cas` and set `CODE_STORE_ENV` to `gs://{settings.storage.bucket}`, matching the ordinary Batch runner. Task trees use the same shared CAS bucket. Control records remain in the Batch bucket under `skill2env/control/<job>/`. The two-phase regression uses distinct CAS stores and checks actual wheel bytes in the shared store and their absence from the Batch store.
 
 Archive export and extraction allow the validator’s aggregate handoff: eight task trees bounded independently at 10,000 entries and 128 MiB, their containing directories, and a 64 KiB inventory. The compressed ceiling derives from that aggregate byte and entry budget. Per-task validation still applies after extraction.
+
+Hosted build hosts pass the canonical network-policy parser during readiness, before secret or Batch writes. Secret accessor and optional generation-version-add bindings commit in one policy update using the fetched etag; complete policies remain untouched. Offline protobuf regressions enforce this behavior.
+
+Secured Oracle/NOP acceptance rejects terminal or malformed root and step reward-error sidecars. Generation reserves 2 GiB for the host and Docker plus two 256 MiB network helpers before dividing creator memory; impossible limits refuse before Docker setup.
+
+Cancellation has a separate durable marker that stale handle writes cannot erase. Recovery honors bound completion receipts when provider retention removes a phase job. Deadlines prevent a fresh validation launch; failed or cancelled generation waits for owner-login reconciliation before terminal cleanup. Runtime and rotation probes retain the handle's original provider location, and malformed managed job labels appear in foreign-job reports. Fixtures complete the owner-login barrier before asserting terminal cleanup and keep their original refusal and retention assertions.
+
+Readiness requires the configured registry login for private Codex child images. Trusted operator images may use another Codex release; the upstream version pin covers the default generated image. Revalidation follows the inventory path independently of the generated task name. Login release journals reconciliation before deletion, so a lost deletion acknowledgement can retry without rereading the deleted secret.
+
+The configured cloud identities remain shared per phase, not isolated per job. Hosted admission is unbound and disabled; per-job identity and storage authority require the infrastructure owner's decision before hosted enablement. No IAM apply, VM launch or cloud acceptance is claimed by these local fake-channel checks.
+
+The fake-login Docker control uses an owned offline network container, matching the enforced creator namespace; setup and cleanup commands pass through the inference probe unchanged. Direct, symlink and procfs credential reads are denied, workspace writes remain usable, and both owned containers are removed. This control invokes no model or cloud API.

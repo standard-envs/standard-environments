@@ -50,15 +50,41 @@ def test_generator_commands_cannot_read_native_auth(tmp_path, monkeypatch):
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"canary": "NOT_A_CREDENTIAL"}))
     output = workspace / "result.json"
+    owner = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--detach",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--memory",
+            "256m",
+            "--pids-limit",
+            "32",
+            "--entrypoint",
+            "/bin/sleep",
+            image,
+            "infinity",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     runner = generator.ContainerizedCodexRunner(
         auth_json=auth,
         image=image,
-        container_args=("--network", "none", "--cap-drop", "ALL"),
+        container_args=("--network", "container:" + owner, "--cap-drop", "ALL"),
     )
     real_popen = subprocess.Popen
 
     def sandbox_process(command, **kwargs):
         """Replace inference with a command probe that preserves launch policy."""
+        if command[:2] != ["docker", "run"] or image not in command:
+            return real_popen(command, **kwargs)
         offset = command.index(image) + 1
         original = command[offset:]
         arguments = command[:offset] + ["sandbox"]
@@ -95,6 +121,14 @@ def test_generator_commands_cannot_read_native_auth(tmp_path, monkeypatch):
             variant_index=0,
         )
     finally:
-        runner.close()
+        try:
+            runner.close()
+        finally:
+            subprocess.run(
+                ["docker", "rm", "--force", owner],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
     assert output.read_text() == "AUTH_DENIED"
     assert (workspace / "workspace-write-check").read_text() == "ok"

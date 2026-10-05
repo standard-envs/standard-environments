@@ -16,6 +16,7 @@ from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.bundle import materialise_bundle
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.objects import GcsNamedObjectStore
+from ge_core.harbor.reward_errors import collect_reward_errors
 from ge_core.harbor.source_network import BuildNetwork, build_network_policy
 from ge_core.plugins.skill2env.contracts import (
     MAX_AUTH_BYTES,
@@ -34,6 +35,8 @@ from ge_core.plugins.skill2env.gcp_runner import (
 
 MAX_HANDOFF_FILES = MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1
 MAX_HANDOFF_BYTES = MAX_VARIANTS * MAX_CANDIDATE_BYTES + 64 * 1024
+# Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
+CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
 
 # Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
 MAX_CANDIDATE_ARCHIVE_BYTES = (
@@ -192,6 +195,12 @@ class SecuredHarborTrialRunner:
                 raise BuildAuditError(
                     "Harbor trial failed or produced no verifier reward"
                 )
+            reward_errors = collect_reward_errors(job.job_dir / trial.trial_name)
+            if reward_errors:
+                raise BuildAuditError(
+                    f"Harbor {agent} produced terminal reward errors: "
+                    + ", ".join(sorted(reward_errors))
+                )
             return trial.verifier_result.rewards
 
         return asyncio.run(execute())
@@ -238,6 +247,14 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             if phase == "generation"
             else None
         )
+        if phase == "generation":
+            creator_memory_mb = (
+                policy["memory_mb"] - CREATOR_MEMORY_RESERVE_MB
+            ) // policy["max_parallel_workers"]
+            if creator_memory_mb < 6:
+                raise ValueError(
+                    "insufficient creator memory after host/network reserve"
+                )
         work.mkdir(parents=True, mode=0o700, exist_ok=True)
         source = await materialise_bundle(
             storage, request.source.manifest_digest, work / "source-cache"
@@ -277,7 +294,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 "--pids-limit",
                 "512",
                 "--memory",
-                str(policy["memory_mb"] // policy["max_parallel_workers"]) + "m",
+                str(creator_memory_mb) + "m",
                 "--cpus",
                 str(policy["cpus"] / policy["max_parallel_workers"]),
                 "--security-opt",
@@ -331,6 +348,8 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 task = await materialise_bundle(
                     storage, request.revalidate_archive_digest, work / "task-cache"
                 )
+                # Validation follows inventory.path; its generated task name
+                # does not choose the retained revalidation directory.
                 shutil.copytree(task, candidate_root / "task")
                 from harbor.models.task.config import TaskConfig
 
