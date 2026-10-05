@@ -20,10 +20,10 @@ generated:
   by: "codex/existing-host-runner-signer"
   at: "2026-10-04T19:47:03Z"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:41Z"
-  details: "OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
-  method: "Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
+  by: "claude/docs-storage-map"
+  at: "2026-10-05T17:12:25Z"
+  details: "Storage rules (2026-10-05): Implementation Protocol item 6 mirrors the new CLAUDE.md Storage section (CAS for hash-named files, jobs/ untouchable, map kept in run-submission)."
+  method: "Read the Implementation Protocol list against CLAUDE.md Storage rules 1-3 as added on this branch. Earlier: Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -51,6 +51,10 @@ The rules are in `CLAUDE.md`:
 4. Agents a Claude Code session delegates to run on Sonnet and never spawn subagents, teams or workflows.
 5. Macs are for local development and recovery files only; production processes,
    credential refresh and deployment automation must work with them offline.
+6. Hash-named files go to the shared CAS, never the GCP Batch bucket's `sha256/`; that
+   bucket's `jobs/` is the only cloud copy of run data and is never deleted, moved or
+   lifecycled without the principal's yes; a change to where run files live updates the
+   map in [run submission](../architectures/run-submission.md) (`CLAUDE.md` Storage rules).
 
 ## Verifier Invocation Protocol
 
