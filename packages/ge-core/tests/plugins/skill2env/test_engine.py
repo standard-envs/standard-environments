@@ -126,6 +126,55 @@ async def test_candidate_identity_binding_refused(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "paths",
+    [
+        ("task", "task"),
+        ("task", "task/nested"),
+        ("task/nested", "task"),
+        ("task", "second"),
+    ],
+)
+async def test_candidate_paths_are_disjoint_before_audit(tmp_path, monkeypatch, paths):
+    """Refuse overlapping inventory paths before auditing or retaining any sibling."""
+    import shutil
+
+    request, candidates, root = handoff(
+        tmp_path,
+        variants=[
+            {"variant": variant, "status": "candidate", "path": path}
+            for variant, path in enumerate(paths)
+        ],
+    )
+    shutil.copytree(root, candidates / "second")
+    calls = []
+
+    class ObservedAuditor(Auditor):
+        """Record every candidate admitted to the audit boundary."""
+
+        def audit(self, task_dir, *, audit_dir):
+            """Expose audit order while returning normal controlled rewards."""
+            calls.append(task_dir)
+            return super().audit(task_dir, audit_dir=audit_dir)
+
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    call = engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=ObservedAuditor(),
+    )
+    if paths == ("task", "second"):
+        result = await call
+        assert [item.status for item in result.candidates] == ["retained", "retained"]
+        assert calls == [root, candidates / "second"]
+    else:
+        with pytest.raises(ValueError, match="overlap"):
+            await call
+        assert calls == []
+
+
+@pytest.mark.parametrize(
     "oracle,nop,status", [(0, 0, "accepted"), (1, 1, "accepted"), (1, 0, "rejected")]
 )
 async def test_failed_quality_has_no_portfolio_receipt(
@@ -210,13 +259,16 @@ async def test_candidate_cannot_hide_verifier_bytes_from_task_digest(
 
 async def test_storage_failure_retains_successful_sibling(tmp_path, monkeypatch):
     """A later storage failure preserves a validated sibling and its exact receipt."""
+    import shutil
+
     request, candidates, root = handoff(
         tmp_path,
         variants=[
             {"variant": 0, "status": "candidate", "path": "task"},
-            {"variant": 1, "status": "candidate", "path": "task"},
+            {"variant": 1, "status": "candidate", "path": "second"},
         ],
     )
+    shutil.copytree(root, candidates / "second")
     monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
 
     class StorageUnavailable(Exception):
@@ -248,8 +300,9 @@ async def test_storage_failure_retains_successful_sibling(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("prefixed", [False, True])
 @pytest.mark.parametrize("progress_fails", [False, True])
+@pytest.mark.parametrize("cap", [None, 1])
 def test_generation_decomposes_and_stages_without_quality_authority(
-    tmp_path, monkeypatch, progress_fails, prefixed
+    tmp_path, monkeypatch, progress_fails, prefixed, cap
 ):
     """Decomposition retains candidate successes through creator failure."""
     from types import SimpleNamespace
@@ -257,6 +310,11 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     from ge_core.plugins.skill2env._upstream.generator import CreationRun
 
     request, _, template = handoff(tmp_path)
+    request = request.model_copy(
+        update={
+            "options": request.options.model_copy(update={"max_tasks_per_skill": cap})
+        }
+    )
     if prefixed:
         request = request.model_copy(
             update={
@@ -288,7 +346,8 @@ def test_generation_decomposes_and_stages_without_quality_authority(
 
         def analyze(self, bundle, **kwargs):
             """Plan two distinct upstream workflows."""
-            return [SimpleNamespace(), SimpleNamespace()]
+            assert kwargs["max_workflows"] == (cap or 8)
+            return [SimpleNamespace(), SimpleNamespace()][: kwargs["max_workflows"]]
 
         def create(self, bundle, **kwargs):
             """Produce one valid task and an explicit failed sibling."""
@@ -330,7 +389,9 @@ def test_generation_decomposes_and_stages_without_quality_authority(
         container_args=("--cap-drop", "ALL"),
     )
     inventory = json.loads((output / "inventory.json").read_text())
-    assert [row["status"] for row in inventory["attempts"]] == ["candidate", "failed"]
+    assert [row["status"] for row in inventory["attempts"]] == (
+        ["candidate"] if cap == 1 else ["candidate", "failed"]
+    )
     assert "private diagnostic" not in (output / "inventory.json").read_text()
     assert cancelled == [True]
     assert closed == [True]
@@ -574,6 +635,92 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
     )
 
 
+@pytest.mark.parametrize("mirror_available", [False, True])
+@pytest.mark.parametrize("attempts", [1, 2])
+async def test_revalidation_audits_the_retained_mirror(
+    tmp_path, monkeypatch, mirror_available, attempts
+):
+    """Real audit preparation must exercise the mirror selected by the pinned task."""
+    import shutil
+
+    from ge_core.harbor.image_sources import inspect_image_sources
+    from ge_core.harbor.source_approval import approved_source_images
+    from ge_core.plugins.skill2env._upstream.buildaudit import (
+        BuildAuditError,
+        BuildAuditor,
+    )
+    from ge_core.plugins.skill2env._upstream.task_config import (
+        validate_harbor_task_toml,
+    )
+
+    request, candidates, root = handoff(tmp_path)
+    calls = []
+    mirror = "ghcr.io/example/mirror@sha256:" + "b" * 64
+
+    class TrialRunner:
+        """Observe source approvals at the real auditor's trial boundary."""
+
+        def run(self, task_dir, *, agent, jobs_dir):
+            """Fail an unavailable selected mirror instead of grading another image."""
+            sources = inspect_image_sources(task_dir)
+            assert sources is not None
+            approvals = approved_source_images(task_dir, sources)
+            calls.append((agent, approvals))
+            if not mirror_available and mirror in approvals.values():
+                raise BuildAuditError("selected mirror unavailable")
+            return {"reward": int(agent == "oracle")}
+
+    auditor = BuildAuditor(trial_runner=TrialRunner())
+    monkeypatch.setattr(
+        auditor,
+        "_resolve_bases",
+        lambda refs: {ref: "sha256:" + "b" * 64 for ref in refs},
+    )
+    engine.prepare_task_for_validation(root, request, 0, auditor, ())
+    config = validate_harbor_task_toml((root / "task.toml").read_text())
+    approvals = config.metadata["ge"]["source_images"]
+    approvals.update(dict.fromkeys(approvals, mirror))
+    (root / "task.toml").write_text(config.model_dump_toml())
+    original = (root / "task.toml").read_bytes()
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = await storage.put_dir_layered(root)
+    if attempts == 2:
+        shutil.copytree(root, candidates / "second")
+        inventory = json.loads((candidates / "inventory.json").read_text())
+        inventory["attempts"].append(
+            {"variant": 1, "status": "candidate", "path": "second"}
+        )
+        (candidates / "inventory.json").write_text(json.dumps(inventory))
+    pinned = request.model_copy(
+        update={
+            "revalidate_task_id": uuid4(),
+            "revalidate_task_digest": engine.task_digest(root),
+            "revalidate_archive_digest": archive.digest,
+        }
+    )
+    call = engine.validate_candidates(
+        pinned, tmp_path, candidates, storage, auditor=auditor
+    )
+    if attempts == 2:
+        with pytest.raises(ValueError, match="inventory"):
+            await call
+        assert calls == []
+        return
+    result = await call
+    candidate = result.candidates[0]
+    assert calls == [
+        (agent, approvals)
+        for agent in (["oracle", "nop"] if mirror_available else ["oracle"])
+    ]
+    if mirror_available:
+        assert candidate.status == "retained"
+        assert candidate.archive_digest == archive.digest
+        assert (root / "task.toml").read_bytes() == original
+    else:
+        assert candidate.status == "failed"
+        assert candidate.archive_digest is None and candidate.evidence_digest is None
+
+
 def test_revalidation_requires_all_exact_references(tmp_path):
     """Partial revalidation authority cannot bypass normal generation admission."""
     from pydantic import ValidationError
@@ -585,12 +732,16 @@ def test_revalidation_requires_all_exact_references(tmp_path):
         )
 
 
-@pytest.mark.parametrize("outcome", ["created", "skipped", "postcheck", "error"])
+@pytest.mark.parametrize(
+    "outcome",
+    ["created", "skipped", "postcheck", "error", "authored_bounds", "authored_fits"],
+)
 def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, outcome):
     """Discard private creator files after staging or any terminal result."""
     import shutil
     from types import SimpleNamespace
 
+    from ge_core.plugins.skill2env import contracts
     from ge_core.plugins.skill2env._upstream.generator import (
         CreationRun,
         GeneratorError,
@@ -601,6 +752,14 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
     workspace.mkdir(parents=True)
     task = workspace / "task"
     shutil.copytree(template, task)
+    shutil.rmtree(template.parent)
+    if outcome in {"authored_bounds", "authored_fits"}:
+        (task / "task.toml").unlink()
+        monkeypatch.setattr(
+            contracts,
+            "MAX_CANDIDATE_FILES",
+            len(list(task.rglob("*"))) + (outcome == "authored_fits"),
+        )
     (workspace / "creator-transcript.jsonl").write_text("private diagnostics")
 
     class Runner:
@@ -664,11 +823,16 @@ def test_generation_removes_terminal_creator_workspace(tmp_path, monkeypatch, ou
             "skipped": "skipped",
             "postcheck": "failed",
             "error": "failed",
+            "authored_bounds": "failed",
+            "authored_fits": "candidate",
         }[outcome]
     )
     assert not workspace.exists()
-    if outcome == "created":
+    if outcome in {"created", "authored_fits"}:
         assert (output / inventory["attempts"][0]["path"] / "task.toml").is_file()
+    elif outcome == "authored_bounds":
+        assert inventory["attempts"][0]["path"] is None
+        assert list(output.iterdir()) == [output / "inventory.json"]
 
 
 @pytest.mark.parametrize(

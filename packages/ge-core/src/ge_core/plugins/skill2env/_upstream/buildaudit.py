@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # GE modification: reject terminal reward errors and preserve multiarch base selection.
+# GE modification: retain validated, equal-digest source-image mirror approvals.
 
 """Host-owned base-image checks and Harbor Oracle/NOP acceptance."""
 
@@ -626,7 +627,11 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
 def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
     """Bind inspected, pinned dependencies to the retained GE source-build policy."""
     from ge_core.harbor.image_sources import inspect_image_sources
-    from ge_core.harbor.source_approval import image_digest, normalized_image
+    from ge_core.harbor.source_approval import (
+        approved_source_images,
+        image_digest,
+        normalized_image,
+    )
 
     if not path.is_file():
         return
@@ -636,6 +641,11 @@ def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
     sources = inspect_image_sources(path.parent)
     if sources is None:
         raise BuildAuditError("generated tasks require GE on_demand image policy")
+    existing = (
+        approved_source_images(path.parent, sources)
+        if "source_images" in metadata["ge"]
+        else {}
+    )
     approvals = {}
     for reference in {*sources.base_images, *sources.external_images}:
         name, separator, digest = normalized_image(reference).partition("@")
@@ -645,8 +655,9 @@ def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
                 raise BuildAuditError("generated task dependency has no audited digest")
         if name.rfind(":") > name.rfind("/"):
             name = name.rsplit(":", 1)[0]
-        target = name + "@" + digest
-        image_digest(target)
+        target = existing.get(reference, name + "@" + digest)
+        if image_digest(target) != digest.removeprefix("sha256:"):
+            raise BuildAuditError("source image differs from its audited approval")
         approvals[reference] = target
     metadata["ge"] = {**metadata["ge"], "source_images": approvals}
     updated = config.model_copy(update={"metadata": metadata})

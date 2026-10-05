@@ -9,7 +9,7 @@ import logging
 import shutil
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from harbor.models.task.config import NetworkMode, TaskConfig
 from harbor.publisher.packager import Packager
@@ -103,15 +103,14 @@ def generate_candidates(
     )
     try:
         runner.prepare()
+        limit = request.options.max_tasks_per_skill or MAX_VARIANTS
         try:
             workflows = list(
-                runner.analyze(bundle, state_dir=state, max_workflows=MAX_VARIANTS)
+                runner.analyze(bundle, state_dir=state, max_workflows=limit)
             )
         except (RuntimeError, ValueError, OSError):
             workflows = []
-        count = min(
-            request.options.max_tasks_per_skill or MAX_VARIANTS, max(1, len(workflows))
-        )
+        count = min(limit, max(1, len(workflows)))
 
         def create(variant: int) -> dict:
             """Hand off checked tasks and keep creator diagnostics private."""
@@ -151,6 +150,7 @@ def generate_candidates(
                 if not checked.ok:
                     attempt.update(status="failed", reason_code="postcheck_failed")
                     return attempt
+                validate_regular_tree(run.task_dir)
                 shutil.copytree(run.task_dir, output / name)
                 attempt.update(status="candidate", path=name)
             except GeneratorError as exc:
@@ -296,7 +296,11 @@ async def validate_candidates(
         }.items()
     ):
         raise ValueError("candidate inventory is not bound to the admitted request")
-    limit = request.options.max_tasks_per_skill or MAX_VARIANTS
+    limit = (
+        1
+        if request.revalidate_task_id
+        else request.options.max_tasks_per_skill or MAX_VARIANTS
+    )
     attempts = inventory.get("attempts")
     if not isinstance(attempts, list) or not 1 <= len(attempts) <= limit:
         raise ValueError("invalid candidate inventory")
@@ -305,6 +309,17 @@ async def validate_candidates(
         set(variants)
     ) != len(variants):
         raise ValueError("invalid candidate variants")
+    paths: list[PurePosixPath] = []
+    for attempt in attempts:
+        if attempt.get("status") != "candidate":
+            continue
+        relative = safe_path(attempt.get("path", ""))
+        if any(
+            relative.is_relative_to(previous) or previous.is_relative_to(relative)
+            for previous in paths
+        ):
+            raise ValueError("candidate paths overlap")
+        paths.append(relative)
     bundle = load_skill_bundle(work_dir / "source")
     if bundle.digest != request.source.bundle_digest.removeprefix("sha256:"):
         raise ValueError("validation source snapshot differs from admitted request")

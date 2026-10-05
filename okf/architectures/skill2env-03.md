@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T18:34:01Z"
-  method: "Final archive identity: read the new final-archive sentence against validate_candidates; a controlled audit chmod reached storage before the fix, and is now refused before storage. All 74 engine/contract/build-audit cases pass. Earlier: PR 680 follow-up: read the changed acceptance paragraphs against engine, contracts and BuildAuditor; controlled regressions reproduced 10 failures before the fix and 47 passing controls. The engine suite now passes 57 cases; a mutable-tag regression separately fails with per-variant resolvers. No live Harbor or cloud run is claimed. Earlier: Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
+  at: "2026-10-05T18:53:15Z"
+  method: "PR 680: read the added paragraph against generation, validation and the real BuildAuditor. Unchanged boundary regressions fail six cases with six passing controls before the first three fixes; cap regressions separately fail six cases with six passing controls before the two cap fixes. The full Skill2Env package suite passes on the combined fixes; the normal pre-push gate remains required. No live Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -42,3 +42,5 @@ The controlled task fixture includes `tests/Dockerfile`, matching the separate v
 Validation enforces the request’s task count and variant indexes, disables the separate verifier environment’s runtime network, and checks the finalized tree bounds before storage. Generation and validation accept both source fingerprint wire forms. Candidate variants share one image resolver so a changing registry tag cannot select different bytes within the request.
 
 Exact-version revalidation checks the canonical archive again after auditing and before persistence, so executable-mode changes cannot create an unreceipted archive. The adapter’s returned digest is still checked for storage consistency.
+
+Generation rechecks task bounds after authoring `task.toml` and passes the admitted task cap to workflow analysis. Validation refuses equal or nested candidate paths before any audit and permits only one candidate for exact-version revalidation. The real auditor preserves the retained task’s equal-digest mirror approvals, so an unavailable selected mirror cannot pass by testing a different registry. These regressions use controlled registry and trial adapters; no live Harbor execution is claimed.
