@@ -422,15 +422,20 @@ def hosted_metadata() -> dict[str, str]:
 
 
 @lru_cache(maxsize=1)
-def requirements_ingredient() -> str | None:
-    """This checkout's requirements digest, or `None` for a deployed install."""
+def _requirements_ingredient() -> str:
+    """Cache successful exports only; failed exports remain retryable."""
     from ge_core.runner_code import export_requirements, requirements_digest
 
     root = repo_root()
     if root is None:
-        return None
+        raise FileNotFoundError("runner source checkout is unavailable")
+    return requirements_digest(export_requirements(root))
+
+
+def requirements_ingredient() -> str | None:
+    """This checkout's requirements digest, or `None` when unavailable."""
     try:
-        return requirements_digest(export_requirements(root))
+        return _requirements_ingredient()
     except (OSError, subprocess.SubprocessError):
         return None
 

@@ -125,6 +125,7 @@ from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
     images_workflow_id,
+    runner_workflow_client,
 )
 from ge_api.services.trial_analysis import (
     TRIAL_ANALYZE_KIND,
@@ -1867,6 +1868,12 @@ class JobService:
             )
         return self._image_publish_client
 
+    def _runner_images_client(self) -> TemporalDatasetWorkflowClient:
+        """Use the same runner control plane as the adapter's receipt verifier."""
+        if self._services.settings.runner_publication.temporal is None:
+            return self._images_client()
+        return runner_workflow_client(self._services.settings)
+
     async def _check_image_publish(
         self, session: AsyncSession, job: JobSubmission
     ) -> float | None:
@@ -2333,7 +2340,7 @@ class JobService:
             job.last_error = "Preparing runner image: waiting for registry"
             await session.flush()
             return IMAGE_PUBLISH_LOOK_SECONDS
-        client = self._images_client()
+        client = self._runner_images_client()
         from temporalio.service import RPCError
 
         try:

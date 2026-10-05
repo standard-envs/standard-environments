@@ -598,12 +598,27 @@ alone does not isolate the shared VM metadata identity. See [existing-host setup
 
 A namespace client can write workflow data but cannot forge the builder signature. The publication workflow stays running beyond completed-history retention; both workflow identities include the verification key fingerprint, so key rotation selects new workflows. The receipt authenticates build provenance rather than signing the OCI image itself. Compromise of the trusted controller or its private key remains outside that guarantee. See [key setup and rotation](../../infra/beast/runner-publications.md).
 
+The opt-in local publisher connection uses a trusted developer/operator's
+intentional production administration authority. Hosted Temporal requires a
+CA-signed client certificate but has no per-client authorization; queue names
+and namespaces do not limit that certificate to runner builds. Compromise of the
+local API/worker or theft of its client key grants production workflow control.
+This operator development setup retains that authority and is not a restricted
+contributor credential. Production publication remains independent of the Mac.
+
 
 Caught pre-submission failures atomically fence their unsubmitted intent before releasing the global active slot. Failed preparations keep their rolling count and reserved-runtime charges; a lost cleanup acknowledgement is recoverable only from the unchanged preparation-failed marker and ledger generation. A definitive create rejection uses the same owned-generation fence and keeps its rolling charge. Timeout, rate-limit and transport failures retain the slot; a later controller may recover a lost acknowledgement only by finding one exact build and verifying its terminal status against unchanged intent and ledger generations. Global-slot contention remains retryable and adds no rolling charge; exhausted rolling allowance remains permanent.
 
 Managed builds verify exact hash-locked Hatchling (including editable-build dependencies) and both private-fork uv_build backend artifacts when baking the immutable toolchain. Frozen setup and wheel builds disable backend index resolution and use that wheelhouse. Runtime dependencies still download from hash-locked artifact URLs; `--no-index` does not make managed workers offline. Root `uv.toml`, tracked `.venv` directories or symlinks, and `sitecustomize`/`usercustomize` modules in repository import roots refuse before Cloud Build configuration and during recipe evaluation. Managed uv uses a fresh environment outside selected source and the trusted toolchain interpreter with downloads disabled. The shared recipe binds that path and interpreter policy; tracked `.python-version` cannot change the managed interpreter. A controller’s untracked local `.venv` stays outside the recipe. The selected Dockerfile determines every private Artifact Registry base host, retaining explicit ports as Docker auth keys; the bootstrap authenticates those hosts and the destination together. Daily runtime allowance must admit at least one configured build timeout. Root checks passed 145 builder regressions; executable offline checks also passed with the pinned uv 0.11.32. This verifies source and offline execution, not a published Linux toolchain or deployed IAM.
 
 ## Runner contract foundation (2026-10-02)
+
+Unavailable source or locked-requirements metadata holds an unlaunched job within
+the existing 45-minute preparation budget. Successful requirements exports are
+cached; failed exports remain retryable. A missing contract cannot authorize
+image adoption or a build request.
+Git source-command failures use that same hold; no failed lookup supplies a
+source revision or permits a build.
 
 The recipe ingredient covers runner Docker instructions, provider entrypoints, parser directives, the build script's static local Python import closure, and ge-core/workspace-dependency backend configuration and custom hooks. Managed probe/build steps synchronize only ge-core without dev dependencies; unsupported backend paths, dynamic metadata/loaders, backend environment overrides, root `uv.toml`, tracked project environments and implicit Python startup modules refuse. Python AST normalization excludes ordinary comments, leading docstrings and formatting; unimported job source and catalog-only Dockerfile instructions do not change the epoch. A signed receipt from a changed executable epoch fails adoption after clean-source revert. The worker and image contract formulas include this ingredient when automatic preparation is enabled; a legacy runner is replaced through the publication workflow rather than a manual rebuild. Hosted workers read the baked descriptor and reject an invalid or missing contract.
 

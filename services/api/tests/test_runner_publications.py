@@ -7,9 +7,77 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_core.config import TemporalSettings
+from ge_core.config import Settings, TemporalSettings
 from ge_core.runner_images import RunnerImagePublication, RunnerImageRequest
 from ge_core.runner_publications import publication_authority, sign_publication
+
+
+@pytest.mark.parametrize("remote", [False, True])
+async def test_runner_requests_share_production_without_routing_local_jobs(
+    signing_authority, monkeypatch, remote
+):
+    """Build requests, exact results and retained receipts use one selected server."""
+    from temporalio.client import WorkflowExecutionStatus
+
+    from ge_api.services import temporal_control
+
+    settings = Settings(
+        _env_file=None,
+        runner_publication={
+            "temporal": {"endpoint": "ge-temporal:7233", "namespace": "ge-dev"}
+        }
+        if remote
+        else {},
+    )
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(signing_authority.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "c" * 64
+    receipt = asdict(sign_publication(request, digest, signing_authority))
+    handle = SimpleNamespace(
+        result=AsyncMock(return_value=receipt),
+        query=AsyncMock(return_value=receipt),
+        describe=AsyncMock(
+            return_value=SimpleNamespace(status=WorkflowExecutionStatus.COMPLETED)
+        ),
+        result_run_id="exact-run",
+    )
+    connections = []
+
+    async def connect(selected, *, lazy):
+        """Record the actual connection chosen by the lazy control client."""
+        connections.append(selected)
+        return SimpleNamespace(
+            service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)),
+            start_workflow=AsyncMock(return_value=handle),
+            get_workflow_handle=lambda *args, **kwargs: handle,
+        )
+
+    monkeypatch.setattr(temporal_control, "_CLIENTS", {})
+    monkeypatch.setattr(temporal_control, "connect_temporal", connect)
+    runner = SimpleNamespace(publication_verifier=None)
+    services = SimpleNamespace(settings=settings, runner=runner, runners={})
+    temporal_control.configure_runner_publications(services)
+    control = runner.publication_verifier.__self__
+    started = await control.start_runner_image(request)
+    assert started.run_id == "exact-run"
+    assert (
+        await control.runner_image_result(started.workflow_id, started.run_id) == digest
+    )
+    assert await runner.publication_verifier(
+        request.provider, request.repository, request.contract, digest
+    )
+    expected = settings.runner_publication.temporal if remote else settings.temporal
+    assert connections == [expected]
+    local = temporal_control.dataset_workflow_client(settings.temporal)
+    await local.start_images("fixture")
+    assert connections[-1] == settings.temporal
+    assert settings.temporal.endpoint == "localhost:7233"
+    assert settings.temporal.namespace == "default"
 
 
 @pytest.fixture(autouse=True)

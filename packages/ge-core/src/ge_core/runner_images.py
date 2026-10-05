@@ -249,21 +249,33 @@ def publication_from(value: Any) -> RunnerImagePublication | None:
 
 def build_request(provider: str, reference: str) -> RunnerImageRequest:
     """Use hosted metadata or this checkout's committed source identity."""
+    from ge_core.runner_publications import (
+        RunnerPublicationConfigurationError,
+        public_key,
+        publication_authority,
+    )
+
     metadata = hosted_metadata()
     root = repo_root()
     source = metadata.get("source_commit")
     if not source and root is not None:
-        source = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        try:
+            source = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RunnerPublicationConfigurationError(
+                f"runner source metadata is unavailable: {exc}"
+            ) from exc
     contract = worker_runner_contract_digest()
     if not source or not contract:
-        raise ValueError("runner source or toolchain metadata is unavailable")
-    from ge_core.runner_publications import public_key, publication_authority
+        raise RunnerPublicationConfigurationError(
+            "runner source or toolchain metadata is unavailable"
+        )
 
     return RunnerImageRequest(
         provider,
