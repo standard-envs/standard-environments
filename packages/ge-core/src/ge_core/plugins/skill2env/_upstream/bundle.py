@@ -19,6 +19,7 @@ import yaml
 
 from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 
+from ..contracts import MAX_SOURCE_FILES
 from .models import ContractError, FileRecord, SkillBundle
 
 MAX_FRONTMATTER_BYTES = 64 * 1024
@@ -48,7 +49,8 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
     records: list[FileRecord] = []
     aggregate = hashlib.sha256()
 
-    for file_path in _walk_files(skill_root):
+    files, directories = _walk_tree(skill_root)
+    for file_path in files:
         relative = file_path.relative_to(skill_root).as_posix()
         link_target = None
         if file_path.is_symlink():
@@ -74,6 +76,8 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
         records.append(
             FileRecord(relative, size, digest, kind, line_count, mode, link_target)
         )
+    for directory in directories:
+        aggregate.update(b"\0directory\0" + directory.encode("utf-8") + b"\0")
 
     entry_rel = entry_document.relative_to(skill_root).as_posix()
     entry_record = next(
@@ -107,6 +111,7 @@ def load_skill_bundle(skill_path: Path) -> SkillBundle:
         license=_normalise_license(metadata.get("license")),
         files=records,
         digest=aggregate.hexdigest(),
+        directories=tuple(directories),
     )
 
 
@@ -123,9 +128,10 @@ def _find_entry_document(root: Path) -> Path:
     raise BundleError("entry_missing", f"no supported entry document under {root}")
 
 
-def _walk_files(root: Path) -> list[Path]:
-    """Inventory regular source files without following directory links."""
+def _walk_tree(root: Path) -> tuple[list[Path], list[str]]:
+    """Inventory regular files and bounded directory paths without following links."""
     paths: list[Path] = []
+    directories: list[str] = []
     for current, dirs, files in os.walk(root, followlinks=False):
         current_path = Path(current)
         kept_dirs: list[str] = []
@@ -143,6 +149,11 @@ def _walk_files(root: Path) -> list[Path]:
                 raise BundleError(
                     "directory_symlink", "source directory links are not supported"
                 )
+            directories.append(candidate.relative_to(root).as_posix())
+            if len(directories) > MAX_SOURCE_FILES:
+                raise BundleError(
+                    "source_too_large", "skill exceeds directory count limit"
+                )
             kept_dirs.append(name)
         dirs[:] = kept_dirs
         for name in sorted(files):
@@ -158,7 +169,10 @@ def _walk_files(root: Path) -> list[Path]:
                     "file_not_regular", f"special source file: {candidate.name}"
                 )
             paths.append(candidate)
-    return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
+    return (
+        sorted(paths, key=lambda path: path.relative_to(root).as_posix()),
+        sorted(directories),
+    )
 
 
 def _inspect_file(path: Path) -> tuple[int, str, str, int]:

@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - supply-chain
-timestamp: "2026-10-03T18:32:42Z"
+timestamp: "2026-10-05T12:41:25Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -16,9 +16,9 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  method: "Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
+  by: "codex/skill2env-678"
+  at: "2026-10-05T12:41:25Z"
+  method: "Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
   details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
@@ -93,6 +93,8 @@ unaccepted source drafts do not block that sweep; pinned historical versions
 still require valid approvals. It probes each unique approved digest directly
 and reports a missing digest against its task archive and alias. Source aliases never select
 a global catalog mapping or trigger publication during readiness checks.
+
+For an offline build, shared approval validation rejects leading `RUN --network` flags other than `none` before allocating builder resources. Shell arguments and heredoc content do not declare network flags; allowlisted builds keep their existing behavior.
 
 This pins OCI inputs, not packages fetched by `RUN`. Build-time network policy
 and provider isolation belong to GE-265A. The code does not publish task images

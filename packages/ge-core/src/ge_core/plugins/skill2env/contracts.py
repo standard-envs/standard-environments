@@ -74,7 +74,10 @@ def iter_regular_tree(root: Path) -> Iterator[Path]:
                 if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
                     raise ValueError("candidate contains a link or special file")
                 if entry.is_file():
-                    total += entry.stat().st_size
+                    info = entry.stat()
+                    if info.st_nlink != 1:
+                        raise ValueError("candidate contains a hardlink")
+                    total += info.st_size
                 else:
                     pending.append(path)
                 if total > MAX_CANDIDATE_BYTES:

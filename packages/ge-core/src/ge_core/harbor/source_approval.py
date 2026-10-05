@@ -9,8 +9,10 @@ from ge_core.harbor.image_sources import (
     ImageSourceError,
     ImageSources,
     _dockerfile_instructions,
+    _leading_flags,
     dockerfile_frontend,
 )
+from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.task_tree import TaskPath
 
 _PINNED = re.compile(
@@ -63,6 +65,7 @@ def normalized_image(reference: str) -> str:
 
 def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, str]:
     """The approved base image for each source recipe, refusing unapproved ones."""
+    policy = read_build_network_policy(root)
     for recipe in sources.recipes:
         if "BUILDKIT_SYNTAX" in recipe.args:
             raise ImageSourceError("external Dockerfile frontends are not supported")
@@ -70,7 +73,15 @@ def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, s
         if dockerfile_frontend(text) != recipe.frontend:
             raise ImageSourceError("Dockerfile frontend differs from inspected source")
         for instruction in _dockerfile_instructions(text):
-            command = instruction.split(None, 1)[0].upper()
+            parts = instruction.split(None, 1)
+            command = parts[0].upper()
+            if command == "RUN" and policy.mode == "none":
+                for flag in _leading_flags(parts[1] if len(parts) > 1 else ""):
+                    key, _, value = flag.partition("=")
+                    if key == "--network" and value != "none":
+                        raise ImageSourceError(
+                            "offline builds require RUN --network=none"
+                        )
             if command == "ONBUILD":
                 raise ImageSourceError("source recipes cannot declare ONBUILD triggers")
             if command == "ADD" and re.search(

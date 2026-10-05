@@ -8,7 +8,7 @@ tags:
   - source-builds
   - egress
   - buildkit
-timestamp: "2026-10-05T11:07:22Z"
+timestamp: "2026-10-05T12:41:25Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
@@ -18,8 +18,8 @@ sources:
   - "scripts/build_egress_sidecar_image.py"
 verified:
   by: "codex/skill2env-678"
-  at: "2026-10-05T11:07:22Z"
-  method: "Latest #678 check: read this note and registry_fetch_policy; immutable image references select exact public registry transport hosts, with only Docker Hub receiving its fixed token/blob host set. Offline RUN behavior remains separate from approved base fetches. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier local Docker evidence below was not rerun; hosted acceptance remains pending. Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
+  at: "2026-10-05T12:41:25Z"
+  method: "Latest #678 review: read this note against registry_fetch_policy; approved authorities with port 80 or 443 supply a DNS-only proxy hostname without changing their immutable approval. Docker Hub keeps its token/blob hosts with an explicit port; other ports fail before allocation. Earlier broad verification and Docker evidence below remains historical. Latest #678 check: read this note and registry_fetch_policy; immutable image references select exact public registry transport hosts, with only Docker Hub receiving its fixed token/blob host set. Offline RUN behavior remains separate from approved base fetches. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier local Docker evidence below was not rerun; hosted acceptance remains pending. Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
   details: "Local Skill2Env follow-up (2026-10-04): reviewed registry_fetch_policy and TaskImageBuilder against the explicit RUN network option, withheld proxy arguments, exact immutable approvals and offline frontend refusal. Two real Docker cases passed: both role recipes fetch their pinned base and assert no external routes/public TCP; removing only --network none fails those same recipes. The original builder fails base resolution; the original unit contract fails two cases with its existing allowlist control passing. 190 non-Docker source/network/builder checks passed. This is local build evidence, not a completed app conversion. Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
@@ -65,7 +65,7 @@ Use `mode = "none"` with omitted or empty `allowed_hosts` to keep Dockerfile
 `RUN` instructions offline. The daemon may fetch only approved immutable image
 references through a registry-only public-address allowlist. Docker Hub uses its
 exact registry, token and blob transport hosts; other approved registry names
-receive no implicit redirect permissions. External frontends are refused for
+receive no implicit redirect permissions. Approved registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Other ports are refused. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
 offline builds. Missing and unsupported policies fail admission and builder
 startup. Image approval remains independently required; see
 [source image approval](source-image-approval.md).

@@ -164,7 +164,16 @@ def _audit_nop(tmp_path, monkeypatch, reward, threshold):
     (task / "environment" / "Dockerfile").write_text("FROM python:3.12-slim\n")
     (task / "tests").mkdir()
     (task / "tests/Dockerfile").write_text("FROM python:3.12-slim\n")
-    (task / "task.toml").write_text(HarborTaskConfig().model_dump_toml())
+    (task / "task.toml").write_text(
+        HarborTaskConfig(
+            metadata={
+                "ge": {
+                    "image_policy": "on_demand",
+                    "build_network": {"mode": "none", "allowed_hosts": []},
+                }
+            }
+        ).model_dump_toml()
+    )
 
     class Runner:
         """Provide deterministic grades without a Harbor container launch."""

@@ -1152,11 +1152,27 @@ def _drain_stream(
 
 
 def _stage_bundle(bundle: SkillBundle, destination: Path) -> None:
-    """Stage only regular bytes matching the inventoried source digest."""
+    """Stage admitted directory topology and files matching the source digest."""
     destination.mkdir(parents=True, exist_ok=False)
     if bundle.root.is_symlink():
         raise GeneratorError("source_changed", "source root became a directory link")
     root = bundle.root.resolve()
+
+    for relative in bundle.directories:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        descriptor = os.open(root, flags)
+        try:
+            for part in PurePosixPath(relative).parts:
+                child = os.open(part, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+        except OSError as exc:
+            raise GeneratorError(
+                "source_changed", f"bundle directory changed: {relative}"
+            ) from exc
+        finally:
+            os.close(descriptor)
+        (destination / relative).mkdir(parents=True, exist_ok=True)
 
     admitted = {record.path for record in bundle.files}
     for record in bundle.files:

@@ -44,6 +44,10 @@ covers:
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json"
   - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
+  - "packages/ge-core/tests/plugins/skill2env/test_review_shape_20261005.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_review_bundle_shape_20261005.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_review_consumer_policy_20261005.py"
+  - "packages/ge-core/tests/plugins/skill2env/test_review_network_policy_20261005.py"
   - "packages/ge-core/tests/plugins/skill2env/test_generator_policy.py"
   - "packages/ge-core/src/ge_core/plugins/__init__.py"
   - "packages/ge-core/src/ge_core/plugins/skill2env/__init__.py"
@@ -154,3 +158,11 @@ The subsequent combined app candidate passed grader startup without a Harbor exc
 Both real module CLI subprocesses previously reached Docker and created private run state with the final regression assertions unchanged. After the dispatch refusal, both exit with the disposable-VM requirement without Docker calls, output or run creation; the credential canary remains unchanged. The four existing CLI validation/help cases still pass. All 593 converter, image-source, task-builder and source-network checks pass with 16 Docker cases excluded. This verifies the local entry-point refusal, not a fresh hosted conversion or solver trial.
 
 The control-plane storage registry now names the existing audit temporary overlays/anonymous registry config as execution-host work and the explicit Harbor publication CLI copies as desktop-tool work. Its unchanged guard failed on the two missing imports before this update and all eight checks pass afterward. The broader pre-push run reported 12,037 passing checks, seven skips and four failures: this registry omission, a capacity check that passes alone on a fresh owned database, and two TLS checks whose SHA-256 correction is already on current main.
+
+The 2026-10-05 review batch binds admitted directory paths into source identity and stages empty directories through non-following directory descriptors. Candidate validation refuses hardlinked regular files before host configuration and audit; digest rewriting replaces only the matched FROM image span, preserving platform flags. Generated task metadata explicitly selects GE on_demand builds. After pinning, the auditor records exact inspected source-image approvals before the accepted task digest, including audited external COPY aliases and scratch-only empty tables. A copied retained task reaches the ordinary GE inspector and approval validator for both roles. The CLI refusal remains intentional because shared Docker storage has no per-job disk bound.
+
+All 445 package checks pass, including unchanged regressions that failed before these fixes. The offline flag checks enforce an explicit shared contract; BuildKit default inherits the build-level network mode, so no default-network bypass is claimed. Hosted conversion and real solver acceptance on the changed stack remain pending.
+
+Two real Docker role-build cases passed on this review batch: both role recipes fetch their pinned base and verify offline RUN, and removing only the offline option makes the same recipes fail their network assertion. Scoped Ruff and mypy pass. This is local Docker build evidence; no new cloud resource, app conversion or solver result is claimed.
+
+The final combined scoped run passed 679 checks with 19 Docker cases deselected. An additional broad Docker run passed 131 cases and failed the existing three-second interrupted-build timeout case during helper setup. That unchanged case failed alone on fresh temporary state both with the current files and with the published 733cc4290ab008e94ab0bb9f6d9434fc471580fe network/approval modules loaded in a separate process; neither run reached recipe execution. Its timeout assertion was not changed.

@@ -1,14 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Sampling axes for skill-grounded task generation.
-
-Archetype, primary-verifier-pattern, and persona labels form an OPEN
-vocabulary. The catalogs below are examples shipped to the planner agent,
-which proposes a ranked per-workflow ``axis_pool`` of combos (and may coin new
-labels). The host samples afresh from that pool for every attempt; the keyword
-classifier survives only as a fallback for workflows with no usable pool.
-"""
+"""Open planner vocabulary for archetype, verifier and persona sampling axes.
+The host samples per attempt from each workflow's axis_pool, with keyword fallback."""
 
 from __future__ import annotations
 

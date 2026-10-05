@@ -67,7 +67,10 @@ def build_authoritative_task_config(
     metadata = {
         "source_skill": f"{bundle.provider}/{bundle.id}",
         "source_bundle_digest": bundle.digest,
-        "ge": {"build_network": {"mode": "none", "allowed_hosts": []}},
+        "ge": {
+            "image_policy": "on_demand",
+            "build_network": {"mode": "none", "allowed_hosts": []},
+        },
     }
     if axes is not None:
         metadata.update(axes.to_dict())

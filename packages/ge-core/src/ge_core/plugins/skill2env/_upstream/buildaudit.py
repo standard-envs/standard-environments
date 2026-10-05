@@ -608,8 +608,11 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
             and reference in digests
             and "@sha256:" not in reference
         ):
-            lines[start] = line.replace(
-                reference, f"{reference}@{digests[reference]}", 1
+            image_start, image_end = match.span(1)
+            lines[start] = (
+                line[:image_start]
+                + f"{reference}@{digests[reference]}"
+                + line[image_end:]
             )
             for index in range(start + 1, end + 1):
                 lines[index] = ""
@@ -619,12 +622,31 @@ def pin_dockerfile_digests(path: Path, digests: dict[str, str]) -> None:
 
 
 def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
-    """Record resolved base image pins in host-authored task.toml metadata."""
+    """Bind inspected, pinned dependencies to the retained GE source-build policy."""
+    from ge_core.harbor.image_sources import inspect_image_sources
+    from ge_core.harbor.source_approval import image_digest, normalized_image
+
     if not path.is_file():
         return
     config = validate_harbor_task_toml(path.read_text(encoding="utf-8"))
     metadata = dict(config.metadata or {})
     metadata["base_image_pins"] = dict(digests)
+    sources = inspect_image_sources(path.parent)
+    if sources is None:
+        raise BuildAuditError("generated tasks require GE on_demand image policy")
+    approvals = {}
+    for reference in {*sources.base_images, *sources.external_images}:
+        name, separator, digest = normalized_image(reference).partition("@")
+        if not separator:
+            digest = digests.get(reference, "")
+            if not digest:
+                raise BuildAuditError("generated task dependency has no audited digest")
+        if name.rfind(":") > name.rfind("/"):
+            name = name.rsplit(":", 1)[0]
+        target = name + "@" + digest
+        image_digest(target)
+        approvals[reference] = target
+    metadata["ge"] = {**metadata["ge"], "source_images": approvals}
     updated = config.model_copy(update={"metadata": metadata})
     text = updated.model_dump_toml().rstrip() + "\n"
     validate_harbor_task_toml(text)

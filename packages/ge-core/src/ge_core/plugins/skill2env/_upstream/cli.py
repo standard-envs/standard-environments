@@ -188,6 +188,8 @@ def main(argv: list[str] | None = None) -> None:
     """Refuse local generation and dispatch supported publication commands."""
     args = build_parser().parse_args(argv)
     if args.command == "generate":
+        # Intentional refusal: shared Docker storage has no per-job disk bound.
+        # Restoring standalone generation would bypass the disposable VM boundary.
         _validate_generation_args(args)
         try:
             _make_runner(args, None)

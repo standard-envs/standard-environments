@@ -77,6 +77,7 @@ class SkillBundle:
     license: str
     files: list[FileRecord]
     digest: str
+    directories: tuple[str, ...] = ()
 
     def provenance(self) -> dict[str, Any]:
         """Serialize source identity, license and exact inventoried file digests."""
@@ -88,6 +89,7 @@ class SkillBundle:
             "license": self.license,
             "bundle_digest": self.digest,
             "files": [asdict(item) for item in self.files],
+            "directories": list(self.directories),
         }
 
 
