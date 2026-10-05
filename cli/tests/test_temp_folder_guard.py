@@ -47,8 +47,9 @@ MKTEMP = re.compile(
     r"(?:(?:sudo|command|exec|env)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
     r"mktemp\b([^\n;|&)`]*)"
 )
-#: `$TMPDIR` read as a path: the caller's temp folder, which is the OS one by default.
-TMPDIR_USE = re.compile(r"\$\{?TMPDIR\b")
+#: `$TMPDIR` (or `$TEMP`, `$TMP`) read as a path: the caller's temp folder, which is
+#: the OS one by default. All three are reported under the name `TMPDIR`.
+TMPDIR_USE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
 #: Node's `os.tmpdir()`, which names the OS temp folder.
 #: A redirection and its target, which are not `mktemp` arguments.
 REDIRECTION = re.compile(r"\d*[<>]{1,2}&?\s*\S*")
@@ -278,6 +279,9 @@ def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
         ('work="$(mktemp -p "$TMPDIR")"\n', "code", ["TMPDIR"]),
         ('curl -o "$TMPDIR/out" https://example.test\n', "code", ["TMPDIR"]),
         ('root="${TMPDIR:-${HOME}/.cache/ge}"\n', "code", ["TMPDIR"]),
+        ('curl -o "$TEMP/out" https://example.test\n', "code", ["TMPDIR"]),
+        ('work="${TMP}/ge"\n', "code", ["TMPDIR"]),
+        ('rm -rf -- "${TEMPORAL_TMP}" "$TMP_ROOT"\n', "code", []),
         ('TMPDIR="${HOME}/.cache/ge-gate-tmp" make test\n', "code", []),
         ("Environment=TMPDIR=/var/lib/ge-builder/scratch\n", "code", []),
         ("import tempfile\nname = tempfile.mktemp()\n", "python", ["tempfile"]),
