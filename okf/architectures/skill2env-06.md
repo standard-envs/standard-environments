@@ -8,8 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/db/schema_revision.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T06:19:19Z"
-  method: "Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
+  at: "2026-10-05T17:26:14Z"
+  method: "Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -55,3 +55,5 @@ Its documentation links to this note so intermediate revisions have no missing t
 Exact-version benchmark append validates task ownership against the benchmark owner, including when an administrator acts for that owner. Sorted task locks precede the benchmark update lock, matching private-save membership repointing; live benchmark state is checked under its lock. PostgreSQL regressions exercise administrator ownership and concurrent append/save without reversing lock order.
 
 Forks with generated lineage remain private drafts with a new unapproved origin, even when the parent has security approval and accepted review state. Ordinary accepted task forks retain their existing state inheritance. Database publication guards stay unchanged; generated fork approval is never copied from the parent.
+
+After rebasing onto main, revision `2ea34cde8901` follows `d3f4a7b9c015`, preserving main's runner and sampling migrations in one linear chain. The runtime readiness head remains `2ea34cde8901`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
