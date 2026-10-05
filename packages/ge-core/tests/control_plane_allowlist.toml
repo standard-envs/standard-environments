@@ -322,3 +322,10 @@ module = "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 names = ["tempfile", "bundle_root", "put_dir_layered"]
 host = "SCRATCH"
 reason = "bounded authoring intake: a TemporaryDirectory under bundle_root, removed on exit once the files are in the CAS"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
+function = "validate_candidates"
+names = ["put_dir_layered"]
+host = "EH"
+reason = "credential-free validation stores exact task bytes only after secured Harbor acceptance"
