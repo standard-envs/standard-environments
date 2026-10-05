@@ -901,6 +901,7 @@ def _clone_gateway_route(
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
         protocol=source.protocol,
         # 461: the submitter's cap as it stands now, never the frozen one.
         max_budget_usd=max_budget_usd,
@@ -1269,6 +1270,7 @@ async def _create_run_group_attempt_replacement(
             model_quantization=source.gateway_route.model_quantization,
             judge_model_quantization=(source.gateway_route.judge_model_quantization),
             model_sampling=source.gateway_route.model_sampling,
+            judge_model_sampling=source.gateway_route.judge_model_sampling,
             protocol=source.gateway_route.protocol,
             require_snapshot_match=True,
             hold_sampling=True,

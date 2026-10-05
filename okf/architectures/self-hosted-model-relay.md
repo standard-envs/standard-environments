@@ -479,7 +479,8 @@ Three rules keep the recorded value the one that ran:
   `require_snapshot_match` refuses a retry or a queued job once the model's
   carried values differ, as it does for quantization. A regrade's judge-only
   route freezes the judge model's values the same way.
-- `set_model_sampling` refuses a change while a job using the model as agent or
+- `set_model_sampling` returns at once when the values equal the stored ones
+  (no gateway call), refuses a change while a job using the model as agent or
   judge is pending or running, registers with the gateway before it keeps the
   value, and voids the judge certification when the values change. When the
   gateway does not confirm the registration it may still have applied it, so the
@@ -499,9 +500,12 @@ Three rules keep the recorded value the one that ran:
 - Top-k is capped at 2147483647, the largest value its INTEGER columns hold, so
   a larger one is a validation refusal and never a database error.
 
-Not covered: top-k for Anthropic-protocol agents, and a record of the judge's
-sampling when a run's judge is a different self-hosted model from its agent. A
-self-hosted run resolves no evaluation configuration, so sampling has no
+A self-hosted judge's deployment samples the grading calls, so its values are
+frozen too, in `job_gateway_routes.judge_model_sampling_*` (`judge_sampling`,
+on the OpenAI protocol the verifier uses), copied by both retry paths, compared
+by `self_hosted_route_refusal` and returned as `JobRead.judge_model_sampling`.
+
+Not covered: top-k for Anthropic-protocol agents. A self-hosted run resolves no evaluation configuration, so sampling has no
 comparable-configuration identity to join.
 
 ## Known shortcomings and follow-ups (2026-09-02)

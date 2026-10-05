@@ -160,6 +160,9 @@ async def _read(
             gateway_route.judge_model_quantization if gateway_route else None
         ),
         model_sampling=gateway_route.model_sampling if gateway_route else None,
+        judge_model_sampling=(
+            gateway_route.judge_model_sampling if gateway_route else None
+        ),
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,
         refused_env_count=len(refused_env_names),

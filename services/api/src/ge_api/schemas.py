@@ -1252,6 +1252,8 @@ class JobSubmissionRead(BaseModel):
     judge_model_quantization: str | None = None
     #: The self-hosted model's sampling frozen at submission; null is its default.
     model_sampling: dict[str, float | int] | None = None
+    #: The same for a self-hosted judge; null when it had none or the judge is not one.
+    judge_model_sampling: dict[str, float | int] | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store

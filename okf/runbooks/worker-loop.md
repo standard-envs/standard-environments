@@ -732,7 +732,8 @@ kwargs of an agent whose `CustomAgentBinding.run_sampling_fields` declares them
 and validates each against the sampling registry (`split_sampling_kwargs`). A
 value outside its range, or a sampling kwarg on an agent that declares none,
 refuses the launch as an unsafe route. Studio admission's frozen-route check
-also fails a queued job whose route sampling no longer matches its model's.
+also fails a queued job whose route sampling no longer matches its model's,
+or whose frozen judge sampling no longer matches a self-hosted judge's.
 
 ## Test driver claims named jobs (2026-10-02)
 

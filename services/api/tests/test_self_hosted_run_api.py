@@ -1345,12 +1345,14 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
 
     assert route is not None and route.model == route.judge_model == judge_alias
     assert route.model_sampling == {"temperature": 0.2}
+    assert route.judge_model_sampling == {"temperature": 0.2}
     refusal = await self_hosted_route_refusal(
         session,
         user_id="dev-contributor",
         model=route.model,
         judge_model=route.judge_model,
         model_sampling=route.model_sampling,
+        judge_model_sampling=route.judge_model_sampling,
         protocol=route.protocol,
         require_snapshot_match=True,
     )
@@ -1393,3 +1395,64 @@ async def test_sampling_cannot_change_while_a_run_uses_the_model_as_its_judge(
 
     assert refused.status_code == 409, refused.text
     assert "unfinished run" in refused.text
+
+
+async def test_a_self_hosted_judges_sampling_is_frozen_and_checked_on_retry(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """The judge's deployment samples the grading calls, so its values are frozen
+    beside the agent model's and a retry is refused once they differ."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+
+    async def certify() -> None:
+        """Certify the judge the way a passed certify-judge call records it."""
+        await session.execute(
+            sa.update(EndpointModel)
+            .where(EndpointModel.gateway_alias == judge_alias)
+            .values(judge_certified_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+    await _set_sampling(client, endpoint, judge_alias, {"temperature": 0.2})
+    await certify()
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    assert created.json()["model_sampling"] is None
+    assert created.json()["judge_model_sampling"] == {"temperature": 0.2}
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None
+    assert source.gateway_route.judge_model_sampling == {"temperature": 0.2}
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.commit()
+
+    changed = await _set_sampling(client, endpoint, judge_alias, {"temperature": 0.5})
+    assert changed.status_code == 200, changed.text
+    await certify()
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert f"self-hosted judge {judge_alias} sampling changed" in refused.text
+    assert "temperature 0.2" in refused.text and "temperature 0.5" in refused.text

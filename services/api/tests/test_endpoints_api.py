@@ -3958,6 +3958,28 @@ async def test_an_unconfirmed_sampling_save_hides_the_model_until_a_refresh(
     assert "temperature" not in _registered_params(relay_services, alias)
 
 
+async def test_repeating_the_stored_sampling_makes_no_gateway_call(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """A repeated save (a client retrying a lost reply) changes nothing, so a
+    gateway that is refusing at that moment cannot hide the model."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling"
+    body = {"sampling": {"temperature": 0.6}}
+    assert (await client.put(url, json=body, headers=headers)).status_code == 200
+    services = _proxy_answering(api_app, lambda request: httpx.Response(500, json={}))
+    try:
+        repeated = await client.put(url, json=body, headers=headers)
+    finally:
+        api_app.state.services = services
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["sampling"] == {"temperature": 0.6}
+    listed = await client.get("/settings/endpoints", headers=headers)
+    assert [m["gateway_alias"] for m in listed.json()[0]["models"]] == [alias]
+
+
 async def test_a_sampling_change_and_a_run_snapshot_wait_for_each_other(
     isolated_engine,
 ) -> None:

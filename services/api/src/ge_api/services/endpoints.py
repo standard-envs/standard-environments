@@ -9,7 +9,7 @@ import logging
 import secrets as _secrets
 import socket
 import time
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -110,6 +110,7 @@ __all__ = [
     "revoke_endpoint",
     "routing_snapshot",
     "self_hosted_route_refusal",
+    "judge_sampling",
     "set_model_sampling",
     "sweep_pending_gateway_detaches",
     "update_endpoint",
@@ -1463,13 +1464,15 @@ async def set_model_sampling(
     if row is None:
         raise EndpointNotFound(gateway_alias)
     before = row.sampling
-    if (sampling or None) != before:
-        running = await _unfinished_runs_on(session, row)
-        if running:
-            raise EndpointRefused(
-                f"{running} unfinished run(s) on {row.display_name} froze its current "
-                "sampling; wait for them to finish or cancel them first"
-            )
+    if (sampling or None) == before:
+        # Nothing to change: a repeated save never touches the gateway.
+        return row
+    running = await _unfinished_runs_on(session, row)
+    if running:
+        raise EndpointRefused(
+            f"{running} unfinished run(s) on {row.display_name} froze its current "
+            "sampling; wait for them to finish or cancel them first"
+        )
     row.sampling = sampling or None
     if proxy is not None:
         try:
@@ -1479,7 +1482,7 @@ async def set_model_sampling(
         except EndpointRefused:
             row.sampling = before
             raise
-    if row.judge_certified_at is not None and row.sampling != before:
+    if row.judge_certified_at is not None:
         row.judge_certified_at = None
         row.judge_certification_reason = "the served model changed; certify again"
     await session.flush()
@@ -1625,6 +1628,7 @@ async def self_hosted_route_refusal(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     model_sampling: SamplingValues | None = None,
+    judge_model_sampling: SamplingValues | None = None,
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
@@ -1694,15 +1698,45 @@ async def self_hosted_route_refusal(
                 )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
-        if is_self_hosted_alias(model):
-            current = carried_sampling(facts[model].sampling, protocol)
-            if (current or {}) != (model_sampling or {}):
+        for role, alias, frozen, current in (
+            (
+                "model",
+                model,
+                model_sampling,
+                carried_sampling(facts[model].sampling, protocol)
+                if is_self_hosted_alias(model)
+                else None,
+            ),
+            (
+                "judge",
+                judge_model,
+                judge_model_sampling,
+                judge_sampling(facts, judge_model),
+            ),
+        ):
+            if (
+                alias
+                and is_self_hosted_alias(alias)
+                and (current or {}) != (frozen or {})
+            ):
                 return (
-                    f"self-hosted model {model} sampling changed from "
-                    f"{describe_sampling(model_sampling)} to "
+                    f"self-hosted {role} {alias} sampling changed from "
+                    f"{describe_sampling(frozen)} to "
                     f"{describe_sampling(current)}; submit a new run"
                 )
     return None
+
+
+def judge_sampling(
+    facts: Mapping[str, SelfHostedAliasFacts], judge_model: str | None
+) -> SamplingValues | None:
+    """The sampling a self-hosted judge's deployment sends on the grading calls,
+    which go out on the OpenAI protocol; None for any other judge."""
+    if judge_model is None or judge_model not in facts:
+        return None
+    return carried_sampling(
+        facts[judge_model].sampling, GatewayProtocol.OPENAI_COMPATIBLE.value
+    )
 
 
 async def endpoint_catalog(

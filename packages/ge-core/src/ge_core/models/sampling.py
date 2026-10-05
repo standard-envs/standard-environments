@@ -47,10 +47,11 @@ class SamplingField:
 
     def parse(self, value: object) -> float | int:
         """The stored form of `value`, or ValueError naming this field."""
+        # An int is finite by nature; `math.isfinite` overflows on a huge one.
         if (
             isinstance(value, bool)
             or not isinstance(value, int | float)
-            or not math.isfinite(value)
+            or (isinstance(value, float) and not math.isfinite(value))
         ):
             raise ValueError(f"{self.name} must be a number")
         number: float | int = value

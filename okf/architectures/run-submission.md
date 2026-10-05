@@ -759,7 +759,10 @@ The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
 go to `job_gateway_routes.model_sampling_*`, both retry paths copy them, `JobRead.model_sampling` and `RunRead.model_sampling`
 return them, and `self_hosted_route_refusal` refuses a retry or a queued job whose
-frozen values differ from the model's current ones. `task_job_config` also writes
+frozen values differ from the model's current ones. A self-hosted judge's values
+are frozen the same way in `judge_model_sampling_*` and returned as
+`JobRead.judge_model_sampling`. The facts are read under the endpoint's sampling
+lock (`hold_sampling`), which a sampling change also takes. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
 the gateway deployment's. See

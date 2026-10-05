@@ -84,6 +84,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.endpoints import (
     SelfHostedAliasFacts,
+    judge_sampling,
     owned_alias_facts,
     self_hosted_route_refusal,
 )
@@ -287,6 +288,7 @@ class PlatformGatewayIntent:
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
+    judge_model_sampling: SamplingValues | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -311,6 +313,7 @@ class PlatformGatewayIntent:
             self.credential_id,
             self.upstream_model,
             self.model_sampling or None,
+            self.judge_model_sampling or None,
         )
 
     def route_row(
@@ -331,6 +334,7 @@ class PlatformGatewayIntent:
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
+            judge_model_sampling=self.judge_model_sampling,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -515,6 +519,7 @@ def _platform_gateway_intent(
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
+        judge_model_sampling=judge_sampling(facts, judge_model),
     )
 
 
@@ -654,6 +659,7 @@ async def _litellm_byok_intent(
             ),
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
+            judge_model_sampling=judge_sampling(self_hosted, judge_model),
             credential_id=credential.credential_id,
             credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
@@ -710,6 +716,7 @@ async def _litellm_byok_intent(
         plan=plan,
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
+        judge_model_sampling=judge_sampling(self_hosted, judge_model),
         credential_id=credential.credential_id,
         credential_secret_ref=admitted_ref,
         provider=credential.provider,
@@ -825,6 +832,7 @@ async def _readmit_self_hosted_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_sampling=source.model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -874,6 +882,7 @@ async def _retry_gateway_route(
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),
@@ -938,14 +947,9 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
-        # `model` is the judge here, so admission compares this to its sampling.
-        model_sampling=(
-            carried_sampling(
-                facts[judge_model].sampling, GatewayProtocol.OPENAI_COMPATIBLE.value
-            )
-            if judge_model in facts
-            else None
-        ),
+        # `model` is the judge here, so admission compares both to its sampling.
+        model_sampling=judge_sampling(facts, judge_model),
+        judge_model_sampling=judge_sampling(facts, judge_model),
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
@@ -2393,6 +2397,7 @@ def _incompatible_active_fields(
             active.gateway_route.credential_id,
             active.gateway_route.upstream_model,
             active.gateway_route.model_sampling or None,
+            active.gateway_route.judge_model_sampling or None,
         )
         if active.gateway_route is not None
         else None

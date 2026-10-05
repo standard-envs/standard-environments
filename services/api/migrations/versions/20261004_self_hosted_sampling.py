@@ -8,13 +8,18 @@ down_revision = "b95e8a0c7d21"
 branch_labels = None
 depends_on = None
 
-#: One column per sampling field, on the model and (frozen) on the job route.
+#: One column per sampling field, on the model and (frozen) on the job route,
+#: there once for the agent's model and once for a self-hosted judge.
 _COLUMNS = (
     ("temperature", sa.Float),
     ("top_p", sa.Float),
     ("top_k", sa.Integer),
 )
-_TABLES = (("endpoint_models", "sampling_"), ("job_gateway_routes", "model_sampling_"))
+_TABLES = (
+    ("endpoint_models", "sampling_"),
+    ("job_gateway_routes", "model_sampling_"),
+    ("job_gateway_routes", "judge_model_sampling_"),
+)
 
 
 def upgrade() -> None:

@@ -69,6 +69,9 @@ def test_validate_stores_top_k_as_an_integer() -> None:
         ({"temperature": True}, "temperature"),
         ({"temperature": "0.6"}, "temperature"),
         ({"temperature": float("nan")}, "temperature"),
+        # Too large for a float: refused by range, never an OverflowError.
+        ({"temperature": 10**400}, "temperature must be at least 0 and at most 2"),
+        ({"top_k": 10**400}, "top_k must be at least 0 and at most 2147483647"),
     ],
 )
 def test_validate_refuses_out_of_range_values_naming_the_field(

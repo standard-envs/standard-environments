@@ -101,6 +101,10 @@ class JobGatewayRoute(Base):
     model_sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
     model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
     model_sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The same, for a self-hosted judge whose deployment samples the grading calls.
+    judge_model_sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
+    judge_model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
+    judge_model_sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )
@@ -147,3 +151,13 @@ class JobGatewayRoute(Base):
     def model_sampling(self, values: SamplingValues | None) -> None:
         """Freeze the whole of the model's sampling on this route."""
         write_sampling(self, "model_sampling_", values)
+
+    @property
+    def judge_model_sampling(self) -> SamplingValues | None:
+        """The self-hosted judge's sampling frozen at submission; None when unset."""
+        return read_sampling(self, "judge_model_sampling_")
+
+    @judge_model_sampling.setter
+    def judge_model_sampling(self, values: SamplingValues | None) -> None:
+        """Freeze the whole of the judge model's sampling on this route."""
+        write_sampling(self, "judge_model_sampling_", values)
