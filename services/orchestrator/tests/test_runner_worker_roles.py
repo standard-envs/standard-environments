@@ -149,6 +149,47 @@ async def test_runner_worker_registers_only_trusted_build_execution(
     assert registered["activities"] == ["runner"]
 
 
+async def test_signer_announces_readiness_after_worker_start(monkeypatch, tmp_path):
+    """Systemd readiness follows successful Temporal connection and worker startup."""
+    from ge_orchestrator import runner_main
+
+    settings = signing_settings(tmp_path, monkeypatch)
+    connection, worker = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
+    )
+    monkeypatch.setattr(
+        runner_main, "RunnerImageActivities", lambda: SimpleNamespace(prepare="runner")
+    )
+
+    def ready():
+        """Reject an announcement before the worker has entered its context."""
+        connection.assert_awaited_once()
+        worker.return_value.__aenter__.assert_awaited_once()
+
+    notification = MagicMock(side_effect=ready)
+    monkeypatch.setattr(runner_main, "notify_ready", notification, raising=False)
+    await runner_main.run()
+    notification.assert_called_once()
+
+
+async def test_failed_connection_never_announces_readiness(monkeypatch, tmp_path):
+    """A connection failure keeps systemd startup failed rather than active."""
+    from ge_orchestrator import runner_main
+
+    settings = signing_settings(tmp_path, monkeypatch)
+    connection, _ = install_worker(monkeypatch, runner_main, settings)
+    monkeypatch.setattr(
+        "ge_orchestrator.runner_build_executor.get_settings", lambda: settings
+    )
+    connection.side_effect = RuntimeError("connection failed")
+    notification = MagicMock()
+    monkeypatch.setattr(runner_main, "notify_ready", notification, raising=False)
+    with pytest.raises(RuntimeError, match="connection failed"):
+        await runner_main.run()
+    notification.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "failure",
     [

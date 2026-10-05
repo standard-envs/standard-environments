@@ -14,9 +14,9 @@ sources:
   - "infra/temporal/README.md"
   - resource: "infra/control-plane/modules/temporal-server/main.tf"
 verified:
-  by: "claude/temporal-tailscale-dns"
-  at: "2026-10-03T10:10:33Z"
-  method: "Read step 4 against infra/temporal/provision.sh; test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: tls.sh key identifiers (2026-10-02): new paragraph on the explicit subjectKeyIdentifier/authorityKeyIdentifier and the OpenSSL 4 cause; read against infra/temporal/tls.sh (leaf extensions and the CA's -addext); test_temporal_tls_script red under OpenSSL 4.0.3 before, green after."
+  by: "codex/existing-host-runner-signer"
+  at: "2026-10-04T20:12:49Z"
+  method: "Existing-permission retry (2026-10-04): read the repair passages against the attended installer. The real-Git retry regression fails on e5f38e327; 16 installer checks pass locally with three Linux skips, and all 19 pass on the existing Linux VM after that regression fails on prior source. Outside private-file canary mode and bytes stay unchanged. No new live activation, build, trial or whole-note verification is attested. Earlier: Restrictive umask review (2026-10-04): read only the corrected activation-retention and deployment-permission passages against provision.sh and the unchanged real-Git repeat regression. Two new shell/Git permission regressions failed on published source and pass with explicit known_hosts mode/group plus non-secret checkout umask. 15 installer checks pass locally with three Linux skips; all 18 pass on the existing Linux VM after the two prior-source regressions fail there. This entry does not attest a new live activation, build, trial or whole-note verification. Earlier: Repeat install retention (2026-10-04): read the same-revision retention passage against the provisioner removal guard. The real-Git repeat-install regression fails on prior source; 13 installer checks pass locally with three Linux-only skips, and all 16 pass on Linux after its prior-source regression fails. Reinstalling the active revision preserves rollback checkouts; genuine upgrades still prune and uv cache cleanup still runs. This tests installer behavior only, not a new live activation, build, trial or whole-note verification. Earlier: Managed release retention (2026-10-04): read the changed installer retention passages against provision.sh. The real-Git retention regression fails on prior source; 12 installer checks pass locally, with three Linux-only checks skipped. On Linux, three new regressions fail on prior source and all 15 installer checks pass after the fix. Current and preceding registered managed revisions survive; protected paths remain untouched, cleanup failures warn, and readiness failure skips cleanup. This tests installer behavior only, not a signer restart, build, trial or whole-note verification. Earlier: Cache warning (2026-10-04): a fresh real-shell regression failed when cleanup returned 1 after healthy activation; nine installer checks pass locally, two Linux activation checks skipped; all eleven pass on Linux after the regression failed there. Failed cache pruning reports a warning while preserving activation success; failed readiness still fails and skips pruning. This tests the installer only; the running signer code is unchanged. Earlier: Existing-host feedback (2026-10-04): read only changed signer installation, trust-version and Temporal metadata-isolation passages against the attended provisioner, fetch_trust, units and nft policy. 244 focused checks passed locally; three Linux-only checks were skipped there. On Linux, seven metadata-isolation regressions failed on prior source and all eight checks passed after the fix, including real IPv4/IPv6 HTTP and DNS-over-TCP probes in a fresh network namespace. All nine attended installer checks passed on Linux; three prior-source installer regressions and separate interpreter/prune regressions failed before fixes. Automatic application updating was removed; image builds still fetch reviewed main on demand. Root, proxy and signer remain trusted metadata principals. This entry does not attest final runtime rollout, a new build/trial, reboot or whole-note verification. Earlier: Rejection-write failure (2026-10-04): the Linux /dev/full regression failed on b1e3c2fdb and passes after restoring the old link before a guarded marker write; all nine release/provision checks pass. Existing-host update b1e3c2fdb activated as 37512@ge-dev-temporal; Type=notify waited 41 seconds for Temporal startup, service restarts remain zero, and matching signer trust, metadata credential renewal, Cloud Build list access, private registry inspection and both fresh poller types passed again. No build, trial or whole-note verification is attested. Earlier: Review fixes (2026-10-04): read only signer update, readiness and trust-rotation passages against the current scripts, Type=notify unit and runner_main. 218 focused tests passed locally; four Linux release tests were skipped there. On existing Linux, three new regressions failed on prior scripts and all eight release/provision checks passed with fixed scripts. Actual rename-then-interruption trust regression failed before its fix; six trust checks pass. Unix readiness datagram and worker-context ordering checks pass. Reviewed-main installer authority is documented as a remaining TM-17/TM-24 risk, not sandboxing or formal risk acceptance. These checks launch no build or trial and do not attest new runtime activation or whole-note verification. Earlier: Production signer activation (2026-10-04): existing ge-dev-temporal serves both ge-runner-images poller types as 35777@ge-dev-temporal. Matching Secret Manager signer trust, VM metadata controller credential renewal, private registry inspection, Cloud Build list access and enabled signer/release timer passed live. Main API readiness and worker state/restart count passed. Three real-Git Linux release checks passed after failing on prior scripts; systemd rejected the old SSH assignment and accepted the corrected unit. Mac signer remains disabled. No new trial, reboot or whole-note verification is attested. Earlier: Existing-host signer (2026-10-04): read only the added placement and Mac-independence passages against runner_main, controller_credentials, fetch_trust and the systemd/provision/release assets. Optional controller impersonation regression failed on prior code; 210 focused controller, executor, admission, registry, trust-fetch and role checks passed; key rotation now removes replaced private files. This entry does not attest production startup, the release timer or the whole note. Earlier: Read step 4 against infra/temporal/provision.sh; test_tailscale_never_takes_over_the_vms_dns red then green. Earlier: tls.sh key identifiers (2026-10-02): new paragraph on the explicit subjectKeyIdentifier/authorityKeyIdentifier and the OpenSSL 4 cause; read against infra/temporal/tls.sh (leaf extensions and the CA's -addext); test_temporal_tls_script red under OpenSSL 4.0.3 before, green after."
   details: "Temporal DNS (2026-10-03): provision step 4 says the tailnet join keeps resolv.conf on the metadata resolver, and an already-joined VM is corrected."
   status: pass
 stale_after: "2027-03-25"
@@ -28,6 +28,7 @@ depends_on:
   - "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
 covers:
   - "infra/temporal/**"
+  - "infra/runner-builder/**"
   - "infra/control-plane/modules/temporal-server/**"
   - "infra/control-plane/dev/temporal.tf"
 ---
@@ -47,6 +48,29 @@ admits the main VM's peered app subnet (`10.123.0.0/24`) on 7233 alone
 client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
+
+The same existing VM hosts `ge-runner-image-builder.service` as a separate Unix
+identity, with no Docker daemon. The signer uses VM metadata credentials to
+impersonate the restricted controller, fetches its existing Secret Manager
+halves at explicit numeric versions on each start and polls only `ge-runner-images`. Image builds run on
+fresh managed Cloud Build workers. Contract changes fetch reviewed source without
+updating the signer application. Rare application updates use the attended
+provisioner; it does not depend on a Mac, user OAuth session or new VM.
+Macs are for local development and recovery files only. Follow the
+[signer installation and recovery](../../infra/runner-builder/README.md) when
+installing or updating its host files; Temporal server provisioning stays separate.
+Systemd waits for the signer to enter its Temporal worker context before startup
+succeeds. Host-file updates explicitly restart it and restore the prior checkout
+and unit if startup fails. Successful activation of a different revision keeps
+current and preceding managed checkouts and removes older registered revisions.
+Reinstalling the active revision skips worktree removal, so older registered
+checkouts remain. Both cases prune the uv cache; cleanup failure warns without
+failing activation. The earlier release timer is
+removed during setup. The installer repairs earlier restrictive permissions in the non-secret Git and managed Python deployment trees before preparing the environment; private keys are outside that repair.
+Cloud SQL proxy runs as `ge-cloud-sql-proxy`; Temporal and UI remain `temporal`.
+The existing nft output hook rejects Temporal metadata TCP except DNS on port 53
+for both IP families. Their units prohibit privilege gain. Root, proxy and signer
+users remain inside the metadata/controller trust boundary.
 
 ## First install
 

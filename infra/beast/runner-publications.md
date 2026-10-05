@@ -12,6 +12,13 @@ API and evaluation workers verify Ed25519 v2 receipts against an external public
 PEM. Labels establish compatibility; the signature authorizes adoption of the
 verified immutable digest. Unsigned results and legacy v1 receipts refuse.
 
+Production uses the existing `ge-dev-temporal` VM and existing Cloud Build
+resources. Macs are local development and recovery hosts only; no production
+process or credential refresh depends on them. The signer fetches its existing
+Secret Manager halves at every start and refreshes controller impersonation
+from VM metadata. See [production installation and recovery](../runner-builder/README.md).
+The protocol and role requirements below also apply to other installations.
+
 ## Provision the controller and managed build role
 
 1. Keep the dataset orchestrator and catalog scripts on the catalog host.
@@ -182,8 +189,11 @@ Boot stops an existing release watcher before provisioning; running containers
 stay up. Missing or malformed secrets preserve Compose and leave that watcher
 stopped. Successful boot restarts it only after all files are installed.
 After repairing a failed secret fetch, rerun metadata startup to resume releases.
-This key installation does not start the dedicated signer; its service and
-managed-build configuration remain prerequisites for automatic preparation.
+Main-VM key installation does not start the signer. The existing Temporal VM's
+signer service fetches its private publication and public admission halves
+before startup from explicit matching secret versions; runtime credentials stay on that VM.
+Image contract changes fetch reviewed source for managed builds automatically.
+Rare signer application updates use the attended existing-host provisioner.
 
 Create the service account and its key directory on the runner host, then run
 the helper as that account from the release checkout:

@@ -470,12 +470,13 @@ async def test_dataset_whose_every_task_is_unpublished_exits_nonzero(
 async def test_race_recovery_does_not_converge_when_every_task_is_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With nothing to import, an integrity error is real and is not hidden."""
-    with pytest.raises(sa.exc.IntegrityError):
-        await _race_with_skipped(tmp_path, monkeypatch, skipped=3)
+    """With nothing to import, an integrity error is real: reported, not converged."""
+    assert await _race_with_skipped(tmp_path, monkeypatch, skipped=3) == 1
+    [report] = json.loads((tmp_path / "report.json").read_text())["datasets"]
+    assert [issue["code"] for issue in report["quarantined"]] == ["import_error"]
 
 
-async def test_unrelated_integrity_error_is_not_hidden_by_race_recovery(
+async def test_unrelated_integrity_error_is_reported_not_raised_by_race_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dataset = _dataset("example/a")
@@ -522,9 +523,11 @@ async def test_unrelated_integrity_error_is_not_hidden_by_race_recovery(
         ]
     )
 
-    with pytest.raises(sa.exc.IntegrityError):
-        await cli._run_cli_runs(args)
-    assert not report_path.exists()
+    assert await cli._run_cli_runs(args) == 1
+    [report] = json.loads(report_path.read_text())["datasets"]
+    [issue] = report["quarantined"]
+    assert issue["code"] == "import_error"
+    assert "IntegrityError" in issue["detail"]
 
 
 async def test_default_command_only_plans_and_atomically_replaces_report(
@@ -881,3 +884,143 @@ async def test_existing_publication_evidence_without_target_stops_before_invento
         ]
     )
     assert await cli._run_cli_runs(args) == 2
+
+
+async def test_one_dataset_failing_mid_batch_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A storage error in one dataset is a coded issue; the rest import and report."""
+
+    @asynccontextmanager
+    async def scope():
+        """One shared fake session scope."""
+        yield object()
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Two datasets, the first of which will fail."""
+        return CliRunInventory((_dataset("example/a"), _dataset("example/b")), ())
+
+    async def apply(session, dataset, actor, **kwargs: object):
+        """Fail the first dataset the way a missing storage object does."""
+        if dataset.catalog_dataset_id == "example/a":
+            raise FileNotFoundError("no object for sha256:" + "e" * 64)
+        return _report(dataset.catalog_dataset_id, dry_run=False)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "_ensure_user", lambda session, user_id: _admin())
+    monkeypatch.setattr(cli, "apply_cli_run_import", apply)
+    report_path = tmp_path / "report.json"
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--apply",
+            "--report",
+            str(report_path),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 1
+    by_id = {
+        report["catalog_dataset_id"]: report
+        for report in json.loads(report_path.read_text())["datasets"]
+    }
+    [issue] = by_id["example/a"]["quarantined"]
+    assert issue["code"] == "import_error"
+    assert issue["detail"].startswith("FileNotFoundError: no object for sha256:")
+    assert by_id["example/b"]["created_runs"] == 3
+    assert by_id["example/b"]["quarantined"] == []
+
+
+async def test_dry_run_failure_in_one_dataset_still_plans_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planning error is a coded issue for that dataset and the report is written."""
+
+    @asynccontextmanager
+    async def scope():
+        """One shared fake session scope."""
+        yield object()
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Two datasets, the first of which fails to plan."""
+        return CliRunInventory((_dataset("example/a"), _dataset("example/b")), ())
+
+    async def plan(session, selected, actor, **kwargs: object):
+        """Fail the first dataset like a database error would."""
+        if selected.catalog_dataset_id == "example/a":
+            raise RuntimeError("database went away")
+        return _report(selected.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    report_path = tmp_path / "report.json"
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(report_path),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 1
+    by_id = {
+        report["catalog_dataset_id"]: report
+        for report in json.loads(report_path.read_text())["datasets"]
+    }
+    [issue] = by_id["example/a"]["quarantined"]
+    assert issue["code"] == "import_error"
+    assert issue["detail"] == "RuntimeError: database went away"
+    assert by_id["example/b"]["would_create_runs"] == 3
+
+
+async def test_dry_run_session_close_failure_leaves_one_failed_report_and_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A database error on closing the session never leaves a planned report too."""
+
+    @asynccontextmanager
+    async def scope():
+        """A session whose close fails."""
+        yield object()
+        raise RuntimeError("close failed")
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """One dataset."""
+        return CliRunInventory((_dataset("example/a"),), ())
+
+    async def plan(session, selected, actor, **kwargs: object):
+        """Plan successfully."""
+        return _report(selected.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    report_path = tmp_path / "report.json"
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--report",
+            str(report_path),
+        ]
+    )
+
+    with caplog.at_level("ERROR"):
+        assert await cli._run_cli_runs(args) == 1
+
+    [report] = json.loads(report_path.read_text())["datasets"]
+    assert [issue["code"] for issue in report["quarantined"]] == ["import_error"]
+    assert "close failed" in caplog.text and "Traceback" in caplog.text

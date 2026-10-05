@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import configparser
+import os
+import subprocess
 from pathlib import Path
+
+import pytest
 
 PROVISION = Path(__file__).resolve().parents[3] / "infra" / "temporal" / "provision.sh"
 
@@ -16,3 +21,64 @@ def test_tailscale_never_takes_over_the_vms_dns() -> None:
     assert f'"${{bin}}/tailscale" up --authkey "${{key}}" {joined}' in script
     # An already-joined VM is corrected too, since `up` runs only on first join.
     assert '"${bin}/tailscale" set --accept-dns=false' in script
+
+
+def _service(name: str) -> configparser.SectionProxy:
+    """Read the actual systemd service security and identity configuration."""
+    configuration = configparser.ConfigParser(interpolation=None)
+    configuration.read(PROVISION.parent / f"{name}.service")
+    return configuration["Service"]
+
+
+def test_proxy_uid_is_created_before_installing_the_dedicated_service(tmp_path) -> None:
+    """The proxy runs with its provisioned UID instead of the metadata-blocked UID."""
+    script = PROVISION.read_text()
+    creation = script.split("id temporal", 1)[1].split("install -d", 1)[0]
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    calls = tmp_path / "users"
+    for name, body in {
+        "id": "exit 1\n",
+        "useradd": f'echo "$*" >> "{calls}"\n',
+    }.items():
+        executable = commands / name
+        executable.write_text("#!/bin/sh\n" + body)
+        executable.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\nchanged() { :; }\nid temporal" + creation],
+        env={**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    proxy_uid = _service("cloud-sql-proxy")["User"]
+    assert _service("temporal-server")["User"] == "temporal"
+    assert _service("temporal-ui")["User"] == "temporal"
+    assert proxy_uid != _service("temporal-server")["User"]
+    assert proxy_uid != _service("temporal-ui")["User"]
+    assert calls.read_text().splitlines() == [
+        "--system --home /var/lib/temporal --shell /usr/sbin/nologin temporal",
+        f"--system --home /var/lib/{proxy_uid} --shell /usr/sbin/nologin {proxy_uid}",
+    ]
+    assert script.index(f"id {proxy_uid}") < script.index(
+        'place "${here}/${unit}.service"'
+    )
+
+
+@pytest.mark.parametrize("name", ["cloud-sql-proxy", "temporal-server", "temporal-ui"])
+def test_metadata_isolation_services_cannot_gain_another_uid(name: str) -> None:
+    """Privileged executables cannot escape the service socket UID rules."""
+    assert _service(name).getboolean("NoNewPrivileges")
+
+
+@pytest.mark.parametrize("name", ["temporal-server", "temporal-ui"])
+def test_temporal_requires_the_metadata_firewall_before_starting(name: str) -> None:
+    """A boot or failed firewall must not start an unguarded Temporal process."""
+    configuration = configparser.ConfigParser(interpolation=None)
+    configuration.read(PROVISION.parent / f"{name}.service")
+    for dependency in ("Requires", "After"):
+        assert "tailnet-firewall.service" in configuration["Unit"][dependency].split()
+    script = PROVISION.read_text()
+    assert script.index("systemctl restart tailnet-firewall") < script.index(
+        "systemctl enable --now cloud-sql-proxy"
+    )

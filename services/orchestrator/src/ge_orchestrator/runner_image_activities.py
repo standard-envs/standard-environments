@@ -13,7 +13,6 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import google.auth
 from google.auth.transport.requests import Request
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -36,6 +35,7 @@ from ge_core.runner_publications import (
 )
 
 from .runner_build_executor import remote_build
+from .runner_cloud_build import controller_credentials
 
 
 async def command(
@@ -94,9 +94,8 @@ class RunnerImageActivities:
             return await self._inspect_registry(
                 request, reference, root, env, trusted_only=trusted_only
             )
-        credentials, _ = await asyncio.to_thread(
-            google.auth.default,
-            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        credentials = await asyncio.to_thread(
+            controller_credentials, get_settings().runner_publication.cloud_build
         )
         await asyncio.to_thread(credentials.refresh, Request())
         if not isinstance(credentials.token, str) or not credentials.token:

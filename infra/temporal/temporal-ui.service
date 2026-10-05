@@ -1,9 +1,11 @@
 [Unit]
 Description=Temporal web UI
-After=temporal-server.service
+After=temporal-server.service tailnet-firewall.service
+Requires=tailnet-firewall.service
 
 [Service]
 User=temporal
+NoNewPrivileges=true
 WorkingDirectory=/etc/temporal-ui
 ExecStart=/opt/temporal/bin/ui-server --root /etc/temporal-ui --env production start
 Restart=always

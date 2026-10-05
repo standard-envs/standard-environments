@@ -55,6 +55,7 @@ install_from_tarball() {
 }
 
 id temporal >/dev/null 2>&1 || { useradd --system --home /var/lib/temporal --shell /usr/sbin/nologin temporal; changed "user temporal"; }
+id ge-cloud-sql-proxy >/dev/null 2>&1 || { useradd --system --home /var/lib/ge-cloud-sql-proxy --shell /usr/sbin/nologin ge-cloud-sql-proxy; changed "user ge-cloud-sql-proxy"; }
 install -d -m 0755 "${bin}" /etc/temporal/config /etc/temporal-ui/config
 install -d -m 0700 "${cache}"
 
@@ -106,6 +107,16 @@ for unit in cloud-sql-proxy temporal-server temporal-ui; do
 done
 systemctl daemon-reload
 
+# Before the join, so the tailnet never sees more than 7233.
+before="$(cat /etc/temporal/tailnet.nft 2>/dev/null || true)"
+place "${here}/tailnet.nft" /etc/temporal/tailnet.nft 0644
+place "${here}/tailnet-firewall.service" /etc/systemd/system/tailnet-firewall.service 0644
+systemctl daemon-reload
+systemctl enable tailnet-firewall >/dev/null 2>&1
+if [[ "${before}" != "$(cat /etc/temporal/tailnet.nft)" ]] || ! systemctl is-active --quiet tailnet-firewall; then
+  systemctl restart tailnet-firewall
+fi
+
 wait_for_port() {
   for _ in $(seq 1 60); do
     (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
@@ -156,16 +167,6 @@ for _ in $(seq 1 30); do cli operator cluster health >/dev/null 2>&1 && break; s
 if ! cli operator namespace describe --namespace "${NAMESPACE}" >/dev/null 2>&1; then
   cli operator namespace create --namespace "${NAMESPACE}" --retention "${RETENTION}"
   changed "namespace ${NAMESPACE}"
-fi
-
-# Before the join, so the tailnet never sees more than 7233.
-before="$(cat /etc/temporal/tailnet.nft 2>/dev/null || true)"
-place "${here}/tailnet.nft" /etc/temporal/tailnet.nft 0644
-place "${here}/tailnet-firewall.service" /etc/systemd/system/tailnet-firewall.service 0644
-systemctl daemon-reload
-systemctl enable tailnet-firewall >/dev/null 2>&1
-if [[ "${before}" != "$(cat /etc/temporal/tailnet.nft)" ]] || ! systemctl is-active --quiet tailnet-firewall; then
-  systemctl restart tailnet-firewall
 fi
 
 # The tailnet join waits for an operator to add the key's first version.

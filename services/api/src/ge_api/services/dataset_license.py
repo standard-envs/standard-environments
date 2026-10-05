@@ -8,10 +8,53 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-_LICENSE_HEADING = re.compile(
-    r"^\s{0,3}(?:#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$", re.IGNORECASE
+# A plain line, a heading, or the list item bundle READMEs use ("- License: MIT").
+_LICENSE_MARKER = re.compile(
+    r"^\s{0,3}(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]\s*(.+?)\s*#*\s*$",
+    re.IGNORECASE,
 )
+# How a marker line or a licence table row begins, for a line too long to parse.
+_MARKER_START = re.compile(
+    r"\s{0,3}(?:(?:[-*+]\s+|#{1,6}\s*)?license\s*[:/]|\|?\s*license\s*\|)",
+    re.IGNORECASE,
+)
+_FENCE_RUN = re.compile(r" {0,3}(`{3,}|~{3,})")
 _MARKDOWN_LINK = re.compile(r"^\[([^\]]+)\]\([^)]*\)$")
+_CODE_SPAN = re.compile(r"`([^`]+)`")
+#: A marker is one short line; a longer one is skipped, which also bounds the
+#: time the patterns above can spend on padding inside an admitted README.
+_MAX_MARKER_LINE_CHARS = 500
+# Every word a source note may use. "MIT (upstream LICENSE)" says where the id
+# was read; any other word could qualify the licence, so the marker stays unresolved.
+# Review note: a note that repeats the id ("MIT (see MIT-README.md)") stays
+# unresolved too. Admitting it means reading the note as a licence statement, which
+# is how "MIT (or GPL-3.0)" once resolved to MIT; the README line is a one-word edit.
+_SOURCE_NOTE_WORDS = frozenset(
+    {
+        "card",
+        "dataset",
+        "declared",
+        "file",
+        "from",
+        "frontmatter",
+        "hf",
+        "hub",
+        "huggingface",
+        "in",
+        "its",
+        "licence",
+        "license",
+        "on",
+        "per",
+        "readme",
+        "repo",
+        "repository",
+        "see",
+        "source",
+        "the",
+        "upstream",
+    }
+)
 
 #: The candidate filenames this extractor reads, shared with the admission
 #: side (ticket 134 P2-a) so both name the same evidence in one place.
@@ -21,6 +64,13 @@ LICENSE_EVIDENCE_FILENAMES: tuple[str, ...] = (
     "LICENSE.md",
     "LICENSE.txt",
 )
+
+_EVIDENCE_NAMES = frozenset(name.casefold() for name in LICENSE_EVIDENCE_FILENAMES)
+#: Hosts a note may cite a repository under (`github.com/owner/repo`).
+_SOURCE_HOSTS = frozenset({"github.com", "gitlab.com", "huggingface.co"})
+# What a source note may hold outside its code spans, and one part of a cited path.
+_NOTE_PROSE = re.compile(r"[\w\s,.;:'\"-]*")
+_PATH_SEGMENT = re.compile(r"[\w.-]+")
 
 # Conservative: unambiguous SPDX identifiers and common spellings only, never
 # a fuzzy or partial match.
@@ -62,7 +112,16 @@ _SPDX_ALIASES: dict[str, str] = {
     "cc0": "CC0-1.0",
     "cc-by-4.0": "CC-BY-4.0",
     "cc-by-sa-4.0": "CC-BY-SA-4.0",
+    "cc-by-nc-4.0": "CC-BY-NC-4.0",
+    "cc-by-nc-nd-4.0": "CC-BY-NC-ND-4.0",
 }
+
+#: A licence id standing as a word of its own inside a longer name (`GPL-3.0.txt`).
+_LICENSE_ID_WORD = re.compile(
+    "(?<![a-z0-9])(?:"
+    + "|".join(map(re.escape, sorted(_SPDX_ALIASES, key=len, reverse=True)))
+    + ")(?![a-z0-9])"
+)
 
 # Checked only against a LICENSE file's own canonical grant text, never a
 # title alone. Order matters: a superset text must come first (LGPL, BSD-4/3).
@@ -193,14 +252,31 @@ def _license_file_match(
 
 
 def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous | None:
-    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None.
-    Covers two different READMEs and two markers in one README alike."""
+    """Collect every README marker; two that disagree are `AMBIGUOUS`, not None, and
+    so is a resolved marker beside one whose value cannot be read."""
     candidates: list[LicenseCandidate] = []
+    unresolved = False
     for path in sorted(readmes):
+        fence = ""
         for line in readmes[path].splitlines():
-            heading = _LICENSE_HEADING.fullmatch(line)
+            # A fenced block is an example, so no line inside one is a marker. Only
+            # a bare run of the opener's character, at least as long, closes it.
+            opened = _FENCE_RUN.match(line[:64])
+            run = opened.group(1) if opened else ""
+            if fence:
+                fence = "" if run.startswith(fence) and line.strip() == run else fence
+                continue
+            if run:
+                fence = run
+                continue
+            if len(line) > _MAX_MARKER_LINE_CHARS:
+                # Too long to read, but a licence line all the same.
+                unresolved = unresolved or bool(_MARKER_START.match(line[:64]))
+                continue
+            heading = _LICENSE_MARKER.fullmatch(line)
             if heading is not None:
                 expression = _resolve_alias(heading.group(1))
+                unresolved = unresolved or expression is None
                 if expression is not None:
                     candidates.append(
                         LicenseCandidate(expression, f"readme.heading.license:{path}")
@@ -210,13 +286,14 @@ def _marker_license(readmes: Mapping[str, str]) -> LicenseCandidate | _Ambiguous
             if len(cells) != 2 or cells[0].casefold() != "license" or not cells[1]:
                 continue
             expression = _resolve_alias(cells[1])
+            unresolved = unresolved or expression is None
             if expression is not None:
                 candidates.append(
                     LicenseCandidate(expression, f"readme.table.license:{path}")
                 )
     if not candidates:
         return None
-    if len({candidate.expression for candidate in candidates}) > 1:
+    if unresolved or len({candidate.expression for candidate in candidates}) > 1:
         return AMBIGUOUS
     return candidates[0]
 
@@ -240,9 +317,51 @@ def _signature_license(text: str) -> str | _Ambiguous | None:
 
 
 def _resolve_alias(value: str) -> str | None:
-    stripped = value.strip()
+    """Resolve one SPDX id, optionally a code span, with at most one source note.
+    Text after the note, or a note that does more than cite a source, is no match."""
+    stripped = value.strip().rstrip(".")
+    opening = stripped.rfind("(")
+    if stripped.endswith(")") and opening > 0 and stripped[opening - 1].isspace():
+        note = stripped[opening + 1 : -1]
+        if ")" in note or not _is_source_note(note):
+            return None
+        stripped = stripped[:opening].strip()
     link = _MARKDOWN_LINK.fullmatch(stripped)
     if link is not None:
         stripped = link.group(1).strip()
-    normalized = stripped.rstrip(".").casefold()
-    return _SPDX_ALIASES.get(normalized)
+    span = _CODE_SPAN.fullmatch(stripped)
+    if span is not None:
+        stripped = span.group(1).strip()
+    return _SPDX_ALIASES.get(stripped.rstrip(".").casefold())
+
+
+def _is_source_note(note: str) -> bool:
+    """True when a note only cites where the id was read: source words, and code
+    spans that are source words or a path to a README or LICENSE file."""
+    folded = note.casefold()
+    spans = _CODE_SPAN.findall(folded)
+    prose = _source_words(_CODE_SPAN.sub(" ", folded))
+    if prose is None or not (prose or spans):
+        return False
+    return all(map(_cites_a_source, spans))
+
+
+def _source_words(text: str) -> list[str] | None:
+    """The words of text that is source words and plain punctuation, else None: a
+    symbol fails it, and a digit or a word in another script is a word."""
+    words = re.findall(r"\w+", text)
+    if _NOTE_PROSE.fullmatch(text) and all(w in _SOURCE_NOTE_WORDS for w in words):
+        return words
+    return None
+
+
+def _cites_a_source(span: str) -> bool:
+    """True for source words, or a locator with no licence id among its parts: a
+    path that ends in an evidence file name, or one under a known source host."""
+    parts = span.split("/")
+    if len(parts) == 1:
+        return span in _EVIDENCE_NAMES or bool(_source_words(span))
+    return (parts[-1] in _EVIDENCE_NAMES or parts[0] in _SOURCE_HOSTS) and all(
+        _PATH_SEGMENT.fullmatch(part) and not _LICENSE_ID_WORD.search(part)
+        for part in parts
+    )

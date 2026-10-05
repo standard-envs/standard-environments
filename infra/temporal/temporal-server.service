@@ -1,10 +1,11 @@
 [Unit]
 Description=Temporal server (all services, one node)
-After=cloud-sql-proxy.service
-Requires=cloud-sql-proxy.service
+After=cloud-sql-proxy.service tailnet-firewall.service
+Requires=cloud-sql-proxy.service tailnet-firewall.service
 
 [Service]
 User=temporal
+NoNewPrivileges=true
 WorkingDirectory=/etc/temporal
 ExecStart=/opt/temporal/bin/temporal-server --root /etc/temporal --config config --env production --allow-no-auth start
 Restart=always

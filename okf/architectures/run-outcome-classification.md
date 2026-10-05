@@ -439,6 +439,13 @@ The benchmark detail page labels its second task-taxonomy axis Capability in
 the facet group and task table. This display change leaves completed-grade
 selection and run projections unchanged.
 
+The benchmark detail page shows the publication's licence as a header chip
+when one is recorded, and its provenance block reads `licence: not recorded`
+when the stored value is `UNKNOWN`; the benchmark-library card still shows a
+licence chip only for a recorded one. This is publication metadata
+(`okf/architectures/dataset-loading-pipeline.md`): completed-grade selection
+and run projections are unchanged.
+
 The benchmark-library card's **Show leaderboard** disclosure renders only the
 strict community leaderboard, which admits complete-publication rounds with a
 comparable persisted configuration identity. Each row averages one primary

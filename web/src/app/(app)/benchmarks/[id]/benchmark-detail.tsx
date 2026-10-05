@@ -358,6 +358,8 @@ function BenchmarkDetailForDataset({
     });
   }
 
+  const license = knownLicense(dataset.data?.provenance.licenseExpression ?? null);
+
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
@@ -371,6 +373,7 @@ function BenchmarkDetailForDataset({
         meta={
           <>
             {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
+            {license ? <Chip title="licence">{license}</Chip> : null}
             {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
           </>
         }
@@ -817,10 +820,12 @@ function BenchmarkDetailForDataset({
       {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
-          {knownLicense(dataset.data.provenance.licenseExpression) ? (
+          <dt className="text-faint">licence</dt>
+          <dd className={license ? undefined : "text-faint"}>
+            {license ?? "not recorded"}
+          </dd>
+          {license ? (
             <Fragment>
-              <dt className="text-faint">licence</dt>
-              <dd>{dataset.data.provenance.licenseExpression}</dd>
               <dt className="text-faint">licence source</dt>
               <dd>{dataset.data.provenance.licenseSource ?? "—"}</dd>
             </Fragment>

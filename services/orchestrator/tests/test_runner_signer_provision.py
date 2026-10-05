@@ -1,0 +1,475 @@
+"""Exercise Git's real private-fork URL rewriting used by production frozen setup."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.parametrize("suffix", ["", ".git"])
+def test_frozen_harbor_urls_use_the_vm_read_only_identity(tmp_path, suffix):
+    """uv.lock and controller bundles spell the same fork with different suffixes."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    content = script.read_text().split("cat >\"${config}/gitconfig\" <<'EOF'\n", 1)[1]
+    config = tmp_path / "gitconfig"
+    config.write_text(content.split("\nEOF", 1)[0] + "\n")
+    result = subprocess.run(
+        [
+            "git",
+            "ls-remote",
+            "--get-url",
+            "https://github.com/davidbzyk/harbor-patches" + suffix,
+        ],
+        env={
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert (
+        result.stdout.strip()
+        == "git@ge-runner-harbor:davidbzyk/harbor-patches" + suffix
+    )
+
+
+def _git(path, *args):
+    """Run real Git only within the isolated seed and bare source fixtures."""
+    return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+
+
+def test_provision_sync_uses_reviewed_candidate_python_version(tmp_path):
+    """The actual uv command follows the reviewed checkout's interpreter pin."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    sync = (
+        "/opt/ge-runner/bin/uv sync"
+        + script.read_text()
+        .split("/opt/ge-runner/bin/uv sync", 1)[1]
+        .split("# Reuse", 1)[0]
+    )
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / ".python-version").write_text("3.15.1\n")
+    calls, uv = tmp_path / "calls", tmp_path / "uv"
+    uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n')
+    uv.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\n" + sync.replace("/opt/ge-runner/bin/uv", str(uv)),
+        ],
+        env={**os.environ, "RELEASE": str(candidate)},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert calls.read_text().splitlines() == [
+        "sync",
+        "--project",
+        str(candidate),
+        "--package",
+        "ge-orchestrator",
+        "--frozen",
+        "--no-dev",
+        "--python",
+        "3.15.1",
+        "--quiet",
+    ]
+
+
+def test_existing_source_imports_new_reviewed_seed_revision(tmp_path):
+    """An existing bare source receives the reviewed seed before worktree creation."""
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    _git(seed, "config", "user.email", "test@example.test")
+    _git(seed, "config", "user.name", "Test")
+    (seed / "reviewed").write_text("first revision")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-qm", "first revision")
+    source = tmp_path / "source.git"
+    _git(tmp_path, "clone", "--bare", "-q", str(seed), str(source))
+    (seed / "reviewed").write_text("updated reviewed revision")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-qm", "updated reviewed revision")
+    revision = _git(seed, "rev-parse", "HEAD")
+    absent = subprocess.run(
+        ["git", "-C", str(source), "cat-file", "-e", revision],
+        capture_output=True,
+    )
+    assert absent.returncode != 0
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    setup = script.read_text().split(
+        'revision=$(git -C "${RELEASE}" rev-parse HEAD)', 1
+    )[1]
+    setup = (
+        'revision=$(git -C "${RELEASE}" rev-parse HEAD)'
+        + setup.split("curl -fsSL", 1)[0]
+    )
+    pool = tmp_path / "releases"
+    python_install = tmp_path / "python-install"
+    python_install.mkdir()
+    setup = setup.replace("/srv/ge-runner-source.git", str(source))
+    setup = setup.replace("/srv/ge-runner-releases", str(pool))
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + setup],
+        env={
+            **os.environ,
+            "RELEASE": str(seed),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "releases": str(pool),
+            "UV_PYTHON_INSTALL_DIR": str(python_install),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert _git(source, "cat-file", "-t", revision) == "commit"
+    assert _git(pool / revision, "rev-parse", "HEAD") == revision
+    assert (pool / revision / "reviewed").read_text() == "updated reviewed revision"
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_provision_restarts_running_signer_with_updated_unit(provision_activation_host):
+    """Installing a new unit updates the already-running signer process too."""
+    executable, env, current, _, installed, active, calls, _ = provision_activation_host
+    env["FAIL_CANDIDATE"] = "0"
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert (
+        active.read_text()
+        == (Path(env["here"]) / "ge-runner-image-builder.service").read_text()
+    )
+    assert current.resolve() == Path(env["RELEASE"])
+    assert {unit.name for unit in installed.iterdir()} == {
+        "ge-runner-image-builder.service"
+    }
+    assert calls.read_text().splitlines() == [
+        "daemon-reload",
+        "enable ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+        "uv cache prune",
+    ]
+
+
+@pytest.fixture
+def provision_activation_host(tmp_path):
+    """Run the actual activation transaction with old checkout and installed units."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    content = script.read_text()
+    marker = (
+        "previous_release="
+        if "previous_release=" in content
+        else 'ln -sfn "${RELEASE}"'
+    )
+    activation = marker + content.split(marker, 1)[1]
+    old, candidate = tmp_path / "old", tmp_path / "candidate"
+    old.mkdir()
+    candidate.mkdir()
+    current = tmp_path / "current"
+    current.symlink_to(old)
+    installed, units, cache, bindir = (
+        tmp_path / name for name in ("installed", "units", "cache", "bin")
+    )
+    for directory in (installed, units, cache, bindir):
+        directory.mkdir()
+    for name in (
+        "ge-runner-image-builder.service",
+        "ge-runner-release.service",
+        "ge-runner-release.timer",
+    ):
+        if name == "ge-runner-image-builder.service":
+            (installed / name).write_text("previous " + name)
+            (units / name).write_text((script.parent / name).read_text())
+        else:
+            (units / name).write_text("candidate legacy " + name)
+    calls, active = tmp_path / "calls", tmp_path / "active"
+    active.write_text((installed / "ge-runner-image-builder.service").read_text())
+    control = bindir / "systemctl"
+    control.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{calls}"\n'
+        'if [ "$1" = restart ]; then\n'
+        '  if [ "${FAIL_CANDIDATE:-1}" = 1 ] && '
+        f'[ "$(readlink "{current}")" = "$RELEASE" ]; then\n'
+        f'    echo stopped > "{active}"; exit 1\n'
+        "  fi\n"
+        f'  cp "{installed}/ge-runner-image-builder.service" "{active}"\n'
+        "fi\n"
+    )
+    control.chmod(0o755)
+    uv = bindir / "uv"
+    uv.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "${{UV_CACHE_DIR}}|$*" >> "{cache}/uv-calls"\n'
+        f'echo "uv $*" >> "{calls}"\n'
+        'exit "${FAIL_PRUNE:-0}"\n'
+    )
+    uv.chmod(0o755)
+    activation = activation.replace("/srv/ge-runner-release", str(current))
+    activation = activation.replace("/etc/systemd/system", str(installed))
+    activation = activation.replace("/opt/ge-runner/bin/uv", str(uv))
+    executable = tmp_path / "activate.sh"
+    executable.write_text("set -euo pipefail\n" + activation)
+    source = tmp_path / "source.git"
+    _git(tmp_path, "init", "--bare", "-q", str(source))
+    env = {
+        **os.environ,
+        "source": str(source),
+        "releases": str(tmp_path / "releases"),
+        "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+        "RELEASE": str(candidate),
+        "here": str(units),
+        "cache": str(cache),
+        "UV_CACHE_DIR": str(cache / "uv"),
+    }
+    return executable, env, current, old, installed, active, calls, cache
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="Linux provision host")
+def test_failed_provision_restores_previous_release_and_units(
+    provision_activation_host,
+):
+    """A rejected ready check restores the prior checkout and signer unit."""
+    executable, env, current, old, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    result = subprocess.run(
+        ["bash", str(executable)], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert current.resolve() == old
+    assert {unit.name for unit in installed.iterdir()} == {
+        "ge-runner-image-builder.service"
+    }
+    assert (
+        installed / "ge-runner-image-builder.service"
+    ).read_text() == "previous ge-runner-image-builder.service"
+    assert active.read_text() == "previous ge-runner-image-builder.service"
+    assert calls.read_text().splitlines() == [
+        "daemon-reload",
+        "enable ge-runner-image-builder",
+        "restart ge-runner-image-builder",
+        "daemon-reload",
+        "restart ge-runner-image-builder",
+    ]
+    assert not list(cache.glob("signer-unit.*"))
+    assert not (cache / "uv-calls").exists()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("prune_failed", [False, True])
+def test_provision_prunes_uv_cache_only_after_success(
+    provision_activation_host, failed, prune_failed
+):
+    """Execute the restart boundary; only a successful activation prunes its cache."""
+    executable, env, current, _, installed, active, calls, cache = (
+        provision_activation_host
+    )
+    current.unlink()
+    current.symlink_to(Path(env["RELEASE"]))
+    env["FAIL_CANDIDATE"] = "1" if failed else "0"
+    env["FAIL_PRUNE"] = "1" if prune_failed else "0"
+    boundary = "if ! systemctl restart ge-runner-image-builder; then"
+    tail = boundary + executable.read_text().split(boundary, 1)[1]
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\nprevious_release=\nhad_unit=0\n"
+            f'unit="{installed}/ge-runner-image-builder.service"\n' + tail,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(failed), result.stderr
+    if failed:
+        assert not (cache / "uv-calls").exists()
+        assert not current.is_symlink()
+        assert active.read_text() == "stopped\n"
+    else:
+        assert "runner signer installed on the existing Temporal VM" in result.stdout
+        if prune_failed:
+            assert "runner signer activated; uv cache prune failed" in result.stderr
+        else:
+            assert result.stderr == ""
+        assert calls.read_text().splitlines() == [
+            "restart ge-runner-image-builder",
+            "uv cache prune",
+        ]
+        assert current.resolve() == Path(env["RELEASE"])
+        assert (
+            active.read_text()
+            == (installed / "ge-runner-image-builder.service").read_text()
+        )
+        assert (cache / "uv-calls").read_text().splitlines() == [
+            f"{env['UV_CACHE_DIR']}|cache prune"
+        ]
+
+
+def test_provision_quiesces_legacy_release_timer_before_git_setup(tmp_path):
+    """The removed release automation is stopped before manual checkout mutation."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    content = script.read_text()
+    marker = "for unit in ge-runner-release.timer ge-runner-release.service; do"
+    migration = (
+        marker + content.split(marker, 1)[1].split(': "${RELEASE:', 1)[0]
+        if marker in content
+        else ""
+    )
+    installed, bindir = tmp_path / "installed", tmp_path / "bin"
+    installed.mkdir()
+    bindir.mkdir()
+    active, calls = tmp_path / "active-timer", tmp_path / "calls"
+    active.touch()
+    for name in ("ge-runner-release.timer", "ge-runner-release.service"):
+        (installed / name).write_text("legacy unit")
+    (installed / "ge-runner-image-builder.service").write_text("serving signer")
+    control = bindir / "systemctl"
+    control.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{calls}"\n'
+        'if [ "$1" = cat ]; then\n'
+        f'  test -f "{installed}/$2"; exit $?\n'
+        "fi\n"
+        f'if [ "$1" = disable ]; then rm -f "{active}"; fi\n'
+    )
+    control.chmod(0o755)
+    migration = migration.replace("/etc/systemd/system", str(installed))
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + migration + f'\ntest ! -f "{active}"'],
+        env={**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert {unit.name for unit in installed.iterdir()} == {
+        "ge-runner-image-builder.service"
+    }
+    assert (
+        installed / "ge-runner-image-builder.service"
+    ).read_text() == "serving signer"
+    assert calls.read_text().splitlines() == [
+        "cat ge-runner-release.timer",
+        "disable --now ge-runner-release.timer",
+        "cat ge-runner-release.service",
+        "disable --now ge-runner-release.service",
+        "daemon-reload",
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "none",
+        pytest.param(
+            "readiness",
+            marks=pytest.mark.skipif(
+                os.uname().sysname != "Linux", reason="Linux rollback host"
+            ),
+        ),
+        "cleanup",
+        "registry",
+        "repeat",
+    ],
+)
+def test_provision_retains_only_current_and_previous_managed_worktrees(
+    provision_activation_host, tmp_path, failure
+):
+    """Registered generations prune after readiness while protecting other paths."""
+    executable, env, current, _, installed, active, _, cache = provision_activation_host
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    _git(seed, "config", "user.email", "test@example.test")
+    _git(seed, "config", "user.name", "Test")
+    revisions = []
+    for index in range(3):
+        (seed / "reviewed").write_text(str(index))
+        _git(seed, "add", ".")
+        _git(seed, "commit", "-qm", f"release {index}")
+        revisions.append(_git(seed, "rev-parse", "HEAD"))
+    source = Path(env["source"])
+    _git(source, "fetch", "-q", str(seed), "HEAD")
+    releases = Path(env["releases"])
+    generations = [releases / revision for revision in revisions]
+    outside, custom = tmp_path / "outside", releases / "operator-checkout"
+    link = releases / ("d" * 40)
+    for checkout in [*generations, outside, custom, link]:
+        _git(
+            source,
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            str(checkout),
+            checkout.name if checkout in generations else revisions[0],
+        )
+        (checkout / ".venv").mkdir()
+        (checkout / ".venv/marker").write_text(checkout.name)
+    target = tmp_path / "symlink-target"
+    link.rename(target)
+    link.symlink_to(target, target_is_directory=True)
+    unmanaged = releases / ("e" * 40)
+    unmanaged.mkdir()
+    (unmanaged / "marker").write_text("unregistered")
+    oldest, previous, candidate = generations
+    previous_release = candidate if failure == "repeat" else previous
+    current.unlink()
+    current.symlink_to(candidate)
+    env["RELEASE"] = str(candidate)
+    env["FAIL_CANDIDATE"] = "1" if failure == "readiness" else "0"
+    if failure == "cleanup":
+        _git(source, "worktree", "lock", str(oldest))
+    if failure == "registry":
+        env["source"] = str(tmp_path / "missing-source")
+    backup = tmp_path / "previous-unit"
+    backup.write_text((installed / "ge-runner-image-builder.service").read_text())
+    boundary = "if ! systemctl restart ge-runner-image-builder; then"
+    tail = boundary + executable.read_text().split(boundary, 1)[1]
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\nhad_unit=1\n"
+            f'previous_release="{previous_release}"\n'
+            f'unit="{installed}/ge-runner-image-builder.service"\n'
+            f'backup="{backup}"\n' + tail,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == int(failure == "readiness"), result.stderr
+    assert current.resolve() == (previous if failure == "readiness" else candidate)
+    for checkout in (previous, candidate, outside, custom, link):
+        assert (checkout / ".venv/marker").read_text() == checkout.name
+    assert link.is_symlink()
+    assert (unmanaged / "marker").read_text() == "unregistered"
+    assert _git(source, "rev-parse", "--is-bare-repository") == "true"
+    if failure == "none":
+        assert not oldest.exists()
+        assert str(oldest) not in _git(source, "worktree", "list", "--porcelain")
+        assert result.stderr == ""
+    else:
+        assert (oldest / ".venv/marker").read_text() == oldest.name
+        if failure in ("cleanup", "registry"):
+            assert "runner signer activated; worktree cleanup failed" in result.stderr
+        elif failure == "repeat":
+            assert result.stderr == ""
+    if failure != "readiness":
+        assert "runner signer installed on the existing Temporal VM" in result.stdout
+        assert (
+            cache / "uv-calls"
+        ).read_text() == f"{env['UV_CACHE_DIR']}|cache prune\n"
+        assert (
+            active.read_text()
+            == (installed / "ge-runner-image-builder.service").read_text()
+        )

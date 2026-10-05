@@ -4,13 +4,20 @@ Description=GE trusted runner image builder
 After=network-online.target
 
 [Service]
+Type=notify
+TimeoutStartSec=120
 User=ge-runner-builder
 Group=ge-runner-builder
 StateDirectory=ge-runner-builder
+StateDirectoryMode=0700
 CacheDirectory=ge-runner-builds
 WorkingDirectory=/srv/ge-runner-release
 EnvironmentFile=/etc/ge/runner-builder.env
 Environment=TMPDIR=/var/cache/ge-runner-builds UV_CACHE_DIR=/var/cache/ge-runner-builds/uv DOCKER_CONFIG=/var/lib/ge-runner-builder/docker
+Environment=GIT_CONFIG_GLOBAL=/etc/ge/runner-builder/gitconfig
+Environment="GIT_SSH_COMMAND=/usr/bin/ssh -F /etc/ge/runner-builder/sshconfig"
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/srv/ge-runner-release/.venv/bin/python /srv/ge-runner-release/infra/runner-builder/fetch_trust.py
 ExecStart=/srv/ge-runner-release/.venv/bin/python -m ge_orchestrator.runner_main
 Restart=on-failure
 RestartSec=10
@@ -19,6 +26,7 @@ ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=/var/cache/ge-runner-builds /var/lib/ge-runner-builder
 PrivateTmp=yes
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

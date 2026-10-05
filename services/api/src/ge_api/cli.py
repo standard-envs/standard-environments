@@ -42,6 +42,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
@@ -150,6 +151,10 @@ from ge_api.services.dataset_images import (
     batch_registry,
     dataset_dir_for,
     dataset_images_ready,
+)
+from ge_api.services.dataset_license_refresh import (
+    PublicationNotFound,
+    refresh_licenses,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -797,6 +802,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline_start.add_argument("definition_id", type=UUID)
     pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    license_refresh = sub.add_parser(
+        "dataset-license-refresh",
+        help=(
+            "Report each published dataset's licence against its bundle README; "
+            "with --apply, write the licence columns. Never runs the pipeline."
+        ),
+    )
+    license_refresh.add_argument(
+        "--dataset",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Publication name, e.g. terminal-bench-4/terminal-bench-4. Repeatable.",
+    )
+    license_refresh.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the rows reported as update. Without it nothing is written.",
+    )
+    license_refresh.add_argument("--catalog", type=Path, default=None)
+    license_refresh.add_argument("--as-user", default=DEFAULT_OWNER)
 
     images = sub.add_parser(
         "dataset-images",
@@ -1810,6 +1837,54 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
             return 4
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")
+    return 0
+
+
+async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
+    """Print one line per publication and a tally; write only under --apply."""
+    if await _pipeline_operator(args.as_user) is None:
+        return 2
+    settings = get_api_settings()
+    try:
+        async with session_scope() as session:
+            if not args.apply:
+                # Postgres itself refuses any write in this transaction.
+                await session.execute(sa.text("SET TRANSACTION READ ONLY"))
+            # The stored role decides, as on the publication path it writes beside.
+            stored = await session.scalar(
+                sa.select(User.role).where(User.user_id == args.as_user)
+            )
+            if (
+                stored is not None
+                and not Principal(
+                    user_id=args.as_user, role=stored, display_name=args.as_user
+                ).is_admin
+            ):
+                print(
+                    "dataset licence refresh requires an admin identity",
+                    file=sys.stderr,
+                )
+                return 2
+            rows = await refresh_licenses(
+                session,
+                args.catalog or settings.dataset_catalog_root,
+                names=args.dataset,
+                apply=args.apply,
+                limits=ImportLimits.from_settings(settings),
+            )
+    except PublicationNotFound as exc:
+        print(f"no publication named: {exc}", file=sys.stderr)
+        return 3
+    for row in rows:
+        read = " ".join(f"{path}@{digest}" for path, digest in row.evidence)
+        print(
+            f"{row.action}\t{row.name}@{row.version}\t"
+            f"{row.current} -> {row.found}\t{row.source or '-'}\t{read or '-'}"
+        )
+    tally = Counter(row.action for row in rows)
+    print(" ".join(f"{action}={count}" for action, count in sorted(tally.items())))
+    written = tally["update"] if args.apply else 0
+    print(f"written={written}" + ("" if args.apply else " (dry run; pass --apply)"))
     return 0
 
 
@@ -3363,30 +3438,42 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
     reports: list[CliRunImportReport] = []
     if not args.apply:
-        async with session_scope() as session:
-            for dataset in inventory.datasets:
-                dataset_issues = tuple(
-                    issues_by_dataset.get(dataset.catalog_dataset_id, ())
+        for dataset in inventory.datasets:
+            dataset_issues = tuple(
+                issues_by_dataset.get(dataset.catalog_dataset_id, ())
+            )
+            if dataset_issues:
+                reports.append(
+                    _failed_cli_run_report(dataset, dataset_issues, dry_run=True)
                 )
-                if dataset_issues:
-                    reports.append(
-                        _failed_cli_run_report(dataset, dataset_issues, dry_run=True)
+                continue
+            try:
+                async with session_scope() as session:
+                    planned = await plan_cli_run_import(
+                        session, dataset, principal, **policy_kwargs
                     )
-                    continue
-                try:
-                    reports.append(
-                        await plan_cli_run_import(
-                            session, dataset, principal, **policy_kwargs
-                        )
-                    )
-                except CliRunImportConflict as exc:
-                    conflict_issue = CliRunImportIssue("import_conflict", str(exc))
-                    issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
-                        conflict_issue
-                    )
-                    reports.append(
-                        _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
-                    )
+                reports.append(planned)
+            except CliRunImportConflict as exc:
+                conflict_issue = CliRunImportIssue("import_conflict", str(exc))
+                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                    conflict_issue
+                )
+                reports.append(
+                    _failed_cli_run_report(dataset, (conflict_issue,), dry_run=True)
+                )
+            except Exception as exc:  # noqa: BLE001 - a plan failure is a coded issue
+                logging.getLogger(__name__).exception(
+                    "cli-runs planning failed for %s", dataset.catalog_dataset_id
+                )
+                error_issue = CliRunImportIssue(
+                    "import_error", f"{type(exc).__name__}: {exc}"
+                )
+                issues_by_dataset.setdefault(dataset.catalog_dataset_id, []).append(
+                    error_issue
+                )
+                reports.append(
+                    _failed_cli_run_report(dataset, (error_issue,), dry_run=True)
+                )
     else:
         settings = get_settings()
         api_settings = get_api_settings()
@@ -3405,6 +3492,22 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         snapshot_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
+            dataset: DatasetRunInventory,
+            semaphore: asyncio.Semaphore,
+        ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
+            """Import one dataset; any failure is a coded issue, never a lost report."""
+            try:
+                return await apply_dataset(dataset, semaphore)
+            except Exception as exc:  # noqa: BLE001 - one dataset must not end the batch
+                logging.getLogger(__name__).exception(
+                    "cli-runs import failed for %s", dataset.catalog_dataset_id
+                )
+                issue = CliRunImportIssue(
+                    "import_error", f"{type(exc).__name__}: {exc}"
+                )
+                return _failed_cli_run_report(dataset, (issue,), dry_run=False), issue
+
+        async def apply_dataset(
             dataset: DatasetRunInventory,
             semaphore: asyncio.Semaphore,
         ) -> tuple[CliRunImportReport, CliRunImportIssue | None]:
@@ -4706,6 +4809,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_pipeline_list(args)
         if args.command == "dataset-pipeline-start":
             return await _run_dataset_pipeline_start(args)
+        if args.command == "dataset-license-refresh":
+            return await _run_dataset_license_refresh(args)
         if args.command == "dataset-images":
             return await _run_dataset_images(args)
         if args.command == "dataset-taxonomy-backfill":

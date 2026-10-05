@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Install the signer on the existing Temporal VM; never provision another VM or Docker daemon.
+set -euo pipefail
+[[ ${EUID} -eq 0 ]] || { echo 'run as root on the existing Temporal VM' >&2; exit 1; }
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+config=/etc/ge/runner-builder
+cache=/var/cache/ge-runner-release
+releases=/srv/ge-runner-releases
+install -d -m 0700 "${cache}"
+id ge-runner-builder >/dev/null 2>&1 || \
+  useradd --system --home /var/lib/ge-runner-builder --shell /usr/sbin/nologin ge-runner-builder
+install -d -m 0750 -o root -g ge-runner-builder "${config}"
+install -d -m 0755 /opt/ge-runner/bin /opt/ge-runner-python "${releases}"
+if ! command -v git >/dev/null; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y -qq git ca-certificates
+fi
+for name in ge harbor; do
+  if [[ ! -f "${config}/${name}-read-only" ]]; then
+    ssh-keygen -q -t ed25519 -N '' -C "ge-dev-temporal runner ${name} read-only" \
+      -f "${config}/${name}-read-only"
+  fi
+  chown ge-runner-builder:ge-runner-builder "${config}/${name}-read-only"
+  chmod 0600 "${config}/${name}-read-only"
+done
+python3 - "${config}/known_hosts" <<'PY'
+import json
+import sys
+import urllib.request
+
+with urllib.request.urlopen("https://api.github.com/meta", timeout=20) as response:
+    keys = json.load(response)["ssh_keys"]
+with open(sys.argv[1], "w") as output:
+    output.writelines("github.com " + key + "\n" for key in keys)
+PY
+cat >"${config}/sshconfig" <<EOF
+Host ge-runner-ge ge-runner-harbor
+  HostName github.com
+  User git
+  IdentitiesOnly yes
+  StrictHostKeyChecking yes
+  UserKnownHostsFile ${config}/known_hosts
+Host ge-runner-ge
+  IdentityFile ${config}/ge-read-only
+Host ge-runner-harbor
+  IdentityFile ${config}/harbor-read-only
+EOF
+cat >"${config}/gitconfig" <<'EOF'
+[url "git@ge-runner-harbor:davidbzyk/harbor-patches"]
+    insteadOf = https://github.com/davidbzyk/harbor-patches
+EOF
+chmod 0640 "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
+chown root:ge-runner-builder "${config}/sshconfig" "${config}/gitconfig" "${config}/known_hosts"
+if [[ ${1:-} == prepare ]]; then
+  echo "Register ${config}/{ge,harbor}-read-only.pub as read-only GitHub deploy keys."
+  exit 0
+fi
+for unit in ge-runner-release.timer ge-runner-release.service; do
+  if systemctl cat "${unit}" >/dev/null 2>&1; then
+    systemctl disable --now "${unit}"
+  fi
+  rm -f "/etc/systemd/system/${unit}"
+done
+systemctl daemon-reload
+: "${RELEASE:?set RELEASE to the reviewed Git checkout on this VM}"
+test -f /etc/ge/runner-builder.env
+test -f "${config}/tls/runner-builder-key.pem"
+export GIT_CONFIG_GLOBAL="${config}/gitconfig"
+export GIT_SSH_COMMAND="/usr/bin/ssh -F ${config}/sshconfig"
+export UV_CACHE_DIR="${cache}/uv" UV_PYTHON_INSTALL_DIR=/opt/ge-runner-python
+export UV_CONCURRENT_BUILDS=1 UV_CONCURRENT_INSTALLS=1
+revision=$(git -C "${RELEASE}" rev-parse HEAD)
+source=/srv/ge-runner-source.git
+# Non-secret root-owned checkout and environment remain readable by the service.
+umask 022
+if [[ ! -d "${source}" ]]; then
+  git clone --bare --quiet "${RELEASE}" "${source}"
+fi
+git -C "${source}" fetch --quiet "${RELEASE}" "${revision}"
+git -C "${source}" remote set-url origin git@ge-runner-ge:davidbzyk/general-environments.git
+git -C "${source}" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+RELEASE="${releases}/${revision}"
+if [[ ! -d "${RELEASE}" ]]; then
+  git -C "${source}" worktree add --quiet --detach "${RELEASE}" "${revision}"
+fi
+# Repair earlier restrictive installs without following links out of these trees.
+chmod -R a+rX,go-w "${source}" "${RELEASE}" "${UV_PYTHON_INSTALL_DIR}"
+curl -fsSL --max-time 120 -o "${cache}/uv.tgz" \
+  https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz
+echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}/uv.tgz" | sha256sum -c --quiet -
+tar -xzf "${cache}/uv.tgz" -C "${cache}" uv-x86_64-unknown-linux-gnu/uv
+install -m 0755 "${cache}/uv-x86_64-unknown-linux-gnu/uv" /opt/ge-runner/bin/uv
+/opt/ge-runner/bin/uv sync --project "${RELEASE}" --package ge-orchestrator \
+  --frozen --no-dev --python "$(cat "${RELEASE}/.python-version")" --quiet
+# Reuse the reviewed runner recipe pins, installing only the client and registry inspector.
+eval "$(sed -n 's/^ARG \(DOCKER_CLI_.*\|BUILDX_.*\)=/\1=/p' "${RELEASE}/images/batch-runner/Dockerfile")"
+curl -fsSL --max-time 120 -o "${cache}/docker.tgz" \
+  "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"
+echo "${DOCKER_CLI_SHA256}  ${cache}/docker.tgz" | sha256sum -c --quiet -
+tar -xzf "${cache}/docker.tgz" -C "${cache}" docker/docker
+install -m 0755 "${cache}/docker/docker" /usr/local/bin/docker
+install -d -m 0755 /usr/local/lib/docker/cli-plugins
+curl -fsSL --max-time 120 -o "${cache}/buildx" \
+  "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"
+echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
+install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
+git config --system --add safe.directory "${RELEASE}"
+previous_release=
+if [[ -L /srv/ge-runner-release ]]; then
+  previous_release=$(readlink -f /srv/ge-runner-release)
+fi
+unit=/etc/systemd/system/ge-runner-image-builder.service
+backup=$(mktemp "${cache}/signer-unit.XXXXXX")
+trap 'rm -f "${backup}"' EXIT
+had_unit=0
+if [[ -f "${unit}" ]]; then
+  cp -p "${unit}" "${backup}"
+  had_unit=1
+fi
+ln -sfn "${RELEASE}" /srv/ge-runner-release.new
+mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+install -m 0644 "${here}/ge-runner-image-builder.service" "${unit}"
+systemctl daemon-reload
+systemctl enable ge-runner-image-builder
+if ! systemctl restart ge-runner-image-builder; then
+  if [[ -n "${previous_release}" ]]; then
+    ln -sfn "${previous_release}" /srv/ge-runner-release.new
+    mv -Tf /srv/ge-runner-release.new /srv/ge-runner-release
+  else
+    rm -f /srv/ge-runner-release
+  fi
+  if [[ "${had_unit}" == 1 ]]; then
+    cp -p "${backup}" "${unit}"
+  else
+    rm -f "${unit}"
+  fi
+  systemctl daemon-reload
+  if [[ -n "${previous_release}" ]] && ! systemctl restart ge-runner-image-builder; then
+    echo "runner signer rollback restart failed" >&2
+  fi
+  echo "runner signer provision failed; restored previous configuration" >&2
+  exit 1
+fi
+if worktrees=$(git -C "${source}" worktree list --porcelain); then
+  while IFS= read -r entry; do
+    [[ "${entry}" == "worktree "* ]] || continue
+    checkout="${entry#worktree }"
+    [[ "${previous_release}" != "${RELEASE}" &&
+       "${checkout}" =~ ^"${releases}"/[0-9a-f]{40}$ &&
+       "${checkout}" != "${RELEASE}" && "${checkout}" != "${previous_release}" &&
+       "${checkout}" != "${source}" && ! -L "${checkout}" && ! -L "${releases}" ]] || continue
+    if ! git -C "${source}" worktree remove --force -- "${checkout}"; then
+      echo "runner signer activated; worktree cleanup failed: ${checkout}" >&2
+    fi
+  done <<< "${worktrees}"
+else
+  echo 'runner signer activated; worktree cleanup failed: registry unavailable' >&2
+fi
+if ! /opt/ge-runner/bin/uv cache prune; then
+  echo 'runner signer activated; uv cache prune failed' >&2
+fi
+echo 'runner signer installed on the existing Temporal VM'
