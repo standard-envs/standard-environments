@@ -505,8 +505,10 @@ frozen too, in `job_gateway_routes.judge_model_sampling_*` (`judge_sampling`,
 on the OpenAI protocol the verifier uses), copied by both retry paths, compared
 by `self_hosted_route_refusal` and returned as `JobRead.judge_model_sampling`.
 
-Not covered: top-k for Anthropic-protocol agents. A self-hosted run resolves no evaluation configuration, so sampling has no
-comparable-configuration identity to join.
+Not covered: top-k for Anthropic-protocol agents. A run group's comparison
+fingerprint hashes the frozen model and judge sampling when set
+(`execution_snapshot`), so groups sampled differently are separate cohorts. A
+self-hosted trial still resolves no per-trial evaluation configuration.
 
 ## Known shortcomings and follow-ups (2026-09-02)
 

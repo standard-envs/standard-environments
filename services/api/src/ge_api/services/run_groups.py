@@ -170,6 +170,10 @@ class ExecutionSnapshot:
     sandbox_disk_gb: int | None = None
     #: (harness, frozen CLI release) per pinned entry; empty for unpinned groups.
     harness_versions: tuple[tuple[str, str], ...] = ()
+    #: The route's frozen sampling for the agent's model and a self-hosted judge;
+    #: empty when none is set, so groups from before sampling keep their digests.
+    model_sampling: tuple[tuple[str, float | int], ...] = ()
+    judge_model_sampling: tuple[tuple[str, float | int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,6 +356,12 @@ def _group_comparison_fingerprint(
                         if snapshot.harness_versions
                         else {}
                     ),
+                    # Runs sampled differently are not one cohort.
+                    **(
+                        {"model_sampling": dict(snapshot.model_sampling)}
+                        if snapshot.model_sampling
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -359,7 +369,14 @@ def _group_comparison_fingerprint(
                     CredentialRole.JUDGE, "ge.task-bundle/v1"
                 ),
                 resolved_model_id=task_set_digest,
-                normalized_config={"tasks": task_digests},
+                normalized_config={
+                    "tasks": task_digests,
+                    **(
+                        {"model_sampling": dict(snapshot.judge_model_sampling)}
+                        if snapshot.judge_model_sampling
+                        else {}
+                    ),
+                },
             ),
             grader_verifier_digest=canonical_run_group_digest(task_digests),
             environment_capability_tier="ge.environment/v1:"
@@ -439,8 +456,11 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         kwargs_by_entry.add(tuple(sorted((str(k), str(v)) for k, v in kwargs.items())))
     if len(kwargs_by_entry) != 1:
         raise RunGroupRefused("child job agents carry different kwargs")
+    route = job.gateway_route
     return ExecutionSnapshot(
         targets=targets,
+        model_sampling=_frozen_sampling(route, "model_sampling"),
+        judge_model_sampling=_frozen_sampling(route, "judge_model_sampling"),
         harness_versions=tuple(sorted(versions.items())),
         agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
@@ -459,6 +479,12 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_provisioning_model=job.sandbox_provisioning_model,
         sandbox_disk_gb=job.sandbox_disk_gib,
     )
+
+
+def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int], ...]:
+    """A gateway route's frozen sampling as sorted pairs; empty with no route
+    or none set."""
+    return tuple(sorted((getattr(route, name, None) or {}).items()))
 
 
 def custom_benchmark_digest(

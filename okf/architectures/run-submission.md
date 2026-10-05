@@ -767,7 +767,10 @@ the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
 the gateway deployment's. `execution_snapshot` strips those kwargs like
 continuation's, so a child that pairs such an agent with another still shares
-one execution plan. See
+one execution plan. The snapshot instead carries the route's frozen
+`model_sampling` and `judge_model_sampling`, and the comparison fingerprint
+hashes them when set, so groups sampled differently are separate cohorts and
+a group with none keeps its earlier digest. See
 [Sampling per model](self-hosted-model-relay.md#sampling-per-model-2026-10-04).
 
 **PR 410 review round 1** (seven Codex findings, all fixed with a named

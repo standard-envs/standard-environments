@@ -418,3 +418,50 @@ def test_a_ported_agents_run_sampling_does_not_split_the_execution_plan() -> Non
     )
 
     assert execution_snapshot(mixed).agent_kwargs == ()
+
+
+def _fingerprint(child: SimpleNamespace) -> str:
+    """The comparison fingerprint of a one-task group whose children match `child`."""
+    from ge_api.services.run_groups import (
+        _group_comparison_fingerprint,
+        execution_snapshot,
+    )
+
+    prepared = SimpleNamespace(source_digest="sha256:" + "a" * 64, tasks=())
+    return _group_comparison_fingerprint(
+        prepared,  # type: ignore[arg-type]
+        execution_snapshot(child),  # type: ignore[arg-type]
+        "sha256:" + "b" * 64,
+        {},
+        [],
+        [],
+    ).digest
+
+
+def _route(model_sampling=None, judge_model_sampling=None) -> SimpleNamespace:
+    """The frozen gateway route fields `execution_snapshot` reads."""
+    return SimpleNamespace(
+        model_sampling=model_sampling, judge_model_sampling=judge_model_sampling
+    )
+
+
+def test_a_groups_frozen_sampling_is_part_of_its_comparison_fingerprint() -> None:
+    """Groups on one self-hosted model with different sampling are not one
+    cohort; a group with none keeps the fingerprint it had before sampling."""
+    agents = [{"name": "goose", "model_name": "openai/sh-1a2b3c4d-qwen"}]
+
+    def group(route: SimpleNamespace | None) -> SimpleNamespace:
+        child = _child(agents)
+        child.gateway_route = route
+        return child
+
+    unset = _fingerprint(group(_route()))
+    warm = _fingerprint(group(_route({"temperature": 0.6})))
+    hot = _fingerprint(group(_route({"temperature": 1.0})))
+    judged = _fingerprint(group(_route({"temperature": 0.6}, {"temperature": 0.2})))
+
+    assert len({unset, warm, hot, judged}) == 4
+    assert warm == _fingerprint(group(_route({"temperature": 0.6})))
+    # No sampling set hashes exactly as a route did before the columns existed.
+    legacy = _fingerprint(group(SimpleNamespace()))
+    assert unset == legacy
