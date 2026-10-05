@@ -83,9 +83,11 @@ def _git_dir_of(root: Path) -> Path | None:
 def _checkout_root(start: Path) -> Path | None:
     """The nearest ancestor of `start` holding a `.git`, found without running git."""
     for candidate in (start, *start.parents):
-        git_dir = _git_dir_of(candidate) if (candidate / ".git").exists() else None
-        # An empty or half-made `.git` is not a repository; git skips it too.
-        if git_dir is not None and (git_dir / "HEAD").is_file():
+        marker = candidate / ".git"
+        if marker.is_file():
+            return candidate  # a gitfile is a checkout; a broken one is git's to report
+        # An empty or half-made `.git` directory is not a repository; git skips it too.
+        if marker.is_dir() and (marker / "HEAD").is_file():
             return candidate
     return None
 

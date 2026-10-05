@@ -375,3 +375,14 @@ def test_a_linked_worktree_with_a_broken_commondir_is_not_trusted(
     (repo / ".git/worktrees/wt3/commondir").write_text("/nonexistent/common\n")
 
     assert runner_contract._commit_from_git_dir(worktree) is None
+
+
+def test_a_broken_gitfile_is_the_checkout_not_its_parent(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A nested checkout with an unreadable gitfile stops the search there."""
+    inner = repo / "inner"
+    inner.mkdir()
+    (inner / ".git").write_text("gitdir: /nonexistent/gitdir\n")
+
+    assert repo_root(inner) == inner
