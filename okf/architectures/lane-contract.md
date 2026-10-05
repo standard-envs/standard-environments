@@ -1,0 +1,100 @@
+---
+type: architecture
+title: "Lane Contract: What an Execution Lane Must Do"
+description: "The rule every execution lane follows (the control plane launches and polls, a machine the lane starts runs Harbor and ships its files to GCS), where GCP Batch implements each part, and why the EC2 lane failed it."
+resource: "packages/ge-core/src/ge_core/lanes.py"
+tags: [lanes, execution, architecture]
+timestamp: "2026-10-05T19:11:11Z"
+status: stable
+sources:
+  - resource: "packages/ge-core/src/ge_core/lanes.py"
+  - resource: "packages/ge-core/tests/test_lanes.py"
+  - resource: "packages/ge-core/src/ge_core/ports/runner_state.py"
+verified:
+  by: "claude/control-plane-host-state"
+  at: "2026-10-05T19:11:11Z"
+  details: "New note (2026-10-05): the lane rule from CLAUDE.md Production rule 2, the eight parts of the contract with the GCP Batch code that does each, what the retired EC2 lane did instead, and the open design questions for a replacement."
+  method: "Read against lanes.py (LaneSpec, QueueScope, LANES), ports/runner_state.py (HandleStore), ports/runner.py (PhaseTreeSource), gcp_batch/runner.py (run_phase and its module docstring), gcp_batch/manifest.py (PhaseManifest, SecretPayload, done.json), gcp_batch/credentials.py (impersonation), adapters/gcp_batch_runner.py (read_typed_handle, phase_tree, reconcile), images/batch-runner/Dockerfile (the bootstrap entrypoint), ge_worker/schedules.py (remote-lane-reconcile) and deployment_switches.py; test_production_allows_no_lane_that_runs_on_the_control_plane passes."
+  status: pass
+stale_after: "2027-04-05"
+related:
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/aws-ec2-lane.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/runbooks/main-vm.md"
+depends_on: []
+covers: []
+implements: []
+supersedes: []
+---
+
+# Lane Contract: What an Execution Lane Must Do
+
+Read this before designing a lane. A lane is one way to run a trial: `docker`, `gke` and
+`gcpbatch` today. The rule, from `CLAUDE.md` Production rule 2:
+
+> The control plane only launches and polls a lane. Harbor runs on a machine the lane
+> starts, that machine ships each phase's files to GCS, and no lane runs or stores a trial
+> on the control-plane host.
+
+The control plane is the hosted API and worker. It keeps no files of its own: files are in
+GCS and rows are in Cloud SQL ([main VM runbook](../runbooks/main-vm.md), "Host state").
+A lane that runs Harbor inside the worker puts a trial's process, its handle and its
+output tree on the worker's disk, so such a lane is for a laptop or a build box only.
+
+## What decides it: the lane's row
+
+Each lane is one `LaneSpec` row in `ge_core/lanes.py`. `queue_scope` says where its job
+activities may run:
+
+| `queue_scope` | Meaning | Lanes |
+|---|---|---|
+| `HOST` | Harbor, the handle file and the output tree are on the worker's own disk | `docker`, `gke` |
+| `SHARED` | any worker can reach the provider; nothing is on the worker | `gcpbatch` |
+
+Production allows only `SHARED` lanes. `test_production_allows_no_lane_that_runs_on_the_control_plane`
+reads production's `GE_RUNNER__ALLOWED_LANES` value from `deployment_switches.py` and fails,
+naming the lane, if one of them is a `HOST` lane. The hosted worker also polls no host
+queue (`GE_WORKER_SERVES=["shared","control"]`), so a host-lane job would never start
+there, and the API refuses to store one (`RunnerSettings.lane_refusal`).
+
+## The contract, and where GCP Batch does each part
+
+| A lane must | GCP Batch |
+|---|---|
+| Have a row | `LaneSpec(GCPBATCH, SHARED, uses_vm=True, ships_phase_output=True, runner_module=...)` |
+| Start its runner through the common bootstrap | the runner image's entrypoint is `runner_bootstrap.py ge_core.gcp_batch.runner` (`images/batch-runner/Dockerfile`); the lane's `runner_module` names the module |
+| Read its inputs from the content store by digest | `run_phase` reads a `PhaseManifest` and materialises the task from the CAS on the VM |
+| Ship each phase's files and a completion marker | `run_phase` ships the job folder as one CAS tree and writes `jobs/<job_id>/<phase>/done.json`; a phase that ends without it is an infrastructure failure |
+| Keep its handle as a database row | `GcpBatchRunner` saves through `HandleStore` (`runner_handles`) before each provider call and reads it nowhere else |
+| Let results be read from what it shipped | `GcpBatchRunner.phase_tree` implements `PhaseTreeSource`: ingest reads the shipped manifests, and nothing is extracted on the worker |
+| Use credentials that are keyless and never on the worker's disk | the worker impersonates the Batch worker account (`gcp_batch/credentials.py`); a phase's role credentials travel as a `SecretPayload` in Secret Manager |
+| Clean up what it started | `GcpBatchRunner.reconcile`, run by the worker's `remote-lane-reconcile` sweep, finds provider jobs with no live row |
+
+The full design of that lane is in [Two-VM GCP Batch](two-vm-gcp-batch.md).
+
+## What the EC2 lane did instead
+
+The EC2 lane ([tombstone](aws-ec2-lane.md), retired 2026-10-05) started one EC2 machine per
+trial, but Harbor ran inside the worker on the control-plane VM and drove that machine over
+SSH. Its row was `HOST` with `uses_vm=True`. So the trial's process, its handle and its whole
+output tree were on the control plane's data disk, it shipped no phase output, and it needed
+an SSH client and an AWS session on the worker.
+
+## A replacement lane: open questions
+
+The unbuilt design that puts the runner on the machine, as GCP Batch does, is in the
+principal's notes (`2026-10-03-ec2-runner-model-plan.md`). It leaves these open:
+
+- The machine image: install Docker at boot (slower start, nothing to maintain) or keep a
+  prepared image (faster, one more artifact to keep current).
+- How a machine outside GCP reads and writes the GCS content store and pulls from Artifact
+  Registry without a key: workload identity federation from the machine's own identity, or a
+  short-lived token handed over with the manifest.
+- A provider whose sandbox Harbor drives over an API (a hosted sandbox service, for example)
+  still needs a runner host that is not the control plane: something must run Harbor, hold
+  the output tree while a phase runs, and ship it. The contract above applies to that host.
+
+A new lane costs one `LaneSpec` row, a runner module the bootstrap can start, an
+`ExecutionLane` row for the API's readiness and image policy
+(`services/api/src/ge_api/services/run_group_lanes.py`), and its settings.

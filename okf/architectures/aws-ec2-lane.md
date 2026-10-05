@@ -89,7 +89,7 @@ What stays:
   lane that is no longer a `RunnerEnvironment`. `RunnerSettings.lane_refusal`, the regrade
   check and round completion all ask it, on every deployment.
 
-A replacement lane follows the GCP Batch shape instead: the control plane launches and
-polls, a machine the lane starts runs Harbor, and each phase ships its files to GCS
-([two-VM GCP Batch](two-vm-gcp-batch.md)). The unbuilt runner-on-the-VM design for EC2 is
-in the principal's notes (`2026-10-03-ec2-runner-model-plan.md`).
+A replacement lane follows the [lane contract](lane-contract.md): the control plane
+launches and polls, a machine the lane starts runs Harbor, and each phase ships its files to
+GCS, as [two-VM GCP Batch](two-vm-gcp-batch.md) does. The unbuilt runner-on-the-VM design
+for EC2 is in the principal's notes (`2026-10-03-ec2-runner-model-plan.md`).

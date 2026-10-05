@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from enum import StrEnum
 
 import pytest
@@ -16,6 +17,7 @@ from ge_core.config import (
     Settings,
     TemporalSettings,
 )
+from ge_core.deployment_switches import DEPLOYMENT_SWITCHES
 from ge_core.lanes import (
     LANES,
     REMOTE_PHASE_LANES,
@@ -142,3 +144,25 @@ def test_the_host_queue_follows_the_work_dir_not_the_hostname(
     assert host_task_queue(temporal, tmp_path / "other") != first
     pinned = TemporalSettings(local_task_queue="ge-runs-local-beast")
     assert host_task_queue(pinned, tmp_path / "work") == "ge-runs-local-beast"
+
+
+def lanes_run_on_the_worker(allowed: str) -> list[str]:
+    """Lanes in a `GE_RUNNER__ALLOWED_LANES` value whose Harbor process, handle and
+    output tree sit on the worker's own host."""
+    return [
+        name
+        for name in json.loads(allowed)
+        if lane(name).queue_scope != QueueScope.SHARED
+    ]
+
+
+def test_production_allows_no_lane_that_runs_on_the_control_plane() -> None:
+    """The hosted worker only launches and polls: every lane production allows runs
+    Harbor on a machine the lane starts. A host lane in that list is named."""
+    row = next(
+        row for row in DEPLOYMENT_SWITCHES if row.env == "GE_RUNNER__ALLOWED_LANES"
+    )
+    assert row.prod_value is not None
+
+    assert lanes_run_on_the_worker(row.prod_value) == []
+    assert lanes_run_on_the_worker('["gcpbatch","docker"]') == ["docker"]
