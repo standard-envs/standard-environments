@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-05T22:41:33Z"
-  method: "PR 681: verified pre-launch login cleanup, late-creation fencing, deletion retries, preservation of owner reconciliation after a VM or receipt, custom-shape capacity bounds and event-based terminal retention against code. Passive polls no longer rewrite the journal; both delayed-provider phase/result regressions failed before the change and pass afterward. All 1466 affected checks pass with one Docker case excluded; real local fake-login filesystem and private-network controls also pass. The owner retained existing run isolation for current single-owner exploratory use, without IAM integration. Hosted admission remains unbound; no model or cloud job was run."
+  by: "claude/control-plane-host-state"
+  at: "2026-10-05T23:27:03Z"
+  method: "Attestation only (handle row only, 2026-10-05): this branch removes the one-time read of a handle.json on the worker disk from GcpBatchRunner.read_typed_handle and rewrites its test; searched the body for handle.json, on disk, work dir, job_dir and legacy with no hit, and read the four handle sentences, which are about cancellation markers, stale handle saves and orphan probes and say nothing of where a handle is read from. Earlier: PR 681: verified pre-launch login cleanup, late-creation fencing, deletion retries, preservation of owner reconciliation after a VM or receipt, custom-shape capacity bounds and event-based terminal retention against code. Passive polls no longer rewrite the journal; both delayed-provider phase/result regressions failed before the change and pass afterward. All 1466 affected checks pass with one Docker case excluded; real local fake-login filesystem and private-network controls also pass. The owner retained existing run isolation for current single-owner exploratory use, without IAM integration. Hosted admission remains unbound; no model or cloud job was run."
   status: pass
 stale_after: "2027-01-01"
 related:
