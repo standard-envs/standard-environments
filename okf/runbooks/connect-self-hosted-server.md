@@ -18,10 +18,10 @@ sources:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
-  by: "claude/self-hosted-sampling"
-  at: "2026-10-04T21:20:00Z"
-  details: "Self-hosted sampling (2026-10-04): new Set sampling for runs section for the fields on each model row and in the launcher."
-  method: "Self-hosted sampling (2026-10-04): read against web components/model-sampling-form.tsx, modules/self-hosted-servers/module.tsx ModelRow, components/agent-selector.tsx and routers/endpoints.py set_user_endpoint_model_sampling. Earlier: OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  by: "claude/field-help"
+  at: "2026-10-05T10:58:47Z"
+  details: "Field help (2026-10-05): the load passage gains a paragraph on the ? beside each load and sampling field and the value suggestions on three load fields. Earlier: Self-hosted sampling (2026-10-04): new Set sampling for runs section for the fields on each model row and in the launcher."
+  method: "Field help (2026-10-05): read against web components/ui/field-help.tsx, lib/studio-load-help.ts, components/studio-load-form.tsx and components/model-sampling-form.tsx, and checked in a browser on servers started from the worktree. Earlier: Self-hosted sampling (2026-10-04): read against web components/model-sampling-form.tsx, modules/self-hosted-servers/module.tsx ModelRow, components/agent-selector.tsx and routers/endpoints.py set_user_endpoint_model_sampling. Earlier: OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -198,6 +198,13 @@ progress (phase and percent) until the server reports loaded or failed, and
 on an unloaded Studio target: the button reads "Load and run" and loads the
 model first. It blocks only while a manual load is in flight or the endpoints
 are unresolved (`studioLoadRefusal` in `web/src/lib/harness-routing.ts`).
+
+Every field of the load form, and each sampling field, has a **?** beside its
+label. Hover, focus or click it to read what the field does and what to enter.
+KV cache type, speculative decoding and GPU memory mode also suggest their known
+values as you type and still accept any other text. The load form's text lives
+in `web/src/lib/studio-load-help.ts`, one row per field; the sampling text comes
+from the registry rows the API returns.
 
 ## Edit
 
