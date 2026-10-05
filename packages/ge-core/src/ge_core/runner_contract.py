@@ -84,7 +84,7 @@ def repo_root(cwd: Path | None = None) -> Path | None:
 
 def _read_ref(git_dir: Path, common_dir: Path, ref: str, depth: int = 0) -> str | None:
     """A ref's commit: the loose file, else `packed-refs`, following symbolic refs."""
-    if depth > _MAX_REF_DEPTH or ".." in Path(ref).parts:
+    if depth > _MAX_REF_DEPTH or Path(ref).is_absolute() or ".." in Path(ref).parts:
         return None
     for directory in dict.fromkeys((git_dir, common_dir)):
         try:

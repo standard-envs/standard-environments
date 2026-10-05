@@ -1,5 +1,6 @@
 """The checkout root and source commit are read from `.git`, not from a git process."""
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,9 +20,11 @@ from ge_core.runner_images import build_request
 
 def _git(cwd: Path, *args: str) -> str:
     """Run real git in `cwd` and return stdout."""
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
         cwd=cwd,
+        env=clean_env,
         check=True,
         capture_output=True,
         text=True,
@@ -359,3 +362,12 @@ async def test_publication_lookup_stays_lenient_when_requirements_fail(
         )
         is None
     )
+
+
+def test_an_absolute_ref_in_head_is_never_followed(repo: Path, tmp_path: Path) -> None:
+    """HEAD naming an absolute path is refused, not read, and git has the last word."""
+    outside = tmp_path / "outside"
+    outside.write_text("a" * 40 + "\n")
+    (repo / ".git/HEAD").write_text(f"ref: {outside}\n")
+
+    assert runner_contract._commit_from_git_dir(repo) is None
