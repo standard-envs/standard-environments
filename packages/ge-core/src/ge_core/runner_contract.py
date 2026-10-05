@@ -84,13 +84,13 @@ def repo_root(cwd: Path | None = None) -> Path | None:
 
 def _read_ref(git_dir: Path, common_dir: Path, ref: str, depth: int = 0) -> str | None:
     """A ref's commit: the loose file, else `packed-refs`, following symbolic refs."""
-    if depth > _MAX_REF_DEPTH or Path(ref).is_absolute() or ".." in Path(ref).parts:
+    if depth > _MAX_REF_DEPTH or not ref.startswith("refs/") or ".." in ref.split("/"):
         return None
     for directory in dict.fromkeys((git_dir, common_dir)):
         try:
             value = (directory / ref).read_text().strip()
-        except OSError:
-            continue
+        except FileNotFoundError:
+            continue  # any other read error escapes, and git decides
         if value.startswith("ref:"):
             return _read_ref(git_dir, common_dir, value[4:].strip(), depth + 1)
         return value if _HEX_COMMIT.fullmatch(value) else None

@@ -293,3 +293,27 @@ def test_undecodable_packed_refs_fall_back_to_git(repo: Path) -> None:
     packed.write_bytes(packed.read_bytes() + expected.encode() + b" refs/heads/\xff\n")
 
     assert source_commit(repo) == expected
+
+
+def test_a_head_naming_a_file_outside_refs_is_not_followed(repo: Path) -> None:
+    """`ref: ORIG_HEAD` and friends are metadata, not refs."""
+    expected = _git(repo, "rev-parse", "HEAD")
+    (repo / ".git/ORIG_HEAD").write_text("b" * 40 + "\n")
+    (repo / ".git/HEAD").write_text("ref: ORIG_HEAD\n")
+
+    assert runner_contract._commit_from_git_dir(repo) is None
+    assert expected
+
+
+def test_an_unreadable_loose_ref_does_not_fall_through_to_packed_refs(
+    repo: Path,
+) -> None:
+    """Only a missing loose ref may use packed-refs; other errors fall back to git."""
+    branch = repo / ".git/refs/heads/main"
+    packed_old = "c" * 40
+    (repo / ".git/packed-refs").write_text(f"{packed_old} refs/heads/main\n")
+    branch.unlink()
+    branch.mkdir()  # reading a directory raises IsADirectoryError, not ENOENT
+
+    with pytest.raises(OSError):
+        runner_contract._commit_from_git_dir(repo)
