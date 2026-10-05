@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T19:20:58Z"
-  method: "PR 680: read the added realized-axis and failure-reason paragraph against generate_candidates, upstream _effective_axes and validation. The unchanged regressions fail six cases with 15 passing controls before the fixes; all 870 affected Skill2Env/source-image tests pass after them. No live Harbor or cloud execution is claimed."
+  at: "2026-10-05T19:39:32Z"
+  method: "PR 680: read the added runner-policy paragraph against validation injection, the published phase runtime SecuredHarborTrialRunner and GE SourceDockerEnvironment/TaskImageBuilder. The offline-upstream-override finding names a different runner from the admitted path. All six phase runner configuration cases pass; no live Harbor or cloud execution is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -48,3 +48,5 @@ Generation rechecks task bounds after authoring `task.toml` and passes the admit
 The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.
 
 Creation validates the creator’s realized archetype and verifier against the sampled primary and fallback choices before authoring or checking the task. Retained metadata records those realized values and the sampled presentation axes. Validation preserves the recognized `postcheck_failed` inventory code; unknown diagnostics become the bounded `creation_failed` code.
+
+The phase runtime injects `SecuredHarborTrialRunner`, which selects GE’s `SourceDockerEnvironment` without the upstream runner’s offline Compose overlay. Its `TaskImageBuilder` reads the recorded build-network policy for both role builds. The legacy offline runner does not establish allowlist behavior, and the validator has no implicit auditor fallback.

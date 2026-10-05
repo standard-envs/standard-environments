@@ -253,6 +253,8 @@ def prepare_task_for_validation(
             + "@"
             + digest
         )
+    # The phase runtime injects SecuredHarborTrialRunner, whose GE source builder
+    # enforces this policy; the upstream offline runner is not that execution path.
     metadata["ge"].update(
         {
             "source_images": source_images,
