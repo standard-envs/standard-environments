@@ -247,8 +247,11 @@ async def test_old_lease_session_cannot_overwrite_new_controllers_policy(
             deployment, {"gcpbatch": (request.workflow_id, old_reference)}
         )
         if lost == "terminated":
-            await admin.execute(
-                "SELECT pg_terminate_backend($1)", old.connection.get_server_pid()
+            # Without a timeout pg_terminate_backend only signals. Wait for the backend
+            # to exit, or its advisory lock outlives this line and refuses the acquire.
+            assert await admin.fetchval(
+                "SELECT pg_terminate_backend($1, 60000)",
+                old.connection.get_server_pid(),
             )
         elif lost == "unlocked":
             await old.connection.execute("SELECT pg_advisory_unlock($1)", old.key)
