@@ -46,4 +46,3 @@ the blocking runner's `started` event, never on elapsed time. Admission commits
 both slot claims before any launch starts, so once `started` fires a second
 `admit()` that returns proves the capacity lock is free. The 60 second bounds
 are hang guards: a regression blocks on the lock rather than running slowly.
-
