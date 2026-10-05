@@ -143,6 +143,13 @@ The production publisher and managed image build keep running when the Mac is of
 Start `mise run temporal:tunnel` while developing off the tailnet. In the local
 `.env`, configure the separate connection and existing recovery-file paths:
 
+Before switching an existing worker to this connection, drain its outstanding
+runner preparations: let the requesting jobs finish, or cancel those jobs and
+retry them after the switch. Do not cancel their shared build workflows.
+A job's saved `runner_image_run_id` belongs to the server that started it;
+changing publisher endpoint or namespace does not move that run. The same drain
+is required before any later publisher endpoint or namespace change.
+
 ```dotenv
 GE_RUNNER_PUBLICATION__TEMPORAL__ENDPOINT=localhost:17233
 GE_RUNNER_PUBLICATION__TEMPORAL__NAMESPACE=ge-dev
