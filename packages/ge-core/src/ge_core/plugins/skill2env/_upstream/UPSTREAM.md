@@ -13,7 +13,7 @@ GE modifications to the pinned snapshot:
 - `bundle.py` counts text lines in bounded chunks and refuses special source descriptors during inventory and metadata reads.
 - `prompts.py` aligns file intake, probe replay, dependency provisioning and verifier failure handling with GE task contracts.
 - `generator.py` masks native diagnostics with supplied credential values before persistence, classifies retries from native errors rather than agent text, and removes failed creator workspaces.
-- `buildaudit.py` hashes complete registry manifests or multiarch indexes, preserving Docker platform selection, refuses pinned-byte mismatches without retries, and pins continued FROM instructions while preserving heredocs.
+- `buildaudit.py` hashes complete registry manifests or multiarch indexes, preserving Docker platform selection, refuses pinned-byte mismatches without retries, and pins continued FROM instructions while preserving heredocs. Existing validated mirror approvals retain their content digest and registry selection during auditing. The shared resolver refuses more than 16 distinct image dependencies before registry work.
 - `buildaudit.py` rejects Harbor terminal reward-error sidecars; `validation.py` requires finite reward dimensions in [0, 1] and applies the NOP ceiling to every dimension.
 - `task_config.py` refuses symlink roots, special trees and linked task configs before authoritative host writes.
 - `batch.py` preserves partial-failure acceptance state and rechecks accepted digests when merging prior corpus receipts. `tracker.py` requires new or empty run directories; `cli.py` refuses overlapping input, output and state paths and releases its runner on exit.

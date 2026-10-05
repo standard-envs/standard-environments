@@ -329,6 +329,13 @@ names = ["tempfile", "bundle_root", "put_dir_layered"]
 host = "OPEN"
 reason = "bounded local authoring intake spools selected source files under bundle_root before private CAS storage"
 
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
+function = "validate_candidates"
+names = ["put_dir_layered"]
+host = "EH"
+reason = "credential-free validation stores exact task bytes only after secured Harbor acceptance"
+
 # == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
 # A tool, script or doc command that uses the OS temp folder: `/tmp`, `mktemp` or
 # Python `tempfile` with no folder. Each row says where the file runs.
