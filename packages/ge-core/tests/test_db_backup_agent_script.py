@@ -407,13 +407,18 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
     assert (mac.root / "ge-cas" / "sha256" / "object").stat().st_mode & 0o077 == 0
 
 
-def _free(mac: Mac, gib: int) -> None:
-    """Make `df -k` report *gib* GiB available, in macOS's column layout."""
+def _free(mac: Mac, gib: int | None) -> None:
+    """Make `df -Pk` report the GiB in `free-gib`, starting at *gib*; None fails df."""
+    if gib is None:
+        _fake(mac.root / "bin", "df", "#!/bin/sh\nexit 1\n")
+        return
+    (mac.root / "free-gib").write_text(str(gib))
     _fake(
         mac.root / "bin",
         "df",
-        "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
-        f"echo '/dev/disk3s5 999999999 1 {gib * 1024 * 1024} 1% /'\n",
+        '#!/bin/sh\ngib=$(cat "$FAKE_ROOT/free-gib")\n'
+        "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
+        'echo "/dev/disk3s5 999999999 1 $((gib * 1024 * 1024)) 1% /"\n',
     )
 
 
@@ -428,6 +433,37 @@ def test_a_low_disk_skips_the_cas_copy_and_alerts(mac: Mac) -> None:
     calls = mac.calls()
     assert not any(call.startswith("gcloud") for call in calls)
     assert any(call.startswith("osascript") and "free" in call for call in calls)
+
+
+def test_free_space_that_cannot_be_read_skips_the_copy(mac: Mac) -> None:
+    """PR 703 review: a failed space check never lets the copy start blind."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not any(call.startswith("gcloud") for call in mac.calls())
+
+
+def test_a_copy_that_runs_the_disk_low_is_stopped_and_alerts(mac: Mac) -> None:
+    """PR 703 review: the floor is watched during the copy, not only before it."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    mac.env["GE_BACKUP_SPACE_CHECK_SECONDS"] = "1"
+    _free(mac, 60)
+    # The copy itself eats the disk: free space falls to 40 GiB, then it keeps going.
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        'case "$*" in *no-clobber*) echo 40 >"$FAKE_ROOT/free-gib"; sleep 20;; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [call for call in mac.calls() if call.startswith("osascript")]
+    assert notes and "free" in notes[0]
 
 
 def test_enough_disk_copies_as_usual(mac: Mac) -> None:

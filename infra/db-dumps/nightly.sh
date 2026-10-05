@@ -8,6 +8,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cas_bucket="${GE_BACKUP_CAS_BUCKET:?GE_BACKUP_CAS_BUCKET is required}"
 cas_dest="${GE_BACKUP_CAS_DEST:?GE_BACKUP_CAS_DEST is required}"
 min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
+floor_kb=$((min_free_gb * 1024 * 1024))
+space_check_seconds="${GE_BACKUP_SPACE_CHECK_SECONDS:-10}"
+cas_note=""
 
 # Print a UTC-stamped line to the agent's log.
 log() {
@@ -16,6 +19,14 @@ log() {
 
 # Review (2026-10-04): no separate stale-backup alarm; the Mac runs always-on, every failed
 # run notifies here and logs, and a missed night shows as an old dumped_at in current/ge.json.
+
+# Print the KiB free on the disk holding $1; fail when df gives no number.
+free_kb() {
+  local kb
+  kb="$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 {print $4}')"
+  [[ "${kb}" =~ ^[0-9]+$ ]] || return 1
+  echo "${kb}"
+}
 
 # Raise a macOS notification; best-effort, since a headless session has no Notification Center.
 notify() {
@@ -53,8 +64,19 @@ cas_copy() {
   fi
   # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
   # copies are checked next night. `8>&-`: a transfer outliving this run must not keep the lock.
-  if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" \
-    >>"${pending}" 2>&1 8>&-; then
+  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1 8>&- &
+  local copier=$! free waited=0
+  # Uploads are not size-capped, so the floor is watched while copying, not only before.
+  while kill -0 "${copier}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    ((waited % space_check_seconds == 0)) || continue
+    if ! free="$(free_kb "${dst}")" || ((free < floor_kb)); then
+      kill "${copier}" 2>/dev/null
+      cas_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
+    fi
+  done
+  if ! wait "${copier}"; then
     tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
     status=1
   fi
@@ -145,15 +167,18 @@ PY
 if [[ ! -d "${cas_dest}" ]]; then
   log "CAS destination ${cas_dest} is missing (drive not mounted?)"
   failed+=("CAS copy")
-elif free_kb="$(df -k "${cas_dest}" | awk 'NR == 2 {print $4}')" &&
-  ((free_kb < min_free_gb * 1024 * 1024)); then
+elif ! free="$(free_kb "${cas_dest}")"; then
+  log "CAS copy skipped: could not read free space on ${cas_dest}"
+  failed+=("CAS copy (free space unknown)")
+elif ((free < floor_kb)); then
   # Uploads land in the CAS unchecked, so the copy stops before it could fill this disk.
-  log "CAS copy skipped: $((free_kb / 1024 / 1024)) GiB free, under the ${min_free_gb} GiB floor"
-  failed+=("CAS copy (disk nearly full, $((free_kb / 1024 / 1024)) GiB free)")
+  log "CAS copy skipped: $((free / 1024 / 1024)) GiB free, under the ${min_free_gb} GiB floor"
+  failed+=("CAS copy (disk nearly full, $((free / 1024 / 1024)) GiB free)")
 elif cas_copy; then
   log "CAS copy ok"
 else
-  failed+=("CAS copy")
+  [[ -z "${cas_note}" ]] || log "CAS copy: ${cas_note}"
+  failed+=("CAS copy${cas_note:+ (${cas_note})}")
 fi
 
 if ((${#failed[@]})); then
