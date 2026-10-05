@@ -77,11 +77,15 @@ def _git_dir_of(root: Path) -> Path | None:
     return target if target.is_absolute() else (root / target).resolve()
 
 
+# git's safe.directory ownership refusal is not mirrored: a worker reads its own
+# checkout, and the recipe and lock files are read from it without git anyway.
 @lru_cache(maxsize=16)
 def _checkout_root(start: Path) -> Path | None:
     """The nearest ancestor of `start` holding a `.git`, found without running git."""
     for candidate in (start, *start.parents):
-        if (candidate / ".git").exists():
+        git_dir = _git_dir_of(candidate) if (candidate / ".git").exists() else None
+        # An empty or half-made `.git` is not a repository; git skips it too.
+        if git_dir is not None and (git_dir / "HEAD").is_file():
             return candidate
     return None
 
@@ -96,7 +100,9 @@ def _read_ref(git_dir: Path, common_dir: Path, ref: str, depth: int = 0) -> str 
     """A ref's commit: the loose file, else `packed-refs`, following symbolic refs."""
     if depth > _MAX_REF_DEPTH or not ref.startswith("refs/") or ".." in ref.split("/"):
         return None
-    for directory in dict.fromkeys((git_dir, common_dir)):
+    # Only these namespaces are per-worktree; every other ref lives in the common dir.
+    per_worktree = ref.startswith(("refs/bisect/", "refs/worktree/", "refs/rewritten/"))
+    for directory in (git_dir,) if per_worktree else (common_dir,):
         try:
             value = (directory / ref).read_text().strip()
         except FileNotFoundError:
@@ -122,9 +128,12 @@ def _commit_from_git_dir(root: Path) -> str | None:
         return None
     try:
         common = Path((git_dir / "commondir").read_text().strip())
-        common_dir = common if common.is_absolute() else (git_dir / common).resolve()
-    except OSError:
+    except FileNotFoundError:
         common_dir = git_dir
+    else:
+        common_dir = common if common.is_absolute() else (git_dir / common).resolve()
+        if not common_dir.is_dir():
+            return None  # git rejects a linked worktree without its common dir
     try:
         head = (git_dir / "HEAD").read_text().strip()
     except OSError:

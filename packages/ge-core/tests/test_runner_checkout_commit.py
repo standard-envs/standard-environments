@@ -342,3 +342,36 @@ def test_the_git_fallback_ignores_an_inherited_git_dir(
     monkeypatch.setattr(runner_contract, "_commit_from_git_dir", lambda root: None)
 
     assert source_commit(repo) == _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_worktree_ref_comes_from_the_common_dir_only(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A stray refs/heads file in the worktree's own git dir cannot win."""
+    worktree = tmp_path / "wt2"
+    _git(repo, "worktree", "add", "-q", "-b", "feat", str(worktree))
+    expected = _git(worktree, "rev-parse", "HEAD")
+    stray = repo / ".git/worktrees/wt2/refs/heads"
+    stray.mkdir(parents=True)
+    (stray / "feat").write_text("e" * 40 + "\n")
+
+    assert source_commit(worktree) == expected
+
+
+def test_an_incomplete_nested_git_directory_is_skipped(repo: Path) -> None:
+    """An empty `.git` below a real checkout does not hide the outer repository."""
+    inner = repo / "inner"
+    (inner / ".git").mkdir(parents=True)
+
+    assert repo_root(inner) == repo
+
+
+def test_a_linked_worktree_with_a_broken_commondir_is_not_trusted(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A commondir pointing nowhere leaves the decision to git."""
+    worktree = tmp_path / "wt3"
+    _git(repo, "worktree", "add", "-q", "--detach", str(worktree))
+    (repo / ".git/worktrees/wt3/commondir").write_text("/nonexistent/common\n")
+
+    assert runner_contract._commit_from_git_dir(worktree) is None
