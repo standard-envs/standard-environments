@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-04T06:19:19Z"
+timestamp: "2026-10-05T18:05:20Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -17,9 +17,9 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/retire-ec2-lane"
-  at: "2026-10-05T17:41:55Z"
-  method: "EC2 lane retired (2026-10-05): read against run_group_lanes.EXECUTION_LANES, whose two rows both accept drafts. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Forking section says a parent whose Compose the runtime refuses is refused with ForkRefused before anything is stored; read against forks.fork_task (parse_bundle before derive_bundle, TaskComposeRefused mapped); test_task_compose_admission.py and test_forks.py green. Re-read after merging the PR 662 sweep."
+  by: "codex/skill2env"
+  at: "2026-10-05T18:05:20Z"
+  method: "Main restack membership check (2026-10-05): re-read only the owned-version append and membership-lock paragraphs against append_owned_tasks and _append_members. All 44 selected ownership, API, constraint and lock tests pass on the owned ge_test_skill2env_710_membership_20261005 database. No production behavior, hosted run or whole-note verification is attested. Earlier: Read the changed membership and fork paragraphs against custom_benchmarks.py, private_versions.py, forks.py and generated-origin database guards. Admin appends check the benchmark owner; sorted task locks precede the refreshed benchmark lock; generated forks stay private drafts without copied approval. All 258 touched PostgreSQL/API tests passed against an owned local database."
   details: "EC2 lane retired (2026-10-05): a saved draft version runs on docker and gcpbatch. Earlier: Earlier: OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green. OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
   status: pass
 stale_after: "2027-09-30"
