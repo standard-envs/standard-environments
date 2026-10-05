@@ -50,8 +50,10 @@ if [[ -z "${GE_BACKUP_MIRROR_DEST:-}" &&
   exit 2
 fi
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
-# Each folder takes its own lock, and one run cannot hold the same folder's lock twice.
-if [[ "${mirror_dest%/}" == "${cas_dest%/}" ]]; then
+# Each folder takes its own lock, and one run cannot hold the same folder's lock twice;
+# compared where they lead, so a symlink or a trailing `/.` is still the same folder.
+real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+if [[ "$(real_path "${mirror_dest}")" == "$(real_path "${cas_dest}")" ]]; then
   echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
   exit 2
 fi

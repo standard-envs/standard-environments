@@ -961,9 +961,16 @@ def test_a_wildcard_mirror_is_refused_even_when_it_matches_a_folder(
     assert "GE_BACKUP_MIRRORS" in done.stderr
 
 
-def test_a_mirror_folder_shared_with_the_cas_is_refused(mac: Mac) -> None:
-    """Review: one folder would take its own lock twice and block every mirror."""
-    mac.env["GE_BACKUP_MIRROR_DEST"] = mac.env["GE_BACKUP_CAS_DEST"]
+@pytest.mark.parametrize("spelling", ["same", "dot", "symlink"])
+def test_a_mirror_folder_shared_with_the_cas_is_refused(
+    mac: Mac, spelling: str
+) -> None:
+    """Review: one folder, however it is spelled, would take its lock twice."""
+    cas = Path(mac.env["GE_BACKUP_CAS_DEST"])
+    link = mac.root / "cas-link"
+    link.symlink_to(cas)
+    mirror = {"same": str(cas), "dot": f"{cas}/.", "symlink": str(link)}[spelling]
+    mac.env["GE_BACKUP_MIRROR_DEST"] = mirror
 
     done = mac.run(INSTALL)
 
