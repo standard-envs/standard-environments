@@ -32,7 +32,7 @@ from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_core.config import retired_lane_refusal
+from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
     split_continuation_kwargs,
@@ -173,14 +173,16 @@ async def _round_gap(
 
 async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmission:
     """The newest job that produced this digest and whose launch can be replayed."""
+    produced = (
+        Trial.evaluation_config_digest == config_digest,
+        JobSubmission.kind == HARBOR_RUN_KIND,
+    )
     jobs = (
         await session.scalars(
             sa.select(JobSubmission)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
-            .where(
-                Trial.evaluation_config_digest == config_digest,
-                JobSubmission.kind == HARBOR_RUN_KIND,
-            )
+            # A retired lane's jobs are left out here, so they never use up the limit.
+            .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
             .options(
                 selectinload(JobSubmission.env),
                 selectinload(JobSubmission.credentials),
@@ -197,21 +199,25 @@ async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmissio
             .limit(SOURCE_JOB_LIMIT)
         )
     ).all()
-    retired: set[str] = set()
-    unreplayable = False
     for job in jobs:
-        if retired_lane_refusal(job.environment):
-            retired.add(job.environment)
-            continue
         try:
             execution_snapshot(job)
         except RunGroupRefused:
-            unreplayable = True
             continue
         return job
-    if retired and not unreplayable:
+    retired = (
+        ()
+        if jobs
+        else await session.scalars(
+            sa.select(JobSubmission.environment)
+            .join(Trial, Trial.job_id == JobSubmission.job_id)
+            .where(*produced, JobSubmission.environment.not_in(LIVE_LANES))
+            .distinct()
+        )
+    )
+    if names := sorted(retired):
         raise RoundCompletionRefused(
-            f"this round ran only on a retired lane ({', '.join(sorted(retired))}),"
+            f"this round ran only on a retired lane ({', '.join(names)}),"
             " so there is no launch to replay"
         )
     raise RoundCompletionRefused(

@@ -80,10 +80,14 @@ class RunnerEnvironment(StrEnum):
     GCPBATCH = "gcpbatch"
 
 
+#: Every lane a worker can run; a stored row may name one that has since left.
+LIVE_LANES = frozenset(member.value for member in RunnerEnvironment)
+
+
 def retired_lane_refusal(provider: str) -> str | None:
     """Why no worker runs `provider`, or None for a current lane; a stored row can
     name a lane that has since left (awsbatch, ec2)."""
-    if provider in set(RunnerEnvironment):
+    if provider in LIVE_LANES:
         return None
     return f"the {provider} lane is retired: no worker runs it"
 

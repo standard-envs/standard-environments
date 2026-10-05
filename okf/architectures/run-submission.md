@@ -720,8 +720,9 @@ lane alone again. A stored row that still names `ec2` or `awsbatch` lists and op
 before; a retry, a regrade or a round completion that would launch on it is refused with
 `config.retired_lane_refusal`'s one message ("the ec2 lane is retired: no worker runs it"),
 which `RunnerSettings.lane_refusal` and `jobs.grading_source_refusal` both return.
-`round_completion._source_job` skips such a job when it picks the launch to replay, and
-names the lane only when no other source exists.
+`round_completion._source_job` reads only sources on a live lane (`config.LIVE_LANES`) when it
+picks the launch to replay, so retired ones never use up its limit of 20, and it names the
+retired lane only when the round has no source on a live lane.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 

@@ -407,6 +407,27 @@ async def test_completion_replays_an_older_source_when_the_newest_ran_on_a_retir
     assert request["run"]["sandbox"]["provider"] == children[0].environment
 
 
+async def test_retired_sources_do_not_use_up_the_source_limit(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Devin PR 723: retired-lane sources were fetched inside the source limit, so
+    enough newer ones hid an older source on a live lane and the round was refused."""
+    from ge_api.services import round_completion
+
+    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    await _own_api_key(client, session, OTHER)
+    await _newest_source_ran_on_ec2(session, children)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["run"]["sandbox"]["provider"] == children[0].environment
+
+
 async def test_completion_names_no_retired_lane_when_another_source_cannot_replay(
     client, session, users, fake_catalogs
 ) -> None:
