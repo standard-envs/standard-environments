@@ -4943,6 +4943,9 @@ class JobService:
                     session, environments=vm_lanes, include_runner_preparation=True
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
+                # Every registered remote holds a VM: `build_services` registers only
+                # gcpbatch, and `lanes.py` has no shared row with `uses_vm` False. A
+                # lane that holds no VM gets its own cap with its row, not this one.
                 cap_remote = cap_vms if remote else 0
                 await self._warn_if_capacity_exhausted(
                     session,
