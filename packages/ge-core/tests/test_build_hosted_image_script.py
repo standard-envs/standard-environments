@@ -412,3 +412,96 @@ def test_the_control_plane_user_has_a_passwd_entry_and_home() -> None:
 
     assert created != -1 and created < switched
     assert "--home-dir /home/ge" in dockerfile and "--create-home" in dockerfile
+
+
+REPO = SCRIPTS.parent
+WEB_IMAGE = REPO / "images" / "web"
+
+
+def _load_fetch_node():
+    spec = importlib.util.spec_from_file_location(
+        "fetch_node", WEB_IMAGE / "fetch_node.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_every_node_pin_names_the_nvmrc_release_with_both_checksums() -> None:
+    """.nvmrc states the Node release; pnpm's pin and the checksum row follow it."""
+    version = (REPO / ".nvmrc").read_text().strip()
+    npmrc = dict(
+        line.split("=", 1)
+        for line in (REPO / "web" / ".npmrc").read_text().splitlines()
+        if "=" in line
+    )
+    assert npmrc["use-node-version"] == version
+    releases = json.loads((WEB_IMAGE / "node-releases.json").read_text())
+    assert set(releases[version]) == {"x64", "arm64"}
+    for digest in releases[version].values():
+        assert len(digest) == 64 and int(digest, 16) >= 0
+
+
+def test_the_web_image_builds_from_artifact_registry_never_docker_hub() -> None:
+    """Every base the web Dockerfile names is our registry's, or an earlier stage."""
+    lines = (WEB_IMAGE / "Dockerfile").read_text().splitlines()
+    bases = [line.split()[1] for line in lines if line.startswith("FROM ")]
+    registry = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/"
+    args = {
+        line.split("=", 1)[0].split()[1]: line.split("=", 1)[1]
+        for line in lines
+        if line.startswith("ARG ") and "=" in line
+    }
+    for base in bases:
+        resolved = args.get(base.removeprefix("${").removesuffix("}"), base)
+        assert resolved.startswith(registry) and "@sha256:" in resolved, base
+
+
+def test_the_web_context_carries_the_node_release_files(tmp_path: Path) -> None:
+    """The Dockerfile's node stage copies these three from the staged context."""
+    mod = _load()
+    mod._stage_web(tmp_path)
+    for path in (".nvmrc", "images/web/fetch_node.py", "images/web/node-releases.json"):
+        assert (tmp_path / path).is_file(), path
+
+
+def _node_tarball(tmp_path: Path, version: str) -> Path:
+    """A release-shaped tarball: one top folder holding bin/node."""
+    import tarfile
+
+    root = tmp_path / "src" / f"node-v{version}-linux-x64" / "bin"
+    root.mkdir(parents=True)
+    (root / "node").write_text("#!/bin/sh\n")
+    dist = tmp_path / "dist" / f"v{version}"
+    dist.mkdir(parents=True)
+    tarball = dist / f"node-v{version}-linux-x64.tar.xz"
+    with tarfile.open(tarball, "w:xz") as archive:
+        archive.add(root.parent, arcname=f"node-v{version}-linux-x64")
+    return tarball
+
+
+def test_fetch_node_installs_a_tarball_whose_checksum_matches(tmp_path: Path) -> None:
+    """The release's top folder is stripped, so bin/node lands under the target."""
+    fetch = _load_fetch_node()
+    tarball = _node_tarball(tmp_path, "9.9.9")
+    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+    fetch.install(
+        "9.9.9", digest, "x64", tmp_path / "out", dist=(tmp_path / "dist").as_uri()
+    )
+    assert (tmp_path / "out" / "bin" / "node").is_file()
+
+
+def test_fetch_node_refuses_a_tarball_whose_checksum_differs(tmp_path: Path) -> None:
+    """A tampered or wrong download never reaches the image."""
+    fetch = _load_fetch_node()
+    _node_tarball(tmp_path, "9.9.9")
+    with pytest.raises(SystemExit, match="sha256"):
+        fetch.install(
+            "9.9.9",
+            "0" * 64,
+            "x64",
+            tmp_path / "out",
+            dist=(tmp_path / "dist").as_uri(),
+        )
+    assert not (tmp_path / "out").exists()
