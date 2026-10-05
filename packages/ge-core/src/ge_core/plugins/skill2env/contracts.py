@@ -53,7 +53,7 @@ PASSING_VALIDATION_SUMMARY = MappingProxyType(
         "oracle_exceptions": 0,
         "nop_exceptions": 0,
         "schema_valid": True,
-        "quality_check_passed": True,
+        "quality_check_passed": False,
     }
 )
 

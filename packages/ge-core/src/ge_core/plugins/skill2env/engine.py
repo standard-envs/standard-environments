@@ -85,7 +85,7 @@ def generate_candidates(
 ) -> Path:
     """Plan and create bounded variants without granting any validation authority."""
     bundle = load_skill_bundle(work_dir / "source")
-    if bundle.digest != request.source.bundle_digest:
+    if bundle.digest != request.source.bundle_digest.removeprefix("sha256:"):
         raise ValueError("source snapshot differs from admitted conversion")
     state = work_dir / "private-state"
     output = work_dir / "candidates"
@@ -220,7 +220,14 @@ def prepare_task_for_validation(
     org = "skill2env-" + hashlib.sha256(request.owner_id.encode()).hexdigest()[:16]
     name = f"{org}/generation-{request.job_id.hex}-v{variant}"
     config.task.name = name
-    for role in (config.agent, config.verifier, config.environment):
+    for role in (
+        config.agent,
+        config.verifier,
+        config.environment,
+        config.verifier.environment,
+    ):
+        if role is None:
+            continue
         role.network_mode = NetworkMode.NO_NETWORK
         role.allowed_hosts = []
     _write_config(root, config.model_copy(update={"metadata": metadata}))
@@ -289,18 +296,20 @@ async def validate_candidates(
         }.items()
     ):
         raise ValueError("candidate inventory is not bound to the admitted request")
+    limit = request.options.max_tasks_per_skill or MAX_VARIANTS
     attempts = inventory.get("attempts")
-    if not isinstance(attempts, list) or not 1 <= len(attempts) <= MAX_VARIANTS:
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= limit:
         raise ValueError("invalid candidate inventory")
     variants = [attempt.get("variant") for attempt in attempts]
-    if any(type(v) is not int or not 0 <= v < MAX_VARIANTS for v in variants) or len(
+    if any(type(v) is not int or not 0 <= v < limit for v in variants) or len(
         set(variants)
     ) != len(variants):
         raise ValueError("invalid candidate variants")
     bundle = load_skill_bundle(work_dir / "source")
-    if bundle.digest != request.source.bundle_digest:
+    if bundle.digest != request.source.bundle_digest.removeprefix("sha256:"):
         raise ValueError("validation source snapshot differs from admitted request")
     candidates = []
+    resolver = BuildAuditor()
     for attempt in attempts:
         variant = attempt["variant"]
         name = f"generation-{request.job_id.hex}-v{variant}"
@@ -340,11 +349,19 @@ async def validate_candidates(
                 config = validate_harbor_task_toml(original_config.decode())
                 if any(
                     role.network_mode != "no-network" or role.allowed_hosts
-                    for role in (config.agent, config.verifier, config.environment)
+                    for role in (
+                        config.agent,
+                        config.verifier,
+                        config.environment,
+                        config.verifier.environment,
+                    )
+                    if role is not None
                 ):
                     raise ValueError(
                         "revalidation task must deny runtime network access"
                     )
+                # The auditor admits only FROM dependencies, refusing Compose,
+                # external COPY images and Dockerfile frontends before retention.
                 approvals = approved_source_images(root, sources)
                 for reference, approved in approvals.items():
                     name, _, digest = reference.partition("@")
@@ -364,7 +381,7 @@ async def validate_candidates(
                     root,
                     request,
                     variant,
-                    BuildAuditor(),
+                    resolver,
                     build_allowed_hosts,
                 )
             checked = TaskPostChecker().check(
@@ -397,6 +414,7 @@ async def validate_candidates(
                 (root / "task.toml").write_bytes(original_config)
                 if task_digest(root) != before_digest:
                     raise ValueError("auditor mutated the pinned revalidation task")
+            validate_regular_tree(root)
             digest = task_digest(root)
             try:
                 stored = await storage.put_dir_layered(root)
@@ -410,8 +428,8 @@ async def validate_candidates(
                 and stored.digest != request.revalidate_archive_digest
             ):
                 raise ValueError("revalidation archive differs from admitted bytes")
-            # SecuredHarborTrialRunner rejects exceptions; checked.ok requires schema
-            # validity. Retain the observed Harbor report with these gate summaries.
+            # Oracle/NOP and schema evidence do not attest Harbor analyze.
+            # Publication still requires the separate quality-check rung.
             evidence = {
                 "job_id": str(request.job_id),
                 "variant": variant,

@@ -167,6 +167,7 @@ async def test_partial_success_retains_exact_receipt(tmp_path, monkeypatch):
     assert evidence["archive_digest"] == retained.archive_digest
     assert evidence["task_digest"] == retained.task_digest
     assert evidence["job_id"] == str(request.job_id)
+    assert evidence["quality_check_passed"] is False
     assert failed.status == "failed"
 
 
@@ -245,9 +246,10 @@ async def test_storage_failure_retains_successful_sibling(tmp_path, monkeypatch)
     assert "private adapter detail" not in result.model_dump_json()
 
 
+@pytest.mark.parametrize("prefixed", [False, True])
 @pytest.mark.parametrize("progress_fails", [False, True])
 def test_generation_decomposes_and_stages_without_quality_authority(
-    tmp_path, monkeypatch, progress_fails
+    tmp_path, monkeypatch, progress_fails, prefixed
 ):
     """Decomposition retains candidate successes through creator failure."""
     from types import SimpleNamespace
@@ -255,6 +257,14 @@ def test_generation_decomposes_and_stages_without_quality_authority(
     from ge_core.plugins.skill2env._upstream.generator import CreationRun
 
     request, _, template = handoff(tmp_path)
+    if prefixed:
+        request = request.model_copy(
+            update={
+                "source": request.source.model_copy(
+                    update={"bundle_digest": "sha256:" + request.source.bundle_digest}
+                )
+            }
+        )
     import shutil
 
     workspace = tmp_path / "private-state/workspaces/created"
@@ -408,6 +418,7 @@ def test_generation_failure_cancels_before_join_and_closes_state(
         "archive_digest",
         "executable_mode",
         "network",
+        "verifier_network",
         "dockerfile",
         "build_network_widened",
         "build_network_allowed",
@@ -446,11 +457,13 @@ async def test_exact_revalidation_preserves_archive_and_network_policy(
     assert sources is not None
     assert approved_source_images(root, sources)
     assert "@sha256:" in (root / "environment" / "Dockerfile").read_text()
-    if fault == "network":
+    if fault in {"network", "verifier_network"}:
         from harbor.models.task.config import NetworkMode
 
-        config.agent.network_mode = NetworkMode.ALLOWLIST
-        config.agent.allowed_hosts = ["example.com"]
+        role = config.agent if fault == "network" else config.verifier.environment
+        assert role is not None
+        role.network_mode = NetworkMode.ALLOWLIST
+        role.allowed_hosts = ["example.com"]
         (root / "task.toml").write_text(config.model_dump_toml())
     elif fault == "dockerfile":
         (root / "environment/Dockerfile").unlink()
@@ -754,3 +767,149 @@ async def test_multi_variant_handoff_keeps_individual_and_parent_bounds(
         )
         if individual_failure:
             assert result.candidates[0].evidence_digest is None
+
+
+@pytest.mark.parametrize("attempts", [[0, 1], [1], [0]])
+async def test_validation_honors_requested_variant_cap(tmp_path, attempts):
+    """A one-task request admits only variant zero before any Harbor work."""
+    request, candidates, _ = handoff(
+        tmp_path,
+        variants=[{"variant": variant, "status": "skipped"} for variant in attempts],
+    )
+    request = request.model_copy(
+        update={
+            "options": request.options.model_copy(update={"max_tasks_per_skill": 1})
+        }
+    )
+    call = engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+    )
+    if attempts == [0]:
+        result = await call
+        assert result.candidates[0].status == "skipped"
+    else:
+        with pytest.raises(ValueError, match="inventory|variants"):
+            await call
+
+
+@pytest.mark.parametrize("growth", [0, 4096])
+async def test_finalized_candidate_bounds_precede_storage(
+    tmp_path, monkeypatch, growth
+):
+    """Audit metadata cannot carry a candidate beyond its admitted byte budget."""
+    from ge_core.plugins.skill2env import contracts
+
+    request, candidates, root = handoff(tmp_path)
+    size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
+    monkeypatch.setattr(contracts, "MAX_CANDIDATE_BYTES", size + 32)
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+
+    class GrowingAuditor(Auditor):
+        """Model the audit's task metadata write using real file bytes."""
+
+        def audit(self, task_dir, *, audit_dir):
+            """Add bounded or oversized metadata before returning passing rewards."""
+            with (task_dir / "task.toml").open("a") as config:
+                config.write("\n#" + "x" * growth + "\n")
+            return super().audit(task_dir, audit_dir=audit_dir)
+
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=GrowingAuditor(),
+    )
+    candidate = result.candidates[0]
+    assert candidate.status == ("failed" if growth else "retained")
+    assert (candidate.archive_digest is None) == bool(growth)
+    assert (candidate.evidence_digest is None) == bool(growth)
+
+
+async def test_validation_accepts_prefixed_source_fingerprint(tmp_path, monkeypatch):
+    """Both accepted wire forms identify the same immutable source bundle."""
+    request, candidates, _ = handoff(tmp_path)
+    request = request.model_copy(
+        update={
+            "source": request.source.model_copy(
+                update={"bundle_digest": "sha256:" + request.source.bundle_digest}
+            )
+        }
+    )
+    inventory = json.loads((candidates / "inventory.json").read_text())
+    inventory["source_bundle_digest"] = request.source.bundle_digest
+    (candidates / "inventory.json").write_text(json.dumps(inventory))
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+    )
+    assert result.candidates[0].status == "retained"
+
+
+def test_preparation_disables_separate_verifier_network(tmp_path, monkeypatch):
+    """An authored public grader becomes offline before image resolution or trials."""
+    from harbor.models.task.config import NetworkMode
+
+    from ge_core.plugins.skill2env._upstream.task_config import (
+        validate_harbor_task_toml,
+    )
+
+    request, _, root = handoff(tmp_path)
+    config = validate_harbor_task_toml((root / "task.toml").read_text())
+    assert config.verifier.environment is not None
+    config.verifier.environment.network_mode = NetworkMode.PUBLIC
+    engine._write_config(root, config)
+    resolver = engine.BuildAuditor()
+    monkeypatch.setattr(
+        resolver,
+        "_resolve_bases",
+        lambda refs: {ref: "sha256:" + "b" * 64 for ref in refs},
+    )
+    engine.prepare_task_for_validation(root, request, 0, resolver, ())
+    config = validate_harbor_task_toml((root / "task.toml").read_text())
+    assert config.verifier.environment.network_mode == NetworkMode.NO_NETWORK
+    assert config.verifier.environment.allowed_hosts == []
+
+
+async def test_variants_share_image_resolution_cache(tmp_path, monkeypatch):
+    """Sibling candidates resolve the same tag once despite registry changes."""
+    import shutil
+
+    request, candidates, root = handoff(
+        tmp_path,
+        variants=[
+            {"variant": variant, "status": "candidate", "path": f"task{variant}"}
+            for variant in range(2)
+        ],
+    )
+    for variant in range(2):
+        shutil.copytree(root, candidates / f"task{variant}")
+    calls = []
+
+    def resolve(self, reference):
+        """Model a mutable registry tag returning different immutable digests."""
+        calls.append(reference)
+        return "sha256:" + ("b" if len(calls) == 1 else "c") * 64
+
+    monkeypatch.setattr(engine.BuildAuditor, "_resolve_base", resolve)
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+    )
+    assert all(candidate.status == "retained" for candidate in result.candidates)
+    assert calls == ["alpine:3.20"]
+    for variant in range(2):
+        config = (candidates / f"task{variant}" / "task.toml").read_text()
+        assert "sha256:" + "b" * 64 in config
+        assert "sha256:" + "c" * 64 not in config

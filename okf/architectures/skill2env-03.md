@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T17:36:55Z"
-  method: "Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
+  at: "2026-10-05T18:21:59Z"
+  method: "PR 680 follow-up: read the changed acceptance paragraphs against engine, contracts and BuildAuditor; controlled regressions reproduced 10 failures before the fix and 47 passing controls. The engine suite now passes 57 cases; a mutable-tag regression separately fails with per-variant resolvers. No live Harbor or cloud run is claimed. Earlier: Main restack fixtures (2026-10-05): read only the new fixture paragraph against authoritative_task_config, TaskPostChecker and BuildAuditor._resolve_base. Before correction, 14 focused cases failed and 34 controls passed; all 48 pass with a separate verifier Dockerfile, current registry config responses and the exact deterministic mismatch error. No production code or live Harbor execution changed. Earlier: Read engine and contracts against local boundary regressions using controlled audit rewards; live Harbor acceptance is deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -29,7 +29,7 @@ Generation observes creator futures in completion order so an unexpected failure
 
 Progress notifications are advisory: an unavailable observer logs a bounded warning without cancelling completed creator work. Revalidation compares both Harbor content and the canonical layered archive before calling Harbor, including executable modes omitted from the content hash. Refusal tests cover changed task and archive digests, enabled runtime networking and a missing Dockerfile; no rejected case reaches Harbor or receives a retained archive or evidence receipt.
 
-Accepted evidence uses the shared validation summary after the actual Oracle/NOP and quality checks pass.
+Accepted evidence records Oracle/NOP and schema checks. It leaves `quality_check_passed` false because this authoring audit does not run Harbor analyze; public review still requires that separate check.
 
 Revalidation reads the edited task’s build policy and refuses hosts outside the operator allowlist before calling Harbor. Approved subsets retain their exact task and archive digests.
 
@@ -38,3 +38,5 @@ The parent handoff permits up to eight independently bounded task trees plus a 6
 Revalidation requires every inspected base and external image reference to carry the same content digest as its approval before calling the auditor or storing an archive. Registry mirrors with equal digests remain accepted; different base or external COPY digests and unpinned aliases are refused. These refusal tests use controlled audit rewards and local storage; they do not establish cloud or live Harbor acceptance.
 
 The controlled task fixture includes `tests/Dockerfile`, matching the separate verifier environment written by the authoritative config. The registry fixture supplies both raw manifest bytes and image configs for the same immutable reference. A digest mismatch must raise the deterministic `BuildAuditError` with its exact mismatch message, rather than the transient registry error.
+
+Validation enforces the request’s task count and variant indexes, disables the separate verifier environment’s runtime network, and checks the finalized tree bounds before storage. Generation and validation accept both source fingerprint wire forms. Candidate variants share one image resolver so a changing registry tag cannot select different bytes within the request.
