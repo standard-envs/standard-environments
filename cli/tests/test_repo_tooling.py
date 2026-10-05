@@ -73,7 +73,53 @@ def test_suite_lock_path_ignores_process_temp_directory_overrides(
     monkeypatch.setenv("TMP", "/var/tmp/other-third")
 
     assert first == suite_lock.lock_path(uid=501)
-    assert first == "/tmp/ge-full-suite-501.lock"
+    assert first == str(Path.home() / ".cache" / "ge-gate" / "ge-full-suite-501.lock")
+
+
+def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wrapper gives its child a temp folder named for the worktree, under
+    `~/.cache/ge-gate-tmp/`, whatever `TMPDIR` the caller had."""
+    suite_lock = _load_suite_lock()
+    seen = tmp_path / "seen"
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
+    monkeypatch.setattr(
+        suite_lock,
+        "lock_path",
+        lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
+    )
+    report = f"import tempfile; open({str(seen)!r}, 'w').write(tempfile.gettempdir())"
+    monkeypatch.setattr(
+        suite_lock.sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", report]
+    )
+
+    assert suite_lock.main() == 0
+
+    expected = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
+    assert Path(seen.read_text()) == expected
+    assert suite_lock.gate_temp_dir("/work/trees/ticket-123") == str(
+        Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+    )
+
+
+def test_the_suite_lock_makes_its_own_private_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first run on a machine creates the lock folder, mode 0700."""
+    suite_lock = _load_suite_lock()
+    folder = tmp_path / "cache" / "ge-gate"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(folder))
+    monkeypatch.setattr(
+        suite_lock.sys,
+        "argv",
+        ["suite_lock.py", "--", sys.executable, "-c", "raise SystemExit(0)"],
+    )
+
+    assert suite_lock.main() == 0
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    (lock,) = folder.iterdir()
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(

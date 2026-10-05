@@ -275,6 +275,7 @@ echo "applying the repository Alembic head"
 echo "verifying restored data and schema state"
 SOURCE_DATABASE_URL="${SOURCE_DATABASE_URL}" \
   TARGET_DATABASE_URL="${TARGET_DATABASE_URL}" \
+  GE_DB_VERIFY_SCRATCH_ROOT="${cutover_dir}" \
   "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
 
 echo "granting runtime DML privileges after verification"

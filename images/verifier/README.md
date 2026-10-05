@@ -152,7 +152,7 @@ pdftoppm version 25.03.0
 ```bash
 docker run --rm --network none \
   -v $PWD/images/verifier/example:/tests:ro \
-  -v /tmp/out:/logs/verifier \
+  -v $PWD/logs/verifier-example:/logs/verifier \
   ge-verifier:0.3.0
 ```
 

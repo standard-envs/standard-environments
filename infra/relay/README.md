@@ -21,10 +21,11 @@ Install:
 ```bash
 sudo useradd --system --home /opt/ge-relay --shell /usr/sbin/nologin ge-relay
 sudo mkdir -p /opt/ge-relay /etc/ge-relay/tls /var/log/ge-relay
-curl -sSL -o /tmp/frp.tar.gz \
+sudo curl -sSL -o /opt/ge-relay/frp.tar.gz \
   https://github.com/fatedier/frp/releases/download/v0.71.0/frp_0.71.0_linux_amd64.tar.gz
-echo "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716  /tmp/frp.tar.gz" | sha256sum -c
-tar -xzf /tmp/frp.tar.gz -C /tmp && sudo install -m 0755 /tmp/frp_0.71.0_linux_amd64/frps /opt/ge-relay/frps
+echo "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716  /opt/ge-relay/frp.tar.gz" | sha256sum -c
+sudo tar -xzf /opt/ge-relay/frp.tar.gz -C /opt/ge-relay --strip-components=1 frp_0.71.0_linux_amd64/frps
+sudo chmod 0755 /opt/ge-relay/frps && sudo rm /opt/ge-relay/frp.tar.gz
 sudo install -m 0644 infra/relay/frps.toml /etc/ge-relay/frps.toml
 sudo install -m 0644 infra/relay/ge-relay.service /etc/systemd/system/ge-relay.service
 sudo chown -R ge-relay:ge-relay /var/log/ge-relay

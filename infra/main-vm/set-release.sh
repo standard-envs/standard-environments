@@ -21,7 +21,9 @@ if [[ "${release}" == none ]]; then
 else
   expect="$(jq -er '.commit' <<<"${release}")" || { echo "${usage}" >&2; exit 2; }
 fi
-response="$(mktemp)" auth="$(mktemp)"
+# The token file is private and removed on exit; never the OS temp folder.
+(umask 077 && mkdir -p "${HOME}/.cache/ge-ops")
+response="$(mktemp "${HOME}/.cache/ge-ops/release.XXXXXX")" auth="$(mktemp "${HOME}/.cache/ge-ops/auth.XXXXXX")"
 trap 'rm -f "${response}" "${auth}"' EXIT
 # From a mode-0600 file, not argv, so the token stays out of `ps`.
 printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" >"${auth}"

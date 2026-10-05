@@ -1,4 +1,4 @@
-"""Serialize one user's full-suite runs machine-wide.
+"""Serialize one user's full-suite runs machine-wide, and give each run a temp folder.
 
 The lock prevents cross-worktree process discovery from poisoning test results.
 """
@@ -9,7 +9,9 @@ import subprocess
 import sys
 import time
 
-LOCK_DIRECTORY = "/tmp"
+_CACHE = os.path.join(os.path.expanduser("~"), ".cache")
+#: Fixed per user and blind to `TMPDIR`, so every worktree takes the same lock.
+LOCK_DIRECTORY = os.path.join(_CACHE, "ge-gate")
 
 
 def lock_path(*, uid: int | None = None) -> str:
@@ -18,7 +20,15 @@ def lock_path(*, uid: int | None = None) -> str:
     return os.path.join(LOCK_DIRECTORY, f"ge-full-suite-{owner}.lock")
 
 
+def gate_temp_dir(worktree: str | None = None) -> str:
+    """Where a suite started from *worktree* keeps its throwaway files: named for the
+    worktree's folder, outside every git repo and the OS temp folder."""
+    name = os.path.basename(os.path.abspath(worktree or os.getcwd()))
+    return os.path.join(_CACHE, "ge-gate-tmp", name)
+
+
 def main() -> int:
+    """Run the command after `--` under the lock, with `TMPDIR` set for it."""
     argv = sys.argv[1:]
     if argv and argv[0] == "--":
         argv = argv[1:]
@@ -26,6 +36,9 @@ def main() -> int:
         print("usage: suite_lock.py -- command [args...]", file=sys.stderr)
         return 2
     path = lock_path()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    temp = gate_temp_dir()
+    os.makedirs(temp, exist_ok=True)
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
@@ -43,7 +56,7 @@ def main() -> int:
                 f"suite-lock: acquired after {time.monotonic() - started:.0f}s",
                 file=sys.stderr,
             )
-        return subprocess.run(argv).returncode
+        return subprocess.run(argv, env=os.environ | {"TMPDIR": temp}).returncode
     finally:
         os.close(fd)
 

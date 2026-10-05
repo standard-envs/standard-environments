@@ -250,7 +250,8 @@ PY
 # shellcheck disable=SC1090
 source "${target_file}"
 instance_connection_name="${GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME:?missing prepared instance}"
-proxy_socket_root="${GE_CLOUD_SQL_PROXY_SOCKET_ROOT:-/tmp/ge-cloud-sql-${UID}}"
+# Short and outside the OS temp folder: libpq refuses socket paths over 103 bytes.
+proxy_socket_root="${GE_CLOUD_SQL_PROXY_SOCKET_ROOT:-${HOME}/.cache/ge-cloud-sql-${UID}}"
 identity_file=".terraform/ge-cloud-sql-proxy.identity"
 umask 077
 install -d -m 700 "${proxy_socket_root}"

@@ -35,7 +35,7 @@ mkdir -p "${TOOL_ROOT}"
 if [[ ! -f "${ARCHIVE}" ]] \
   || ! printf '%s  %s\n' "${EXPECTED}" "${ARCHIVE}" \
     | sha256sum --check --status; then
-  readonly TEMPORAL_TMP="$(mktemp -d)"
+  readonly TEMPORAL_TMP="$(mktemp -d "${TOOL_ROOT}/download.XXXXXX")"
   trap 'rm -rf -- "${TEMPORAL_TMP}"' EXIT
   curl --fail --location --proto '=https' --tlsv1.2 \
     "https://github.com/temporalio/cli/releases/download/v${VERSION}/temporal_cli_${VERSION}_${OS}_${ARCH}.tar.gz" \

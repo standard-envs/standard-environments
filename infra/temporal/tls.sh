@@ -8,9 +8,11 @@ set -euo pipefail
 SERVER_NAME="${SERVER_NAME:-ge-temporal}"
 p="${TLS_SECRET_PREFIX}"
 
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
+# Key material passes through here: a private folder this script owns, removed on exit.
 umask 077
+mkdir -p "${HOME}/.cache/ge-ops"
+work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
 
 # A failed lookup stops the run: reading it as "none yet" would mint a second CA.
 has_version() {

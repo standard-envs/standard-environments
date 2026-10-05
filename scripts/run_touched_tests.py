@@ -317,7 +317,10 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
-    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-") as parent:
+    # The gate's own folder, as `suite_lock.gate_temp_dir` names it; never the OS temp.
+    scratch = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-", dir=scratch) as parent:
         tree = Path(parent) / "tree"
         run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
         try:

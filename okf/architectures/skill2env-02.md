@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-05T16:48:08Z"
-  method: "Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
+  by: "claude/tooling-tmp-guard"
+  at: "2026-10-05T19:56:38Z"
+  method: "No OS temp folder in tooling (2026-10-05): attestation only; control_plane_allowlist.toml gains a second table for files outside the app, and the intake row is unchanged. No OS temp folder in tooling (2026-10-05): read the allow-list diff: only the new [[outside]] table. Earlier: Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
