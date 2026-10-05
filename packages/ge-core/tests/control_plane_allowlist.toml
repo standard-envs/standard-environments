@@ -335,3 +335,10 @@ function = "validate_candidates"
 names = ["put_dir_layered"]
 host = "EH"
 reason = "credential-free validation stores exact task bytes only after secured Harbor acceptance"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
+function = "run_phase"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "the conversion phase executor materialises its admitted source or task archive inside owned execution state"
