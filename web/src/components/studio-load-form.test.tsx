@@ -729,3 +729,62 @@ describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
     expect(screen.getByRole("button", { name: /^load$/i })).not.toBeDisabled();
   });
 });
+
+describe("StudioLoadForm field help", () => {
+  function renderForm() {
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+  }
+  const help = (label: string) => {
+    const button = screen.getByRole("button", { name: `About ${label}` });
+    return document.getElementById(button.getAttribute("aria-describedby") ?? "")
+      ?.textContent;
+  };
+
+  it("explains every field of the form", () => {
+    renderForm();
+    for (const label of [
+      "Context length",
+      "Lanes",
+      "GGUF variant",
+      "KV cache type",
+      "Speculative decoding",
+      "GPU memory mode",
+      "Extra arguments",
+    ]) {
+      expect(help(label)).toBeTruthy();
+      expect(screen.getByLabelText(label)).toBeTruthy();
+    }
+    expect(help("Lanes")).toContain("1 to 64");
+    expect(help("GPU memory mode")).toContain("auto");
+  });
+
+  it("says where sampling goes, since a sampling flag here does not reach a run", () => {
+    renderForm();
+    expect(help("Extra arguments")).toContain("Sampling");
+    expect(help("Extra arguments")).toContain("one per line");
+  });
+
+  it("suggests the values a field accepts while keeping it free text", () => {
+    renderForm();
+    const listed = (label: string) => {
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      const list = document.getElementById(input.getAttribute("list") ?? "");
+      return Array.from(list?.querySelectorAll("option") ?? []).map(
+        (option) => option.value,
+      );
+    };
+    expect(listed("GPU memory mode")).toEqual(["auto", "manual"]);
+    expect(listed("KV cache type")).toContain("q8_0");
+    expect(listed("Speculative decoding")).toContain("off");
+    expect(screen.getByLabelText("Context length").getAttribute("list")).toBeNull();
+  });
+});

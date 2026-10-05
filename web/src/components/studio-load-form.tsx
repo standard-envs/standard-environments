@@ -6,10 +6,12 @@
  * what the server currently reports and never invents a number.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
+import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
 const POLL_INTERVAL_MS = 2_000;
 // Consecutive transient progress failures tolerated before giving up.
@@ -78,6 +80,7 @@ export function StudioLoadForm({
   onActiveChange,
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
+  const listId = useId();
   const [contextLength, setContextLength] = useState(
     options?.contextLength != null
       ? String(options.contextLength)
@@ -251,9 +254,13 @@ export function StudioLoadForm({
       }}
     >
       <div className="grid grid-cols-2 gap-1.5">
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Context length
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-contextLength-input`}>Context length</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.contextLength} />
+          </span>
           <input
+            id={`${listId}-contextLength-input`}
             aria-label="Context length"
             className={FIELD}
             type="number"
@@ -266,10 +273,14 @@ export function StudioLoadForm({
           {options?.nativeContextLength != null ? (
             <span>native max {options.nativeContextLength.toLocaleString()}</span>
           ) : null}
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Lanes
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-lanes-input`}>Lanes</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.lanes} align="right" />
+          </span>
           <input
+            id={`${listId}-lanes-input`}
             aria-label="Lanes"
             className={FIELD}
             type="number"
@@ -280,53 +291,93 @@ export function StudioLoadForm({
             onChange={(event) => setLanes(event.target.value)}
             disabled={loading}
           />
-        </label>
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-1.5">
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          GGUF variant
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-ggufVariant-input`}>GGUF variant</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.ggufVariant} />
+          </span>
           <input
+            id={`${listId}-ggufVariant-input`}
             aria-label="GGUF variant"
             className={FIELD}
             value={ggufVariant}
             onChange={(event) => setGgufVariant(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          KV cache type
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-cacheTypeKv-input`}>KV cache type</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.cacheTypeKv} align="right" />
+          </span>
           <input
+            id={`${listId}-cacheTypeKv-input`}
             aria-label="KV cache type"
             className={FIELD}
+            list={`${listId}-cacheTypeKv`}
             value={cacheTypeKv}
             onChange={(event) => setCacheTypeKv(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Speculative decoding
+          <datalist id={`${listId}-cacheTypeKv`}>
+            {STUDIO_LOAD_HELP.cacheTypeKv.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-speculativeType-input`}>Speculative decoding</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.speculativeType} />
+          </span>
           <input
+            id={`${listId}-speculativeType-input`}
             aria-label="Speculative decoding"
             className={FIELD}
+            list={`${listId}-speculativeType`}
             value={speculativeType}
             onChange={(event) => setSpeculativeType(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          GPU memory mode
+          <datalist id={`${listId}-speculativeType`}>
+            {STUDIO_LOAD_HELP.speculativeType.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <span className="flex items-center gap-1">
+            <label htmlFor={`${listId}-gpuMemoryMode-input`}>GPU memory mode</label>
+            <FieldHelp {...STUDIO_LOAD_HELP.gpuMemoryMode} align="right" />
+          </span>
           <input
+            id={`${listId}-gpuMemoryMode-input`}
             aria-label="GPU memory mode"
             className={FIELD}
+            list={`${listId}-gpuMemoryMode`}
             value={gpuMemoryMode}
             onChange={(event) => setGpuMemoryMode(event.target.value)}
             disabled={loading}
           />
-        </label>
+          <datalist id={`${listId}-gpuMemoryMode`}>
+            {STUDIO_LOAD_HELP.gpuMemoryMode.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
       </div>
-      <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-        Extra arguments (one per line)
+      <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+        <span className="flex items-center gap-1">
+          <label htmlFor={`${listId}-extraArgs-input`}>
+            Extra arguments (one per line)
+          </label>
+          <FieldHelp {...STUDIO_LOAD_HELP.extraArgs} />
+        </span>
         <textarea
+          id={`${listId}-extraArgs-input`}
           aria-label="Extra arguments"
           className={`${FIELD} h-14 resize-none`}
           value={extraArgs}
@@ -339,7 +390,7 @@ export function StudioLoadForm({
             or fewer.
           </p>
         ) : null}
-      </label>
+      </div>
       <div className="flex items-center gap-1.5">
         <Button
           type="submit"

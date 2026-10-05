@@ -13,7 +13,8 @@ const FIELDS: readonly SamplingField[] = [
   {
     name: "temperature",
     label: "Temperature",
-    description: "Randomness of each token choice; 0 always picks the likeliest.",
+    description:
+      "How random each token choice is: 0 always picks the likeliest and higher is more varied. Common values are 0.2 to 1.",
     kind: "float",
     minimum: 0,
     maximum: 2,
@@ -23,7 +24,8 @@ const FIELDS: readonly SamplingField[] = [
   {
     name: "top_p",
     label: "Top-p",
-    description: "Sample only from the likeliest tokens that add up to this share.",
+    description:
+      "Keep only the likeliest tokens that together cover this share of probability; lower is more focused. Common values are 0.9 to 1.",
     kind: "float",
     minimum: 0,
     maximum: 1,
@@ -33,7 +35,8 @@ const FIELDS: readonly SamplingField[] = [
   {
     name: "top_k",
     label: "Top-k",
-    description: "Sample only from this many likeliest tokens; 0 turns it off.",
+    description:
+      "Keep only this many likeliest tokens; lower is more focused and 0 turns it off. Common values are 20 to 100.",
     kind: "int",
     minimum: 0,
     maximum: 2147483647,
@@ -147,7 +150,8 @@ describe("ModelSamplingForm", () => {
     ["Temperature", "2.5", "Temperature must be 0 to 2"],
     ["Top-p", "0", "Top-p must be above 0, up to 1"],
     ["Top-k", "1.5", "Top-k must be a whole number"],
-    ["Top-k", "-1", "Top-k must be 0 to 2147483647"],
+    ["Top-k", "-1", "Top-k must be 0 or more"],
+    ["Top-k", "2147483648", "Top-k must be 2147483647 or less"],
     ["Temperature", "warm", "Temperature must be a number"],
   ])("refuses %s %s with its range and does not save", (label, value, message) => {
     const onSave = vi.fn();
@@ -160,16 +164,30 @@ describe("ModelSamplingForm", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("describes each field and says top-k is not applied on the Anthropic protocol", () => {
+  it("explains each field in its help and says top-k is not applied on the Anthropic protocol", () => {
     render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />);
-    const hint = (label: string) => {
-      const input = screen.getByLabelText(label, { exact: false });
+    const help = (label: string) => {
+      const button = screen.getByRole("button", { name: `About ${label}` });
+      return document.getElementById(button.getAttribute("aria-describedby") ?? "")
+        ?.textContent;
+    };
+    expect(help("Temperature")).toContain("higher is more varied");
+    expect(help("Temperature")).toContain("a number from 0 to 2");
+    expect(help("Temperature")).not.toContain("Anthropic");
+    expect(help("Top-p")).toContain("a number above 0, up to 1");
+    expect(help("Top-k")).toContain("a whole number, 0 or more");
+    expect(help("Top-k")).toContain("such as Claude Code");
+  });
+
+  it("shows each field's range beside it without the storage cap", () => {
+    render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />);
+    const range = (label: string) => {
+      const input = screen.getByLabelText(label);
       return document.getElementById(input.getAttribute("aria-describedby") ?? "")
         ?.textContent;
     };
-    expect(hint("Temperature")).toContain("0 to 2.");
-    expect(hint("Temperature")).not.toContain("Anthropic");
-    expect(hint("Top-k")).toContain("such as Claude Code");
+    expect(range("Temperature")).toBe("0 to 2");
+    expect(range("Top-k")).toBe("0 or more");
   });
 
   it("shows the server's refusal and keeps what was typed", async () => {
