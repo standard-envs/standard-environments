@@ -52,7 +52,9 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
+from ge_worker.runner_policy import preparation_identity
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import select_runner_policy
 
 ADMIN = "dev-admin"
 
@@ -343,9 +345,15 @@ def _quota_paced(decision: RunGroupPlacementDecision) -> dict[str, Any] | None:
 async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
     if job.environment == "gcpbatch":
+        runner = service._runner_for(job)
+        request = runner.runner_image_request(job.environment)
+        await select_runner_policy(
+            session, service.deployment, request, runner.runner_image_reference
+        )
         assert await service._prepare_runner_image(session, job) is None
-        request = service._runner_for(job).runner_image_request(job.environment)
-        assert job.runner_image_workflow_id == request.workflow_id
+        assert job.runner_image_workflow_id == preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        )
         assert job.runner_image_digest == request.repository + "@sha256:" + "a" * 64
         assert store.runner_preparation_complete(job)
     now = datetime.now(UTC)
