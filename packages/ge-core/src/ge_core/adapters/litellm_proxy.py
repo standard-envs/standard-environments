@@ -29,7 +29,11 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
-from ge_core.scrubber import CredentialTooShort, require_credential_shape
+from ge_core.scrubber import (
+    CredentialTooShort,
+    is_sensitive_key,
+    require_credential_shape,
+)
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
@@ -56,12 +60,26 @@ _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
 
 
+def _secret_values(value: Any, key: str = "") -> list[str]:
+    """Every string under a credential-named key, so an echo of it is masked exactly."""
+    if isinstance(value, Mapping):
+        return [s for k, v in value.items() for s in _secret_values(v, str(k))]
+    if isinstance(value, list | tuple):
+        return [s for item in value for s in _secret_values(item, key)]
+    return [value] if isinstance(value, str) and value and is_sensitive_key(key) else []
+
+
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status_code: int | None = None, detail: str | None = None
+    ) -> None:
+        """Keep the HTTP status and the gateway's scrubbed error text for logs."""
         super().__init__(message)
         self.status_code = status_code
+        #: The gateway's own error text, scrubbed and capped, for logs only.
+        self.detail = detail
 
 
 class LiteLlmProxyContractError(LiteLlmProxyError):
@@ -638,8 +656,18 @@ class LiteLlmProxyClient:
             suffix = (
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
+            body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
+            sent = [self._master_key, *_secret_values(json)]
+            detail = shape_scrub(body, sent)
+            # scrub skips a key too uniform to mask safely; then keep no text. Review
+            # (2026-10-05): shorter keys are not checked, since upstream keys must pass
+            # require_credential_shape at entry and both master keys are 43 characters.
+            if any(len(s) >= 8 and s in detail for s in sent):
+                detail = ""
             raise LiteLlmProxyError(
-                f"LiteLLM {endpoint}{suffix}", status_code=status
+                f"LiteLLM {endpoint}{suffix}",
+                status_code=status,
+                detail=detail[:300] or None,
             ) from None
         return response
 
