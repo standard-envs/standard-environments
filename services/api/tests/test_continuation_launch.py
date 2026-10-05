@@ -398,3 +398,23 @@ def test_children_differing_only_in_continuation_share_one_execution_plan() -> N
     assert len(plans) == 1
     assert next(iter(plans)).agent_kwargs == ()
     assert execution_snapshot(mixed).agent_kwargs == ()
+
+
+def test_a_ported_agents_run_sampling_does_not_split_the_execution_plan() -> None:
+    """Submission writes `sampling_<field>` only on an agent that declares it, and
+    the route records the values, so a mixed child still shares one plan."""
+    from ge_api.services.run_groups import execution_snapshot
+
+    alias = "openai/sh-1a2b3c4d-qwen"
+    mixed = _child(
+        [
+            {
+                "name": "enterprisebench-react",
+                "model_name": alias,
+                "kwargs": {"sampling_temperature": 0.6},
+            },
+            {"name": "goose", "model_name": alias},
+        ]
+    )
+
+    assert execution_snapshot(mixed).agent_kwargs == ()

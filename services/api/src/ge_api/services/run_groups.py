@@ -96,8 +96,13 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.continuation import split_continuation_kwargs
 from ge_core.harbor.harness_releases import harness_release, pinned_version
-from ge_core.harbor.launch_options import provider_row_for_harness, spelled_scalar
+from ge_core.harbor.launch_options import (
+    LaunchOptionRefused,
+    provider_row_for_harness,
+    spelled_scalar,
+)
 from ge_core.harbor.provider_support import harness_is_credentialless
+from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
@@ -416,6 +421,11 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     for entry in entries:
         # Continuation kwargs vary by task and harness; the job record holds the choice.
         kwargs, _ = split_continuation_kwargs(entry["name"], entry.get("kwargs") or {})
+        # Run sampling is written only on an agent that takes it; the route holds it.
+        try:
+            kwargs, _ = split_sampling_kwargs(entry["name"], kwargs)
+        except LaunchOptionRefused as exc:
+            raise RunGroupRefused(f"child job sampling is inadmissible: {exc}") from exc
         release = harness_release(entry["name"])
         if release is not None and release.version_kwarg in kwargs:
             pinned = pinned_version(entry["name"], kwargs)

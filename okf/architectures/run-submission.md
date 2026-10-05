@@ -765,7 +765,9 @@ are frozen the same way in `judge_model_sampling_*` and returned as
 lock (`hold_sampling`), which a sampling change also takes. `task_job_config` also writes
 the values as `sampling_<field>` kwargs for an agent whose `CustomAgentBinding`
 row declares `run_sampling_fields`, because a value the agent sends itself beats
-the gateway deployment's. See
+the gateway deployment's. `execution_snapshot` strips those kwargs like
+continuation's, so a child that pairs such an agent with another still shares
+one execution plan. See
 [Sampling per model](self-hosted-model-relay.md#sampling-per-model-2026-10-04).
 
 **PR 410 review round 1** (seven Codex findings, all fixed with a named
