@@ -1,0 +1,173 @@
+"""Bounded contracts for skill intake, conversion, and portfolio import."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from types import MappingProxyType
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from ge_core.models.common import DIGEST_PATTERN, Digest
+
+# Inventory fingerprints retain upstream's bare hex form; they are not CAS keys.
+SourceFingerprint = Annotated[
+    str, StringConstraints(pattern=DIGEST_PATTERN.replace("^sha256:", "^(?:sha256:)?"))
+]
+
+UPSTREAM_REVISION = "3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91"
+UPSTREAM_URL = "https://github.com/NVlabs/Skill2Env"
+GENERATION_KIND = "skill2env_generate"
+# Request defaults stay usable on control-plane hosts without importing Harbor.
+# Boundary tests verify parity with the pinned NVIDIA generator defaults.
+DEFAULT_MODEL = "gpt-5.6-sol"
+DEFAULT_EFFORT: Literal["xhigh"] = "xhigh"
+MAX_SOURCE_BYTES = 128 * 1024**2
+MAX_UPLOAD_BYTES = 32 * 1024**2
+MAX_SOURCE_FILES = 10_000
+MAX_VARIANTS = 8
+PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
+MAX_CANDIDATE_FILES = 10_000
+MAX_CANDIDATE_BYTES = 128 * 1024**2
+DEFAULT_GENERATION_HOSTS = (
+    "chatgpt.com",
+    "auth.openai.com",
+    "api.openai.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+    "docs.python.org",
+    "developer.nvidia.com",
+)
+# The phase runtime consumes this bound before mounting the native login file.
+MAX_AUTH_BYTES = 1024**2
+PASSING_VALIDATION_SUMMARY = MappingProxyType(
+    {
+        "oracle_reward": 1,
+        "nop_reward": 0,
+        "oracle_exceptions": 0,
+        "nop_exceptions": 0,
+        "schema_valid": True,
+        "quality_check_passed": True,
+    }
+)
+
+
+def iter_regular_tree(root: Path) -> Iterator[Path]:
+    """Yield regular candidate entries while enforcing shared count and byte limits."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("invalid candidate tree")
+    count, total = 0, 0
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                count += 1
+                if count > MAX_CANDIDATE_FILES:
+                    raise ValueError("candidate exceeds file count limit")
+                path = Path(entry.path)
+                if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+                    raise ValueError("candidate contains a link or special file")
+                if entry.is_file():
+                    info = entry.stat()
+                    if info.st_nlink != 1:
+                        raise ValueError("candidate contains a hardlink")
+                    total += info.st_size
+                else:
+                    pending.append(path)
+                if total > MAX_CANDIDATE_BYTES:
+                    raise ValueError("candidate exceeds byte limit")
+                yield path
+
+
+def validate_regular_tree(root: Path) -> None:
+    """Check a candidate tree without accumulating all entries in memory."""
+    for _path in iter_regular_tree(root):
+        pass
+
+
+class SkillSource(BaseModel):
+    """One selected skill and its immutable, private source snapshot."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_kind: Literal["github", "upload", "skillhub"]
+    source_url: str | None = None
+    source_revision: str | None = None
+    skill_path: str
+    name: str
+    description: str = ""
+    license: str = "unknown"
+    manifest_digest: Digest
+    bundle_digest: SourceFingerprint
+    file_count: int = Field(ge=1, le=MAX_SOURCE_FILES)
+    size_bytes: int = Field(ge=0, le=MAX_SOURCE_BYTES)
+
+
+class GenerationOptions(BaseModel):
+    """Upstream generation defaults, with bounded optional user choices."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=200)
+    reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = DEFAULT_EFFORT
+    max_tasks_per_skill: int | None = Field(default=None, ge=1, le=MAX_VARIANTS)
+
+
+class GenerationInput(BaseModel):
+    """Secret-free request frozen when the job is admitted."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    job_id: UUID
+    owner_id: str
+    source: SkillSource
+    options: GenerationOptions = Field(default_factory=GenerationOptions)
+    revalidate_task_id: UUID | None = None
+    revalidate_task_digest: Digest | None = None
+    revalidate_archive_digest: Digest | None = None
+
+    @model_validator(mode="after")
+    def exact_revalidation(self) -> Self:
+        """Require task identity and both immutable references together."""
+        values = (
+            self.revalidate_task_id,
+            self.revalidate_task_digest,
+            self.revalidate_archive_digest,
+        )
+        if any(value is not None for value in values) and any(
+            value is None for value in values
+        ):
+            raise ValueError("revalidation requires a task ID, digest, and archive")
+        return self
+
+
+class CandidateResult(BaseModel):
+    """A candidate's trusted validation outcome and immutable artifact references."""
+
+    # Validation fills references incrementally; the importer checks retained
+    # references and unique variants before assigning portfolio task IDs.
+    model_config = ConfigDict(extra="forbid")
+    variant: int = Field(ge=0, le=MAX_VARIANTS - 1)
+    task_name: str
+    status: Literal["retained", "skipped", "failed", "infra_failed"]
+    reason_code: str | None = None
+    reason: str | None = None
+    task_id: UUID | None = None
+    task_digest: Digest | None = None
+    archive_digest: Digest | None = None
+    evidence_digest: Digest | None = None
+
+
+class GenerationResult(BaseModel):
+    """Credential-free validation manifest consumed by the trusted importer."""
+
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1"] = "1"
+    job_id: UUID
+    owner_id: str
+    source_bundle_digest: SourceFingerprint
+    converter_revision: str = UPSTREAM_REVISION
+    candidates: list[CandidateResult] = Field(max_length=MAX_VARIANTS)

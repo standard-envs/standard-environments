@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-10-03T18:32:42Z"
+timestamp: "2026-10-05T11:07:22Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
@@ -16,9 +16,9 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  method: "Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
+  by: "codex/skill2env-678"
+  at: "2026-10-05T11:07:22Z"
+  method: "Latest #678 check: read this note and the image_sources.py delta; leading RUN flags are unquoted with the existing raw-word parser, without parsing the shell tail. The converter uses the same final-stage dependency closure. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier evidence and unread cleanup/rollout passages below retain their original scope. Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
   details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
@@ -77,8 +77,11 @@ Image-only services that reference a task-produced alias use the same freshly bu
 image as its producer. A verifier role that only consumes an agent alias still
 rebuilds that agent recipe on the verifier VM. Other image-only services retain
 their normal registry mapping requirements.
-External Dockerfile bases are pulled as declared; an existing platform mapping,
-when available, binds the base to its published registry digest.
+RUN mount flags are unquoted before dependency discovery; shell commands and heredoc
+bodies remain unparsed. External Dockerfile bases are pulled as declared; an existing
+platform mapping, when available, binds the base to its published registry digest.
+For offline recipes, only approved immutable bases use the registry transport network;
+RUN instructions retain their offline policy.
 
 The policy does not fix a non-rebuilding recipe. Missing source dependencies and
 build failures remain errors, never a fallback to an archived image or a zero score.

@@ -757,3 +757,168 @@ def test_a_builder_that_fails_to_construct_leaves_no_temp_root(tmp_path, monkeyp
         )
 
     assert _stateless_roots(tmp_path / "tmp") == []
+
+
+def offline_source_task(root):
+    """Build both roles from a pinned base with kernel-level offline assertions."""
+    source_task(root)
+    config = root / "task.toml"
+    text = config.read_text()
+    start = text.index("[metadata.ge.build_network]")
+    end = text.index("[environment]", start)
+    config.write_text(
+        text[:start] + '[metadata.ge.build_network]\nmode="none"\n' + text[end:]
+    )
+    for role, base in (("environment", "alpine:3.22"), ("tests", "task-base:1")):
+        (root / role / "Dockerfile").write_text(
+            f"FROM {base}\n"
+            'RUN test -z "$(ip route)" && ! nc -z -w 2 1.1.1.1 443 && '
+            'test -z "$HTTP_PROXY$HTTPS_PROXY" && echo offline > /'
+            + role
+            + "-offline\n"
+        )
+    return root
+
+
+@pytest.mark.asyncio
+async def test_offline_runs_keep_approved_registry_fetches_separate(
+    tmp_path, monkeypatch
+):
+    """Offline instructions do not disable daemon-only immutable base resolution."""
+    sources = inspect_image_sources(offline_source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "events.jsonl")
+    calls = []
+
+    async def command(*args, **kwargs):
+        """Capture the actual builder contract and emulate its OCI handoff."""
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            output = next(value for value in args if value.startswith("type=oci,dest="))
+            layout = Path(output.split("dest=", 1)[1].split(",", 1)[0])
+            layout.mkdir()
+            (layout / "index.json").write_text(
+                json.dumps({"manifests": [{"digest": "sha256:" + "a" * 64}]})
+            )
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        assert builder.network.policy.mode == "allowlist"
+        assert "registry-1.docker.io" in builder.network.policy.allowed_hosts
+        assert "pypi.org" not in builder.network.policy.allowed_hosts
+        await builder.build(10)
+        builds = [call for call in calls if call[:2] == ("buildx", "build")]
+        assert len(builds) == 2
+        for call in builds:
+            assert call[call.index("--network") + 1] == "none"
+            assert not any(
+                value.startswith("HTTP_PROXY=") or value.startswith("HTTPS_PROXY=")
+                for value in call
+            )
+            assert "--allow" not in call
+    finally:
+        await builder.close()
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remove_offline_option", [False, True])
+async def test_real_offline_roles_fetch_pinned_base_and_deny_run_network(
+    tmp_path, monkeypatch, remove_offline_option
+):
+    """The same role recipes pass offline and reject a relaxed execution network."""
+    builder = TaskImageBuilder(
+        inspect_image_sources(offline_source_task(tmp_path / "task")),
+        "tests",
+        tmp_path / "build.jsonl",
+    )
+    original = builder.command
+
+    async def command(*args, **kwargs):
+        """Remove only the offline RUN option for the causal negative control."""
+        if (
+            remove_offline_option
+            and args[:2] == ("buildx", "build")
+            and "--network" in args
+        ):
+            options = list(args)
+            position = options.index("--network")
+            del options[position : position + 2]
+            args = tuple(options)
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        if remove_offline_option:
+            with pytest.raises(TaskImageBuildError):
+                await builder.build(300)
+            evidence = builder.evidence.read_text()
+            assert "did not complete successfully: exit code: 1" in evidence
+            assert "failed to resolve source metadata" not in evidence
+        else:
+            images = await builder.build(300)
+            output = await builder.command(
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                images["main"],
+                "sh",
+                "-c",
+                "cat /environment-offline /tests-offline",
+            )
+            assert output == "offline\noffline\n"
+            records = [
+                json.loads(line) for line in builder.evidence.read_text().splitlines()
+            ]
+            assert (
+                len([record for record in records if record.get("status") == "built"])
+                == 2
+            )
+    finally:
+        await builder.close()
+    assert not builder.root.exists()
+
+
+def test_offline_custom_frontend_is_refused_before_resources(tmp_path):
+    """An approved frontend cannot choose its own networking in an offline build."""
+    root = offline_source_task(tmp_path / "task")
+    frontend = "docker.io/docker/dockerfile@sha256:" + "b" * 64
+    recipe = root / "environment/Dockerfile"
+    recipe.write_text(f"# syntax={frontend}\n" + recipe.read_text())
+    with (root / "task.toml").open("a") as stream:
+        stream.write(f'"{frontend}" = "{frontend}"\n')
+    state = tmp_path / "state"
+    with pytest.raises(
+        TaskImageBuildError, match="offline builds cannot use external frontends"
+    ):
+        TaskImageBuilder(
+            inspect_image_sources(root), "environment", tmp_path / "events", state
+        )
+    assert not state.exists()
+
+
+@pytest.mark.asyncio
+async def test_declared_allowlist_keeps_existing_run_proxy(tmp_path, monkeypatch):
+    """The registry-only offline policy does not alter admitted online recipes."""
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events",
+    )
+    calls = []
+
+    async def command(*args, **kwargs):
+        """Capture the existing allowed-download build arguments."""
+        calls.append(args)
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        await builder.build(10)
+        build = next(call for call in calls if call[:2] == ("buildx", "build"))
+        assert "--network" not in build
+        assert any(value.startswith("HTTP_PROXY=http://") for value in build)
+        assert "dl-cdn.alpinelinux.org" in builder.network.policy.allowed_hosts
+    finally:
+        await builder.close()

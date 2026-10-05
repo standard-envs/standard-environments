@@ -22,7 +22,6 @@ POLICY = "on_demand"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
-_LEADING_TOKEN = re.compile(r'\s*("[^"]*"|\'[^\']*\'|\S+)')
 _HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
 _DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
 
@@ -133,24 +132,15 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
 
 
 def _leading_flags(rest: str) -> list[str]:
-    """Tokenize only the ``--flag=...`` prefix of a RUN instruction.
-
-    Stops at the first non-flag token so the shell command that follows
-    (which may hold heredocs or unbalanced quotes) is never parsed.
-    """
+    """Unquote leading RUN flags without parsing the following shell command."""
     flags: list[str] = []
-    pos = 0
-    while pos < len(rest):
-        match = _LEADING_TOKEN.match(rest, pos)
-        if not match:
+    for raw in _raw_words(rest):
+        if not raw.lstrip("\"'").startswith("--"):
             break
-        token = match[1]
-        if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
-            token = token[1:-1]
-        if not token.startswith("--"):
-            break
-        flags.append(token)
-        pos = match.end()
+        tokens = shlex.split(raw)
+        if len(tokens) != 1:
+            raise ImageSourceError("invalid Dockerfile RUN flag")
+        flags.append(tokens[0])
     return flags
 
 

@@ -304,3 +304,21 @@ function = "run"
 names = ["runner_work_dir"]
 host = "OPEN"
 reason = "the worker's Temporal host-queue marker and per-queue instance locks"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
+names = ["tempfile"]
+host = "EH"
+reason = "the generation phase executor creates private CLI state beside its job-owned login file"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/buildaudit.py"
+names = ["tempfile"]
+host = "EH"
+reason = "the phase executor uses private Compose overlays and anonymous public-registry client settings, removed on exit"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/submit.py"
+names = ["tempfile"]
+host = "DT"
+reason = "the explicit Harbor publication CLI rewrites private temporary copies, leaving accepted task bytes unchanged"

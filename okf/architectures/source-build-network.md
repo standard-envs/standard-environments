@@ -8,18 +8,19 @@ tags:
   - source-builds
   - egress
   - buildkit
-timestamp: "2026-10-03T18:32:42Z"
+timestamp: "2026-10-05T13:00:56Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/harbor/source_client.py"
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "scripts/build_egress_sidecar_image.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  method: "Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
-  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
+  by: "codex/skill2env-678"
+  at: "2026-10-05T13:00:56Z"
+  method: "Latest #678 review: read this note against registry_fetch_policy; approved non-Docker-Hub authorities with port 80 or 443 supply a DNS-only proxy hostname without changing their immutable approval. Docker Hub references must omit explicit ports, because the resolver does not map a port-qualified authority to registry-1.docker.io; refusal precedes builder allocation. Other ports remain refused. Earlier broad verification and Docker evidence below remains historical. Latest #678 check: read this note and registry_fetch_policy; immutable image references select exact public registry transport hosts, with only Docker Hub receiving its fixed token/blob host set. Offline RUN behavior remains separate from approved base fetches. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier local Docker evidence below was not rerun; hosted acceptance remains pending. Moved from docs/source-build-network.md (2026-10-03). Read against source_network.py in full (mode none or allowlist, exact lowercase hostnames, at most 128 hosts, the internal network, containers started with --network none, nft rules loaded before attach, proxy port, 80/443 only, the denied IPv4 and IPv6 ranges, UDP 53 to 127.0.0.11) and source_client.py in full (BUILDKIT_NO_CLIENT_TOKEN, host-scoped credentials, metadata token refresh with a ten-second timeout). retry_policy.py has the task_image_build_setup_failed row. The cleanup-journal and token-channel paragraphs and the validation counts were carried over without a re-read or a re-run."
+  details: "Local Skill2Env follow-up (2026-10-04): reviewed registry_fetch_policy and TaskImageBuilder against the explicit RUN network option, withheld proxy arguments, exact immutable approvals and offline frontend refusal. Two real Docker cases passed: both role recipes fetch their pinned base and assert no external routes/public TCP; removing only --network none fails those same recipes. The original builder fails base resolution; the original unit contract fails two cases with its existing allowlist control passing. 190 non-Docker source/network/builder checks passed. This is local build evidence, not a completed app conversion. Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title and the link to source image approval."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -30,6 +31,7 @@ depends_on: []
 covers:
   # This note's path before docs/ was folded in (2026-10-03); a file re-created there maps here.
   - "docs/source-build-network.md"
+  - "packages/ge-core/tests/test_task_image_build.py"
 implements: []
 supersedes: []
 ---
@@ -59,10 +61,14 @@ Private and special IP destinations remain forbidden even for an approved name.
 An approved package host is trusted to serve content; this is not TLS interception
 or a guarantee that a third-party package server itself has immutable content.
 
-Use `mode = "none"` with omitted or empty `allowed_hosts` for builds that need no
-network at all, including their base/frontend fetches. Missing and unsupported
-policies fail admission and builder startup. Image approval remains independently
-required; see [source image approval](source-image-approval.md).
+Use `mode = "none"` with omitted or empty `allowed_hosts` to keep Dockerfile
+`RUN` instructions offline. The daemon may fetch only approved immutable image
+references through a registry-only public-address allowlist. Docker Hub uses its
+exact registry, token and blob transport hosts; other approved registry names
+receive no implicit redirect permissions. Non-Docker-Hub registry authorities may name port 80 or 443; the proxy policy receives only the DNS hostname and preserves the exact image approval. Docker Hub references must omit explicit ports; other registry ports are refused as well. Shared validation also rejects offline RUN network flags other than none. External frontends are refused for
+offline builds. Missing and unsupported policies fail admission and builder
+startup. Image approval remains independently required; see
+[source image approval](source-image-approval.md).
 
 ## Enforcement boundary
 
@@ -72,7 +78,11 @@ rules are installed before network attachment; the allowlisted proxy is ready
 before BuildKit starts. The BuildKit daemon shares the restricted network
 namespace. Both its OUTPUT and its nested workers' FORWARD paths permit only the
 owned proxy socket. Proxy variables make supported downloads work; removing or
-replacing those variables does not grant a direct route.
+replacing those variables does not grant a direct route. For `none`, the builder
+also supplies `--network none` to every recipe and image-only import and withholds
+the daemon proxy from `RUN`. The pinned base fetch remains online while task
+commands have no external routes. No client grants host-network or insecure
+entitlements.
 
 GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
 reject private/special IPv4 ranges and non-public/transition IPv6 destinations at
@@ -81,8 +91,8 @@ the IP restriction. Every HTTP redirect is another checked destination. Proxy
 input is limited to the owned client and response traffic. Unsupported raw
 protocols, host-network/insecure build entitlements, and task-supplied Docker
 sockets are not granted. Leading Dockerfile syntax frontends require their own
-exact immutable `metadata.ge.source_images` approval; the builder selects that
-digest without changing the recipe. Task-supplied frontend overrides and remote
+exact immutable `metadata.ge.source_images` approval in allowlist builds; the
+builder selects that digest without changing the recipe. Task-supplied frontend overrides and remote
 HTTP/Git `ADD` sources remain unsupported. GE-265B constrains BuildKit to approved
 immutable image identities.
 

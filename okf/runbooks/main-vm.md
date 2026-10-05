@@ -461,7 +461,8 @@ trust and uses renewable VM/controller credentials; no production service or
 release check may depend on a Mac. See the
 [existing-host setup](../../infra/runner-builder/README.md). For runner preparation, the dataset/catalog
 queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
-`c81a9e20f601`, which follows main's storage revision `6e2a8c5d9f4b`, before starting the updated API and worker.
+`b95e8a0c7d21` before starting the updated API and worker; it follows runner
+publication revision `c81a9e20f601`, whose predecessor is `3b8d5f2a0c6e`.
 
 Local development also uses this production publisher, through a separate
 `GE_RUNNER_PUBLICATION__TEMPORAL` connection. Production leaves that override unset

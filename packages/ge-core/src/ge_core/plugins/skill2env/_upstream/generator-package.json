@@ -1,0 +1,8 @@
+{
+  "name": "skill2env-generator",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@openai/codex": "0.146.0"
+  }
+}

@@ -62,6 +62,37 @@ def read_build_network_policy(root: TaskPath) -> BuildNetworkPolicy:
     return build_network_policy(policy)
 
 
+def registry_fetch_policy(images: dict[str, str]) -> BuildNetworkPolicy:
+    """Allow only approved registries' public transport for immutable base fetches."""
+    from ge_core.harbor.image_sources import ImageSourceError
+
+    docker_hub = (
+        "registry-1.docker.io",
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+    )
+    hosts: set[str] = set()
+    for reference in images.values():
+        host, separator, port = reference.split("/", 1)[0].partition(":")
+        if host == "docker.io" and separator:
+            raise ImageSourceError(
+                "Docker Hub image references must omit explicit ports"
+            )
+        if separator and port not in ("80", "443"):
+            raise ImageSourceError(
+                "approved registry transport supports only ports 80 and 443"
+            )
+        hosts.update(docker_hub if host == "docker.io" else (host,))
+    return build_network_policy(
+        {
+            "mode": "allowlist" if hosts else "none",
+            "allowed_hosts": sorted(hosts),
+        }
+    )
+
+
 def _proxy_rules() -> str:
     return f"""table inet ge_build_proxy {{
  chain output {{
