@@ -182,13 +182,28 @@ export function studioLoadRefusal(
   return null;
 }
 
+/** The pending sampling forms (form id to model alias) after one form reports. */
+export function withSamplingPending(
+  current: ReadonlyMap<string, string>,
+  formId: string,
+  gatewayAlias: string,
+  pending: boolean,
+): ReadonlyMap<string, string> {
+  if (current.has(formId) === pending) return current;
+  const next = new Map(current);
+  if (pending) next.set(formId, gatewayAlias);
+  else next.delete(formId);
+  return next;
+}
+
 /** Why launch waits on a chosen model's sampling: a run records the saved values. */
 export function samplingPendingRefusal(
   targets: readonly RunTargetSelection[],
-  pending: ReadonlySet<string>,
+  pending: ReadonlyMap<string, string>,
 ): string | null {
+  const aliases = new Set(pending.values());
   return targets.some(
-    (target) => target.providerModelId != null && pending.has(target.providerModelId),
+    (target) => target.providerModelId != null && aliases.has(target.providerModelId),
   )
     ? "A self-hosted model's sampling is not saved; save or clear the edit before launching."
     : null;

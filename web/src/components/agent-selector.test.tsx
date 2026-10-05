@@ -3851,7 +3851,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(screen.queryByLabelText(/context length/i)).toBeNull();
     await user.clear(temperature);
     await user.type(temperature, "1");
-    expect(pending).toHaveBeenLastCalledWith(ALIAS, true);
+    expect(pending).toHaveBeenLastCalledWith(ALIAS, true, expect.any(String));
     await user.click(within(form).getByRole("button", { name: "Save sampling" }));
     expect(onSetModelSampling).toHaveBeenCalledWith(endpoint.id, ALIAS, {
       temperature: 1,

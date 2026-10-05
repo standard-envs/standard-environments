@@ -186,7 +186,20 @@ export default function SelfHostedServers({
           onLoad={actions["endpoints.load"]}
           onUnload={actions["endpoints.unload"]}
           onLoadProgress={actions["endpoints.loadProgress"]}
-          onSetSampling={actions["endpoints.setSampling"]}
+          onSetSampling={async (endpointId, alias, sampling) => {
+            // The row may be gone once the list re-reads, so the card keeps the reason.
+            const key = `sampling:${alias}`;
+            setError((current) => (current?.key === key ? null : current));
+            try {
+              await actions["endpoints.setSampling"](endpointId, alias, sampling);
+            } catch (caught) {
+              setError({
+                key,
+                message: caught instanceof Error ? caught.message : "The request failed.",
+              });
+              throw caught;
+            }
+          }}
         />
       ))}
 

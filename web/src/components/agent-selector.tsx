@@ -782,8 +782,12 @@ export function AgentSelector({
     gatewayAlias: string,
     sampling: Readonly<Record<string, number | null>>,
   ) => Promise<void>;
-  /** Mirrors a model's unsaved or in-flight sampling edits to the launch gate. */
-  onModelSamplingPending?: (gatewayAlias: string, pending: boolean) => void;
+  /** Mirrors one sampling form's unsaved or in-flight edits to the launch gate. */
+  onModelSamplingPending?: (
+    gatewayAlias: string,
+    pending: boolean,
+    formId: string,
+  ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
@@ -1921,8 +1925,12 @@ export function AgentSelector({
                           endpointId={found.endpointId}
                           model={found.model}
                           onSave={onSetModelSampling}
-                          onPendingChange={(pending) =>
-                            onModelSamplingPending?.(found.model.gatewayAlias, pending)
+                          onPendingChange={(pending, formId) =>
+                            onModelSamplingPending?.(
+                              found.model.gatewayAlias,
+                              pending,
+                              formId,
+                            )
                           }
                         />
                       </div>

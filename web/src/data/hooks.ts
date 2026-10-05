@@ -2304,8 +2304,12 @@ export function useVault(
         gatewayAlias: string,
         sampling: Readonly<Record<string, number | null>>,
       ) => {
-        await api.setEndpointModelSampling(endpointId, gatewayAlias, sampling);
-        await invalidatePrivateMetadata();
+        // A save the gateway did not confirm hides the model: re-read either way.
+        try {
+          await api.setEndpointModelSampling(endpointId, gatewayAlias, sampling);
+        } finally {
+          await invalidatePrivateMetadata();
+        }
       },
       "endpoints.load": async (
         endpointId: string,

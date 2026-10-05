@@ -31,6 +31,7 @@ import {
   studioLoadNotices,
   samplingPendingRefusal,
   studioLoadRefusal,
+  withSamplingPending,
 } from "@/lib/harness-routing";
 import {
   fetchRunGroupLaneReadiness,
@@ -203,17 +204,18 @@ function BenchmarkRunLauncherIntent({
       else next.delete(gatewayAlias);
       return next;
     });
-  const [pendingSampling, setPendingSampling] = useState<ReadonlySet<string>>(
-    () => new Set(),
+  // Keyed by form, not model: two target cards on one model each have a form.
+  const [pendingSampling, setPendingSampling] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
   );
-  const onModelSamplingPending = (gatewayAlias: string, pending: boolean) =>
-    setPendingSampling((prev) => {
-      if (prev.has(gatewayAlias) === pending) return prev;
-      const next = new Set(prev);
-      if (pending) next.add(gatewayAlias);
-      else next.delete(gatewayAlias);
-      return next;
-    });
+  const onModelSamplingPending = (
+    gatewayAlias: string,
+    pending: boolean,
+    formId: string,
+  ) =>
+    setPendingSampling((prev) =>
+      withSamplingPending(prev, formId, gatewayAlias, pending),
+    );
   // 194: default budget is 1 automatic retry, matching the server default.
   const [automaticRetries, setAutomaticRetries] = useState(1);
   const [runLane, setRunLane] = useState<RunLane | null>(null);

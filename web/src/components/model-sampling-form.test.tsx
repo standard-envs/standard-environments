@@ -200,14 +200,17 @@ describe("ModelSamplingForm", () => {
         onPendingChange={pending}
       />,
     );
-    expect(pending).toHaveBeenLastCalledWith(false);
+    // Each form reports under its own id, so two forms on one model stay apart.
+    const formId = expect.any(String);
+    expect(pending).toHaveBeenLastCalledWith(false, formId);
     type("Temperature", "0.6");
-    expect(pending).toHaveBeenLastCalledWith(true);
+    expect(pending).toHaveBeenLastCalledWith(true, formId);
     fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
     // Still pending while the save is in flight, though the edit is submitted.
-    expect(pending).toHaveBeenLastCalledWith(true);
+    expect(pending).toHaveBeenLastCalledWith(true, formId);
     finish();
-    await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false));
+    await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false, formId));
+    expect(new Set(pending.mock.calls.map((call) => call[1])).size).toBe(1);
   });
 
   it("renders nothing for a model whose read carries no registry rows", () => {

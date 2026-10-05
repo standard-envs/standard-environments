@@ -23,8 +23,9 @@ export interface ModelSamplingFormProps {
     gatewayAlias: string,
     sampling: Readonly<Record<string, number | null>>,
   ) => Promise<void>;
-  /** Mirrors unsaved or in-flight edits, so a launch gate can wait for the save. */
-  onPendingChange?: (pending: boolean) => void;
+  /** Mirrors unsaved or in-flight edits under this form's own id, so a launch
+   *  gate can wait for the save and tell two forms on one model apart. */
+  onPendingChange?: (pending: boolean, formId: string) => void;
 }
 
 /** The accepted range in words, e.g. "0 to 2" or "above 0, up to 1". */
@@ -87,9 +88,12 @@ export function ModelSamplingForm({
     onPendingChangeRef.current = onPendingChange;
   });
   useEffect(() => {
-    onPendingChangeRef.current?.(pending);
-  }, [pending]);
-  useEffect(() => () => onPendingChangeRef.current?.(false), []);
+    onPendingChangeRef.current?.(pending, baseId);
+  }, [pending, baseId]);
+  // An unmount mid-save clears the gate, which is safe: the server serializes a
+  // save with a submission (`_hold_sampling`), so a run launched then waits for
+  // the save and freezes its values (review, 2026-10-04).
+  useEffect(() => () => onPendingChangeRef.current?.(false, baseId), [baseId]);
   if (fields.length === 0) return null;
 
   const parsed = fields.map((field) => ({ field, result: parseField(field, text(field)) }));

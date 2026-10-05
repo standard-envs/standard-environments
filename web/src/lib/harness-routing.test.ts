@@ -25,6 +25,7 @@ import {
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
+  withSamplingPending,
   studioLoadRefusal,
   withSatisfyingCredential,
 } from "./harness-routing";
@@ -185,9 +186,22 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
   });
 
   it("refuses launch while a chosen model's sampling is unsaved or saving", () => {
-    expect(samplingPendingRefusal([target], new Set([ALIAS]))).toMatch(/sampling/i);
-    expect(samplingPendingRefusal([target], new Set(["other"]))).toBeNull();
-    expect(samplingPendingRefusal([target], new Set())).toBeNull();
+    expect(samplingPendingRefusal([target], new Map([["form-a", ALIAS]]))).toMatch(
+      /sampling/i,
+    );
+    expect(samplingPendingRefusal([target], new Map([["form-a", "other"]]))).toBeNull();
+    expect(samplingPendingRefusal([target], new Map())).toBeNull();
+  });
+
+  it("keeps the launch refusal until every form for the model is clear", () => {
+    // Two target cards on one model each render their own sampling form.
+    let pending: ReadonlyMap<string, string> = new Map();
+    pending = withSamplingPending(pending, "form-a", ALIAS, true);
+    pending = withSamplingPending(pending, "form-b", ALIAS, true);
+    pending = withSamplingPending(pending, "form-a", ALIAS, false);
+    expect(samplingPendingRefusal([target], pending)).toMatch(/sampling/i);
+    pending = withSamplingPending(pending, "form-b", ALIAS, false);
+    expect(samplingPendingRefusal([target], pending)).toBeNull();
   });
 
   it("does not block a self-hosted target that is not a Studio model", () => {

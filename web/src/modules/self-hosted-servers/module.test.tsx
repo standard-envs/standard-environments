@@ -562,6 +562,42 @@ describe("declared quantization and server kinds", () => {
     );
   });
 
+  it("keeps a refused sampling save's message on the card after the row is gone", async () => {
+    const user = userEvent.setup();
+    const refusal = "the gateway did not confirm sampling; refresh the endpoint to restore the model";
+    const withSampling = endpoint({
+      models: [
+        ggufModel({
+          samplingFields: [
+            {
+              name: "temperature",
+              label: "Temperature",
+              description: "Randomness of each token choice.",
+              kind: "float",
+              minimum: 0,
+              maximum: 2,
+              exclusiveMinimum: false,
+              protocols: ["openai_compatible", "anthropic_compatible"],
+            },
+          ],
+        }),
+      ],
+    });
+    renderModule([withSampling], {
+      "endpoints.setSampling": vi.fn(async () => {
+        throw new Error(refusal);
+      }),
+    });
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    const form = screen.getByRole("form", {
+      name: "Sampling for Muse-Glimmer-30B-GGUF",
+    });
+    await user.type(within(form).getByLabelText(/Temperature/), "0.6");
+    await user.click(within(form).getByRole("button", { name: "Save sampling" }));
+    // The server hid the model, so its row and form go; the card keeps the reason.
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+  });
+
   it("declares a quantization for a bare GGUF model through the declared action", async () => {
     const user = userEvent.setup();
     const { declare } = renderModule([endpoint({ models: [ggufModel()] })]);

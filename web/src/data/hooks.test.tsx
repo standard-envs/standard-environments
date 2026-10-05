@@ -1232,6 +1232,44 @@ describe("useVault", () => {
     expect(list.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it("re-reads the servers after a refused sampling save, which hides the model", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const endpoint: ModelEndpoint = {
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [],
+    };
+    const list = vi.spyOn(api, "fetchEndpoints").mockResolvedValue([endpoint]);
+    vi.spyOn(api, "setEndpointModelSampling").mockRejectedValue(
+      new Error("the gateway did not confirm sampling"),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toHaveLength(1),
+    );
+    const readsBefore = list.mock.calls.length;
+
+    await act(async () => {
+      await expect(
+        mounted.result.current.actions["endpoints.setSampling"]?.(
+          endpoint.id,
+          "sh-1a2b3c4d-model",
+          { temperature: 0.6 },
+        ),
+      ).rejects.toThrow("did not confirm");
+    });
+
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(readsBefore));
+  });
+
   it("refreshes the endpoint list once a Studio load poll reaches loaded (PR 409 finding 2)", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     const studioModel = (loaded: boolean): ModelEndpoint["models"][number] => ({
