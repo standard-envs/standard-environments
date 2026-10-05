@@ -1980,8 +1980,8 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
             await submission_has_lock.wait()
             async with factory() as isolated:
                 # This 2s lock_timeout does not bound the wait on the submission's lock:
-                # the regate blocks on another pooled connection than this one, and with
-                # that wait held for 3s and for 6s the test still passes (PR 711).
+                # SET LOCAL ends with this transaction and the regate blocks in a later
+                # one. With that wait held for 3s and for 6s the test passes (PR 711).
                 await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
                 service = make_service(
                     isolated,
@@ -2022,10 +2022,10 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
                     assert asyncio.get_running_loop().time() < deadline, (
                         "regate neither finished nor blocked on the submission"
                     )
-                    # Any backend blocked by the submission counts. The regate blocks on
-                    # a pooled connection whose pid is not its session's first one (5 of
-                    # 5 runs, PR 711), so pinning that pid never matches; it is the only
-                    # backend ever blocked here.
+                    # Any backend blocked by the submission counts. When the regate
+                    # blocks, its backend pid differs from the pid its session started
+                    # on (5 of 5 runs, PR 711), so pinning that first pid never matches;
+                    # it is the only backend ever blocked here.
                     blocked = await probe.scalar(
                         sa.text(
                             "SELECT count(*) FROM pg_stat_activity WHERE "
