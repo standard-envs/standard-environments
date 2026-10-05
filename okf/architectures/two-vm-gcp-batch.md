@@ -484,10 +484,10 @@ table has no foreign key for that reason). That second connection is why
 (`test_every_running_vms_poll_gets_its_handle_connection`). Any replica rehydrates a job from that row
 (`test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed`), and the
 per-phase payload `provider_metadata` reports is derived from the handle, so no
-`batch-phases.json` is kept. A handle a pre-SN-U10 worker left on the VM disk is copied
-into its row on first read (`test_a_handle_a_previous_worker_left_on_disk_moves_into_its_row`);
-that read is removed only after a deploy has run it, because a disk handle written just
-before the restart can be newer than the committed `external_ref`. `load_phase_tree` places
+`batch-phases.json` is kept. The row is the only handle: the one-time read of a
+`handle.json` a pre-SN-U10 worker left on the VM disk was removed on 2026-10-05, after
+deploys had run it and with no unfinished Batch job in the database
+(`test_a_handle_file_on_the_worker_disk_is_never_read`). `load_phase_tree` places
 the row's handle at the tree's `<job_id>/handle.json`, which `batch_evidence.batch_job_dir`
 recognises a batch tree by (`test_ingest_recognises_the_tree_the_runner_itself_materialised`);
 nothing is written to the worker's disk.
