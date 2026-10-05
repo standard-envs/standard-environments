@@ -402,8 +402,8 @@ def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
 
 
 def test_the_control_plane_user_has_a_passwd_entry_and_home() -> None:
-    """OpenSSH refuses a uid with no passwd entry ("No user exists for uid 65532") and
-    Harbor cannot expand `~`, so the EC2 canary dac7b07c failed after its trial ran."""
+    """Harbor expands `~` on import, so the runtime uid needs a passwd entry and
+    /home/ge (job dac7b07c failed without them, 2026-10-03)."""
     dockerfile = (
         SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
     ).read_text()

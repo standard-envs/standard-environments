@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T19:57:10Z"
-  method: "PR 680: read validation scans, bundle loading, hashing and postchecks against their sequential thread offloads, and root-ignore filtering against the pinned Harbor Packager. All nine unchanged heartbeat cases fail before the offloads and pass after; all 912 affected Skill2Env/source-image checks pass. No live Harbor or cloud execution is claimed."
+  at: "2026-10-05T22:18:53Z"
+  method: "PR 681: read shared validation CPU/RAM constants and creator allocation against settings/runtime. Candidate acceptance and per-task bounds remain unchanged. All 1464 affected checks pass with one Docker case excluded. The real local fake-login filesystem and private-network controls pass separately; no new Harbor conversion, model call or cloud acceptance is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -24,6 +24,8 @@ covers:
 ---
 
 The creator emits bounded task variants. Trusted validation checks the exact candidate bytes, approves immutable base images, and runs Harbor Oracle and NOP. An accepted runtime receipt does not approve publication or establish verifier tamper resistance.
+
+Creator memory limits and the fixed Harbor validation CPU/RAM limits live in the lightweight contracts module shared by settings and phase execution. This allocation check adds no Harbor import to readiness and changes neither candidate acceptance nor its task-size bounds.
 
 Generation observes creator futures in completion order so an unexpected failure in any variant cancels active creators before waiting; inventory results retain variant order. Each terminal creator workspace is removed after its candidate is staged, including skipped, rejected and terminal-error results. Generation disposes private CLI state on every exit. Candidate roots cannot supply a `.gitignore` that hides verifier bytes from Harbor identity. A storage adapter outage marks only the affected variant as infrastructure-failed and preserves validated sibling receipts. The generation phase alone receives native authentication; the separately launched validator checks request identity, source digest, immutable image policy and offline runtime settings.
 

@@ -247,28 +247,6 @@ def build_gcp_batch_runner(
     )
 
 
-def build_ec2_runner(settings: Settings) -> JobRunner | None:
-    """The `ec2` lane, or None until `infra/aws-ec2`'s outputs are configured."""
-    if settings.ec2.missing():
-        # ec2 as the default lane with these unset is an operator misconfiguration;
-        # deployments keep docker the default (prod sets no GE_RUNNER__ENVIRONMENT).
-        return None
-    from ge_core.adapters.ec2_lane import Ec2HarborRunner, Ec2Lane
-    from ge_core.aws_federation import session
-
-    lane = Ec2Lane(
-        settings=settings.ec2,
-        deployment=settings.deployment_name or settings.environment_name,
-        session=lambda: session(settings.ec2),
-    )
-    return Ec2HarborRunner(
-        settings.runner_work_dir / RunnerEnvironment.EC2.value,
-        lane=lane,
-        harbor_bin=settings.runner.harbor_bin,
-        n_concurrent_trials=settings.runner.n_concurrent_trials,
-    )
-
-
 def build_job_queue(settings: Settings) -> JobQueue:
     match settings.queue.backend:
         case QueueBackend.MEMORY:
@@ -367,8 +345,6 @@ def build_services(
     gcpbatch = build_gcp_batch_runner(resolved, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
-    if (ec2 := build_ec2_runner(resolved)) is not None:
-        runners[RunnerEnvironment.EC2.value] = ec2
     gateway_route_lifecycle = None
     litellm_proxy = None
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:

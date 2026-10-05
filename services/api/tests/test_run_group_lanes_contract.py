@@ -104,6 +104,19 @@ def test_the_retired_aws_batch_lane_has_no_registry_row() -> None:
     assert "awsbatch" not in {lane.provider for lane in EXECUTION_LANES}
 
 
+def test_the_retired_ec2_lane_has_no_registry_row() -> None:
+    """Retired 2026-10-05: the launcher, CLI and readiness derive no `ec2` lane."""
+    assert "ec2" not in {lane.provider for lane in EXECUTION_LANES}
+
+
+def test_per_task_sandbox_kwargs_stay_a_lane_row_fact() -> None:
+    """Review finding: which kwargs a group's children may differ on is read from
+    the lane row, so the next lane that sizes per task adds a row value."""
+    assert {lane.per_task_kwargs for lane in EXECUTION_LANES} == {
+        frozenset({"images", "resources"})
+    }
+
+
 def test_readiness_is_prepareable_only_for_runner_image_refusals() -> None:
     """Readiness stays false but offers preparation without dispatching a build."""
     from ge_api.services.run_group_lanes import LaneStatus, lane_for
@@ -118,17 +131,17 @@ def test_readiness_is_prepareable_only_for_runner_image_refusals() -> None:
     assert not LaneStatus(lane, []).can_prepare
 
 
-def test_host_vm_readiness_does_not_offer_runner_image_preparation():
+def test_host_lane_readiness_does_not_offer_runner_image_preparation():
     """Host-driven Harbor cannot repair readiness through a published runner image."""
     from dataclasses import replace
 
     from ge_api.services.run_group_lanes import LaneStatus, lane_for
 
     batch = lane_for("gcpbatch")
-    ec2 = replace(batch, provider="ec2")
+    host = replace(batch, provider="docker")
     refusal = ["runner_image_behind_contract: old"]
     assert LaneStatus(batch, refusal).can_prepare
-    assert not LaneStatus(ec2, refusal).can_prepare
+    assert not LaneStatus(host, refusal).can_prepare
 
 
 @pytest.mark.parametrize(
@@ -158,27 +171,6 @@ async def test_remote_gcp_preflight_allows_only_automatic_image_repairs(
         await lanes.remote_lane_reasons("gcpbatch", services, _FAKE_SESSION) == expected
     )
     assert await lanes._gcpbatch_reasons(services, _FAKE_SESSION) == reasons
-
-
-async def test_remote_ec2_preflight_preserves_image_shaped_admission_refusal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """EC2 readiness keeps every refusal because host Harbor owns its VMs."""
-    from unittest.mock import AsyncMock
-
-    from ge_api.services import run_group_lanes as lanes
-
-    reasons = ["runner_image_behind_contract: unavailable"]
-    services = SimpleNamespace(
-        settings=SimpleNamespace(ec2=SimpleNamespace(missing=lambda: [])),
-        runner_for=lambda _: object(),
-    )
-    admission = AsyncMock(return_value=reasons)
-    monkeypatch.setattr(lanes, "_ec2_probe", None)
-    monkeypatch.setattr(lanes, "_ec2_admission", admission)
-    assert await lanes.remote_lane_reasons("ec2", services, _FAKE_SESSION) == reasons
-    admission.assert_awaited_once_with(services.settings.ec2)
-    assert not lanes.LaneStatus(lanes.lane_for("ec2"), reasons).can_prepare
 
 
 async def test_remote_preflight_never_probes_docker_readiness(

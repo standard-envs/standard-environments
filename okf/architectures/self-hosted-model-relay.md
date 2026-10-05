@@ -61,7 +61,7 @@ covers:
 user's machine: LM Studio :1234 ── frpc (downloaded; rendered frpc.toml) ──TLS──▶ frps (relay host, public :7000)
                                                                                     │ assigned port 2xxxx, bound on 127.0.0.1
 platform LiteLLM ── deployment sh-<ep8>-<slug>[-<quant>] · api_base http://relay-internal:2xxxx/v1 ──▶ frps
-harness container (Docker, GKE, GCP Batch or EC2 lane) ── OPENAI_BASE_URL / ANTHROPIC_BASE_URL + virtual key ──▶ LiteLLM
+harness container (Docker, GKE or GCP Batch lane) ── OPENAI_BASE_URL / ANTHROPIC_BASE_URL + virtual key ──▶ LiteLLM
 verifier container (RewardKit judge) ── OPENAI_BASE_URL + the same virtual key ──▶ LiteLLM
 ```
 

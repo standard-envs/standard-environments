@@ -147,7 +147,7 @@ It is checked twice, and both refusals name the env key that fixes them:
 
 | Where | Trigger | Outcome |
 | --- | --- | --- |
-| Submit (`resolve_sandbox`, `resolve_run_group_sandboxes`, `gateway="litellm"`) | gcpbatch selection with an unreachable host | `JobSubmissionRefused("gcpbatch refused at submit: gateway address … is not reachable from gcpbatch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for gcpbatch")` (the message names whichever cloud lane refused, `ec2` included) |
+| Submit (`resolve_sandbox`, `resolve_run_group_sandboxes`, `gateway="litellm"`) | gcpbatch selection with an unreachable host | `JobSubmissionRefused("gcpbatch refused at submit: gateway address … is not reachable from gcpbatch VMs; set GE_METER__LITELLM_RUNTIME_BASE_URLS for gcpbatch")` (the message names whichever cloud lane refused) |
 | Claim (`JobService._gateway_runtime`, any non-docker lane) | same, before a key is minted | `GatewayUnreachableFromLane` → `fail_unstarted_launch(failure_reason="environment_configuration", failure_retryable=False)` |
 
 The claim-time check exists because retries clone the source job's environment

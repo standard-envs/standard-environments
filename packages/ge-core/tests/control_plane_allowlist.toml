@@ -43,13 +43,6 @@ reason = "the local Docker runner's run folders"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/adapters/factory.py"
-function = "build_ec2_runner"
-names = ["runner_work_dir"]
-host = "EH"
-reason = "the ec2 lane's Harbor process and run folders live on the worker, like the local Docker runner's (#618); the guard is #651's SN-U14"
-
-[[allow]]
-module = "packages/ge-core/src/ge_core/adapters/factory.py"
 function = "build_gcp_batch_runner"
 names = ["runner_work_dir"]
 host = "EH"
@@ -335,3 +328,10 @@ function = "validate_candidates"
 names = ["put_dir_layered"]
 host = "EH"
 reason = "credential-free validation stores exact task bytes only after secured Harbor acceptance"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
+function = "run_phase"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "the conversion phase executor materialises its admitted source or task archive inside owned execution state"

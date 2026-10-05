@@ -237,15 +237,25 @@ class FakeSecrets:
     def __init__(self) -> None:
         self.payloads: dict[str, bytes] = {}
         self.accessors: dict[str, str] = {}
+        self.version_adders: dict[str, str] = {}
         self.deleted: list[str] = []
         self.ensure_calls = 0
         self.version_adds = 0
         self.fail_after_version = False
 
     async def ensure_secret(
-        self, secret_id: str, payload: bytes, *, accessor: str, labels: dict[str, str]
+        self,
+        secret_id: str,
+        payload: bytes,
+        *,
+        accessor: str,
+        labels: dict[str, str],
+        allow_version_add: bool = False,
     ) -> str:
+        """Adopt exact payloads while recording only requested per-secret rights."""
         self.ensure_calls += 1
+        if allow_version_add:
+            self.version_adders[secret_id] = accessor
         if secret_id in self.payloads:
             if self.payloads[secret_id] != payload:
                 raise ValueError("secret payload conflict")

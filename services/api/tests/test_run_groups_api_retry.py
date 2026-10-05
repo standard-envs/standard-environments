@@ -778,6 +778,62 @@ async def test_automatic_retry_refuses_a_source_with_retained_trials(
     )
 
 
+async def test_automatic_retry_refuses_a_source_on_a_retired_lane(
+    client, session, users
+) -> None:
+    """A failed group job stored on a lane that has since left (prod's ec2 rows) gets
+    no replacement: one would copy the lane and wait for a worker nobody runs."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id,
+        tasks,
+        key="automatic-retry-retired-lane",
+        max_retries=1,
+        spend_ceiling="1",
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    source_id = UUID(created.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None
+    # As the EC2 lane wrote it (2026-10-03): a sized instance and no GCP estate.
+    source.environment = "ec2"
+    source.sandbox_project_id = None
+    source.sandbox_region = None
+    source.sandbox_machine_type = "m7i-flex.xlarge"
+    source.sandbox_vcpus = 4
+    source.sandbox_memory_mib = 10240
+    source.sandbox_disk_gib = 100
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    await session.flush()
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    executions = list(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == source_id
+            )
+        )
+    )
+    # The one job carries every sample slot of its task, and each is refused.
+    assert executions
+    assert result == AutomaticRetryBatchResult(len(executions), 0, 0, len(executions))
+    assert {
+        (execution.automatic_retry_decision, execution.automatic_retry_error)
+        for execution in executions
+    } == {("replacement_refused", "the ec2 lane is retired: no worker runs it")}
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
 async def test_automatic_retry_rolls_back_a_partially_affordable_source(
     client, session, users
 ) -> None:

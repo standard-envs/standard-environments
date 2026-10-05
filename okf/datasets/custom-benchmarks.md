@@ -17,10 +17,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude-opus-5-5"
-  at: "2026-10-03T09:38:05Z"
-  method: "Bridge-safe task Compose (PR 659, 2026-10-03): the Forking section says a parent whose Compose the runtime refuses is refused with ForkRefused before anything is stored; read against forks.fork_task (parse_bundle before derive_bundle, TaskComposeRefused mapped); test_task_compose_admission.py and test_forks.py green. Re-read after merging the PR 662 sweep."
-  details: "Earlier: OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green. OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
+  by: "claude/retire-ec2-lane"
+  at: "2026-10-05T17:41:55Z"
+  method: "EC2 lane retired (2026-10-05): read against run_group_lanes.EXECUTION_LANES, whose two rows both accept drafts. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Forking section says a parent whose Compose the runtime refuses is refused with ForkRefused before anything is stored; read against forks.fork_task (parse_bundle before derive_bundle, TaskComposeRefused mapped); test_task_compose_admission.py and test_forks.py green. Re-read after merging the PR 662 sweep."
+  details: "EC2 lane retired (2026-10-05): a saved draft version runs on docker and gcpbatch. Earlier: Earlier: OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green. OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
   status: pass
 stale_after: "2027-09-30"
 related:
@@ -141,7 +141,7 @@ Editing a fork opens a successor draft (`POST /tasks/{id}/drafts`).
 no submission and no review, because nothing private is published. It is refused
 for a new-task draft, a stale revision, an unedited draft ("nothing changed"),
 and a base the caller does not own or that is not private. The new version lands
-as `draft`: docker, gcpbatch and ec2 run it with no review, while source-image builds,
+as `draft`: docker and gcpbatch run it with no review, while source-image builds,
 which run accepted tasks only, stay closed to edited bytes
 until they are reviewed. One lock order governs every writer here: the
 task-identity lock, then the task, then the draft, then benchmark rows in id
