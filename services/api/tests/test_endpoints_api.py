@@ -645,6 +645,7 @@ async def test_a_refused_registration_logs_the_gateways_reason(
     headers = as_user(users["contributor"])
 
     def broken(request: httpx.Request) -> httpx.Response:
+        """Fail every registration with the gateway's own error text."""
         if request.url.path in ("/model/update", "/model/new"):
             return httpx.Response(
                 500, json={"error": {"message": "database is locked"}}
@@ -2794,7 +2795,11 @@ def _advertising(*extra_ids: str) -> FakeServer:
 
 
 async def test_a_hanging_gateway_cannot_stall_the_run_surface(
-    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """CodeRabbit, PR 419: the read's deadline bounds the gateway stage too."""
     import dataclasses
@@ -2811,12 +2816,18 @@ async def test_a_hanging_gateway_cannot_stall_the_run_surface(
     api_app.state.services = dataclasses.replace(services, litellm_proxy=hanging)
     started = time.monotonic()
     try:
-        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+            roster = await client.get("/agents", headers=as_user(users["contributor"]))
     finally:
         api_app.state.services = services
 
     assert roster.status_code == 200, roster.text
     assert time.monotonic() - started < endpoints_service.REPROBE_WAIT + 3
+    # PR 729 review: a timed-out registration is named in the log, with no gateway text.
+    assert any(
+        "did not answer" in r.getMessage() and "second-model" in r.getMessage()
+        for r in caplog.records
+    )
     session.expire_all()
     held = await read_endpoint(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]

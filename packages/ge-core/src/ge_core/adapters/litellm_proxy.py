@@ -658,10 +658,14 @@ class LiteLlmProxyClient:
             )
             body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
             sent = [self._master_key, *_secret_values(json)]
+            detail = shape_scrub(body, sent)
+            # scrub skips a key too uniform to mask safely; then keep no text.
+            if any(len(s) >= 8 and s in detail for s in sent):
+                detail = ""
             raise LiteLlmProxyError(
                 f"LiteLLM {endpoint}{suffix}",
                 status_code=status,
-                detail=shape_scrub(body, sent)[:300] or None,
+                detail=detail[:300] or None,
             ) from None
         return response
 

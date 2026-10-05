@@ -868,6 +868,7 @@ async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:
     leaked = "sk-live-0123456789abcdefABCDEF"
 
     def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes a key."""
         return httpx.Response(
             500, json={"error": {"message": f"UNIQUE constraint failed; key={leaked}"}}
         )
@@ -891,6 +892,7 @@ async def test_an_opaque_upstream_key_the_gateway_echoes_never_reaches_detail() 
     opaque = "lm-studio-token-abcdef"
 
     def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes the upstream key."""
         return httpx.Response(
             500,
             json={"error": {"message": f"update failed: api_key={opaque} rejected"}},
@@ -914,3 +916,22 @@ async def test_an_opaque_upstream_key_the_gateway_echoes_never_reaches_detail() 
 
     assert caught.value.detail is not None and "update failed" in caught.value.detail
     assert opaque not in caught.value.detail
+
+
+async def test_a_key_too_uniform_to_mask_drops_the_detail() -> None:
+    """Review: scrub skips exact masking of a low-variety key, so no detail is kept."""
+    uniform = "a" * 32
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer 500 with a message that echoes the management key."""
+        return httpx.Response(500, json={"error": {"message": f"bad key {uniform}"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key=uniform, http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.delete_model("sh-alias")
+
+    assert caught.value.status_code == 500
+    assert caught.value.detail is None
