@@ -104,6 +104,7 @@ describe("ModelSamplingForm", () => {
       expect(screen.getByLabelText(label, { exact: false })).toBeTruthy();
     }
     // The fourth field wraps to the first column, so only the third column's card opens leftward.
+    /** Which edge a field's help card lines up with. */
     const side = (label: string) => {
       const button = screen.getByRole("button", { name: `About ${label}` });
       const card = document.getElementById(button.getAttribute("aria-describedby") ?? "");
@@ -178,6 +179,7 @@ describe("ModelSamplingForm", () => {
 
   it("explains each field in its help and says top-k is not applied on the Anthropic protocol", () => {
     render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />);
+    /** The text of the help card behind a field's "?". */
     const help = (label: string) => {
       const button = screen.getByRole("button", { name: `About ${label}` });
       return document.getElementById(button.getAttribute("aria-describedby") ?? "")
@@ -193,6 +195,7 @@ describe("ModelSamplingForm", () => {
 
   it("shows each field's range beside it without the storage cap", () => {
     render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />);
+    /** The range text shown under a field's input. */
     const range = (label: string) => {
       const input = screen.getByLabelText(label);
       return document.getElementById(input.getAttribute("aria-describedby") ?? "")

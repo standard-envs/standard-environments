@@ -13,16 +13,16 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-09-30T12:35:08Z"
+timestamp: "2026-10-05T11:56:23Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
   - "packages/ge-core/tests/test_self_hosted_probe.py"
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
-  by: "sh-alias-quant"
-  at: "2026-09-30T12:35:08Z"
-  method: "Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  by: "claude/field-help"
+  at: "2026-10-05T11:56:23Z"
+  method: "Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -103,7 +103,13 @@ reasoning field, so an idle model keeps its last stated tiers.
 Load blocks server-side until the model is resident: a 30 second client
 timeout fired on a large model, 240 seconds succeeded. `max_seq_length: 0`
 tells the backend to size its own window and is never sent by the platform.
-`n_parallel` splits the loaded context window across concurrent slots. A
+`n_parallel` sets how many slots share one context window; it does not give
+each slot a share. Measured 2026-10-05 on Qwen3.5-4B with `max_seq_length`
+8192: Studio started llama-server with `-c 8192 --parallel N --kv-unified`,
+and `/slots` reported `n_ctx` 8192 on every slot at 1, 2 and 4 slots. With 2
+slots, two 331-token prompts decoded at the same moment, two 5,231-token
+prompts both completed but never at the same moment, and one 9,012-token
+prompt was refused as over the 8192-token window. A
 Studio tunnel with its token is therefore sufficient; the runtime-port tunnel
 remains an option when the Studio token must not leave the machine.
 

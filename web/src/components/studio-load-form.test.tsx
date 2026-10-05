@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
+import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
 import { StudioLoadForm } from "./studio-load-form";
 
@@ -731,6 +732,7 @@ describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
 });
 
 describe("StudioLoadForm field help", () => {
+  /** Renders the form for the default Studio model. */
   function renderForm() {
     render(
       <StudioLoadForm
@@ -743,6 +745,7 @@ describe("StudioLoadForm field help", () => {
       />,
     );
   }
+  /** The text of the help card behind a field's "?". */
   const help = (label: string) => {
     const button = screen.getByRole("button", { name: `About ${label}` });
     return document.getElementById(button.getAttribute("aria-describedby") ?? "")
@@ -766,6 +769,21 @@ describe("StudioLoadForm field help", () => {
     expect(help("Lanes")).toContain("1 to 64");
     expect(screen.getByText(/^native max [\d,]+$/)).toBeTruthy();
     expect(help("GPU memory mode")).toContain("auto");
+  });
+
+  it("says the lanes share the context length", () => {
+    renderForm();
+    expect(help("Lanes")).toContain("share one context length");
+    expect(help("Lanes")).toContain("take turns");
+  });
+
+  it("names each field, its input and its help from the one help row", () => {
+    renderForm();
+    for (const row of Object.values(STUDIO_LOAD_HELP)) {
+      expect(screen.getByLabelText(row.label)).toBeTruthy();
+      expect(screen.getByRole("button", { name: `About ${row.label}` })).toBeTruthy();
+      expect(help(row.label)).toContain(row.what);
+    }
   });
 
   it("does not point at a native max the form is not showing", () => {
@@ -792,6 +810,7 @@ describe("StudioLoadForm field help", () => {
 
   it("suggests the values a field accepts while keeping it free text", () => {
     renderForm();
+    /** The values a field suggests, or none when it has no list. */
     const listed = (label: string) => {
       const input = screen.getByLabelText(label) as HTMLInputElement;
       const list = document.getElementById(input.getAttribute("list") ?? "");
@@ -817,6 +836,7 @@ describe("StudioLoadForm field help", () => {
         onLoaded={vi.fn()}
       />,
     );
+    /** Types a value into the field with this label. */
     const type = (label: string, value: string) =>
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     type("KV cache type", "q6_k");

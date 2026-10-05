@@ -20,8 +20,9 @@ export const STUDIO_LOAD_HELP = {
   },
   lanes: {
     label: "Lanes",
-    what: "How many requests the model answers at the same time, so that many trials can run in parallel. Each lane uses more memory, and Studio may start fewer to fit the GPU.",
+    what: "How many requests the model answers at the same time, so that many trials can run in parallel. Studio may start fewer to fit the GPU.",
     enter: "a whole number, 1 to 64",
+    note: "All lanes share one context length. One request can use all of it; requests that together need more take turns.",
   },
   ggufVariant: {
     label: "GGUF variant",
