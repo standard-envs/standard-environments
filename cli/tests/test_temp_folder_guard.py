@@ -40,13 +40,15 @@ TEMPFILE_CALLS = frozenset(
 )
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
 TMP_PATH = re.compile(r"(?<![\w.}])/(?:private/|var/)?tmp(?![\w-])")
-#: `mktemp` where a command starts (an operator, `$(` or a shell keyword before it),
-#: behind `sudo`, `command`, `exec` or `env` too.
-MKTEMP = re.compile(
-    r"(?:^|[;&|(`=!{]|\$\(|\b(?:if|then|else|elif|do|while|until)\s)\s*"
-    r"(?:(?:sudo|command|exec|env)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
-    r"mktemp\b([^\n;|&)`]*)"
+#: `mktemp` as a word, bare or by path, with its arguments: any position counts as a
+#: call unless `NAMED_ONLY` or a `TMPDIR=` word precedes it, so a new form is caught.
+MKTEMP = re.compile(r"(?<![\w.-])(?:[\w./-]*/)?mktemp\b(?![.\w-])([^\n;|&)`]*)")
+#: Text before `mktemp` that only names the command: a lookup, or a `for` word list.
+NAMED_ONLY = re.compile(
+    r"(?:\b(?:command\s+-v|which|type|hash)\s+|\bfor\s+\w+\s+in\b[^;]*)$"
 )
+#: `TMPDIR=<folder>` set for the one command that follows it.
+TMPDIR_SET = re.compile(r"\bTMPDIR=\S+\s+(?:\S+\s+)*$")
 #: `$TMPDIR` (or `$TEMP`, `$TMP`) read as a path: the caller's temp folder, which is
 #: the OS one by default. All three are reported under the name `TMPDIR`.
 TMPDIR_USE = re.compile(r"\$\{?(?:TMPDIR|TEMP|TMP)\b")
@@ -104,6 +106,15 @@ def _names_a_folder(arguments: str) -> bool:
     words = arguments.replace('"', " ").replace("'", " ").split()
     flagged = any(w == "-p" or w.startswith(("--tmpdir=", "-p/")) for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
+
+
+def _runs_folderless_mktemp(line: str, call: re.Match[str]) -> bool:
+    """Whether *call* runs `mktemp` with no folder: not a mere mention of the command,
+    and neither its arguments nor a `TMPDIR=` word before it names one."""
+    before = re.split(r"[;|&(`]", line[: call.start()])[-1]
+    if NAMED_ONLY.search(line[: call.start()]) or TMPDIR_SET.search(before):
+        return False
+    return not _names_a_folder(call.group(1))
 
 
 def _closes(fence: re.Match[str], opener: str) -> bool:
@@ -188,7 +199,7 @@ def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
     for number, line in _read_lines(text, file_kind):
         if TMP_PATH.search(line):
             found.append((number, "/tmp"))
-        if any(not _names_a_folder(m.group(1)) for m in MKTEMP.finditer(line)):
+        if any(_runs_folderless_mktemp(line, m) for m in MKTEMP.finditer(line)):
             found.append((number, "mktemp"))
         if file_kind != "js" and TMPDIR_USE.search(line):
             found.append((number, "TMPDIR"))
@@ -322,6 +333,13 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("sudo mktemp\n", "code", ["mktemp"]),
         ("env LC_ALL=C mktemp -d\n", "code", ["mktemp"]),
         ("sudo mktemp -d /opt/ge-relay/x.XXXXXX\n", "code", []),
+        ("LC_ALL=C mktemp -d\n", "code", ["mktemp"]),
+        ("/usr/bin/mktemp -d\n", "code", ["mktemp"]),
+        ("time mktemp\n", "code", ["mktemp"]),
+        ('subprocess.run(["mktemp", "-d"], check=True)\n', "python", ["mktemp"]),
+        ("command -v mktemp >/dev/null\n", "code", []),
+        ('TMPDIR="${HOME}/.cache/ge" mktemp -d\n', "code", []),
+        ('rm -rf "${mktemp_dir}" my-mktemp mktemp.log\n', "code", []),
         ("      - run: curl -o /tmp/tool.tgz https://example.test\n", "code", ["/tmp"]),
         ('const root = mkdtempSync(join(tmpdir(), "ge-"));\n', "js", ["tmpdir"]),
         ("// tmpdir() is never used here\n", "js", []),
