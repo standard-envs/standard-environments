@@ -59,6 +59,10 @@ FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
 LIST_ITEM = re.compile(r" *(?:[-*+]|\d+[.)]) +")
 #: An empty quoted word, kept through quote removal so `-p ""` reads as no folder.
 EMPTY_WORD = "\0"
+#: An expansion whose stated default is empty (`${ROOT:-}`), so it may name nothing.
+EMPTY_DEFAULT = re.compile(r"\$\{\w+:?-\}")
+#: The `>` markers a Markdown blockquote puts before each of its lines.
+BLOCKQUOTE = re.compile(r"(?: {0,3}> ?)+")
 #: Node's `tmpdir` by name: a call, or the import an alias would hide behind.
 JS_TMPDIR = re.compile(r"\btmpdir\b")
 
@@ -102,17 +106,31 @@ def kind(path: str, text: str = "") -> str | None:
     return "code" if is_code else None
 
 
+def _without_comment(arguments: str) -> str:
+    """*arguments* up to a shell comment: a `#` that starts a word outside quotes."""
+    quote = ""
+    for index, char in enumerate(arguments):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or arguments[index - 1].isspace()):
+            return arguments[:index]
+    return arguments
+
+
 def _names_a_folder(arguments: str) -> bool:
     """Whether a `mktemp` call says where its file goes: `-p` or `--tmpdir=` with a
     value that is not empty, or a template with a folder in it."""
-    arguments = REDIRECTION.sub(" ", arguments)
+    arguments = REDIRECTION.sub(" ", _without_comment(arguments))
     for empty in ('""', "''"):
         arguments = arguments.replace(empty, f" {EMPTY_WORD} ")
     words = arguments.replace('"', " ").replace("'", " ").split()
     # An option with an empty value falls back to `$TMPDIR`, then `/tmp`.
     values = [after for word, after in pairwise(words) if word == "-p"]
     values += [w.removeprefix("--tmpdir=") for w in words if w.startswith("--tmpdir=")]
-    flagged = any(value and value != EMPTY_WORD for value in values)
+    unset = {"", EMPTY_WORD}
+    flagged = any(v not in unset and not EMPTY_DEFAULT.fullmatch(v) for v in values)
     flagged = flagged or any(w.startswith("-p/") for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
 
@@ -134,13 +152,14 @@ def _closes(fence: re.Match[str], opener: str) -> bool:
 
 
 def _doc_code_lines(text: str) -> Iterator[tuple[int, str]]:
-    """A doc's code: the lines inside a fence, and the lines of an indented block (four
-    columns past the text around it, after a blank line)."""
+    """A doc's code, quoted with `>` or not: the lines inside a fence, and those of an
+    indented block (four columns past the text around it, after a blank line)."""
     opener = ""  # the fence that opened the block being read, if any
     content = 0  # the column a list item's text starts at; 0 outside a list
     after_blank, in_block = True, False
     for number, raw in enumerate(text.splitlines(), 1):
-        line = raw.expandtabs(4)
+        # A quoted block's own text is read as if the `>` markers were not there.
+        line = BLOCKQUOTE.sub("", raw.expandtabs(4), count=1)
         stripped = line.lstrip()
         fence = FENCE.match(stripped)
         if opener:
@@ -403,6 +422,18 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("- step\n\n      curl -o /tmp/out https://example.test\n", "doc", ["/tmp"]),
         ("1. step\n\n   - nested\n\n     prose naming /tmp\n", "doc", []),
         ("- step\n\nBack to prose.\n\n    mktemp -d\n", "doc", ["mktemp"]),
+        ('mktemp -p "${SCRATCH:-}" ge.XXXXXX\n', "code", ["mktemp"]),
+        ('mktemp -p "${SCRATCH-}" ge.XXXXXX\n', "code", ["mktemp"]),
+        ('mktemp --tmpdir="${SCRATCH:-}" ge.XXXXXX\n', "code", ["mktemp"]),
+        ('mktemp -p "${SCRATCH:-${HOME}/.cache/ge}" ge.XXXXXX\n', "code", []),
+        ("mktemp -d # later copied to ~/.cache/ge\n", "code", ["mktemp"]),
+        ('mktemp -d "/opt/ge/x.XXXXXX" # the release folder\n', "code", []),
+        ('mktemp -d "${root}/a#b.XXXXXX"\n', "code", []),
+        ('mktemp -d "x # not a comment/y.XXXXXX"\n', "code", []),
+        ("> ```sh\n> mktemp -d\n> ```\n", "doc", ["mktemp"]),
+        ("> Run:\n>\n>     curl -o /tmp/out https://example.test\n", "doc", ["/tmp"]),
+        ("> > ```\n> > cp a /tmp/b\n> > ```\n", "doc", ["/tmp"]),
+        ("> never under /tmp, as quoted prose\n", "doc", []),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(

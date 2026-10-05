@@ -348,6 +348,15 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     assert not output.exists()
 
 
+def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
+    """`contracts` is the one target every push runs, a push of OKF notes alone
+    included, so the guard that reads those notes' commands runs there."""
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+    guard = "cli/tests/test_temp_folder_guard.py"
+    assert f"test ! -f {guard} || uv run pytest {guard}" in recipe
+
+
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
     recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
     recipe = recipe.partition("\n\n")[0]

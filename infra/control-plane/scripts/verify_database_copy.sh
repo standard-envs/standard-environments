@@ -31,7 +31,9 @@ bind_ge_dev_target verification
 assert_distinct_databases "${SOURCE_DATABASE_URL}" "${TARGET_DATABASE_URL}"
 
 # Table names, row counts and checksums only. The cutover passes its own folder; a
-# standalone run uses logs/db-verify in this checkout.
+# standalone run uses logs/db-verify in this checkout, the ignored folder an operator
+# run's working files go to. Not ~/.cache (Codex, #728): that is for test temp, and
+# GE_DB_VERIFY_SCRATCH_ROOT already covers a checkout that cannot be written.
 verification_root="${GE_DB_VERIFY_SCRATCH_ROOT:-${repo_root}/logs/db-verify}"
 mkdir -p "${verification_root}"
 verification_dir="$(mktemp -d "${verification_root%/}/ge-cloud-sql-verify.XXXXXX")"
