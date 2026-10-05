@@ -211,17 +211,17 @@ uv run python scripts/prod_logs.py "$project" "$instance" --zone "$zone" --since
 description = "Delete logs/prod-*.log older than 14 days, then the oldest until the rest fit 2 GB"
 run = "uv run python scripts/prod_logs.py --prune"
 
-[tasks."db-dumps:pull"]
-description = "Copy database dumps this Mac lacks into GE_DB_DUMP_DEST (default ~/Backups/ge-db-dumps); never deletes"
-run = 'GE_DB_DUMP_BUCKET="${GE_DB_DUMP_BUCKET:-$(terraform -chdir=infra/control-plane/dev output -raw db_dump_bucket)}" infra/db-dumps/pull.sh'
+[tasks."db-dumps:install"]
+description = "Install the launchd agent that dumps ge to ~/Backups/ge-db and copies new CAS objects to ~/Backups/ge-cas nightly"
+run = "infra/db-dumps/install-backup-agent.sh"
+
+[tasks."db-dumps:run"]
+description = "Run the installed nightly backup now (log: ~/Library/Logs/ge-backup.log)"
+run = 'launchctl kickstart -k "gui/$(id -u)/com.general-environments.ge-backup"'
 
 [tasks."db-dumps:restore"]
 description = "Restore a dump file into a new local ge_test_* database and print its Alembic head"
 run = "infra/db-dumps/restore.sh"
-
-[tasks."db-dumps:pull-install"]
-description = "Install the launchd agent that runs db-dumps:pull nightly (GE_DB_DUMP_DEST picks the folder)"
-run = "infra/db-dumps/install-pull-agent.sh"
 
 [tasks."control-plane:db:prepare"]
 description = "Resolve protected GE dev Cloud SQL outputs before IAM impersonation"

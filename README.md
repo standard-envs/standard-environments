@@ -113,7 +113,7 @@ packages/
   ge-cloud-run-identity/
 cli/                 the `ge` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
-                     gateway-runtime, control-plane, db-dump, web, minimal
+                     gateway-runtime, control-plane, web, minimal
 catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
                      gcpbatch, aws-ec2, temporal, litellm, relay, db-dumps,

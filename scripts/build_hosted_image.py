@@ -2,8 +2,7 @@
 
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
-fork, as the batch runner does); `web` stages the Next app and `db-dump` its
-script from `git archive`.
+fork, as the batch runner does); `web` stages the Next app from `git archive`.
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -160,10 +159,6 @@ def _stage_web(context: Path) -> None:
     _archive(context, "web", "packages/ge-core/src/ge_core/sensitive-key-policy.json")
 
 
-def _stage_db_dump(context: Path) -> None:
-    _archive(context, "infra/db-dumps/dump.sh")
-
-
 @dataclass(frozen=True)
 class HostedImage:
     repository: str
@@ -178,9 +173,6 @@ IMAGES: dict[str, HostedImage] = {
         _stage_control_plane,
     ),
     "web": HostedImage("web", REPO_ROOT / "images" / "web" / "Dockerfile", _stage_web),
-    "db-dump": HostedImage(
-        "db-dump", REPO_ROOT / "images" / "db-dump" / "Dockerfile", _stage_db_dump
-    ),
 }
 
 

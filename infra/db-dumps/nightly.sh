@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# The nightly local backup: the database dump, then new CAS objects copied to this Mac.
+# Both always run; any failure exits non-zero and raises a macOS notification.
+set -uo pipefail
+umask 077 # run data and the dump stay readable only by this user
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+cas_bucket="${GE_BACKUP_CAS_BUCKET:?GE_BACKUP_CAS_BUCKET is required}"
+cas_dest="${GE_BACKUP_CAS_DEST:?GE_BACKUP_CAS_DEST is required}"
+min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
+floor_kb=$((min_free_gb * 1024 * 1024))
+space_check_seconds="${GE_BACKUP_SPACE_CHECK_SECONDS:-10}"
+cas_note=""
+copier=""
+
+# Print a UTC-stamped line to the agent's log.
+log() {
+  printf '%s ge-backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+}
+
+# Review (2026-10-04): no separate stale-backup alarm; the Mac runs always-on, every failed
+# run notifies here and logs, and a missed night shows as an old dumped_at in current/ge.json.
+
+# Print the KiB free on the disk holding $1; fail when df gives no number.
+free_kb() {
+  local kb
+  kb="$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 {print $4}')"
+  [[ "${kb}" =~ ^[0-9]+$ ]] || return 1
+  echo "${kb}"
+}
+
+# Stop the background copy, if one is running, and wait for it to exit.
+stop_copier() {
+  [[ -n "${copier}" ]] || return 0
+  kill "${copier}" 2>/dev/null
+  wait "${copier}" 2>/dev/null
+}
+# A stopped run takes its copy with it, so no copy outlives the run that holds the lock.
+trap 'stop_copier; exit 143' TERM INT HUP
+
+# Raise a macOS notification; best-effort, since a headless session has no Notification Center.
+notify() {
+  osascript -e "display notification \"$1\" with title \"GE backup failed\"" 2>/dev/null || true
+}
+
+failed=()
+if bash "${here}/dump.sh"; then
+  log "database dump ok"
+else
+  failed+=("database dump")
+fi
+
+# Review (2026-10-04): same-size, same-mtime bit rot is not scanned for here; a periodic full
+# hash is a separate scheduled job the principal decides on, not part of the nightly copy.
+
+# Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
+# names; a verified local copy is never replaced, and nothing good is ever deleted.
+# Take the CAS lock and clear repair downloads a killed run left, before any space check counts
+# them; one run at a time, so the marker and repairs belong to the run holding the lock.
+cas_prepare() {
+  local dst="${cas_dest}/sha256"
+  exec 8>>"${cas_dest}/.ge-backup.lock"
+  python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null || {
+    log "another backup run holds ${cas_dest}"
+    return 1
+  }
+  mkdir -p "${dst}"
+  # BSD find exits 0 when -delete is refused, so check that none is left.
+  find "${dst}" -type f -name '.*' -delete
+  if [[ -n "$(find "${dst}" -type f -name '.*' -print | head -n 1)" ]]; then
+    log "could not remove a leftover repair file under ${dst}"
+    return 1
+  fi
+}
+
+# Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
+# names; a verified local copy is never replaced, and nothing good is ever deleted.
+cas_copy() {
+  local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256" status=0
+  local before="${cas_dest}/.ge-cas-before" fresh="${cas_dest}/.ge-cas-fresh"
+  local copylog="${cas_dest}/.ge-cas-copy.log" differ="${cas_dest}/.ge-cas-differ"
+  # What was here before the copy; anything else afterwards is a first copy to hash, whatever the
+  # drive's clock. A killed run leaves this list, so its copies are checked next night.
+  [[ -f "${before}" ]] || find "${dst}" -type f | LC_ALL=C sort >"${before}"
+  # Pass 1 copies only what is missing. It keeps fd 8: while it writes here, no run may start.
+  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >"${copylog}" 2>&1 &
+  copier=$!
+  local free waited=0
+  # Uploads are not size-capped, so the floor is watched while copying, not only before.
+  while kill -0 "${copier}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    ((waited % space_check_seconds == 0)) || continue
+    if ! free="$(free_kb "${dst}")" || ((free < floor_kb)); then
+      kill "${copier}" 2>/dev/null
+      status=1 # even if the copy ends on its own before the signal lands
+      cas_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
+    fi
+  done
+  if ! wait "${copier}"; then
+    tail -n 20 "${copylog}" >&2
+    status=1
+  fi
+  copier=""
+  # Under the floor, repairs would only add more; the marker keeps the new copies for next night.
+  [[ -z "${cas_note}" ]] || return 1
+  # pipefail: a listing that fails never passes for "nothing new"; the before-list stays.
+  if ! find "${dst}" -type f | LC_ALL=C sort | LC_ALL=C comm -13 "${before}" - >"${fresh}"; then
+    log "could not list ${dst} to find this run's copies; they are checked next night"
+    rm -f "${fresh}"
+    return 1
+  fi
+  # Pass 2: every object's size and creation time, in gcloud's machine-readable form, written to
+  # a file (a long list in the environment would exceed macOS's exec limit).
+  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time)" \
+    >"${differ}" 2>"${copylog}" 8>&-; then
+    tail -n 20 "${copylog}" >&2
+    rm -f "${differ}"
+    return 1
+  fi
+  GE_CAS_BEFORE="${before}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
+    GE_CAS_FLOOR_KB="${floor_kb}" GE_CAS_SRC="${src}" GE_CAS_DST="${dst}" \
+    python3 - <<'PY' 8>&- ||
+import datetime, hashlib, os, subprocess, sys, tempfile
+
+def digest(path):
+    """The hex SHA-256 of the file at *path*, read in 1 MiB blocks."""
+    sha = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+failed = False
+# A local copy is a repair candidate when its size or rsync's mtime (the object's creation time,
+# within 2 s for coarse-clock drives) differs; a missing one is pass 1's to copy next night.
+src, dst = os.environ["GE_CAS_SRC"], os.environ["GE_CAS_DST"]
+differ = []
+with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
+    for line in handle:
+        name, size, created = line.rstrip("\n").split("\t")
+        local = os.path.join(dst, name.removeprefix("sha256/"))
+        when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        if os.path.exists(local):
+            stat = os.stat(local)
+            if stat.st_size != int(size) or abs(stat.st_mtime - when) > 2:
+                differ.append((f"{src}/{name.removeprefix('sha256/')}", local, (when, int(size))))
+os.remove(os.environ["GE_CAS_DIFFER_FILE"])
+with open(os.environ["GE_CAS_FRESH"]) as handle:
+    fresh = handle.read().splitlines()
+for local in fresh:
+    if os.path.exists(local) and digest(local) != os.path.basename(local):
+        os.remove(local)  # a first copy with no earlier good copy behind it
+        print(f"ge-backup: {local} did not hash to its name; removed the fresh copy")
+        failed = True
+os.remove(os.environ["GE_CAS_FRESH"])
+os.remove(os.environ["GE_CAS_BEFORE"])
+
+def fetch(url, local, name):
+    """Download *url* into a temporary file of this run's own; its path if it hashes to *name*."""
+    handle, part = tempfile.mkstemp(dir=os.path.dirname(local), prefix=f".{name}.")
+    os.close(handle)
+    if subprocess.run(["gcloud", "storage", "cp", url, part]).returncode == 0:
+        if digest(part) == name:
+            return part
+    os.remove(part)
+    return None
+
+floor = int(os.environ["GE_CAS_FLOOR_KB"])
+for url, local, meta in differ:
+    free = subprocess.run(["df", "-Pk", os.path.dirname(local)], capture_output=True, text=True)
+    lines = free.stdout.splitlines()
+    kb = lines[1].split()[3] if free.returncode == 0 and len(lines) > 1 else ""
+    if not kb.isdigit() or int(kb) < floor:
+        print(f"ge-backup: repairs stopped, {kb or 'unknown'} KiB free is under the floor")
+        failed = True
+        break
+    name = os.path.basename(local)
+    good = os.path.exists(local) and digest(local) == name
+    # A verified local file is compared with the cloud bytes only when the sizes match.
+    same_size = meta and (not good or meta[1] == os.path.getsize(local))
+    part = fetch(url, local, name) if same_size else None
+    if good:
+        if part:
+            os.remove(part)  # the cloud bytes hash to the name too: only the time drifted
+            os.utime(local, (meta[0], meta[0]))
+            continue
+        # A good backup outlives a cloud object rewritten in place; say so instead.
+        print(f"ge-backup: {url} differs from the verified local copy; kept the local copy")
+        failed = True
+        continue
+    if part:
+        os.utime(part, (meta[0], meta[0]))
+        os.replace(part, local)
+        print(f"ge-backup: repaired {name}")
+        continue
+    print(f"ge-backup: {url} did not hash to its name; local copy left as it was")
+    failed = True
+sys.exit(1 if failed else 0)
+PY
+    status=1
+  return "${status}"
+}
+
+if [[ ! -d "${cas_dest}" ]]; then
+  log "CAS destination ${cas_dest} is missing (drive not mounted?)"
+  failed+=("CAS copy")
+elif ! cas_prepare; then
+  failed+=("CAS copy")
+elif ! free="$(free_kb "${cas_dest}")"; then
+  log "CAS copy skipped: could not read free space on ${cas_dest}"
+  failed+=("CAS copy (free space unknown)")
+elif ((free < floor_kb)); then
+  # Uploads land in the CAS unchecked, so the copy stops before it could fill this disk.
+  log "CAS copy skipped: $((free / 1024 / 1024)) GiB free, under the ${min_free_gb} GiB floor"
+  failed+=("CAS copy (disk nearly full, $((free / 1024 / 1024)) GiB free)")
+elif cas_copy; then
+  log "CAS copy ok"
+else
+  [[ -z "${cas_note}" ]] || log "CAS copy: ${cas_note}"
+  failed+=("CAS copy${cas_note:+ (${cas_note})}")
+fi
+
+if ((${#failed[@]})); then
+  log "failed: ${failed[*]}"
+  notify "${failed[*]} failed; see ~/Library/Logs/ge-backup.log"
+  exit 1
+fi
+log "backup complete"

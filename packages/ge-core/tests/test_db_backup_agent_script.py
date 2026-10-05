@@ -1,0 +1,829 @@
+"""infra/db-dumps/nightly.sh and install-backup-agent.sh with fake `dump.sh`, `gcloud`,
+`osascript`, `terraform` and `launchctl`, in a throwaway HOME."""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import os
+import plistlib
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[3]
+NIGHTLY = REPO / "infra" / "db-dumps" / "nightly.sh"
+DUMP = REPO / "infra" / "db-dumps" / "dump.sh"
+INSTALL = REPO / "infra" / "db-dumps" / "install-backup-agent.sh"
+INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
+CAS = "general-envs-poc-20260824-cas"
+DUMP_ACCOUNT = "ge-dev-db-dump@general-envs-poc-20260824.iam.gserviceaccount.com"
+DUMP_USER = "ge-dev-db-dump@general-envs-poc-20260824.iam"
+LABEL = "com.general-environments.ge-backup"
+
+# Each fake records its argv; FAKE_FAIL names the fakes that exit 1.
+RECORDER = """#!/usr/bin/env bash
+echo "$(basename "$0") $*" >>"$FAKE_ROOT/calls"
+[ -e /dev/fd/8 ] && echo "$(basename "$0") holds the lock fd" >>"$FAKE_ROOT/calls"
+case " ${FAKE_FAIL:-} " in *" $(basename "$0") "*) exit 1 ;; esac
+"""
+
+TERRAFORM = f"""#!/usr/bin/env bash
+echo "terraform $*" >>"$FAKE_ROOT/calls"
+case "${{@: -1}}" in
+  instance_connection_name) printf '{INSTANCE}' ;;
+  db_dump_database_user) printf '{DUMP_USER}' ;;
+  db_dump_service_account) printf '{DUMP_ACCOUNT}' ;;
+esac
+"""
+
+
+# A bucket folder behind `storage rsync`, `cp` and `objects describe`. As the real one,
+# rsync stamps each copy with the object's creation time and compares size and mtime.
+CREATED = 1787979552
+BUCKET_GCLOUD = """#!{python}
+import os, shutil, sys
+args = sys.argv[1:]
+root = os.environ["FAKE_ROOT"]
+with open(os.path.join(root, "calls"), "a") as log:
+    log.write("gcloud " + " ".join(args) + "\\n")
+bucket = os.path.join(root, "bucket")
+prefix = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/"
+# Keys nest as production writes them: sha256/ab/cd/<digest>.
+keys = sorted(
+    os.path.relpath(os.path.join(top, name), bucket)
+    for top, _, names in os.walk(bucket) for name in names
+)
+if args[:3] == ["storage", "objects", "list"]:
+    if os.environ.get("FAKE_DRYRUN_FREE_GIB"):
+        with open(os.path.join(root, "free-gib"), "w") as free:
+            free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
+    for key in keys:
+        size = os.path.getsize(os.path.join(bucket, key))
+        print(f"sha256/{{key}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+    sys.exit(0)
+if args[:2] == ["storage", "cp"]:
+    shutil.copy(os.path.join(bucket, args[2].removeprefix(prefix)), args[3])
+    sys.exit(0)
+dest = args[-1]
+for key in keys:
+    source, local = os.path.join(bucket, key), os.path.join(dest, key)
+    same = os.path.exists(local) and os.path.getsize(local) == os.path.getsize(source)
+    if os.path.exists(local) and (
+        "--no-clobber" in args or (same and int(os.path.getmtime(local)) == {created})
+    ):
+        continue
+    if "--dry-run" in args:
+        if not os.environ.get("FAKE_QUIET"):
+            print(f"Would copy {{prefix}}{{key}}#17 to file://{{local}}")
+    else:
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        shutil.copy(source, local)
+        os.utime(local, ({created}, {created}))
+        if not os.environ.get("FAKE_QUIET"):
+            print(f"Copying {{prefix}}{{key}} to file://{{local}}", file=sys.stderr)
+"""
+
+GOOD = b"task bundle bytes"
+NAME = hashlib.sha256(GOOD).hexdigest()
+RUN_OUTPUT = hashlib.sha256(b"run-output").hexdigest()
+
+
+@dataclass
+class Mac:
+    """A throwaway HOME plus the fake tools on its PATH."""
+
+    root: Path
+    env: dict[str, str]
+
+    def calls(self) -> list[str]:
+        """The argv lines the fakes recorded, in order."""
+        path = self.root / "calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def run(self, script: Path) -> subprocess.CompletedProcess[str]:
+        """Run *script* with this Mac's environment."""
+        return subprocess.run(
+            ["bash", str(script)],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+
+def _fake(directory: Path, name: str, body: str = RECORDER) -> None:
+    """Write an executable fake tool *name* into *directory*."""
+    (directory / name).write_text(body)
+    (directory / name).chmod(0o755)
+
+
+@pytest.fixture
+def mac(tmp_path: Path) -> Mac:
+    """Every tool faked, and nightly.sh copied next to a fake dump.sh."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("gcloud", "osascript", "launchctl", "cloud-sql-proxy"):
+        _fake(bin_dir, tool)
+    for tool in ("pg_dump", "pg_restore", "psql"):
+        _fake(bin_dir, tool)
+    _fake(bin_dir, "terraform", TERRAFORM)
+    # nightly.sh runs the dump.sh beside it, so its copy sits next to a fake.
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy(NIGHTLY, scripts / "nightly.sh")
+    _fake(scripts, "dump.sh")
+    (tmp_path / "ge-cas").mkdir()
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path / "home"),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "FAKE_ROOT": str(tmp_path),
+        "GE_BACKUP_CAS_BUCKET": CAS,
+        "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
+        "GE_BACKUP_MIN_FREE_GB": "0",
+    }
+    return Mac(tmp_path, env)
+
+
+# -- nightly.sh ----------------------------------------------------------------
+
+
+def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
+    """A good night runs the dump, copies new CAS objects, then lists changed ones."""
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    cas = f"gs://{CAS}/sha256 {mac.root / 'ge-cas' / 'sha256'}"
+    assert mac.calls() == [
+        "dump.sh ",
+        f"gcloud storage rsync --recursive --no-clobber {cas}",
+        "gcloud holds the lock fd",
+        f"gcloud storage objects list gs://{CAS}/sha256/** "
+        "--format=value(name,size,creation_time)",
+    ]
+    assert "backup complete" in done.stdout
+
+
+def _bucket(mac: Mac, cloud: bytes, local: bytes | None) -> Path:
+    """Serve *cloud* at NAME from a fake bucket, with *local* already on the Mac."""
+    script = BUCKET_GCLOUD.format(python=sys.executable, created=CREATED)
+    _fake(mac.root / "bin", "gcloud", script)
+    mac.env["FAKE_BUCKET"] = CAS
+    key = Path(NAME[:2]) / NAME[2:4] / NAME  # production's sha256/ab/cd/<digest>
+    (mac.root / "bucket" / key).parent.mkdir(parents=True)
+    (mac.root / "bucket" / key).write_bytes(cloud)
+    copy = mac.root / "ge-cas" / "sha256" / key
+    copy.parent.mkdir(parents=True)
+    if local is not None:
+        copy.write_bytes(local)
+    return copy
+
+
+def test_a_new_cas_object_is_copied(mac: Mac) -> None:
+    """An object the Mac lacks is copied on the first pass."""
+    copy = _bucket(mac, GOOD, None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert copy.read_bytes() == GOOD
+
+
+def test_a_changed_cloud_object_never_replaces_a_verified_local_copy(mac: Mac) -> None:
+    """PR 703 security review: a good backup survives a cloud object rewritten."""
+    copy = _bucket(mac, b"rewritten in the cloud", GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD
+    assert "differs from the verified local copy" in done.stdout + done.stderr
+    assert any(call.startswith("osascript") for call in mac.calls())
+
+
+def test_a_damaged_local_copy_is_repaired_with_verified_bytes(mac: Mac) -> None:
+    """PR 703 review: a truncated copy is re-fetched once the bytes match the name."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert copy.read_bytes() == GOOD
+    assert [p.name for p in copy.parent.iterdir()] == [NAME]
+
+
+def test_a_new_object_whose_bytes_fail_its_name_never_enters_the_backup(
+    mac: Mac,
+) -> None:
+    """PR 703 security review: a first copy is hashed before the night counts it."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+    assert "did not hash to its name" in done.stdout + done.stderr
+
+
+def test_an_unchecked_copy_left_by_a_killed_run_is_checked_next_night(mac: Mac) -> None:
+    """A killed run's marker stays, so its copies are hashed by the next night."""
+    copy = _bucket(mac, b"wrong bytes", b"wrong bytes")
+    os.utime(copy, (CREATED, CREATED))
+    before = mac.root / "ge-cas" / ".ge-cas-before"
+    before.write_text("")  # the killed run's listing, taken before its copy
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists() and not before.exists()
+
+
+def test_first_copies_are_checked_whatever_gcloud_prints(mac: Mac) -> None:
+    """PR 703 review: new files are found on disk, not in gcloud's progress lines."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+    mac.env["FAKE_QUIET"] = "1"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+
+
+def test_first_copies_are_checked_whatever_the_disk_clock_records(mac: Mac) -> None:
+    """PR 703 review: on a coarse-timestamp drive a copy can tie a marker's time."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+    # A leftover time marker not older than the copy, as a 2 s clock can make it.
+    marker = mac.root / "ge-cas" / ".ge-cas-since"
+    marker.touch()
+    os.utime(marker, (time.time() + 3600, time.time() + 3600))
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+
+
+def test_a_damaged_copy_is_repaired_whatever_rsync_prints(mac: Mac) -> None:
+    """PR 703 review: repair candidates come from the object listing, not prose."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env["FAKE_QUIET"] = "1"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD
+
+
+def test_a_failed_inventory_fails_the_night_and_keeps_the_before_list(mac: Mac) -> None:
+    """PR 703 review: a listing that cannot be read never passes for 'nothing new'."""
+    _bucket(mac, b"wrong bytes under a good name", None)
+    before = mac.root / "ge-cas" / ".ge-cas-before"
+    before.write_text("")
+    before.chmod(0o000)
+    try:
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+    finally:
+        before.chmod(0o600)
+
+    assert done.returncode == 1
+    assert before.exists()
+
+
+def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
+    """PR 703 review: cleanup runs before the floor check that may skip the copy."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 40)
+    stale = mac.root / "ge-cas" / "sha256" / f".{NAME}.k2j4h1"
+    stale.parent.mkdir()
+    stale.write_bytes(b"half a download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not stale.exists()
+
+
+def test_a_repair_never_touches_another_runs_temporary_file(mac: Mac) -> None:
+    """PR 703 review: overlapping runs each repair through their own temporary file."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    other = copy.parent / f"{NAME}.partial"
+    other.write_bytes(b"another run's download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD
+    assert other.read_bytes() == b"another run's download"
+
+
+def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
+    """PR 703 review: a copy still writing keeps the folder; nothing else holds it."""
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    calls = mac.calls()
+    holders = [calls[i - 1] for i, c in enumerate(calls) if "holds the lock fd" in c]
+    assert len(holders) == 1 and "--no-clobber" in holders[0]
+
+
+def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
+    """PR 703 review: SIGTERM never leaves a copy running once the run has exited."""
+    pid_file = mac.root / "copier.pid"
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        f'#!/bin/sh\ncase "$*" in *no-clobber*) echo $$ >{pid_file}\n'
+        "  exec sleep 30;; esac\n",
+    )
+    run = subprocess.Popen(
+        ["bash", str(mac.root / "scripts" / "nightly.sh")],
+        env=mac.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    copier = None
+    try:
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                copier = int(pid_file.read_text())
+                break
+            time.sleep(0.1)
+        assert copier is not None
+        run.send_signal(signal.SIGTERM)
+        run.wait(timeout=15)
+        time.sleep(0.5)
+        with pytest.raises(ProcessLookupError):
+            os.kill(copier, 0)
+    finally:
+        run.kill()
+        if copier is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(copier, signal.SIGKILL)
+
+
+def test_a_second_run_leaves_the_cas_step_to_the_first(mac: Mac) -> None:
+    """PR 703 review: overlapping runs never share the unverified list or a repair."""
+    with (mac.root / "ge-cas" / ".ge-backup.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert "another backup run" in done.stdout
+    assert not any(call.startswith("gcloud") for call in mac.calls())
+
+
+def test_a_failed_copy_shows_gclouds_error_in_the_log(mac: Mac) -> None:
+    """Pass 1 output feeds the unverified list; on failure its tail reaches the log."""
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        "#!/bin/sh\necho 'ERROR: Reauthentication required.' >&2\nexit 1\n",
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert "Reauthentication required" in done.stderr
+
+
+def test_a_killed_repairs_temporary_file_is_cleaned_up(mac: Mac) -> None:
+    """PR 703 review: a repair download cut short never stays behind in the backup."""
+    copy = _bucket(mac, GOOD, GOOD)
+    os.utime(copy, (CREATED, CREATED))
+    stale = copy.parent / f".{NAME}.k2j4h1"
+    stale.write_bytes(b"half a download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not stale.exists() and copy.read_bytes() == GOOD
+
+
+def test_a_temporary_file_that_cannot_be_removed_fails_the_night(mac: Mac) -> None:
+    """PR 703 review: a cleanup that fails is not reported as a good copy."""
+    copy = _bucket(mac, GOOD, GOOD)
+    os.utime(copy, (CREATED, CREATED))
+    locked = copy.parent / "00"
+    locked.mkdir()
+    (locked / f".{NAME}.k2j4h1").write_bytes(b"half a download")
+    locked.chmod(0o500)
+    try:
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+    finally:
+        locked.chmod(0o700)
+
+    assert done.returncode == 1
+
+
+def test_the_repair_list_never_travels_in_the_environment(mac: Mac) -> None:
+    """PR 703 review: a long repair list must not hit macOS's ~1 MiB exec limit."""
+    _bucket(mac, GOOD, GOOD[:4])
+    real = shutil.which("python3")
+    _fake(
+        mac.root / "bin",
+        "python3",
+        f'#!/bin/sh\nenv | grep -c "^GE_CAS_DIFFER=" >>"$FAKE_ROOT/listed-env"\n'
+        f'exec {real} "$@"\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    counts = (mac.root / "listed-env").read_text().split()
+    assert counts and set(counts) == {"0"}
+
+
+def test_repairs_stop_when_the_disk_falls_under_the_floor(mac: Mac) -> None:
+    """PR 703 review: repair downloads respect the free-space floor too."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 60)
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env["FAKE_DRYRUN_FREE_GIB"] = "40"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD[:4]
+    assert "free" in done.stdout + done.stderr
+
+
+def test_the_night_after_a_repair_is_quiet(mac: Mac) -> None:
+    """The repaired copy carries the object's creation time, as rsync's copies do."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    assert mac.run(mac.root / "scripts" / "nightly.sh").returncode == 0
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert int(copy.stat().st_mtime) == CREATED
+
+
+def test_a_good_copy_whose_time_drifted_is_restamped_not_reported(mac: Mac) -> None:
+    """Same size, verified bytes, another mtime: restamp it and keep the night green."""
+    copy = _bucket(mac, GOOD, GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD and int(copy.stat().st_mtime) == CREATED
+
+
+def test_an_equal_size_cloud_rewrite_is_reported_not_restamped(mac: Mac) -> None:
+    """PR 703 review: same length, other bytes in the cloud is a rewrite, not drift."""
+    copy = _bucket(mac, b"X" * len(GOOD), GOOD)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD and int(copy.stat().st_mtime) != CREATED
+    assert "differs from the verified local copy" in done.stdout
+
+
+def test_cloud_bytes_that_fail_the_name_never_replace_a_local_copy(mac: Mac) -> None:
+    """A re-fetch whose bytes do not hash to the object's name is discarded."""
+    copy = _bucket(mac, b"wrong bytes entirely", GOOD[:4])
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert copy.read_bytes() == GOOD[:4]
+    assert [p.name for p in copy.parent.iterdir()] == [NAME]
+
+
+def test_a_failed_dump_still_copies_the_cas_and_notifies(mac: Mac) -> None:
+    """A failed dump still runs the CAS copy, then fails the night and notifies."""
+    mac.env["FAKE_FAIL"] = "dump.sh"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    calls = mac.calls()
+    assert any(call.startswith("gcloud storage rsync") for call in calls)
+    assert any(
+        call.startswith("osascript") and "database dump failed" in call
+        for call in calls
+    )
+
+
+def test_a_failed_cas_copy_fails_the_night_and_notifies(mac: Mac) -> None:
+    """A failed CAS copy fails the night with a notification."""
+    mac.env["FAKE_FAIL"] = "gcloud"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert any(
+        call.startswith("osascript") and "CAS copy failed" in call
+        for call in mac.calls()
+    )
+
+
+def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
+    """PR 703 review: run data copied from the private CAS stays private."""
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        "#!/usr/bin/env bash\n"
+        'case "$*" in *no-clobber*)\n'
+        f'  printf run-output >"${{@: -1}}/{RUN_OUTPUT}";; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    copy = mac.root / "ge-cas" / "sha256" / RUN_OUTPUT
+    assert copy.stat().st_mode & 0o077 == 0
+
+
+def _free(mac: Mac, gib: int | None) -> None:
+    """Make `df -Pk` report the GiB in `free-gib`, starting at *gib*; None fails df."""
+    if gib is None:
+        _fake(mac.root / "bin", "df", "#!/bin/sh\nexit 1\n")
+        return
+    (mac.root / "free-gib").write_text(str(gib))
+    _fake(
+        mac.root / "bin",
+        "df",
+        '#!/bin/sh\ngib=$(cat "$FAKE_ROOT/free-gib")\n'
+        "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
+        'echo "/dev/disk3s5 999999999 1 $((gib * 1024 * 1024)) 1% /"\n',
+    )
+
+
+def test_a_low_disk_skips_the_cas_copy_and_alerts(mac: Mac) -> None:
+    """PR 703 security review: below the floor the CAS copy stops and notifies."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]  # the default floor, 50 GiB
+    _free(mac, 40)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    calls = mac.calls()
+    assert not any(call.startswith("gcloud") for call in calls)
+    assert any(call.startswith("osascript") and "free" in call for call in calls)
+
+
+def test_free_space_that_cannot_be_read_skips_the_copy(mac: Mac) -> None:
+    """PR 703 review: a failed space check never lets the copy start blind."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, None)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not any(call.startswith("gcloud") for call in mac.calls())
+
+
+def test_a_copy_that_runs_the_disk_low_is_stopped_and_alerts(mac: Mac) -> None:
+    """PR 703 review: the floor is watched during the copy, not only before it."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    mac.env["GE_BACKUP_SPACE_CHECK_SECONDS"] = "1"
+    _free(mac, 60)
+    # The copy itself eats the disk: free space falls to 40 GiB, then it keeps going.
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        'case "$*" in *no-clobber*) echo 40 >"$FAKE_ROOT/free-gib"; sleep 20;; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [call for call in mac.calls() if call.startswith("osascript")]
+    assert notes and "free" in notes[0]
+
+
+def test_a_tripped_space_check_alerts_even_when_the_copy_exits_cleanly(
+    mac: Mac,
+) -> None:
+    """PR 703 review: a copy that ends as the check trips still fails the night."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    mac.env["GE_BACKUP_SPACE_CHECK_SECONDS"] = "1"
+    _free(mac, 60)
+    # The stop signal misses (here: ignored), and the copy then exits 0 on its own.
+    _fake(
+        mac.root / "bin",
+        "gcloud",
+        '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
+        "case \"$*\" in *no-clobber*) trap '' TERM\n"
+        '  echo 40 >"$FAKE_ROOT/free-gib"; sleep 2;; esac\n',
+    )
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [call for call in mac.calls() if call.startswith("osascript")]
+    assert notes and "free" in notes[0]
+
+
+def test_enough_disk_copies_as_usual(mac: Mac) -> None:
+    """Above the floor the night runs normally."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 60)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
+    """A missing CAS folder (an unmounted drive) is neither created nor synced."""
+    unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-cas"
+    mac.env["GE_BACKUP_CAS_DEST"] = str(unmounted)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not unmounted.parent.exists()
+    assert not any(call.startswith("gcloud") for call in mac.calls())
+
+
+# -- install-backup-agent.sh ---------------------------------------------------
+
+
+def _agent(mac: Mac) -> dict:
+    """The launchd plist the installer wrote."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    return plistlib.loads(plist.read_bytes())
+
+
+def test_the_agent_runs_copies_of_the_scripts_nightly_with_terraforms_names(
+    mac: Mac,
+) -> None:
+    """The plist runs installed script copies at 04:00 with Terraform's names."""
+    del mac.env["GE_BACKUP_CAS_BUCKET"], mac.env["GE_BACKUP_CAS_DEST"]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    home = Path(mac.env["HOME"])
+    support = home / "Library/Application Support/ge-backup"
+    agent = _agent(mac)
+    assert agent["ProgramArguments"] == ["/bin/bash", str(support / "nightly.sh")]
+    assert (support / "nightly.sh").read_bytes() == NIGHTLY.read_bytes()
+    assert (support / "dump.sh").read_bytes() == DUMP.read_bytes()
+    env = agent["EnvironmentVariables"]
+    assert env["GE_DB_DUMP_INSTANCE"] == INSTANCE
+    assert env["GE_DB_DUMP_USER"] == DUMP_USER
+    assert env["GE_DB_DUMP_IMPERSONATE"] == DUMP_ACCOUNT
+    assert env["GE_BACKUP_CAS_BUCKET"] == CAS
+    assert env["GE_DB_DUMP_DEST"] == str(home / "Backups/ge-db")
+    assert env["GE_BACKUP_CAS_DEST"] == str(home / "Backups/ge-cas")
+    assert env["PATH"].startswith(f"{mac.root / 'bin'}:")
+    assert agent["StartCalendarInterval"] == {"Hour": 4, "Minute": 0}
+    launchctl = [call for call in mac.calls() if call.startswith("launchctl")]
+    plist = home / "Library/LaunchAgents" / f"{LABEL}.plist"
+    assert launchctl[-1] == f"launchctl bootstrap gui/{os.getuid()} {plist}"
+
+
+def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> None:
+    """PR 703 review: launchd does not inherit the install command's environment."""
+    mac.env["GE_BACKUP_MIN_FREE_GB"] = "400"
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "400"
+
+    # A fresh install without the variable gets the default.
+    (Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist").unlink()
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
+
+
+@pytest.mark.parametrize("floor", ["50GB", "08", "99999999999999"])
+def test_a_mistyped_floor_is_refused_before_installing(mac: Mac, floor: str) -> None:
+    """PR 703 review: only a plain decimal floor bash can use reaches the agent."""
+    mac.env["GE_BACKUP_MIN_FREE_GB"] = floor
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIN_FREE_GB" in done.stderr
+    assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
+
+
+def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
+    """PR 703 review: rerunning the installer never resets an external-drive setup."""
+    drive = mac.root / "Volumes" / "Backup4TB"
+    (drive / "ge-db").mkdir(parents=True)
+    (drive / "ge-cas").mkdir()
+    first = {
+        "GE_DB_DUMP_DEST": str(drive / "ge-db"),
+        "GE_BACKUP_CAS_DEST": str(drive / "ge-cas"),
+        "GE_BACKUP_MIN_FREE_GB": "400",
+        "GE_BACKUP_HOUR": "6",
+    }
+    mac.env.update(first)
+    assert mac.run(INSTALL).returncode == 0
+    for name in first:
+        del mac.env[name]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    agent = _agent(mac)
+    assert agent["StartCalendarInterval"] == {"Hour": 6, "Minute": 0}
+    for name in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+        assert agent["EnvironmentVariables"][name] == first[name]
+    assert not (Path(mac.env["HOME"]) / "Backups").exists()
+    mac.env["GE_BACKUP_HOUR"] = "7"
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
+
+
+def test_an_unreadable_installed_agent_stops_the_reinstall(mac: Mac) -> None:
+    """PR 703 review: settings that cannot be read never fall back to the defaults."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"not a plist")
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "cannot read" in done.stderr
+    assert plist.read_bytes() == b"not a plist"
+    assert not (Path(mac.env["HOME"]) / "Backups").exists()
+
+
+def test_a_mistyped_hour_leaves_the_installed_agent_untouched(mac: Mac) -> None:
+    """PR 703 review: a bad GE_BACKUP_HOUR is refused before the plist is touched."""
+    assert mac.run(INSTALL).returncode == 0
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    before = plist.read_bytes()
+    mac.env["GE_BACKUP_HOUR"] = "4am"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_HOUR" in done.stderr
+    assert plist.read_bytes() == before
+
+
+def test_installing_creates_the_default_folders(mac: Mac) -> None:
+    """The installer creates both default folders, mode 0700."""
+    del mac.env["GE_BACKUP_CAS_DEST"]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    home = Path(mac.env["HOME"])
+    for folder in (home / "Backups/ge-db", home / "Backups/ge-cas"):
+        assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_installing_makes_an_existing_default_folder_private(mac: Mac) -> None:
+    """PR 703 review: `mkdir -p` keeps an existing mode, so the installer sets it."""
+    del mac.env["GE_BACKUP_CAS_DEST"]
+    old = Path(mac.env["HOME"]) / "Backups/ge-cas"
+    old.mkdir(parents=True)
+    old.chmod(0o755)
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert old.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_agent_finds_the_python_the_installer_used(mac: Mac) -> None:
+    """PR 703 review: dump.sh runs python3, so its folder is on the agent's PATH."""
+    pybin = mac.root / "pybin"
+    pybin.mkdir()
+    _fake(pybin, "python3", f'#!/bin/sh\nexec {shutil.which("python3")} "$@"\n')
+    mac.env["PATH"] = f"{pybin}:{mac.env['PATH']}"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert str(pybin) in _agent(mac)["EnvironmentVariables"]["PATH"].split(":")
+
+
+def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
+    """A custom folder that does not exist is left alone, with a note."""
+    unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-db"
+    mac.env["GE_DB_DUMP_DEST"] = str(unmounted)
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert not unmounted.parent.exists()
+    assert "does not exist now" in done.stderr
+
+
+def test_a_missing_tool_refuses_before_installing_anything(mac: Mac) -> None:
+    """A tool missing from PATH stops the install before any plist is written."""
+    (mac.root / "bin" / "cloud-sql-proxy").unlink()
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "cloud-sql-proxy is not on PATH" in done.stderr
+    assert not (Path(mac.env["HOME"]) / "Library/LaunchAgents").exists()
