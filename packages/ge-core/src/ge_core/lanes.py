@@ -73,11 +73,16 @@ def lane(environment: str) -> LaneSpec:
 
 
 def task_queue_for(
-    environment: str, temporal: TemporalSettings, host_queue: str
+    environment: str, temporal: TemporalSettings, host_queue: str | None
 ) -> str:
-    """Where a job's workflow and activities run: its host's queue or the shared one."""
+    """Where a job's workflow and activities run: its host's queue or the shared one.
+    `host_queue` is None in a process that serves no host scope."""
     if lane(environment).queue_scope is QueueScope.SHARED:
         return temporal.run_task_queue
+    if host_queue is None:
+        raise KeyError(
+            f"the {environment} lane runs on a host queue and this process serves none"
+        )
     return host_queue
 
 

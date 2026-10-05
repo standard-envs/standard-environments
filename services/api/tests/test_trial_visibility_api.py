@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -41,7 +42,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
-from ge_api.testing import as_user
+from ge_api.testing import allow_only_lanes, as_user
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
@@ -439,6 +440,52 @@ async def test_analyze_refusal_carries_a_structured_reason_code(
     detail = response.json()["detail"]
     assert detail["code"] == "no_credential"
     assert detail["message"] == ("analysis requires one exact runnable credential")
+
+
+async def test_analysis_is_refused_on_a_deployment_without_its_lane(
+    client, api_app, session, corpus, tmp_path
+) -> None:
+    """Analysis runs Harbor on the worker's own host, as a gate does. The hosted VM
+    allows no host lane, so it says so up front and stores no job nobody would run."""
+    trial = corpus["private_trial"]
+    trial.agent_name = "oracle"
+    await session.flush()
+    await _retain(session, trial, tmp_path)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "openrouter direct key",
+            "secret": "sk-or-v1-" + "A9x_Kd3Qw8Ex2m" * 2,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert credential.status_code == 201, credential.text
+    allow_only_lanes(api_app, "gcpbatch")
+    refusal = "this deployment launches trials only on gcpbatch, not docker"
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "oracle",
+            "model": "openrouter/anthropic/claude-3-haiku",
+            "credential_id": credential.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["runnable"] is False
+    assert readiness.json()["blocked_reason"] == refusal
+    assert launched.status_code == 409, launched.text
+    assert launched.json()["detail"] == refusal
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
 
 
 async def test_analyze_with_a_different_credential_does_not_overwrite_active(

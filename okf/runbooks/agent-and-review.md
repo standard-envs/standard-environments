@@ -20,10 +20,10 @@ generated:
   by: "codex/existing-host-runner-signer"
   at: "2026-10-04T19:47:03Z"
 verified:
-  by: "claude/docs-storage-map"
-  at: "2026-10-05T17:48:11Z"
-  details: "Storage rules (2026-10-05, PR 722 review round 4): item 6 scopes jobs/ to what only it holds (manifests, done markers, live transcripts); run trees are in the CAS. Earlier: OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
-  method: "Read item 6 against CLAUDE.md Storage rule 2 and run-submission's map. Earlier: Read item 6 against CLAUDE.md Storage rules 1-3 and run_purge._purge_bucket. Earlier: Read the Implementation Protocol list against CLAUDE.md Storage rules 1-3 as added on this branch. Earlier: Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
+  by: "claude/control-plane-host-state"
+  at: "2026-10-05T19:12:18Z"
+  details: "Lane rule (2026-10-05): item 7 restates CLAUDE.md Production rule 2 and links the lane contract. Earlier: Storage rules (2026-10-05, PR 722 review round 4): item 6 scopes jobs/ to what only it holds (manifests, done markers, live transcripts); run trees are in the CAS. Earlier: OKF sweep (2026-10-02): rewrote the implementation, judge invocation and review sections to match the verifier CLI and the repo review gate. Review fix (2026-10-03): the judge time line says 180 s is the default per-attempt timeout, overridden by --judge-attempt-timeout or the rubric's judge.timeout and capped by the 570 s deadline."
+  method: "Read item 7 against CLAUDE.md Production rule 2 and okf/architectures/lane-contract.md. Earlier: Read item 6 against CLAUDE.md Storage rule 2 and run-submission's map. Earlier: Read item 6 against CLAUDE.md Storage rules 1-3 and run_purge._purge_bucket. Earlier: Read the Implementation Protocol list against CLAUDE.md Storage rules 1-3 as added on this branch. Earlier: Production independence (2026-10-04): read only implementation rule 5 against CLAUDE.md Production rule 1 and the operator requirement that Macs serve local development only. No test, deployment or whole-note verification is attested. Earlier: OKF sweep (2026-10-02): read against CLAUDE.md, packages/ge-criteria __main__.py and verifier.py, cli/src/ge_cli/main.py, images/verifier/README.md, scripts/review_receipt.py, .githooks/pre-push, scripts/run_touched_tests.py and the Makefile. Review fix (2026-10-03): read it against _attempt_timeout in ge_criteria/verifier.py and the APEX template rubric.toml (timeout = 600). Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -57,6 +57,9 @@ The rules are in `CLAUDE.md`:
    admin-confirmed per-run purge, is never deleted, moved or lifecycled without the
    principal's yes; a change to where run files live updates the
    map in [run submission](../architectures/run-submission.md) (`CLAUDE.md` Storage rules).
+7. The control plane only launches and polls a lane: Harbor runs on a machine the lane
+   starts, which ships each phase's files to GCS (`CLAUDE.md` Production rule 2; the
+   [lane contract](../architectures/lane-contract.md) says what a new lane must do).
 
 ## Verifier Invocation Protocol
 
