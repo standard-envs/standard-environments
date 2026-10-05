@@ -593,6 +593,7 @@ def _prepare_snapshot(
     *,
     remaining_staging_bytes: int,
     remaining_staging_entries: int,
+    folder: str,
 ) -> tuple[dict[str, str], str, int, int, int]:
     """Copy one skill within the remaining staging budget away from the event loop."""
     from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
@@ -614,7 +615,8 @@ def _prepare_snapshot(
             and root.is_relative_to(license_path.parent)
             and license_path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
         ):
-            _include_license(selected, f"source-licenses/{name}", content)
+            origin = "/".join(part for part in (folder, name) if part)
+            _include_license(selected, f"source-licenses/{origin}", content)
     size_bytes = sum(path.stat().st_size for path in selected.values())
     if len(selected) > MAX_SOURCE_FILES or size_bytes > MAX_SOURCE_BYTES:
         raise ValueError("skill folder exceeds its source limits")
@@ -679,6 +681,7 @@ async def _snapshots(
                 directory,
                 remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
                 remaining_staging_entries=MAX_SOURCE_FILES - staged_entries,
+                folder=folder,
             )
             staged_bytes += size_bytes
             staged_entries += entry_count

@@ -333,3 +333,40 @@ async def test_license_chmod_failure_is_actionable(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="GitHub source could not be spooled"):
         await sources.preview_github(storage, "https://github.com/a/b/tree/main/skill")
     persist.assert_not_awaited()
+
+
+@pytest.mark.parametrize("folder", ["skills", "collections/skills"])
+async def test_github_collection_preserves_distinct_license_levels(
+    tmp_path, monkeypatch, folder
+):
+    """Collection selection keeps repository, collection and child notices distinct."""
+    repo_license = b"Repository copyright.\r\n"
+    collection_license = b"Collection copyright.\r\n"
+    own_license = b"Child copyright.\r\n"
+    skill = b"Review a project."
+    github_fixture(
+        monkeypatch,
+        {
+            "LICENSE": repo_license,
+            f"{folder}/LICENSE": collection_license,
+            f"{folder}/child/LICENSE": own_license,
+            f"{folder}/child/SKILL.md": skill,
+        },
+    )
+    storage = LocalFileStorage(tmp_path / "store")
+    result = await sources.preview_github(
+        storage, f"https://github.com/a/b/tree/main/{folder}"
+    )
+    assert len(result) == 1 and result[0].skill_path == f"{folder}/child"
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(result[0].manifest_digest, restored)
+    assert (restored / "source-licenses/LICENSE").read_bytes() == repo_license
+    assert (
+        restored / f"source-licenses/{folder}/LICENSE"
+    ).read_bytes() == collection_license
+    assert (restored / "LICENSE").read_bytes() == own_license
+    assert (restored / "SKILL.md").read_bytes() == skill
+    assert result[0].file_count == 4
+    assert result[0].size_bytes == sum(
+        map(len, (repo_license, collection_license, own_license, skill))
+    )
