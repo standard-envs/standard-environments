@@ -8,12 +8,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, SamplingField, SamplingValues } from "@/contracts";
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
 const ANTHROPIC = "anthropic_compatible";
 const ACTION_UNAVAILABLE = "Sampling cannot be saved in this view.";
+const ANTHROPIC_NOTE =
+  "Not applied for agents that use the Anthropic protocol, such as Claude Code.";
 
 export interface ModelSamplingFormProps {
   endpointId: string;
@@ -28,15 +31,31 @@ export interface ModelSamplingFormProps {
   onPendingChange?: (pending: boolean, formId: string) => void;
 }
 
-/** The accepted range in words, e.g. "0 to 2" or "above 0, up to 1". */
+const STORAGE_CAP = 2 ** 31 - 1;
+// The fields sit in a `grid-cols-3`; a card in the last column opens leftward.
+const COLUMNS = 3;
+
+/** Whether the field's maximum is only the database column's limit, not a bound worth showing. */
+function storageCapped(field: SamplingField): boolean {
+  return field.maximum !== null && field.maximum >= STORAGE_CAP;
+}
+
+/** The accepted range in words, e.g. "0 to 2", "above 0, up to 1" or "0 or more". */
 function rangeText(field: SamplingField): string {
   const lower = field.exclusiveMinimum
     ? `above ${field.minimum}`
     : `${field.minimum}`;
-  if (field.maximum === null) return `${lower} or more`;
+  if (field.maximum === null || storageCapped(field)) return `${lower} or more`;
   return field.exclusiveMinimum
     ? `${lower}, up to ${field.maximum}`
     : `${lower} to ${field.maximum}`;
+}
+
+/** What to type, for the field's help, e.g. "a whole number, 0 or more". */
+function enterText(field: SamplingField): string {
+  const range = rangeText(field);
+  if (field.kind === "int") return `a whole number, ${range}`;
+  return field.exclusiveMinimum ? `a number ${range}` : `a number from ${range}`;
 }
 
 /** A typed value as the number to save, `null` for blank, or why it is refused. */
@@ -54,8 +73,11 @@ function parseField(
   const below = field.exclusiveMinimum
     ? value <= field.minimum
     : value < field.minimum;
-  if (below || (field.maximum !== null && value > field.maximum)) {
-    return { error: `${field.label} must be ${rangeText(field)}` };
+  if (below) return { error: `${field.label} must be ${rangeText(field)}` };
+  if (field.maximum !== null && value > field.maximum) {
+    return storageCapped(field)
+      ? { error: `${field.label} must be ${field.maximum} or less` }
+      : { error: `${field.label} must be ${rangeText(field)}` };
   }
   return { value };
 }
@@ -127,12 +149,23 @@ export function ModelSamplingForm({
       }}
     >
       <div className="grid grid-cols-3 items-start gap-1.5">
-        {fields.map((field) => {
-          const hintId = `${baseId}-${field.name}`;
+        {fields.map((field, index) => {
+          const inputId = `${baseId}-${field.name}`;
+          const hintId = `${inputId}-range`;
           return (
-            <label key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
-              {field.label}
+            <div key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
+              <span className="flex items-center gap-1">
+                <label htmlFor={inputId}>{field.label}</label>
+                <FieldHelp
+                  label={field.label}
+                  what={field.description}
+                  enter={enterText(field)}
+                  note={field.protocols.includes(ANTHROPIC) ? undefined : ANTHROPIC_NOTE}
+                  align={index % COLUMNS === COLUMNS - 1 ? "right" : "left"}
+                />
+              </span>
               <input
+                id={inputId}
                 className={FIELD}
                 inputMode="decimal"
                 placeholder="server default"
@@ -144,12 +177,9 @@ export function ModelSamplingForm({
                 }
               />
               <span id={hintId} className="text-[10px] leading-snug text-faint">
-                {rangeText(field)}. {field.description}
-                {field.protocols.includes(ANTHROPIC)
-                  ? ""
-                  : " Not applied for agents that use the Anthropic protocol, such as Claude Code."}
+                {rangeText(field)}
               </span>
-            </label>
+            </div>
           );
         })}
       </div>

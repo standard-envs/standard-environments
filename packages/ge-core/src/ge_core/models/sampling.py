@@ -82,7 +82,10 @@ SAMPLING_FIELDS: tuple[SamplingField, ...] = (
     SamplingField(
         name="temperature",
         label="Temperature",
-        description="Randomness of each token choice; 0 always picks the likeliest.",
+        description=(
+            "How random each token choice is: 0 always picks the likeliest and "
+            "higher is more varied. Common values are 0.2 to 1."
+        ),
         kind="float",
         minimum=0,
         maximum=2,
@@ -90,7 +93,10 @@ SAMPLING_FIELDS: tuple[SamplingField, ...] = (
     SamplingField(
         name="top_p",
         label="Top-p",
-        description="Sample only from the likeliest tokens that add up to this share.",
+        description=(
+            "Keep only the likeliest tokens that together cover this share of "
+            "probability; lower is more focused. Common values are 0.9 to 1."
+        ),
         kind="float",
         minimum=0,
         maximum=1,
@@ -99,7 +105,10 @@ SAMPLING_FIELDS: tuple[SamplingField, ...] = (
     SamplingField(
         name="top_k",
         label="Top-k",
-        description="Sample only from this many likeliest tokens; 0 turns it off.",
+        description=(
+            "Keep only this many likeliest tokens; lower is more focused and 0 "
+            "turns it off. Common values are 20 to 100."
+        ),
         kind="int",
         minimum=0,
         # The largest value the INTEGER columns that store it can hold.

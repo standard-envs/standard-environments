@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
+import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
 import { StudioLoadForm } from "./studio-load-form";
 
@@ -727,5 +728,126 @@ describe("StudioLoadForm reload guards (PR 409 round 4)", () => {
     expect(screen.getByRole("button", { name: /^load$/i })).toBeDisabled();
     fireEvent.change(args, { target: { value: "--x=" + "a".repeat(196) } });
     expect(screen.getByRole("button", { name: /^load$/i })).not.toBeDisabled();
+  });
+});
+
+describe("StudioLoadForm field help", () => {
+  /** Renders the form for the default Studio model. */
+  function renderForm() {
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+  }
+  /** The text of the help card behind a field's "?". */
+  const help = (label: string) => {
+    const button = screen.getByRole("button", { name: `About ${label}` });
+    return document.getElementById(button.getAttribute("aria-describedby") ?? "")
+      ?.textContent;
+  };
+
+  it("explains every field of the form", () => {
+    renderForm();
+    for (const label of [
+      "Context length",
+      "Lanes",
+      "GGUF variant",
+      "KV cache type",
+      "Speculative decoding",
+      "GPU memory mode",
+      "Extra arguments",
+    ]) {
+      expect(help(label)).toBeTruthy();
+      expect(screen.getByLabelText(label)).toBeTruthy();
+    }
+    expect(help("Lanes")).toContain("1 to 64");
+    expect(screen.getByText(/^native max [\d,]+$/)).toBeTruthy();
+    expect(help("GPU memory mode")).toContain("auto");
+  });
+
+  it("says the lanes share the context length", () => {
+    renderForm();
+    expect(help("Lanes")).toContain("share one context length");
+    expect(help("Lanes")).toContain("take turns");
+  });
+
+  it("names each field, its input and its help from the one help row", () => {
+    renderForm();
+    for (const row of Object.values(STUDIO_LOAD_HELP)) {
+      expect(screen.getByLabelText(row.label)).toBeTruthy();
+      expect(screen.getByRole("button", { name: `About ${row.label}` })).toBeTruthy();
+      expect(help(row.label)).toContain(row.what);
+    }
+  });
+
+  it("does not point at a native max the form is not showing", () => {
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loadOptions: null })}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/^native max [\d,]+$/)).toBeNull();
+    expect(help("Context length")).toContain("1024 or more");
+    expect(help("Context length")).not.toContain("below");
+  });
+
+  it("says where sampling goes, since a sampling flag here does not reach a run", () => {
+    renderForm();
+    expect(help("Extra arguments")).toContain("Sampling");
+    expect(help("Extra arguments")).toContain("one per line");
+  });
+
+  it("suggests the values a field accepts while keeping it free text", () => {
+    renderForm();
+    /** The values a field suggests, or none when it has no list. */
+    const listed = (label: string) => {
+      const input = screen.getByLabelText(label) as HTMLInputElement;
+      const list = document.getElementById(input.getAttribute("list") ?? "");
+      return Array.from(list?.querySelectorAll("option") ?? []).map(
+        (option) => option.value,
+      );
+    };
+    expect(listed("GPU memory mode")).toEqual(["auto", "manual"]);
+    expect(listed("KV cache type")).toContain("q8_0");
+    expect(listed("Speculative decoding")).toContain("off");
+    expect(screen.getByLabelText("Context length").getAttribute("list")).toBeNull();
+  });
+
+  it("sends a value the suggestions do not list", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    /** Types a value into the field with this label. */
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    type("KV cache type", "q6_k");
+    type("Speculative decoding", "ngram-map");
+    type("GPU memory mode", "custom");
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(onLoad.mock.calls[0][2]).toMatchObject({
+      cacheTypeKv: "q6_k",
+      speculativeType: "ngram-map",
+      gpuMemoryMode: "custom",
+    });
   });
 });

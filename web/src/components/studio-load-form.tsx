@@ -6,10 +6,12 @@
  * what the server currently reports and never invents a number.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
+import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
 const POLL_INTERVAL_MS = 2_000;
 // Consecutive transient progress failures tolerated before giving up.
@@ -22,6 +24,29 @@ const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
+
+/** A load field's visible label and its help, both named by the field's one help row. */
+function FieldHeading({
+  row,
+  htmlFor,
+  suffix,
+  align,
+}: {
+  row: LoadFieldHelp;
+  htmlFor: string;
+  suffix?: string;
+  align?: "left" | "right";
+}) {
+  return (
+    <span className="flex items-center gap-1">
+      <label htmlFor={htmlFor}>
+        {row.label}
+        {suffix}
+      </label>
+      <FieldHelp label={row.label} what={row.what} enter={row.enter} note={row.note} align={align} />
+    </span>
+  );
+}
 
 function idleStatus(state: StudioLoadStatus["state"], error: string | null = null): StudioLoadStatus {
   return {
@@ -78,6 +103,7 @@ export function StudioLoadForm({
   onActiveChange,
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
+  const listId = useId();
   const [contextLength, setContextLength] = useState(
     options?.contextLength != null
       ? String(options.contextLength)
@@ -251,10 +277,11 @@ export function StudioLoadForm({
       }}
     >
       <div className="grid grid-cols-2 gap-1.5">
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Context length
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.contextLength} htmlFor={`${listId}-contextLength-input`} />
           <input
-            aria-label="Context length"
+            id={`${listId}-contextLength-input`}
+            aria-label={STUDIO_LOAD_HELP.contextLength.label}
             className={FIELD}
             type="number"
             min={1024}
@@ -266,11 +293,12 @@ export function StudioLoadForm({
           {options?.nativeContextLength != null ? (
             <span>native max {options.nativeContextLength.toLocaleString()}</span>
           ) : null}
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Lanes
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.lanes} htmlFor={`${listId}-lanes-input`} align="right" />
           <input
-            aria-label="Lanes"
+            id={`${listId}-lanes-input`}
+            aria-label={STUDIO_LOAD_HELP.lanes.label}
             className={FIELD}
             type="number"
             min={1}
@@ -280,54 +308,81 @@ export function StudioLoadForm({
             onChange={(event) => setLanes(event.target.value)}
             disabled={loading}
           />
-        </label>
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-1.5">
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          GGUF variant
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.ggufVariant} htmlFor={`${listId}-ggufVariant-input`} />
           <input
-            aria-label="GGUF variant"
+            id={`${listId}-ggufVariant-input`}
+            aria-label={STUDIO_LOAD_HELP.ggufVariant.label}
             className={FIELD}
             value={ggufVariant}
             onChange={(event) => setGgufVariant(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          KV cache type
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.cacheTypeKv} htmlFor={`${listId}-cacheTypeKv-input`} align="right" />
           <input
-            aria-label="KV cache type"
+            id={`${listId}-cacheTypeKv-input`}
+            aria-label={STUDIO_LOAD_HELP.cacheTypeKv.label}
             className={FIELD}
+            list={`${listId}-cacheTypeKv`}
             value={cacheTypeKv}
             onChange={(event) => setCacheTypeKv(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          Speculative decoding
+          <datalist id={`${listId}-cacheTypeKv`}>
+            {STUDIO_LOAD_HELP.cacheTypeKv.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.speculativeType} htmlFor={`${listId}-speculativeType-input`} />
           <input
-            aria-label="Speculative decoding"
+            id={`${listId}-speculativeType-input`}
+            aria-label={STUDIO_LOAD_HELP.speculativeType.label}
             className={FIELD}
+            list={`${listId}-speculativeType`}
             value={speculativeType}
             onChange={(event) => setSpeculativeType(event.target.value)}
             disabled={loading}
           />
-        </label>
-        <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-          GPU memory mode
+          <datalist id={`${listId}-speculativeType`}>
+            {STUDIO_LOAD_HELP.speculativeType.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
+        <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+          <FieldHeading row={STUDIO_LOAD_HELP.gpuMemoryMode} htmlFor={`${listId}-gpuMemoryMode-input`} align="right" />
           <input
-            aria-label="GPU memory mode"
+            id={`${listId}-gpuMemoryMode-input`}
+            aria-label={STUDIO_LOAD_HELP.gpuMemoryMode.label}
             className={FIELD}
+            list={`${listId}-gpuMemoryMode`}
             value={gpuMemoryMode}
             onChange={(event) => setGpuMemoryMode(event.target.value)}
             disabled={loading}
           />
-        </label>
+          <datalist id={`${listId}-gpuMemoryMode`}>
+            {STUDIO_LOAD_HELP.gpuMemoryMode.values.map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </div>
       </div>
-      <label className="grid gap-0.5 font-mono text-[10px] text-faint">
-        Extra arguments (one per line)
+      <div className="grid gap-0.5 font-mono text-[10px] text-faint">
+        <FieldHeading
+          row={STUDIO_LOAD_HELP.extraArgs}
+          htmlFor={`${listId}-extraArgs-input`}
+          suffix=" (one per line)"
+        />
         <textarea
-          aria-label="Extra arguments"
+          id={`${listId}-extraArgs-input`}
+          aria-label={STUDIO_LOAD_HELP.extraArgs.label}
           className={`${FIELD} h-14 resize-none`}
           value={extraArgs}
           onChange={(event) => setExtraArgs(event.target.value)}
@@ -339,7 +394,7 @@ export function StudioLoadForm({
             or fewer.
           </p>
         ) : null}
-      </label>
+      </div>
       <div className="flex items-center gap-1.5">
         <Button
           type="submit"
