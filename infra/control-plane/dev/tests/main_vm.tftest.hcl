@@ -92,7 +92,7 @@ run "main_vm_security_contract" {
       && google_compute_address.main_vm_egress["ge-dev-main"].address_type == "EXTERNAL"
       && output.main_vm_egress_ip == "203.0.113.7"
     )
-    error_message = "The main VM egresses from one reserved address (ADR-0011, 2026-10-02), the /32 the EC2 security group admits; ingress stays IAP only."
+    error_message = "The main VM egresses from one reserved address (ADR-0011, 2026-10-02); ingress stays IAP only."
   }
 
   assert {
@@ -155,14 +155,6 @@ run "main_vm_security_contract" {
     error_message = "Both pairs have persistent Secret Manager containers; private versions stay outside Terraform state."
   }
 
-  assert {
-    condition = (
-      google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].role == "roles/iam.serviceAccountTokenCreator"
-      && google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
-      && endswith(google_service_account_iam_member.main_vm_mints_registry_pulls["ge-dev-main"].service_account_id, "/serviceAccounts/ge-registry-puller@${var.project_id}.iam.gserviceaccount.com")
-    )
-    error_message = "The worker on the VM mints the central registry pull token as the runtime account, keylessly."
-  }
   assert {
     condition = (
       google_service_account_iam_member.main_vm_acts_as_batch_worker["ge-dev-main"].role == "roles/iam.serviceAccountTokenCreator"

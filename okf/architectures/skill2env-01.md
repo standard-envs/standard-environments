@@ -10,8 +10,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "claude/tooling-tmp-guard"
-  at: "2026-10-05T23:12:41Z"
-  method: "No OS temp folder in tooling (2026-10-05): attestation only; read the allow-list diff: it gains a second table, [[outside]], for files outside the app, and no skill2env row moves. Earlier: PR 681: read the shared creator-memory helper and fixed validation CPU/RAM constants against settings and runtime. The default validation overrides remain 2 CPUs and 4096 MiB. The combined 1464 affected checks pass with one Docker case excluded; the real local fake-login filesystem and private-network controls pass separately. These controls invoke no model or cloud API."
+  at: "2026-10-05T23:28:19Z"
+  method: "No OS temp folder in tooling (2026-10-05): attestation only; read the allow-list diff: it gains a second table, [[outside]], for files outside the app, and no skill2env row moves. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: PR 681: read the shared creator-memory helper and fixed validation CPU/RAM constants against settings and runtime. The default validation overrides remain 2 CPUs and 4096 MiB. The combined 1464 affected checks pass with one Docker case excluded; the real local fake-login filesystem and private-network controls pass separately. These controls invoke no model or cloud API."
+  details: "EC2 lane retired (2026-10-05): attestation only; control_plane_allowlist.toml loses its build_ec2_runner row and no skill2env row moves."
   status: pass
 stale_after: "2027-01-01"
 related:

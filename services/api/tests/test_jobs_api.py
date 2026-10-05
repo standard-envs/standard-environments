@@ -4046,11 +4046,87 @@ async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the awsbatch lane has no grader-only regrade"
+    expected = "the awsbatch lane is retired: no worker runs it"
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
     assert response.json()["detail"] == expected
+
+
+def _as_the_ec2_lane_wrote_it(source: JobSubmission) -> None:
+    """Shape *source* like prod's three ec2 rows (2026-10-03): no GCP estate, a sized
+    instance, and an output folder path on the hosted VM's disk, absent here."""
+    source.environment = "ec2"
+    source.sandbox_project_id = None
+    source.sandbox_region = None
+    source.sandbox_machine_type = "m7i-flex.xlarge"
+    source.sandbox_vcpus = 4
+    source.sandbox_memory_mib = 10240
+    source.sandbox_disk_gib = 100
+    source.output_dir = f"/data/runs/ec2/{source.job_id}/jobs/{source.job_id}"
+    source.retained_output_ref = None
+
+
+async def test_a_historical_ec2_source_is_refused_as_a_retired_lane(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """The EC2 lane is retired: a retained ec2 row still reads, shows its lane, and
+    its regrade is refused by name, never a 500."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ec2"
+    )
+    _as_the_ec2_lane_wrote_it(source)
+    await session.flush()
+    headers = as_user("dev-contributor")
+
+    listed = await client.get("/runs", headers=headers)
+    job = await client.get(f"/jobs/{source.job_id}", headers=headers)
+    logs = await client.get(f"/jobs/{source.job_id}/logs", headers=headers)
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=headers)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=headers
+    )
+
+    expected = "the ec2 lane is retired: no worker runs it"
+    assert listed.status_code == 200, listed.text
+    assert job.status_code == 200, job.text
+    assert job.json()["environment"] == "ec2"
+    # Its output folder lived only on the hosted VM's disk; the page reads without it.
+    assert logs.status_code == 200, logs.text
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+
+
+async def test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A retry would launch on the retired lane, so it is refused naming `ec2`."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    _as_the_ec2_lane_wrote_it(source)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "agent_environment_error"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == "the ec2 lane is retired: no worker runs it"
 
 
 async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
@@ -4099,7 +4175,7 @@ async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the modal lane has no grader-only regrade"
+    expected = "the modal lane is retired: no worker runs it"
     assert detail.status_code == 200, detail.text
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected
@@ -7782,6 +7858,15 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert changed.status_code == 409, changed.text
 
 
+#: The estate a GCP Batch admission names, as `resolve_sandbox` returns it.
+_BATCH_KWARGS = {
+    "project_id": "general-envs-poc-20260824",
+    "region": "us-east1",
+    "machine_type": "e2-standard-4",
+    "disk_gb": 100,
+}
+
+
 async def _lane_ready(*_args, **_kwargs) -> list[str]:
     """A lane whose readiness has no refusal: for tests about other refusals."""
     return []
@@ -8370,17 +8455,23 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     ]
 
 
-async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
+async def test_a_single_remote_job_is_refused_while_the_lane_is_not_ready(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
     """Codex PR 618: run groups check a lane's live readiness before writing jobs;
-    a single job must too, or an unready EC2 lane queues jobs that fail at launch."""
+    a single job must too, or an unready lane queues jobs that fail at launch."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
 
     async def resolved(*_a, **_k):
-        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+        """A GCP Batch admission, as `resolve_sandbox` returns it."""
+        return "gcpbatch", dict(_BATCH_KWARGS)
+
+    async def unready(*_a, **_k) -> list[str]:
+        """The lane's readiness refusal, as `remote_lane_reasons` returns it."""
+        return ["GE_GCPBATCH__PROJECT is not set"]
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", unready)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8390,27 +8481,22 @@ async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
     )
 
     assert response.status_code == 409, response.text
-    assert "EC2 lane is not configured" in response.json()["detail"]
+    assert "GE_GCPBATCH__PROJECT is not set" in response.json()["detail"]
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
 
 
-async def test_an_active_ec2_replay_returns_the_same_job(
+async def test_an_active_remote_replay_returns_the_same_job(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
-    """Codex PR 618: a fresh EC2 resolution carries `resources`, which the row stores
-    only as columns; comparing raw kwargs refused every replay as a sandbox change."""
+    """Codex PR 618: a fresh resolution carries an empty `images` map the row stores
+    as no rows; comparing raw kwargs refused every replay as a sandbox change."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    kwargs = {
-        "images": {},
-        "resources": {"vcpus": 2, "memory_mib": 4096, "disk_gib": 100},
-        "machine_type": "m7i-flex.large",
-        "disk_gb": 100,
-    }
+    kwargs = {**_BATCH_KWARGS, "images": {}}
 
     async def resolved(*_a, **_k):
-        """The EC2 admission's frozen shape, as `_ec2_sandbox` returns it."""
-        return "ec2", dict(kwargs)
+        """A GCP Batch admission whose task froze no image."""
+        return "gcpbatch", dict(kwargs)
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
     monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
@@ -8455,8 +8541,8 @@ async def test_a_zero_cost_agent_cannot_fan_out_attempts(
     _with_meter(api_app, tmp_path, max_job_usd=None)
 
     async def resolved(*_a, **_k):
-        """An EC2 admission: each attempt would start a trial VM."""
-        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+        """A GCP Batch admission: each attempt would start a trial VM."""
+        return "gcpbatch", dict(_BATCH_KWARGS)
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
     monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)

@@ -219,7 +219,7 @@ async def _seed_capped_group(
         )
         await session.flush()
         jobs.append(job)
-    if jobs and environment in VM_LANES and environment != "ec2":
+    if jobs and environment in VM_LANES:
         await select_runner_policy(
             session,
             jobs[0].deployment,

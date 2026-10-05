@@ -68,7 +68,7 @@ export interface PlatformJob {
   readonly status: PlatformJobStatus;
   /** What a live job is doing right now, as the runs list reports it. */
   readonly stage?: SandboxStage | null;
-  /** Execution lane (121): a registered provider, e.g. "docker", "gcpbatch", "ec2". */
+  /** Execution lane (121): a registered provider, e.g. "docker", "gcpbatch". */
   readonly environment: string;
   readonly cancelRequestedAt: string | null;
   readonly estimatedUsd: number | null;

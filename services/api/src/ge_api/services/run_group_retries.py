@@ -65,6 +65,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -1205,6 +1206,9 @@ async def _create_run_group_attempt_replacement(
         source.status is RunStatus.FAILED or source.terminal_status is RunStatus.FAILED
     ):
         raise RunGroupRefused("only a terminal failed execution can be replaced")
+    # A replacement copies its source's lane; one on a lane that left never starts.
+    if retired := retired_lane_refusal(source.environment):
+        raise RunGroupRefused(retired)
     classification = (
         _retained_retry_classification(source)
         if operator_request_id is None

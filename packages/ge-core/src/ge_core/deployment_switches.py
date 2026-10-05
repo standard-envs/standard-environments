@@ -122,9 +122,9 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "runner.allowed_lanes",
         "the lanes this deployment launches trials on",
         SwitchIntent.PROD_ONLY,
-        reason="dev leaves it unset so every lane runs, docker included; the VM "
-        "runs no trial itself, only Harbor driving EC2 VMs over SSH",
-        prod_value='["gcpbatch","ec2"]',
+        reason="dev leaves it unset so every lane runs, docker included; "
+        "the VM runs no trial itself",
+        prod_value='["gcpbatch"]',
         on=None,
     ),
     DeploymentSwitch(

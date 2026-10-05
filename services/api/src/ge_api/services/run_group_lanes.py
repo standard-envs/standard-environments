@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
-from ge_core.config import Ec2Settings, RunnerEnvironment, StorageBackend
+from ge_core.config import RunnerEnvironment, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -139,54 +139,6 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     return reasons
 
 
-_EC2_READINESS_SECONDS = 10.0
-
-
-async def _ec2_reasons(services: Services, session: AsyncSession) -> list[str]:
-    """Why the EC2 lane cannot run now: settings, a worker, then the SSH admission."""
-    del session
-    settings = services.settings.ec2
-    if missing := settings.missing():
-        return [f"EC2 lane is not configured: set {', '.join(missing)}"]
-    if services.runner_for(RunnerEnvironment.EC2.value) is None:
-        return ["no worker serves EC2 jobs"]
-    global _ec2_probe
-    probe = _ec2_probe
-    # Overlapping polls share the probe in flight; a finished one is never reused.
-    if (
-        probe is None
-        or probe.done()
-        or probe.get_loop() is not asyncio.get_running_loop()
-    ):
-        probe = _ec2_probe = asyncio.ensure_future(_ec2_admission(settings))
-    return list(await asyncio.shield(probe))
-
-
-#: The EC2 SSH-admission probe in flight, if any (a single flight, not a cache).
-_ec2_probe: asyncio.Future[list[str]] | None = None
-
-
-async def _ec2_admission(settings: Ec2Settings) -> list[str]:
-    """One bounded STS + DescribeSecurityGroups check of this host's SSH admission."""
-    from ge_core import aws_federation
-    from ge_core.adapters import ec2_lane
-
-    # `wait_for` cannot stop the thread, so every AWS call in it is bounded too.
-    bounded = aws_federation.bounded_config()
-    try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(
-                ec2_lane.ssh_admission_reasons,
-                settings,
-                lambda: aws_federation.session(settings, sts_config=bounded),
-                client_config=bounded,
-            ),
-            timeout=_EC2_READINESS_SECONDS,
-        )
-    except TimeoutError:
-        return ["AWS did not answer the EC2 readiness check in time"]
-
-
 @dataclass(frozen=True, slots=True)
 class ExecutionLane:
     provider: str
@@ -217,15 +169,6 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         readiness=_gcpbatch_reasons,
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
-    ),
-    ExecutionLane(
-        RunnerEnvironment.EC2.value,
-        "AWS EC2",
-        "AWS EC2 (a fresh VM per trial environment)",
-        readiness=_ec2_reasons,
-        images=ImagePullPolicy("environment_images", "registry_puller", "none"),
-        # Each task is sized onto its own instance row and disk (`_ec2_sandbox`).
-        per_task_kwargs=frozenset({"images", "resources", "machine_type", "disk_gb"}),
     ),
 )
 

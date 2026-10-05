@@ -12,6 +12,7 @@ import yaml
 from pydantic import SecretStr, ValidationError
 
 from ge_core.adapters.litellm_proxy import (
+    ByokModelRegistration,
     LiteLlmProxyClient,
     LiteLlmProxyContractError,
     LiteLlmProxyError,
@@ -935,3 +936,132 @@ async def test_a_key_too_uniform_to_mask_drops_the_detail() -> None:
 
     assert caught.value.status_code == 500
     assert caught.value.detail is None
+
+
+async def test_an_update_saved_before_the_pod_reloads_counts_as_registered() -> None:
+    """LiteLLM 1.97.0: the DB write is durable; only this pod's reload lagged."""
+    saved = (
+        "Model update was saved to the database, but the model id(s) ['sh-a'] are not "
+        "live in this pod's router after the reload and are not being served by this "
+        "pod. Other pods reload on their own interval."
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer every update with the reload-degraded 500."""
+        assert request.url.path == "/model/update"
+        return httpx.Response(500, json={"error": {"message": saved, "code": "500"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        await proxy.add_model(
+            ModelRegistration(
+                alias="sh-a",
+                upstream_model="openai/m",
+                api_base="https://studio.example/v1",
+                user_id="u",
+                endpoint_id=UUID(int=1),
+            )
+        )
+
+
+async def test_a_reload_that_dropped_other_models_is_accepted_but_warned(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Review: the write is durable either way, but a degraded pod must be visible."""
+    collateral = (
+        "Model update was saved to the database, but the reload it triggered degraded "
+        "this pod's serving state. Previously served model id(s) "
+        "['cheaperinference/x'] are also no longer being served by this pod. "
+        "Other pods reload on their own "
+        "interval."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the update with the collateral reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": collateral}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        logger = "ge_core.adapters.litellm_proxy"
+        with caplog.at_level(logging.WARNING, logger=logger):
+            await proxy.add_model(
+                ModelRegistration(
+                    alias="sh-a",
+                    upstream_model="openai/m",
+                    api_base="https://studio.example/v1",
+                    user_id="u",
+                    endpoint_id=UUID(int=1),
+                )
+            )
+
+    warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("cheaperinference/x" in line for line in warned), warned
+
+
+async def test_a_byok_route_saved_but_not_live_still_fails() -> None:
+    """PR 730 review: a per-job BYOK route has no live fallback, so it stays strict."""
+    saved = (
+        "Model update was saved to the database, but the model id(s) ['ge-ci-a'] are "
+        "not live in this pod's router after the reload and are not being served by "
+        "this pod. Other pods reload on their own interval."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the update with the reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": saved}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError):
+            await proxy.add_model(
+                ByokModelRegistration(
+                    alias="ge-ci-a",
+                    upstream_model="deepseek/deepseek-chat",
+                    api_base="https://api.deepseek.com",
+                    api_key=SecretStr("dsk-0123456789abcdefXYZ"),
+                    input_cost_per_token=0.0,
+                    output_cost_per_token=0.0,
+                )
+            )
+
+
+async def test_a_saved_answer_never_logs_a_key_scrub_could_not_mask(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PR 730 review: the saved-branch warning keeps the error path's leftover check."""
+    key = "aaaaaaaaaaaa"
+    saved = (
+        f"Model update was saved to the database, but the model id(s) ['{key}'] are "
+        "not live in this pod's router after the reload and are not being served by "
+        "this pod."
+    )
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Echo the uniform key inside the reload-degraded 500."""
+        return httpx.Response(500, json={"error": {"message": saved}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="http://localhost:4000", master_key="sk-master", http=http
+        )
+        logger = "ge_core.adapters.litellm_proxy"
+        with caplog.at_level(logging.WARNING, logger=logger):
+            await proxy.add_model(
+                ModelRegistration(
+                    alias="sh-a",
+                    upstream_model="openai/m",
+                    api_base="https://studio.example/v1",
+                    api_key=SecretStr(key),
+                    user_id="u",
+                    endpoint_id=UUID(int=1),
+                )
+            )
+
+    assert caplog.records, "the saved answer is still logged"
+    assert all(key not in r.getMessage() for r in caplog.records)

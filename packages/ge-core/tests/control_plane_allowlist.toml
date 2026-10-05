@@ -43,13 +43,6 @@ reason = "the local Docker runner's run folders"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/adapters/factory.py"
-function = "build_ec2_runner"
-names = ["runner_work_dir"]
-host = "EH"
-reason = "the ec2 lane's Harbor process and run folders live on the worker, like the local Docker runner's (#618); the guard is #651's SN-U14"
-
-[[allow]]
-module = "packages/ge-core/src/ge_core/adapters/factory.py"
 function = "build_gcp_batch_runner"
 names = ["runner_work_dir"]
 host = "EH"

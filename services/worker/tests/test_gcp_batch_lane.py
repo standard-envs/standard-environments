@@ -333,8 +333,8 @@ async def test_the_vm_ceiling_counts_vms_every_kind_holds(session, users) -> Non
 async def test_the_vm_ceiling_binds_a_default_lane_that_holds_vms(
     session, users
 ) -> None:
-    """Codex PR 618: with `GE_RUNNER__ENVIRONMENT=ec2` the default lane is local to the
-    worker yet starts a VM per job, so `max_concurrent_vms` bounds it too."""
+    """With `GE_RUNNER__ENVIRONMENT=gcpbatch` the VM lane is this worker's default, so
+    its claims take the local branch; `max_concurrent_vms` bounds that branch too."""
     from dataclasses import replace
 
     from test_durability import FakeRunner, make_service
@@ -350,44 +350,11 @@ async def test_the_vm_ceiling_binds_a_default_lane_that_holds_vms(
     )
     service._services = replace(
         service._services,
-        settings=Settings(runner={"environment": "ec2"}),
+        settings=Settings(runner={"environment": "gcpbatch"}),
         runners={},
     )
-    first = await _enqueue(session, "ec2")
-    second = await _enqueue(session, "ec2")
-    await make_admissible(session)
-    await session.commit()
-
-    admitted = await service.admit()
-
-    assert len(admitted) == 1 and set(admitted) <= {first.job_id, second.job_id}
-
-
-async def test_a_nondefault_host_lane_shares_the_host_job_ceiling(
-    session, users
-) -> None:
-    """Codex PR 618 (P1): with docker the default and ec2 registered beside it, each ec2
-    job still runs Harbor on this host, so `max_running_jobs` bounds it too."""
-    from dataclasses import replace
-
-    from test_durability import FakeRunner, make_service
-
-    from ge_core.config import Settings
-    from ge_worker.settings import WorkerSettings
-    from ge_worker.testing import make_admissible
-
-    service = make_service(
-        session,
-        FakeRunner(),
-        WorkerSettings(kinds=["harbor_run"], max_concurrent_vms=10, max_running_jobs=1),
-    )
-    service._services = replace(
-        service._services,
-        settings=Settings(runner={"environment": "docker"}),
-        runners={"ec2": FakeRunner()},
-    )
-    first = await _enqueue(session, "ec2")
-    second = await _enqueue(session, "ec2")
+    first = await _enqueue(session, "gcpbatch")
+    second = await _enqueue(session, "gcpbatch")
     await make_admissible(session)
     await session.commit()
 
