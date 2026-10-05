@@ -661,6 +661,20 @@ def test_a_reinstall_keeps_the_settings_it_was_installed_with(mac: Mac) -> None:
     assert _agent(mac)["StartCalendarInterval"]["Hour"] == 7
 
 
+def test_an_unreadable_installed_agent_stops_the_reinstall(mac: Mac) -> None:
+    """PR 703 review: settings that cannot be read never fall back to the defaults."""
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(b"not a plist")
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "cannot read" in done.stderr
+    assert plist.read_bytes() == b"not a plist"
+    assert not (Path(mac.env["HOME"]) / "Backups").exists()
+
+
 def test_a_mistyped_hour_leaves_the_installed_agent_untouched(mac: Mac) -> None:
     """PR 703 review: a bad GE_BACKUP_HOUR is refused before the plist is touched."""
     assert mac.run(INSTALL).returncode == 0

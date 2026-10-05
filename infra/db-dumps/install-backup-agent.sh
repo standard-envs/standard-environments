@@ -9,9 +9,7 @@ agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
-  while IFS='=' read -r key value; do
-    [[ -n "${!key:-}" ]] || export "${key}=${value}"
-  done < <(python3 - "${plist}" <<'PY'
+  saved="$(python3 - "${plist}" <<'PY'
 import plistlib, sys
 
 agent = plistlib.load(open(sys.argv[1], "rb"))
@@ -22,7 +20,14 @@ for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
 if "Hour" in agent.get("StartCalendarInterval", {}):
     print(f"GE_BACKUP_HOUR={agent['StartCalendarInterval']['Hour']}")
 PY
-  )
+  )" || {
+    # Defaults here could quietly move an external-drive backup onto the boot disk.
+    echo "cannot read the installed agent ${plist}; fix or remove it, then install again" >&2
+    exit 2
+  }
+  while IFS='=' read -r key value; do
+    [[ -z "${key}" || -n "${!key:-}" ]] || export "${key}=${value}"
+  done <<<"${saved}"
 fi
 # Read one Terraform output of the control-plane root.
 output() {
