@@ -177,8 +177,12 @@ async def _read_url(
 
 
 async def _spool_io[T](operation: Callable[[], T]) -> T:
-    """Finish in-flight disk operations before cancellation can close their spool."""
-    pending = asyncio.create_task(asyncio.to_thread(operation))
+    """Run disk work without releasing its spool during cancellation."""
+    return await _joined_io(asyncio.create_task(asyncio.to_thread(operation)))
+
+
+async def _joined_io[T](pending: asyncio.Task[T]) -> T:
+    """Finish owned I/O before cancellation can remove its source files."""
     cancelled = False
     while True:
         try:
@@ -362,6 +366,7 @@ async def preview_github(
                 and is_blob
                 and (folder.endswith("/SKILL.md") or folder == "SKILL.md")
             ):
+                _single_skill = True
                 folder = str(PurePosixPath(folder).parent)
                 if folder == ".":
                     folder = ""
@@ -754,7 +759,9 @@ async def _snapshots(
             staged_entries += entry_count
             prepared.append((root, directory, metadata, digest, file_count, size_bytes))
         for root, directory, metadata, digest, file_count, size_bytes in prepared:
-            stored = await storage.put_dir_layered(directory)
+            stored = await _joined_io(
+                asyncio.create_task(storage.put_dir_layered(directory))
+            )
             relative = "/".join(
                 part for part in (folder, root.as_posix()) if part and part != "."
             )
@@ -828,30 +835,33 @@ async def _catalog() -> list[dict]:
     async with _catalog_lock:
         if _catalog_cache and monotonic() - _catalog_cache[0] < _CATALOG_TTL_SECONDS:
             return _catalog_cache[1]
-        async with _intake_directory() as temporary:
-            async with httpx.AsyncClient(
-                timeout=30, follow_redirects=False, trust_env=False
-            ) as client:
-                commit = await _json_url(
-                    client,
-                    f"https://api.github.com/repos/{_UPSTREAM_REPOSITORY}/commits/HEAD",
-                )
-                revision = commit.get("sha")
-                if not isinstance(revision, str) or not re.fullmatch(
-                    r"[0-9a-f]{40}", revision
-                ):
-                    raise ValueError(
-                        "GitHub did not resolve an immutable catalog commit"
+        try:
+            async with _intake_directory() as temporary:
+                async with httpx.AsyncClient(
+                    timeout=30, follow_redirects=False, trust_env=False
+                ) as client:
+                    commit = await _json_url(
+                        client,
+                        f"https://api.github.com/repos/{_UPSTREAM_REPOSITORY}/commits/HEAD",
                     )
-                inventory = temporary / "index.csv"
-                await _read_url(
-                    client,
-                    f"https://raw.githubusercontent.com/{_UPSTREAM_REPOSITORY}/"
-                    f"{revision}/SkillHub/skillhub_source_licenses.csv",
-                    4 * 1024**2,
-                    inventory,
-                )
-            rows = await _spool_io(partial(_parse_catalog, inventory, revision))
+                    revision = commit.get("sha")
+                    if not isinstance(revision, str) or not re.fullmatch(
+                        r"[0-9a-f]{40}", revision
+                    ):
+                        raise ValueError(
+                            "GitHub did not resolve an immutable catalog commit"
+                        )
+                    inventory = temporary / "index.csv"
+                    await _read_url(
+                        client,
+                        f"https://raw.githubusercontent.com/{_UPSTREAM_REPOSITORY}/"
+                        f"{revision}/SkillHub/skillhub_source_licenses.csv",
+                        4 * 1024**2,
+                        inventory,
+                    )
+                rows = await _spool_io(partial(_parse_catalog, inventory, revision))
+        except OSError:
+            raise ValueError("SkillHub index could not be spooled") from None
         _catalog_cache = monotonic(), rows
         return rows
 

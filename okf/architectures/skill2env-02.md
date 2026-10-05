@@ -8,7 +8,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-05T14:10:33Z"
+  at: "2026-10-05T16:48:08Z"
   method: "Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
@@ -62,3 +62,7 @@ SkillHub previews retain the catalog author URL in optional original_source_url 
 Intake creation and cleanup, ZIP extraction, metadata and blob reads, and snapshot preparation now use the existing joined-worker helper. Repeated cancellation waits for active work before removing its spools. Recursive GitHub tree selection runs in one worker pass; spool permissions and license remapping also leave the API loop. Preparation I/O failures become actionable refusals before persistence.
 
 SkillHub admits only the catalog-selected entry document; nested skills remain complete assets of that snapshot without becoming extra selections or inheriting another row’s provenance. A missing selected entry cannot substitute a descendant. Tree URLs and explicit folder overrides retain directories named SKILL.md; only blob targets lose the entry-document suffix. On published 2e8818032, the final unchanged assertions fail 16 cases with two blob-URL controls passing. The fixes pass all 173 intake, contract and control-plane storage checks, including actual local CAS round trips. This evidence does not establish a fresh hosted conversion or solver trial.
+
+Snapshot persistence now joins the storage operation before cancellation removes its staged source. A regression pauses the real local CAS worker, cancels twice, and materializes its completed manifest after cleanup. CSV download and parser open failures produce an actionable SkillHub index refusal, leave the cache empty and allow a corrected next fetch.
+
+Direct SKILL.md blob links select only their entry root and keep nested files as assets. Missing entries refuse instead of substituting a descendant; tree links and explicit folder overrides retain recursive collection discovery. The final assertions fail seven cases on published f3cc577396, with three controls passing, and all ten pass after the fixes. Claude Opus 5.5 independently agreed with the URL-selection correction. These are intake checks, not hosted conversion or solver acceptance.

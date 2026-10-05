@@ -248,3 +248,30 @@ async def test_catalog_cancellation_waits_for_parser_before_cleanup(
     assert cleanup_threads and all(thread != loop_thread for thread in cleanup_threads)
     assert not list(parent.iterdir())
     assert sources._catalog_cache is None
+
+
+@pytest.mark.parametrize("mode", ["wb", "r"])
+async def test_catalog_spool_io_failure_is_actionable_and_retryable(
+    catalog_transport, monkeypatch, mode
+):
+    """Actual index open failures leave no cache or spool and allow a fresh retry."""
+    _, requests, parent = catalog_transport
+    original = Path.open
+
+    def fail(path, *args, **kwargs):
+        """Fail only the CSV download or parser file access."""
+        requested = args[0] if args else kwargs.get("mode", "r")
+        if path.name == "index.csv" and requested == mode:
+            raise OSError("intake volume unavailable")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail)
+    with pytest.raises(ValueError, match="SkillHub index.*spooled"):
+        await sources.search_skillhub("review")
+    assert sources._catalog_cache is None
+    assert not list(parent.iterdir())
+    monkeypatch.setattr(Path, "open", original)
+    rows, total = await sources.search_skillhub("review")
+    assert total == 1 and rows[0]["name"] == "review"
+    assert len(requests) == 4
+    assert not list(parent.iterdir())

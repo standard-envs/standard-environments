@@ -229,8 +229,9 @@ async def test_skill_document_named_directory_is_an_exact_selection(
     assert result[0].file_count == 1
 
 
+@pytest.mark.parametrize("kind", ["skillhub", "blob"])
 async def test_skillhub_missing_selected_document_cannot_admit_a_descendant(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, kind
 ):
     """A stale catalog row cannot substitute a descendant for its missing entry."""
     path = "SkillHub/skills/selected"
@@ -255,7 +256,12 @@ async def test_skillhub_missing_selected_document_cannot_admit_a_descendant(
     persist = AsyncMock(wraps=storage.put_dir_layered)
     monkeypatch.setattr(storage, "put_dir_layered", persist)
     with pytest.raises(ValueError, match="contains no SKILL.md"):
-        await sources.preview_skillhub(storage, path)
+        if kind == "skillhub":
+            await sources.preview_skillhub(storage, path)
+        else:
+            await sources.preview_github(
+                storage, f"https://github.com/a/b/blob/{'a' * 40}/{path}/SKILL.md"
+            )
     persist.assert_not_awaited()
 
 
@@ -286,3 +292,90 @@ async def test_github_modes_and_license_remapping_leave_api_loop(tmp_path, monke
     )
     assert result[0].file_count == 2
     assert threads and all(thread != loop_thread for thread in threads)
+
+
+async def test_cancelled_persistence_keeps_snapshot_until_storage_finishes(
+    tmp_path, monkeypatch
+):
+    """Cancellation joins the actual CAS worker before removing its source files."""
+    parent = tmp_path / "intake"
+    parent.mkdir()
+    monkeypatch.setattr(sources, "intake_root", lambda: parent)
+    storage = LocalFileStorage(tmp_path / "store")
+    original = storage._put_layered_sync
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    staged, stored = [], []
+
+    def blocked(directory):
+        """Pause actual layered persistence before its first source read."""
+        staged.append(directory)
+        entered.set()
+        try:
+            assert release.wait(5)
+            result = original(directory)
+            stored.append(result)
+            return result
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(storage, "_put_layered_sync", blocked)
+    pending = asyncio.create_task(
+        sources.preview_upload(
+            storage, archive_bytes({"skill/SKILL.md": b"Review work."})
+        )
+    )
+    try:
+        async with asyncio.timeout(2):
+            while not entered.is_set() and not pending.done():
+                await asyncio.sleep(0.001)
+        assert entered.is_set()
+        pending.cancel()
+        await asyncio.sleep(0)
+        pending.cancel()
+        await asyncio.sleep(0.05)
+        assert not pending.done()
+        assert (staged[0] / "SKILL.md").read_bytes() == b"Review work."
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+        assert await asyncio.to_thread(finished.wait, 2)
+    assert pending.cancelled()
+    assert not list(parent.iterdir())
+    assert len(stored) == 1
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(stored[0].digest, restored)
+    assert (restored / "SKILL.md").read_bytes() == b"Review work."
+
+
+@pytest.mark.parametrize(
+    "kind,descendants",
+    [("blob", 1), ("blob", 33), ("encoded_blob", 1), ("tree", 1), ("override", 1)],
+)
+async def test_blob_entry_selects_one_root_while_folder_discovery_stays_recursive(
+    tmp_path, monkeypatch, kind, descendants
+):
+    """Entry URLs select one root; folder selections retain descendant choices."""
+    files = {"foo/SKILL.md": b"Selected workflow."}
+    files.update(
+        {f"foo/child-{i}/SKILL.md": b"Nested asset." for i in range(descendants)}
+    )
+    github_fixture(monkeypatch, files)
+    storage = LocalFileStorage(tmp_path / "store")
+    persist = AsyncMock(wraps=storage.put_dir_layered)
+    monkeypatch.setattr(storage, "put_dir_layered", persist)
+    is_blob = kind in {"blob", "encoded_blob", "override"}
+    segment = "%62lob" if kind == "encoded_blob" else "blob" if is_blob else "tree"
+    kwargs = {"skill_path": "foo"} if kind == "override" else {}
+    suffix = "/SKILL.md" if is_blob else ""
+    result = await sources.preview_github(
+        storage, f"https://github.com/a/b/{segment}/main/foo{suffix}", **kwargs
+    )
+    expected = 1 if kind in {"blob", "encoded_blob"} else descendants + 1
+    assert len(result) == persist.await_count == expected
+    selected = next(source for source in result if source.skill_path == "foo")
+    assert selected.file_count == descendants + 1
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(selected.manifest_digest, restored)
+    assert (restored / "SKILL.md").read_bytes() == b"Selected workflow."
+    for i in range(descendants):
+        assert (restored / f"child-{i}/SKILL.md").read_bytes() == b"Nested asset."
