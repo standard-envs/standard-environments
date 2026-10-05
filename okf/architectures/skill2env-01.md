@@ -10,8 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
   by: "claude/retire-ec2-lane"
-  at: "2026-10-05T17:41:55Z"
-  method: "EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases pass and combined package, image-source and task-build checks pass 546. A native Codex conversion was retained after Oracle 1 and NOP 0; a real solver scored 1 on all five checks without changing its accepted digest. All 37 new review-regression cases yield 28 failures and 9 passing controls on the published original; all pass on the fixes. Real Docker helper bootstrap, anonymous pinned-config inspection and bounded sandbox probing passed. Ruff and mypy now cover the converter."
+  at: "2026-10-05T20:13:35Z"
+  method: "EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: PR 680: read the added image-dependency paragraph against BuildAuditor._resolve_bases and both engine preparation and audit callers. The unchanged regressions fail three cases with seven passing controls before the cap, and all 863 affected Skill2Env/source-image tests pass after it. No live registry, Harbor or cloud execution is claimed."
   details: "EC2 lane retired (2026-10-05): attestation only; control_plane_allowlist.toml loses its build_ec2_runner row and no skill2env row moves."
   status: pass
 stale_after: "2027-01-01"
@@ -173,3 +173,7 @@ The next review round exposed an incorrect explicit-Docker-Hub-port assumption i
 The follow-up passes 680 scoped checks with 19 Docker cases excluded, both real offline role-build/control cases, scoped Ruff/mypy and strict OKF checks. The two explicit-port admission assertions fail on the previous head and pass unchanged after the refusal.
 
 SkillSource now has an optional original_source_url field for author attribution. SkillHub intake keeps this separate from the mirror URL and commit that identify downloaded bytes; existing requests without the field remain valid. The intake regression verifies both provenance values on a stored source preview.
+
+The image auditor preserves an existing, validated source-image approval table when recording base pins and refuses approvals with a different content digest. Equal-digest mirror selection therefore remains the same during Oracle/NOP and in the retained task; an unavailable selected mirror fails the audit.
+
+The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.
