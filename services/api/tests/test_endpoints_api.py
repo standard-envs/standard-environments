@@ -4259,3 +4259,43 @@ async def test_a_refresh_registers_one_model_at_a_time(
         assert peak == 1
     finally:
         api_app.state.services = services
+
+
+async def test_a_deadline_bound_reprobe_registers_a_full_catalog_in_budget() -> None:
+    """PR 730 review: one-at-a-time cannot fit the on-read reprobe's short budget."""
+    import asyncio
+    import time
+    import uuid
+
+    from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint
+    from ge_api.services.endpoints import _register_models
+    from ge_core.adapters.self_hosted_probe import ProbeTarget
+
+    async def gateway(_request: httpx.Request) -> httpx.Response:
+        """Take 0.2 s per registration, as the live gateway roughly does."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json={})
+
+    endpoint_id = uuid.uuid4()
+    endpoint = ModelEndpoint(endpoint_id=endpoint_id, user_id="owner")
+    rows = [
+        EndpointModel(
+            endpoint_id=endpoint_id, model_id=f"m{i}", gateway_alias=f"sh-x-{i}"
+        )
+        for i in range(10)
+    ]
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+    )
+    refused, unconfirmed = await _register_models(
+        proxy,
+        endpoint,
+        ProbeTarget("https://box.example", "203.0.113.9"),
+        None,
+        rows,
+        deadline=time.monotonic() + 1.0,
+    )
+
+    assert refused == [] and unconfirmed == []

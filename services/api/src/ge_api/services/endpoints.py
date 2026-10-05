@@ -1234,6 +1234,11 @@ async def refresh_endpoint(
 #: One gateway write at a time: each reloads the pod's whole router, and overlapping
 #: reloads made LiteLLM report saved models as not live (2026-10-05).
 _GATEWAY_CONCURRENCY = 1
+#: A deadline-bound on-read reprobe cannot fit a full catalog one at a time, so it keeps
+#: up to 8 in flight; overlaps there, and across separate refreshes or catalog syncs,
+#: are safe because add_model counts LiteLLM's "saved to the database" 500 as registered
+#: (review, PR 730: a cross-process lock would be new infrastructure).
+_BOUNDED_GATEWAY_CONCURRENCY = 8
 
 
 async def _register_models(
@@ -1246,7 +1251,9 @@ async def _register_models(
 ) -> tuple[list[EndpointModel], list[EndpointModel]]:
     """Register every row, a few at a time; returns the rows the gateway
     refused and the rows whose registration the `deadline` cut short."""
-    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+    gate = asyncio.Semaphore(
+        _GATEWAY_CONCURRENCY if deadline is None else _BOUNDED_GATEWAY_CONCURRENCY
+    )
 
     async def one(row: EndpointModel) -> tuple[str, Exception] | None:
         """Register each of the row's names; the first that fails, with its error."""
