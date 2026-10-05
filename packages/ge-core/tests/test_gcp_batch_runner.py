@@ -4750,6 +4750,9 @@ async def test_provenance_probes_run_off_the_event_loop(
 
     from ge_core import build_info
 
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
     main_thread = threading.get_ident()
     off_loop_calls: list[int] = []
 
@@ -4762,10 +4765,6 @@ async def test_provenance_probes_run_off_the_event_loop(
     monkeypatch.setattr("ge_core.build_info.subprocess.run", guarded_run)
     monkeypatch.delenv("GE_SOURCE_COMMIT", raising=False)
     build_info.clear_caches()
-
-    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
 
     handle = await h.launch(h.spec())
 

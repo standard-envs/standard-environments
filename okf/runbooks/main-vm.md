@@ -463,6 +463,12 @@ release check may depend on a Mac. See the
 queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
 `c81a9e20f601`, which follows main's storage revision `6e2a8c5d9f4b`, before starting the updated API and worker.
 
+Local development also uses this production publisher, through a separate
+`GE_RUNNER_PUBLICATION__TEMPORAL` connection. Production leaves that override unset
+and uses its hosted Temporal connection. Follow the
+[local connection and cutover instructions](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher);
+do not start a Mac publisher.
+
 ## Runner publication verification key (2026-10-01)
 
 API and worker mount

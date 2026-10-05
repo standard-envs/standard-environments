@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import logging
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -16,7 +15,9 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from ge_core.gcp_batch.registry import ImageResolver
 from ge_core.lanes import LANES
 from ge_core.runner_contract import (
-    RequirementsUnavailable,
+    CheckoutSourceUnavailable,
+    _requirements_ingredient,
+    describe_export_failure,
     hosted_metadata,
     image_contract_digest,
     repo_root,
@@ -26,8 +27,6 @@ from ge_core.runner_contract import (
 
 if TYPE_CHECKING:
     from ge_core.ports.runner import JobRunner
-
-logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -253,15 +252,35 @@ def publication_from(value: Any) -> RunnerImagePublication | None:
 
 def build_request(provider: str, reference: str) -> RunnerImageRequest:
     """Use hosted metadata or this checkout's committed source identity."""
+    from ge_core.runner_publications import (
+        RunnerPublicationConfigurationError,
+        public_key,
+        publication_authority,
+    )
+
     metadata = hosted_metadata()
     root = repo_root()
     source = metadata.get("source_commit")
     if not source and root is not None:
-        source = source_commit(root)
+        try:
+            source = source_commit(root)
+        except CheckoutSourceUnavailable as exc:
+            raise RunnerPublicationConfigurationError(
+                f"runner source metadata is unavailable: {exc}"
+            ) from exc
     contract = worker_runner_contract_digest()
+    if not contract and root is not None and "contract" not in metadata:
+        try:
+            _requirements_ingredient()
+        except Exception as exc:  # noqa: BLE001 - the cause is the message
+            cause = describe_export_failure(exc)
+            raise RunnerPublicationConfigurationError(
+                f"runner toolchain metadata is unavailable: {cause}"
+            ) from exc
     if not source or not contract:
-        raise ValueError("runner source or toolchain metadata is unavailable")
-    from ge_core.runner_publications import public_key, publication_authority
+        raise RunnerPublicationConfigurationError(
+            "runner source or toolchain metadata is unavailable"
+        )
 
     return RunnerImageRequest(
         provider,
@@ -306,15 +325,7 @@ async def compatible_publication(
     fresh = getattr(images, "fresh_digest_for", None)
     if refresh and fresh is None:
         raise ImageResolveError("runner image fresh resolution unavailable")
-    try:
-        contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
-    except RequirementsUnavailable:
-        # A lookup never started a build and a missing contract found nothing before;
-        # build_request is where the named cause surfaces.
-        logger.warning(
-            "runner contract unavailable for publication lookup", exc_info=True
-        )
-        return None
+    contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
     if (
         not contract
         or images is None

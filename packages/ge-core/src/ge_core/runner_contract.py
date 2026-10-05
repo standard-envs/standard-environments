@@ -520,39 +520,38 @@ def hosted_metadata() -> dict[str, str]:
     return metadata
 
 
-class RequirementsUnavailable(RuntimeError):
-    """A checkout's dependency export failed; the reason is in the message."""
-
-
-@lru_cache(maxsize=1)
-def requirements_ingredient() -> str | None:
-    """This checkout's requirements digest, `None` for an install with no checkout.
-    A failed export raises with its cause, and only a success is cached."""
-    from ge_core.runner_code import export_requirements, requirements_digest
-
-    root = repo_root()
-    if root is None:
-        return None
-    try:
-        return requirements_digest(export_requirements(root))
-    except FileNotFoundError as exc:
-        raise RequirementsUnavailable(
-            f"uv not found on PATH: cannot export the requirements of {root}"
-        ) from exc
-    except subprocess.CalledProcessError as exc:
+def describe_export_failure(exc: BaseException) -> str:
+    """A failed requirements export in words: missing uv, or status and stderr."""
+    if isinstance(exc, subprocess.CalledProcessError):
         status = (
             f"signal {-exc.returncode}"
             if exc.returncode < 0
             else f"exit code {exc.returncode}"
         )
         stderr = str(exc.stderr).strip() or "(empty)"
-        raise RequirementsUnavailable(
-            f"{exc.cmd} ended with {status}; stderr: {stderr}"
-        ) from exc
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RequirementsUnavailable(
-            f"cannot export the requirements of {root}: {exc}"
-        ) from exc
+        return f"{exc.cmd} ended with {status}; stderr: {stderr}"
+    if isinstance(exc, FileNotFoundError) and exc.filename in (None, "uv"):
+        return "uv not found on PATH"
+    return f"{type(exc).__name__}: {exc}"
+
+
+@lru_cache(maxsize=1)
+def _requirements_ingredient() -> str:
+    """Cache successful exports only; failed exports remain retryable."""
+    from ge_core.runner_code import export_requirements, requirements_digest
+
+    root = repo_root()
+    if root is None:
+        raise FileNotFoundError("runner source checkout is unavailable")
+    return requirements_digest(export_requirements(root))
+
+
+def requirements_ingredient() -> str | None:
+    """This checkout's requirements digest, or `None` when unavailable."""
+    try:
+        return _requirements_ingredient()
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def contract_digest(
@@ -652,7 +651,7 @@ __all__ = [
     "CheckoutSourceUnavailable",
     "repo_root",
     "source_commit",
-    "RequirementsUnavailable",
+    "describe_export_failure",
     "requirements_ingredient",
     "runner_contract_digest",
     "worker_runner_contract_digest",

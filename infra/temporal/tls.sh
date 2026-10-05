@@ -25,10 +25,11 @@ get() { gcloud secrets versions access latest --secret "$1" --project "${PROJECT
 # Sign <out>.pem and <out>-key.pem for CN <name> with the CA in the work dir.
 mint() {
   local name="$1" out="$2" extensions="$3"
-  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=${name}" \
+  openssl req -new -sha256 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+    -pkeyopt ec_param_enc:named_curve -nodes -subj "/CN=${name}" \
     -keyout "${out}-key.pem" -out "${work}/${name}.csr" 2>/dev/null
   printf '%b' "${extensions}" >"${work}/${name}.ext"
-  openssl x509 -req -in "${work}/${name}.csr" -CA "${work}/ca.pem" -CAkey "${work}/ca-key.pem" \
+  openssl x509 -req -sha256 -in "${work}/${name}.csr" -CA "${work}/ca.pem" -CAkey "${work}/ca-key.pem" \
     -set_serial "0x$(openssl rand -hex 16)" -days 825 -extfile "${work}/${name}.ext" \
     -out "${out}.pem" 2>/dev/null
 }
@@ -41,7 +42,8 @@ case "${1:-}" in
     if has_version "${p}-ca-cert"; then
       echo "tls: CA already in ${p}-ca-cert"
     else
-      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+      openssl req -x509 -sha256 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+        -pkeyopt ec_param_enc:named_curve -nodes -days 3650 \
         -subj "/CN=${p} CA" -keyout "${work}/ca-key.pem" -out "${work}/ca.pem" \
         -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
         -addext "subjectKeyIdentifier=hash" 2>/dev/null
