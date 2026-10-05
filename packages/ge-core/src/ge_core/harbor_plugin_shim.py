@@ -12,7 +12,6 @@ import os
 import re
 import stat
 import subprocess
-import sys
 
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.job.plugin import BaseJobPlugin
@@ -45,8 +44,6 @@ _PROVIDER_ABSENT = "absent"
 _PROVIDER_LIVE = "live"
 _PROVIDER_UNKNOWN = "unknown"
 _PROVIDER_PROBE_TIMEOUT_SECONDS = 10
-#: Providers whose agent-session absence this plugin can prove.
-_SUPPORTED_ENVIRONMENT_TYPES = frozenset({"docker", "ec2"})
 _MAX_PREFLIGHT_ENTRIES = 1_024
 _MAX_PREFLIGHT_DEPTH = 32
 _MAX_PREFLIGHT_ALLOCATED_BYTES = 16 * 1024 * 1024
@@ -129,37 +126,6 @@ class _FilesystemOps:
         if result.returncode != 0:
             return _PROVIDER_UNKNOWN
         return _PROVIDER_LIVE if result.stdout.strip() else _PROVIDER_ABSENT
-
-    def ec2_session_state(self, session_id: str, kwargs) -> str:
-        """Ask AWS, through a `ge_core` subprocess, whether the session has a VM."""
-        try:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "ge_core.ec2_session_probe",
-                    "--session",
-                    session_id,
-                    "--region",
-                    str(kwargs["region"]),
-                    "--role-arn",
-                    str(kwargs["aws_role_arn"]),
-                    "--audience",
-                    str(kwargs["aws_web_identity_audience"]),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env={"PATH": os.environ.get("PATH", os.defpath)},
-                timeout=_PROVIDER_PROBE_TIMEOUT_SECONDS * 3,
-                check=False,
-            )
-        except (KeyError, OSError, subprocess.TimeoutExpired):
-            return _PROVIDER_UNKNOWN
-        answer = result.stdout.strip()
-        if result.returncode == 0 and answer in (b"live", b"absent"):
-            return answer.decode()
-        return _PROVIDER_UNKNOWN
 
     def write_status(self, directory: int, name: str, payload: bytes) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
@@ -278,7 +244,10 @@ class _RotationCore:
         if os.path.commonpath((self._state_path, output_dir)) == output_dir:
             self._record_invalid(status_name, "verifier_isolation_unproven")
             return
-        if _agent_session_state(self._ops, event) != _PROVIDER_ABSENT:
+        if (
+            self._ops.provider_session_state(_agent_provider_session(event))
+            != _PROVIDER_ABSENT
+        ):
             self._record_invalid(status_name, "agent_session_absence_unproven")
             return
 
@@ -492,23 +461,9 @@ def _agent_provider_session(event) -> str:
     return _docker_compose_project_name(f"{event.config.trial_name}__env")
 
 
-def _environment_type(event):
-    """The trial lock's Harbor environment type, as its plain string value."""
-    environment = event.lock.environment
-    return getattr(environment.type, "value", environment.type)
-
-
-def _agent_session_state(ops, event) -> str:
-    """Ask the agent environment's own provider whether its session still exists."""
-    if _environment_type(event) == "ec2":
-        session_id = f"{event.config.trial_name}__env"
-        return ops.ec2_session_state(session_id, event.lock.environment.kwargs)
-    return ops.provider_session_state(_agent_provider_session(event))
-
-
 def _is_supported(event) -> bool:
     lock = event.lock
-    environment_type = _environment_type(event)
+    environment_type = getattr(lock.environment.type, "value", lock.environment.type)
     # Harbor resolves the verifier mode per step and records the result on the
     # trial, leaving it None exactly when the mode is a per-step decision. The
     # trial-level lock field is not a safe substitute: a stepped run writes its
@@ -518,7 +473,7 @@ def _is_supported(event) -> bool:
     resolved_mode = event.result.verifier_environment_mode
     verifier_mode = getattr(resolved_mode, "value", resolved_mode)
     return (
-        environment_type in _SUPPORTED_ENVIRONMENT_TYPES
+        environment_type == "docker"
         and verifier_mode == "separate"
         and not lock.install_only
         and not lock.verifier.disable

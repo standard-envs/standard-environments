@@ -4,15 +4,15 @@ title: "AWS Batch Resilience Lane (retired)"
 description: "Retired 2026-10-02: the custom AWS Batch lane, its estate and its database objects are gone; this tombstone says what replaced them."
 resource: "services/api/migrations/versions/20261002_0100_retire_aws_batch.py"
 tags: [aws, batch, retired]
-timestamp: "2026-10-02T02:52:10Z"
+timestamp: "2026-10-05T22:38:43Z"
 status: deprecated
 sources:
   - resource: "services/api/migrations/versions/20261002_0100_retire_aws_batch.py"
 verified:
-  by: "claude/fold-docs-into-okf"
-  at: "2026-10-03T18:32:42Z"
-  details: "Docs folded into okf (2026-10-03): the frontmatter no longer names docs/implementation/aws-batch.md (the historical implementation ledger) as a source, deleted with the docs/ tree. Body unchanged. Earlier: Retired (2026-10-02): the note is a tombstone; every module, test, Terraform root and table it described is deleted in the same change."
-  method: "Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Retired (2026-10-02): checked that rg for awsbatch/aws_batch/AwsBatch outside okf, docs, migrations and historical test strings finds nothing, that the retirement migration drops the three journal tables, run_groups.aws_admission_deadline, run_groups.parallelism and the aws_resources_complete check (test_migrations round trip), and that prod held no awsbatch job or allocation (read-only query, 2026-10-02)."
+  by: "claude/retire-ec2-lane"
+  at: "2026-10-05T22:38:43Z"
+  details: "Account inventory (2026-10-05): one sentence confirming none of the lane's AWS resources remain. Earlier: EC2 lane retired (2026-10-05): two sentences now say the registry puller and the ec2 host lane left on 2026-10-05. Earlier: Docs folded into okf (2026-10-03): the frontmatter no longer names docs/implementation/aws-batch.md (the historical implementation ledger) as a source, deleted with the docs/ tree. Body unchanged. Earlier: Retired (2026-10-02): the note is a tombstone; every module, test, Terraform root and table it described is deleted in the same change."
+  method: "Account inventory (2026-10-05): read the describe/list output of 17 regions (vpcs, nat gateways, s3 buckets, ecr, secrets, batch) in the principal's notes. Earlier: EC2 lane retired (2026-10-05): read against ge_core/lanes.py (docker, gke, gcpbatch rows) and the deleted infra/gcpbatch/registry_puller.tf. Earlier: Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: Retired (2026-10-02): checked that rg for awsbatch/aws_batch/AwsBatch outside okf, docs, migrations and historical test strings finds nothing, that the retirement migration drops the three journal tables, run_groups.aws_admission_deadline, run_groups.parallelism and the aws_resources_complete check (test_migrations round trip), and that prod held no awsbatch job or allocation (read-only query, 2026-10-02)."
   status: pass
 stale_after: "2027-04-02"
 related:
@@ -46,7 +46,9 @@ Retired on 2026-10-02. The lane ran AWS Batch on EC2 hosts in `us-east-2` with i
 private VPC, NAT gateway, S3 bucket, ECR repository, Secrets Manager copies and an
 allocation journal, mirroring the GCP two-VM pipeline in AWS primitives. Nothing used it,
 and the NAT gateway billed around the clock, so the principal destroyed the estate on
-2026-10-01 and this change removed the code.
+2026-10-01 and this change removed the code. A read-only inventory of the account on
+2026-10-05 found none of it left in any region: no VPC but AWS's default, no NAT gateway,
+bucket, ECR repository, secret or Batch resource of this platform's.
 
 What went with it:
 
@@ -57,9 +59,10 @@ What went with it:
   columns `run_groups.aws_admission_deadline` and `run_groups.parallelism`, and the
   `aws_resources_complete` check (migration `3b8d5e2f7a10`; its downgrade recreates them).
 - `infra/awsbatch/`, the GCP `ge-aws-registry` workload identity pool and the main VM's
-  `ge-main-awsbatch-credentials` secret. The `ge-registry-puller` account stays
-  (`infra/gcpbatch/registry_puller.tf`).
+  `ge-main-awsbatch-credentials` secret. The `ge-registry-puller` account stayed for
+  the EC2 lane and left with it on 2026-10-05.
 
 Kept for the next VM lane: `ge_core.task_resources` (freeze a task's CPU, memory and disk)
 and the rotating source-token channel (`ge_core.source_token_channel`). AWS capacity
-returns as a Harbor `ec2` host lane, per the 2026-10-01 plan.
+returned as a Harbor `ec2` host lane on 2026-10-02, which was retired on 2026-10-05
+([tombstone](aws-ec2-lane.md)).

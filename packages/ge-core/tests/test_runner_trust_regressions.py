@@ -44,8 +44,8 @@ def test_builder_default_follows_the_configured_data_directory(tmp_path):
 
 
 def test_vm_lane_rows_define_image_providers_and_entrypoints():
-    """Shared VM images require bootstrap modules; host-driven VMs retain capacity."""
-    from ge_core.lanes import LANES, RUNNER_IMAGE_LANES, VM_LANES, QueueScope
+    """Shared VM images require bootstrap modules."""
+    from ge_core.lanes import LANES, QueueScope
     from ge_core.runner_images import RUNNER_MODULES, expected_entrypoint
 
     for spec in LANES.values():
@@ -55,9 +55,6 @@ def test_vm_lane_rows_define_image_providers_and_entrypoints():
         if spec.runner_module:
             assert RUNNER_MODULES[spec.environment.value] == spec.runner_module
             assert expected_entrypoint(spec.environment.value)[-1] == spec.runner_module
-    assert "ec2" in VM_LANES
-    assert "ec2" not in RUNNER_IMAGE_LANES
-    assert "ec2" not in RUNNER_MODULES
 
 
 @pytest.mark.parametrize("key", ["private", "public"])
