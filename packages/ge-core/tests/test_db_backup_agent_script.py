@@ -142,6 +142,7 @@ def mac(tmp_path: Path) -> Mac:
     shutil.copy(NIGHTLY, scripts / "nightly.sh")
     _fake(scripts, "dump.sh")
     (tmp_path / "ge-cas").mkdir()
+    (tmp_path / "ge-mirror").mkdir()
     env = {
         **os.environ,
         "HOME": str(tmp_path / "home"),
@@ -149,6 +150,7 @@ def mac(tmp_path: Path) -> Mac:
         "FAKE_ROOT": str(tmp_path),
         "GE_BACKUP_CAS_BUCKET": CAS,
         "GE_BACKUP_CAS_DEST": str(tmp_path / "ge-cas"),
+        "GE_BACKUP_MIRROR_DEST": str(tmp_path / "ge-mirror"),
         "GE_BACKUP_MIN_FREE_GB": "0",
     }
     return Mac(tmp_path, env)
@@ -641,8 +643,7 @@ BATCH = "general-envs-poc-20260824-batch"
 
 def _mirrors(mac: Mac) -> Path:
     """Mirror the batch bucket's jobs/ and skill2env/ into a fresh mirror folder."""
-    dest = mac.root / "ge-mirror"
-    dest.mkdir()
+    dest = mac.root / "ge-mirror"  # the fixture creates it
     mac.env["GE_BACKUP_MIRRORS"] = f"{BATCH}/jobs {BATCH}/skill2env"
     mac.env["GE_BACKUP_MIRROR_DEST"] = str(dest)
     return dest
@@ -848,6 +849,7 @@ def test_a_mistyped_hour_leaves_the_installed_agent_untouched(mac: Mac) -> None:
 
 def test_the_agent_mirrors_the_batch_buckets_jobs_and_skill2env(mac: Mac) -> None:
     """The run data under jobs/ lives only in the batch bucket, so it is mirrored."""
+    del mac.env["GE_BACKUP_CAS_DEST"], mac.env["GE_BACKUP_MIRROR_DEST"]
     done = mac.run(INSTALL)
 
     assert done.returncode == 0, done.stderr
@@ -856,6 +858,37 @@ def test_the_agent_mirrors_the_batch_buckets_jobs_and_skill2env(mac: Mac) -> Non
     mirror = Path(mac.env["HOME"]) / "Backups/ge-mirror"
     assert env["GE_BACKUP_MIRROR_DEST"] == str(mirror)
     assert mirror.is_dir() and mirror.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_drive_agent_from_before_mirrors_must_name_its_mirror_folder(
+    mac: Mac,
+) -> None:
+    """Review: jobs/ must not quietly land on the boot disk beside a drive backup."""
+    drive = mac.root / "Volumes" / "Backup4TB"
+    (drive / "ge-db").mkdir(parents=True)
+    (drive / "ge-cas").mkdir()
+    plist = Path(mac.env["HOME"]) / "Library/LaunchAgents" / f"{LABEL}.plist"
+    plist.parent.mkdir(parents=True)
+    old = {
+        "GE_DB_DUMP_DEST": str(drive / "ge-db"),
+        "GE_BACKUP_CAS_DEST": str(drive / "ge-cas"),
+    }
+    plist.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": LABEL,
+                "EnvironmentVariables": old,
+                "StartCalendarInterval": {"Hour": 4, "Minute": 0},
+            }
+        )
+    )
+    del mac.env["GE_BACKUP_CAS_DEST"], mac.env["GE_BACKUP_MIRROR_DEST"]
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 2
+    assert "GE_BACKUP_MIRROR_DEST" in done.stderr
+    assert not (Path(mac.env["HOME"]) / "Backups").exists()
 
 
 def test_a_malformed_mirror_is_refused_before_installing(mac: Mac) -> None:
@@ -869,8 +902,8 @@ def test_a_malformed_mirror_is_refused_before_installing(mac: Mac) -> None:
 
 
 def test_installing_creates_the_default_folders(mac: Mac) -> None:
-    """The installer creates both default folders, mode 0700."""
-    del mac.env["GE_BACKUP_CAS_DEST"]
+    """The installer creates the default folders, mode 0700."""
+    del mac.env["GE_BACKUP_CAS_DEST"], mac.env["GE_BACKUP_MIRROR_DEST"]
 
     done = mac.run(INSTALL)
 
@@ -882,7 +915,7 @@ def test_installing_creates_the_default_folders(mac: Mac) -> None:
 
 def test_installing_makes_an_existing_default_folder_private(mac: Mac) -> None:
     """PR 703 review: `mkdir -p` keeps an existing mode, so the installer sets it."""
-    del mac.env["GE_BACKUP_CAS_DEST"]
+    del mac.env["GE_BACKUP_CAS_DEST"], mac.env["GE_BACKUP_MIRROR_DEST"]
     old = Path(mac.env["HOME"]) / "Backups/ge-cas"
     old.mkdir(parents=True)
     old.chmod(0o755)

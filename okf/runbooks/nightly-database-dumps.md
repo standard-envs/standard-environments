@@ -133,7 +133,7 @@ this Mac is the copy that survives that.
 2. `mise run db-dumps:install` reads the instance, dump account and database user from
    `terraform output`, copies `dump.sh` and `nightly.sh` to
    `~/Library/Application Support/ge-backup/` (a branch switch does not change what runs; rerun
-   the install after either script changes), creates `~/Backups/ge-db` and `~/Backups/ge-cas`,
+   the install after either script changes), creates `~/Backups/ge-db`, `~/Backups/ge-cas` and `~/Backups/ge-mirror`,
    and loads `com.general-environments.ge-backup`. It needs `gcloud`, `cloud-sql-proxy` (from
    mise), `pg_dump`, `pg_restore`, `psql` and `python3` on PATH and refuses otherwise.
 3. Run it once now with `mise run db-dumps:run`, then read `~/Library/Logs/ge-backup.log`.

@@ -42,6 +42,13 @@ cas_bucket="${GE_BACKUP_CAS_BUCKET:-${instance%%:*}-cas}"
 backups="${HOME}/Backups"
 db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
+# A drive-based setup from before mirrors must name its mirror folder, or jobs/ lands on the boot
+# disk beside a drive backup.
+if [[ -z "${GE_BACKUP_MIRROR_DEST:-}" &&
+  ("${db_dest}" != "${backups}/ge-db" || "${cas_dest}" != "${backups}/ge-cas") ]]; then
+  echo "set GE_BACKUP_MIRROR_DEST beside ${db_dest} and ${cas_dest}" >&2
+  exit 2
+fi
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
 # jobs/ is the batch bucket's run data (manifests, transcripts) and exists nowhere else.
 mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/skill2env}"
