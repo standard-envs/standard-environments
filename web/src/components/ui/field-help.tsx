@@ -69,18 +69,21 @@ export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHel
         <span aria-hidden="true">?</span>
         <span className="sr-only">About {label}</span>
       </button>
+      {/* Padding, not a margin, joins the card to the button so the pointer can move onto it. */}
       <span
         id={id}
         role="tooltip"
-        className={`${open ? "block" : "hidden"} absolute top-full z-40 mt-1 w-60 rounded-[var(--radius)] border border-border bg-panel p-2 text-left font-sans text-[11px] font-normal leading-snug text-muted shadow-xl ${align === "right" ? "right-0" : "left-0"}`}
+        className={`${open ? "block" : "hidden"} absolute top-full z-40 pt-1 ${align === "right" ? "right-0" : "left-0"}`}
       >
-        <span className="block font-medium text-text">{label}</span>
-        <span className="mt-0.5 block">{what}</span>
-        <span className="mt-1 block">
-          <span className="text-faint">Enter </span>
-          <span className="text-text">{enter}</span>
+        <span className="block w-60 rounded-[var(--radius)] border border-border bg-panel p-2 text-left font-sans text-[11px] font-normal leading-snug text-muted shadow-xl">
+          <span className="block font-medium text-text">{label}</span>
+          <span className="mt-0.5 block">{what}</span>
+          <span className="mt-1 block">
+            <span className="text-faint">Enter </span>
+            <span className="text-text">{enter}</span>
+          </span>
+          {note ? <span className="mt-1 block text-faint">{note}</span> : null}
         </span>
-        {note ? <span className="mt-1 block text-faint">{note}</span> : null}
       </span>
     </span>
   );

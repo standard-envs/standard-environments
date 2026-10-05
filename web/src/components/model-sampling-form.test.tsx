@@ -103,6 +103,18 @@ describe("ModelSamplingForm", () => {
     for (const label of ["Temperature", "Top-p", "Top-k", "Min-p"]) {
       expect(screen.getByLabelText(label, { exact: false })).toBeTruthy();
     }
+    // The fourth field wraps to the first column, so only the third column's card opens leftward.
+    const side = (label: string) => {
+      const button = screen.getByRole("button", { name: `About ${label}` });
+      const card = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+      return card?.classList.contains("right-0") ? "right" : "left";
+    };
+    expect(["Temperature", "Top-p", "Top-k", "Min-p"].map(side)).toEqual([
+      "left",
+      "left",
+      "right",
+      "left",
+    ]);
   });
 
   it("saves the typed values and sends a blank field as null", async () => {

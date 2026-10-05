@@ -32,6 +32,8 @@ export interface ModelSamplingFormProps {
 }
 
 const STORAGE_CAP = 2 ** 31 - 1;
+// The fields sit in a `grid-cols-3`; a card in the last column opens leftward.
+const COLUMNS = 3;
 
 /** Whether the field's maximum is only the database column's limit, not a bound worth showing. */
 function storageCapped(field: SamplingField): boolean {
@@ -159,7 +161,7 @@ export function ModelSamplingForm({
                   what={field.description}
                   enter={enterText(field)}
                   note={field.protocols.includes(ANTHROPIC) ? undefined : ANTHROPIC_NOTE}
-                  align={index > 0 && index === fields.length - 1 ? "right" : "left"}
+                  align={index % COLUMNS === COLUMNS - 1 ? "right" : "left"}
                 />
               </span>
               <input

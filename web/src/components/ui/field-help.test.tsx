@@ -83,6 +83,13 @@ describe("FieldHelp", () => {
     expect(shown()).toBe(true);
   });
 
+  it("leaves no gap between the button and the card for the pointer to fall through", () => {
+    render(<FieldHelp label="Lanes" what="Requests served at once." enter="1 to 64" />);
+    const card = screen.getByRole("tooltip");
+    expect(card.className).not.toMatch(/(^|\s)m[ty]?-/);
+    expect(card.classList.contains("pt-1")).toBe(true);
+  });
+
   it("lines the card up with the side it is told to", () => {
     const { rerender } = render(<FieldHelp label="Lanes" what="w" enter="e" />);
     expect(screen.getByRole("tooltip").className).toContain("left-0");
