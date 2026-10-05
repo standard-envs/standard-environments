@@ -565,6 +565,10 @@ Grade transferred files or launch their programs inside the grader; do not depen
 still running in the agent/world container. The /workspace transfer boundary keeps solver outputs
 away from private grader code and image executables.
 
+Grade repository preservation through tracked file bytes, executable bits and required commit,
+tree or staged-entry identities. Raw .git/index bytes include mutable stat caches that ordinary
+Git inspection or package builds can refresh; cache changes alone are not source modifications.
+
 tests/test.sh is the authoritative reward. On completed grading, write exactly one of
 /logs/verifier/reward.txt or /logs/verifier/reward.json. Write useful diagnostic output elsewhere
 under /logs/verifier/. Distinguish deficient solver output from broken grading infrastructure:
