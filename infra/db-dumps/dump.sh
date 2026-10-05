@@ -9,6 +9,7 @@ database="${GE_DB_DUMP_DATABASE:-ge}"
 min_tables="${GE_DB_DUMP_MIN_TABLES:-100}"
 min_bytes="${GE_DB_DUMP_MIN_BYTES:-10000000}"
 
+# Report a failed check and stop; the EXIT trap removes tonight's unpublished generation.
 fail() {
   echo "ge-db-dump: $*" >&2
   exit 1
@@ -25,6 +26,7 @@ python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/
 work="$(mktemp -d "${dest}/.ge-db-dump.XXXXXX")"
 sockets=""
 proxy_pid=""
+# Stop the proxy, drop its socket folder, and remove tonight's generation unless it is published.
 cleanup() {
   if [[ -n "${proxy_pid}" ]]; then
     kill "${proxy_pid}" 2>/dev/null || true
@@ -46,8 +48,8 @@ if [[ -n "${GE_DB_DUMP_INSTANCE:-}" ]]; then
   socket_root="${GE_DB_DUMP_SOCKET_ROOT:-${HOME}/.cache}"
   mkdir -p "${socket_root}"
   sockets="$(mktemp -d "${socket_root}/ge-sql.XXXXXX")"
-  cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn ${impersonate[@]+"${impersonate[@]}"} \
-    "${GE_DB_DUMP_INSTANCE}" >"${sockets}/proxy.log" 2>&1 9>&- & # a stray proxy keeps no lock
+  cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn \
+    ${impersonate[@]+"${impersonate[@]}"} "${GE_DB_DUMP_INSTANCE}" >"${sockets}/proxy.log" 2>&1 9>&- & # no lock for a stray proxy
   proxy_pid=$!
   PGHOST="${sockets}/${GE_DB_DUMP_INSTANCE}"
   for _ in $(seq 1 60); do

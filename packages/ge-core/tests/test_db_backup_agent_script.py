@@ -28,6 +28,7 @@ LABEL = "com.general-environments.ge-backup"
 # Each fake records its argv; FAKE_FAIL names the fakes that exit 1.
 RECORDER = """#!/usr/bin/env bash
 echo "$(basename "$0") $*" >>"$FAKE_ROOT/calls"
+[ -e /dev/fd/8 ] && echo "$(basename "$0") holds the lock fd" >>"$FAKE_ROOT/calls"
 case " ${FAKE_FAIL:-} " in *" $(basename "$0") "*) exit 1 ;; esac
 """
 
@@ -238,6 +239,14 @@ def test_a_repair_never_touches_another_runs_temporary_file(mac: Mac) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     assert copy.read_bytes() == GOOD
     assert other.read_bytes() == b"another run's download"
+
+
+def test_gcloud_never_inherits_the_cas_lock(mac: Mac) -> None:
+    """PR 703 review: a transfer outliving a stopped run must not keep the lock."""
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stderr
+    assert not any("holds the lock fd" in call for call in mac.calls())
 
 
 def test_a_second_run_leaves_the_cas_step_to_the_first(mac: Mac) -> None:

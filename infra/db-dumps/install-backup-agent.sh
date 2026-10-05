@@ -5,6 +5,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
+# Read one Terraform output of the control-plane root.
 output() {
   terraform -chdir="${here}/../control-plane/dev" output -raw "$1"
 }

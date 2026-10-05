@@ -8,14 +8,16 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cas_bucket="${GE_BACKUP_CAS_BUCKET:?GE_BACKUP_CAS_BUCKET is required}"
 cas_dest="${GE_BACKUP_CAS_DEST:?GE_BACKUP_CAS_DEST is required}"
 
+# Print a UTC-stamped line to the agent's log.
 log() {
   printf '%s ge-backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
 
 # Review (2026-10-04): no separate stale-backup alarm; the Mac runs always-on, every failed
 # run notifies here and logs, and a missed night shows as an old dumped_at in current/ge.json.
+
+# Raise a macOS notification; best-effort, since a headless session has no Notification Center.
 notify() {
-  # A notification is best-effort: a headless session has no Notification Center.
   osascript -e "display notification \"$1\" with title \"GE backup failed\"" 2>/dev/null || true
 }
 
@@ -26,14 +28,11 @@ else
   failed+=("database dump")
 fi
 
-# CAS objects live under sha256/, each named by its SHA-256; staging/ holds in-flight uploads
-# and is not backed up. Pass 1 copies objects this Mac lacks and never replaces a file; every
-# copy is listed in .ge-cas-unverified first and hashed after, so a killed run is checked next
-# night. Pass 2 lists local files whose size or mtime differ and repairs them with verified
-# bytes. Only new or listed files are hashed, never all ~350 GiB, and nothing is ever deleted
-# except a fresh copy that failed its hash.
 # Review (2026-10-04): same-size, same-mtime bit rot is not scanned for here; a periodic full
 # hash is a separate scheduled job the principal decides on, not part of the nightly copy.
+
+# Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
+# names; a verified local copy is never replaced, and nothing good is ever deleted.
 cas_copy() {
   local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256"
   local pending="${cas_dest}/.ge-cas-unverified" listed status=0
@@ -44,11 +43,15 @@ cas_copy() {
     return 1
   }
   mkdir -p "${dst}"
-  if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1; then
+  # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
+  # copies are checked next night. `8>&-`: a transfer outliving this run must not keep the lock.
+  if ! gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" \
+    >>"${pending}" 2>&1 8>&-; then
     tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
     status=1
   fi
-  listed="$(gcloud storage rsync --recursive --dry-run "${src}" "${dst}" 2>&1)" || return 1
+  # Pass 2 lists local files whose size or mtime differ from the cloud's, for repair below.
+  listed="$(gcloud storage rsync --recursive --dry-run "${src}" "${dst}" 2>&1 8>&-)" || return 1
   GE_CAS_PENDING="${pending}" GE_CAS_DIFFER="$(printf '%s\n' "${listed}" |
     sed -n 's|^Would copy \(gs://[^#]*\)#[0-9]* to file://\(.*\)$|\1	\2|p')" python3 - <<'PY' ||
 import datetime, hashlib, os, re, subprocess, sys, tempfile
