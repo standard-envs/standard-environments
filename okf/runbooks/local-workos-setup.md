@@ -177,6 +177,12 @@ command above for a different pair. Follow the
 [worktree runbook](isolated-worktree-dev-stack.md) for CORS and trial services.
 Do not run migrations against the shared database as part of auth setup.
 
+For trials, `mise run worker` loads the checkout's `.env` and maps
+`GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE` into the worker's admission signing setting.
+API and catalog processes use public publication trust. Local runner-image
+preparation uses the [production publisher connection](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher),
+while local job workflows remain on local Temporal.
+
 Open the chosen local origin, sign in, and confirm the account identity and
 Settings access. Check that it is the same account used on the hosted app,
 register personal model credentials, and verify sign-out. First login does not automatically
