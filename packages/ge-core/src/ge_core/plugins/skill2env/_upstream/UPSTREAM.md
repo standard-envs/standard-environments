@@ -21,6 +21,7 @@ GE modifications to the pinned snapshot:
 - `buildaudit.py` refuses external Dockerfile frontends and remote ADD sources before registry or Harbor calls; `validation.py` requires exact full Oracle credit. Terminal skill failures count even without creator attempts.
 - `pipeline.py` stops publication after cancellation and removes its newly copied task if cancellation arrives during the copy.
 - `generator.Dockerfile` pins the official Node multiarch index and signed Debian snapshot. GE-generated `generator-package.json` and `generator-package-lock.json` lock Codex 0.146.0 and native packages with npm integrity hashes; installation disables package scripts.
+- `cli.py` refuses local generation before creating run state or calling Docker. GE conversion belongs in its disposable VM runner because shared Docker builders have no per-job storage limit; the private pipeline remains available to that runtime.
 
 The default builder supports the locked Codex version; another version requires a trusted operator-provided image. Local image-ID binding prevents tag changes between inspection and credential use, but does not establish signed publisher provenance. Hosted image signing and shared publication review remain deferred. Local arm64 image build, CLI version and sandbox denial were verified with fake login bytes; no cloud resources were used.
 

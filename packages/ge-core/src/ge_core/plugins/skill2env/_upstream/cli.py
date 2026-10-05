@@ -41,8 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
     generate = subparsers.add_parser(
         "generate",
         description=(
-            "Generate host-validated Harbor tasks from every SKILL.md below "
-            "an input root"
+            "Local generation is disabled in GE. Use My Tasks with a disposable "
+            "VM; shared Docker daemons have no per-job build-storage limit."
         ),
     )
     generate.add_argument(
@@ -185,12 +185,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Dispatch the parsed command after checking generation limits."""
+    """Refuse local generation and dispatch supported publication commands."""
     args = build_parser().parse_args(argv)
     if args.command == "generate":
         _validate_generation_args(args)
-        _run_generate(args)
-        return
+        try:
+            _make_runner(args, None)
+        except ValueError as exc:
+            raise SystemExit(f"invalid generation settings: {exc}") from exc
+        raise SystemExit(
+            "Local Skill2Env generation requires a disposable VM with bounded disk. "
+            "Use Skill2Env in My Tasks configured for GE's disposable VM runner."
+        )
     if args.command == "submit":
         _run_submit(args)
         return
