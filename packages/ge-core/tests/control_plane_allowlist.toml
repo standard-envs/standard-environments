@@ -295,8 +295,8 @@ reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, remove
 module = "services/worker/src/ge_worker/main.py"
 function = "run"
 names = ["runner_work_dir"]
-host = "OPEN"
-reason = "the worker's Temporal host-queue marker and per-queue instance locks"
+host = "EH"
+reason = "host scope only: the host queue's marker and lock, made by a worker that serves `host`"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"

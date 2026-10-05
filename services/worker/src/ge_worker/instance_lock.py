@@ -1,5 +1,5 @@
-"""One process per exclusive task queue per work dir, held by a flock from startup.
-Two processes on one host queue race on its output trees; two on control, on Studio."""
+"""One process per host task queue per work dir, held by a flock from startup.
+Two processes on one host queue race on its output trees."""
 
 from __future__ import annotations
 
@@ -59,9 +59,11 @@ def _holder_pid(fd: int) -> int | None:
 def acquire_instance_locks(work_dir: Path, queues: Iterable[str]) -> InstanceLocks:
     """Take every queue's lock or none; raise `WorkerAlreadyRunning` on contention."""
     wanted = sorted(set(queues))
+    locks = InstanceLocks()
+    if not wanted:
+        return locks
     lock_dir = Path(work_dir) / LOCK_DIR_NAME
     lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    locks = InstanceLocks()
     try:
         for queue in wanted:
             path = lock_path(work_dir, queue)

@@ -117,12 +117,12 @@ class JobActivities:
         client: Client,
         temporal: TemporalSettings,
         *,
-        host_queue: str,
+        host_queue: str | None,
     ) -> None:
         self._service = service
         self._client = client
         self._temporal = temporal
-        #: This host's `ge_core.lanes.host_task_queue`, resolved once at startup.
+        #: This host's `ge_core.lanes.host_task_queue`; None with no host scope.
         self._host_queue = host_queue
 
     # -- one job's steps --------------------------------------------------------

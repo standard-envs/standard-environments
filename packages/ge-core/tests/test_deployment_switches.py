@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,16 @@ def test_the_prod_template_sets_every_prod_switch() -> None:
 def test_the_dev_template_sets_every_dev_switch() -> None:
     """The laptop template sets every required and dev-only row, at its value."""
     assert template_problems(dev_template(), present=DEV_SETS) == []
+
+
+def test_production_serves_no_host_queue() -> None:
+    """The hosted worker polls the shared and control queues only: a host queue keeps
+    its marker, locks and run trees on the worker's own disk."""
+    row = next(row for row in DEPLOYMENT_SWITCHES if row.env == "GE_WORKER_SERVES")
+    assert row.intent is SwitchIntent.PROD_ONLY
+    assert row.prod_value is not None
+    assert json.loads(row.prod_value) == ["shared", "control"]
+    assert prod_template()["GE_WORKER_SERVES"] == row.prod_value
 
 
 def test_a_switch_off_somewhere_says_why() -> None:

@@ -116,6 +116,15 @@ def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
     assert task_queue_for("gcpbatch", temporal, host) == "ge-runs"
 
 
+def test_a_host_lane_job_cannot_be_routed_without_a_host_queue() -> None:
+    """A process that serves no host scope (the hosted control plane) has no host
+    queue: routing a host-lane job there fails naming the lane, shared lanes route."""
+    temporal = TemporalSettings()
+    assert task_queue_for("gcpbatch", temporal, None) == "ge-runs"
+    with pytest.raises(KeyError, match="docker.*host"):
+        task_queue_for("docker", temporal, None)
+
+
 def test_the_host_queue_follows_the_work_dir_not_the_hostname(
     tmp_path, monkeypatch
 ) -> None:
