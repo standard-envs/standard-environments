@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T17:53:59Z"
-  method: "Read local launch retirement, cancellation fencing, rotation retry and pinned sidecar staging against code. Exact-HEAD production overlay failed 13 new test cases and passed two controls; restored fixes passed 427 targeted tests, with two Docker tests deselected. Three changed production files passed mypy; no Docker or cloud execution was performed."
+  at: "2026-10-05T18:00:36Z"
+  method: "Local configuration fixture (2026-10-05): read the pinned-sidecar requirement against Skill2EnvSettings.missing and the existing lifecycle paragraph. The old incomplete fixture failed while two package/routing controls passed; all three pass with an explicit pinned sidecar and a missing-sidecar refusal assertion. Production behavior is unchanged. No new Docker or cloud execution is attested. Earlier: Read local launch retirement, cancellation fencing, rotation retry and pinned sidecar staging against code. Exact-HEAD production overlay failed 13 new test cases and passed two controls; restored fixes passed 427 targeted tests, with two Docker tests deselected. Three changed production files passed mypy; no Docker or cloud execution was performed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -50,3 +50,5 @@ The configured Batch factory supplies no phase-admission callback. Mock coverage
 A teardown failure persists the intended terminal outcome as `cleanup_status` while the handle remains running without a completion timestamp. The supervisor attempts owned-resource teardown even when login finalization fails; stopped-runtime status retries both steps without relaunching a phase. A validated rotation is durably copied to `rotation-pending.json` before removing `auth.json`, then published to `rotated.json`. If even the pending-copy write fails, cleanup retains the mounted filename as the sole validated recovery copy while removing owned Docker resources; status retries finalization before a terminal receipt. Cancellation and terminal publication share the admission lock, and accepted cancellation replaces a pending success outcome. A stale cancellation status read is rechecked under that lock before its marker can be accepted. Mock regressions cover transient finalizer and Docker failures, recovery and active-process refusal.
 
 The sandbox probe inherits the creator job label and mounts only `NOT_A_CREDENTIAL` canary bytes. A mocked command inspection verifies both facts; native login is never used by the probe.
+
+The package configuration test supplies an immutable sidecar reference to `Skill2EnvSettings.missing`, matching the deployment setting used by local readiness. It also asserts that omitting the sidecar reports `egress_sidecar_image`; local execution still requires no cloud identity.

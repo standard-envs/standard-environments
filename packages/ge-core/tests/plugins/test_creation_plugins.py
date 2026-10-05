@@ -6,14 +6,18 @@ from ge_core.config import Settings, Skill2EnvSettings
 
 
 def test_local_conversion_configuration_needs_no_cloud_authority():
-    """Explicit local conversion requires an immutable creator and isolation policy."""
+    """Local conversion requires immutable creator and sidecar images plus isolation."""
     config = Skill2EnvSettings(
         enabled=True,
         backend="docker",
         codex_image="sha256:" + "a" * 64,
         isolation_policy_version="1",
     )
-    assert config.missing() == []
+    assert config.missing() == ["egress_sidecar_image"]
+    assert (
+        config.missing(egress_sidecar_image="example.invalid/egress@sha256:" + "b" * 64)
+        == []
+    )
 
 
 def test_local_conversion_routing_is_explicit(tmp_path):
