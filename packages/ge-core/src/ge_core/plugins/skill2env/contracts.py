@@ -97,6 +97,7 @@ class SkillSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     source_kind: Literal["github", "upload", "skillhub"]
     source_url: str | None = None
+    original_source_url: str | None = None
     source_revision: str | None = None
     skill_path: str
     name: str
