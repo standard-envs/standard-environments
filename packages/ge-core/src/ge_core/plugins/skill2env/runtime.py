@@ -32,9 +32,12 @@ from ge_core.plugins.skill2env.gcp_runner import (
     object_name,
 )
 
+MAX_HANDOFF_FILES = MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1
+MAX_HANDOFF_BYTES = MAX_VARIANTS * MAX_CANDIDATE_BYTES + 64 * 1024
+
 # Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
 MAX_CANDIDATE_ARCHIVE_BYTES = (
-    MAX_CANDIDATE_BYTES + MAX_CANDIDATE_FILES * 8192 + tarfile.RECORDSIZE
+    MAX_HANDOFF_BYTES + MAX_HANDOFF_FILES * 8192 + tarfile.RECORDSIZE
 ) * 101 // 100 + 64
 
 
@@ -48,7 +51,9 @@ def archive_candidates(root: Path) -> bytes:
     """Export bounded regular files after authoring containers stop."""
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as archive:
-        for path in iter_regular_tree(root):
+        for path in iter_regular_tree(
+            root, max_files=MAX_HANDOFF_FILES, max_bytes=MAX_HANDOFF_BYTES
+        ):
             archive.add(
                 path, arcname=path.relative_to(root).as_posix(), recursive=False
             )
@@ -66,7 +71,7 @@ def extract_candidates(data: bytes, root: Path) -> None:
         for entry in archive:
             count += 1
             expanded += entry.size
-            if count > MAX_CANDIDATE_FILES or expanded > MAX_CANDIDATE_BYTES:
+            if count > MAX_HANDOFF_FILES or expanded > MAX_HANDOFF_BYTES:
                 raise ValueError("candidate archive exceeds extraction limits")
             path = Path(entry.name)
             if (

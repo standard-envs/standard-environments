@@ -208,8 +208,8 @@ def test_incompressible_candidate_roundtrip_accounts_for_archive_overhead(
     """Payloads at the expanded limit remain valid after tar and gzip framing."""
     monkeypatch.setattr(contracts, "MAX_CANDIDATE_BYTES", 4096)
     monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 3)
-    monkeypatch.setattr(runtime, "MAX_CANDIDATE_BYTES", 4096)
-    monkeypatch.setattr(runtime, "MAX_CANDIDATE_FILES", 3)
+    monkeypatch.setattr(runtime, "MAX_HANDOFF_BYTES", 4096)
+    monkeypatch.setattr(runtime, "MAX_HANDOFF_FILES", 3)
     monkeypatch.setattr(runtime, "MAX_CANDIDATE_ARCHIVE_BYTES", 32768, raising=False)
     source = tmp_path / "source"
     source.mkdir()
@@ -241,7 +241,7 @@ def test_expanded_payload_cap_remains_independent(tmp_path, monkeypatch):
     source.mkdir()
     (source / "payload").write_bytes(b"x" * 2048)
     data = runtime.archive_candidates(source)
-    monkeypatch.setattr(runtime, "MAX_CANDIDATE_BYTES", 1024)
+    monkeypatch.setattr(runtime, "MAX_HANDOFF_BYTES", 1024)
     assert len(data) < runtime.MAX_CANDIDATE_ARCHIVE_BYTES
     with pytest.raises(ValueError, match="extraction limits"):
         runtime.extract_candidates(data, tmp_path / "destination")

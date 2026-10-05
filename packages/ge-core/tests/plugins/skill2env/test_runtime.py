@@ -699,14 +699,14 @@ async def test_runtime_publishes_valid_same_account_rotation(
     )
 
 
-def test_candidate_extraction_uses_validator_entry_cap(tmp_path):
+def test_candidate_extraction_uses_validator_entry_cap(tmp_path, monkeypatch):
     """An archive above the validator's entry cap cannot enter the validation VM."""
-    from ge_core.plugins.skill2env.contracts import MAX_CANDIDATE_FILES
-    from ge_core.plugins.skill2env.runtime import extract_candidates
+    from ge_core.plugins.skill2env import runtime
 
+    monkeypatch.setattr(runtime, "MAX_HANDOFF_FILES", 2)
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for index in range(MAX_CANDIDATE_FILES + 1):
+        for index in range(runtime.MAX_HANDOFF_FILES + 1):
             entry = tarfile.TarInfo(str(index))
             entry.type = tarfile.DIRTYPE
             archive.addfile(entry)
@@ -757,15 +757,17 @@ def test_candidate_traversal_stops_when_the_shared_entry_cap_is_exceeded(
 def test_engine_and_archive_share_candidate_tree_refusals(
     tmp_path, monkeypatch, violation
 ):
-    """The validator and exporter enforce the same tree acceptance boundary."""
-    from ge_core.plugins.skill2env import contracts, engine
+    """Per-task and aggregate limits independently refuse oversized or linked trees."""
+    from ge_core.plugins.skill2env import contracts, engine, runtime
 
     for index in range(3):
         (tmp_path / str(index)).write_bytes(b"bounded")
     if violation == "count":
         monkeypatch.setattr(contracts, "MAX_CANDIDATE_FILES", 2)
+        monkeypatch.setattr(runtime, "MAX_HANDOFF_FILES", 2)
     elif violation == "bytes":
         monkeypatch.setattr(contracts, "MAX_CANDIDATE_BYTES", 5)
+        monkeypatch.setattr(runtime, "MAX_HANDOFF_BYTES", 5)
     else:
         (tmp_path / "link").symlink_to(tmp_path / "0")
     for validate in (engine.validate_regular_tree, archive_candidates):
@@ -832,3 +834,49 @@ def test_secured_harbor_refuses_incomplete_or_exceptional_trials(
         config.environment.import_path
         == "ge_core.harbor.source_environment:SourceDockerEnvironment"
     )
+
+
+def test_multi_candidate_handoff_roundtrip_preserves_two_large_tasks(tmp_path):
+    """Two valid 80 MiB variants survive the production inventory archive handoff."""
+    import hashlib
+
+    from ge_core.plugins.skill2env.contracts import validate_regular_tree
+
+    job = uuid4()
+    source = tmp_path / "candidates"
+    source.mkdir()
+    attempts = []
+    for variant in range(2):
+        name = f"generation-{job.hex}-v{variant}"
+        root = source / name
+        (root / "environment").mkdir(parents=True)
+        (root / "task.toml").write_text("version='1.0'\n")
+        with (root / "environment" / "data.bin").open("wb") as payload:
+            payload.write(b"seeded task data")
+            payload.truncate(80 * 1024**2)
+        validate_regular_tree(root)
+        attempts.append(
+            {"variant": variant, "task_name": name, "status": "candidate", "path": name}
+        )
+    inventory = {
+        "job_id": str(job),
+        "owner_id": "alice",
+        "source_bundle_digest": "a" * 64,
+        "attempts": attempts,
+    }
+    (source / "inventory.json").write_text(json.dumps(inventory))
+    target = tmp_path / "extracted"
+    extract_candidates(archive_candidates(source), target)
+    assert json.loads((target / "inventory.json").read_text()) == inventory
+    for attempt in attempts:
+        root = target / attempt["path"]
+        validate_regular_tree(root)
+        assert (root / "environment" / "data.bin").stat().st_size == 80 * 1024**2
+        for path in (source / attempt["path"]).rglob("*"):
+            if path.is_file():
+                relative = path.relative_to(source)
+                with path.open("rb") as before, (target / relative).open("rb") as after:
+                    assert (
+                        hashlib.file_digest(before, "sha256").digest()
+                        == hashlib.file_digest(after, "sha256").digest()
+                    )
