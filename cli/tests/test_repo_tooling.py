@@ -146,6 +146,18 @@ def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
         shutil.rmtree(expected, ignore_errors=True)
 
 
+def test_the_verifier_example_writes_its_output_outside_the_checkout() -> None:
+    """The README's self-check is throwaway output: it goes to a folder under
+    `~/.cache` that the reader makes first, so Docker does not create it as root."""
+    readme = (
+        Path(__file__).parents[2] / "images" / "verifier" / "README.md"
+    ).read_text()
+    scratch = "~/.cache/ge-verifier-example"
+
+    assert f"-v {scratch}:/logs/verifier" in readme
+    assert readme.index(f"mkdir -p {scratch}") < readme.index(f"-v {scratch}:")
+
+
 def test_the_suite_lock_makes_its_own_private_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

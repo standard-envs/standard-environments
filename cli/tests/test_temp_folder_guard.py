@@ -33,7 +33,9 @@ TEMPFILE_CALLS = frozenset(
         "NamedTemporaryFile",
         "TemporaryFile",
         "SpooledTemporaryFile",
+        "mktemp",
         "gettempdir",
+        "gettempdirb",
     }
 )
 #: `/tmp`, `/var/tmp` or `/private/tmp` as a path, not the tail of a longer one.
@@ -44,6 +46,8 @@ MKTEMP = re.compile(
     r"(?:(?:sudo|command|exec|env)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
     r"mktemp\b([^\n;|&)`]*)"
 )
+#: `$TMPDIR` read as a path: the caller's temp folder, which is the OS one by default.
+TMPDIR_USE = re.compile(r"\$\{?TMPDIR\b")
 #: Node's `os.tmpdir()`, which names the OS temp folder.
 JS_TMPDIR = re.compile(r"\btmpdir\(")
 
@@ -90,8 +94,6 @@ def kind(path: str, text: str = "") -> str | None:
 def _names_a_folder(arguments: str) -> bool:
     """Whether a `mktemp` call says where its file goes: `-p`, `--tmpdir=` or a
     template with a folder in it."""
-    if re.search(r"\bTMPDIR\b", arguments):
-        return False  # the OS temp folder by another name
     words = arguments.replace('"', " ").replace("'", " ").split()
     flagged = any(w == "-p" or w.startswith(("--tmpdir=", "-p/")) for w in words)
     return flagged or any("/" in w for w in words if not w.startswith("-"))
@@ -155,14 +157,16 @@ def _folderless_tempfile_calls(text: str) -> list[tuple[int, str]]:
 
 
 def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
-    """Each `(line, name)` where *text* names the OS temp folder (`/tmp`), calls
-    `mktemp` or Python `tempfile` without a folder, or Node's `tmpdir()`."""
+    """Each `(line, name)` where *text* names the OS temp folder (`/tmp`, `$TMPDIR`,
+    Node's `tmpdir()`) or calls `mktemp` or Python `tempfile` without a folder."""
     found = []
     for number, line in _read_lines(text, file_kind):
         if TMP_PATH.search(line):
             found.append((number, "/tmp"))
         if any(not _names_a_folder(m.group(1)) for m in MKTEMP.finditer(line)):
             found.append((number, "mktemp"))
+        if file_kind != "js" and TMPDIR_USE.search(line):
+            found.append((number, "TMPDIR"))
         if file_kind == "js" and JS_TMPDIR.search(line):
             found.append((number, "tmpdir"))
     if file_kind == "python":
@@ -246,8 +250,14 @@ def test_every_outside_row_still_matches_and_says_where_it_runs() -> None:
         ("Working files never go under `/tmp`.\n", "doc", []),
         ("```bash\ncurl -o /tmp/out https://example.test\n```\n", "doc", ["/tmp"]),
         ("~~~sh\ncurl -o /tmp/out https://example.test\n~~~\n", "doc", ["/tmp"]),
-        ('work="$(mktemp -d "${TMPDIR}/ge.XXXXXX")"\n', "code", ["mktemp"]),
-        ('work="$(mktemp -p "$TMPDIR")"\n', "code", ["mktemp"]),
+        ('work="$(mktemp -d "${TMPDIR}/ge.XXXXXX")"\n', "code", ["TMPDIR"]),
+        ('work="$(mktemp -p "$TMPDIR")"\n', "code", ["TMPDIR"]),
+        ('curl -o "$TMPDIR/out" https://example.test\n', "code", ["TMPDIR"]),
+        ('root="${TMPDIR:-${HOME}/.cache/ge}"\n', "code", ["TMPDIR"]),
+        ('TMPDIR="${HOME}/.cache/ge-gate-tmp" make test\n', "code", []),
+        ("Environment=TMPDIR=/var/lib/ge-builder/scratch\n", "code", []),
+        ("import tempfile\nname = tempfile.mktemp()\n", "python", ["tempfile"]),
+        ("import tempfile\nroot = tempfile.gettempdirb()\n", "python", ["tempfile"]),
         (
             "import tempfile\nwith tempfile.TemporaryDirectory(prefix='ge-') as d:\n"
             "    pass\n",

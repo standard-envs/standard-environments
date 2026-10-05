@@ -11,6 +11,8 @@ p="${TLS_SECRET_PREFIX}"
 # Key material passes through here: a private folder this script owns, removed on exit.
 umask 077
 mkdir -p "${HOME}/.cache/ge-ops"
+# A killed run cannot run its trap: clear what one left more than an hour ago.
+find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mmin +60 -exec rm -rf {} +
 work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
