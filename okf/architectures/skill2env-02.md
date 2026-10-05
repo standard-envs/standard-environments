@@ -16,6 +16,7 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/plugins/skill2env/test_intake_snapshot_fidelity.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_fourth_wave.py"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
   - "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
@@ -52,3 +53,7 @@ On 2026-10-05, the intake layer was restacked onto merged #678 with prior regist
 The matching-refs pagination finding was invalid: the documented endpoint has no page or per_page parameters. A live torvalds/linux tags/v6 response returned 164 references without a Link header, and the actual bounded resolver retained all 164; pagination machinery was not added.
 
 Ancestor licenses discovered inside a selected collection use repository-relative paths under source-licenses, matching licenses downloaded from outside that selection. Real-storage regressions for one- and two-level collection paths failed on the prior source and pass with the correction, retaining repository, collection and child license bytes; uploads keep their existing paths.
+
+Metadata spool open, write and read failures now produce actionable intake refusals. Final GitHub admission uses the already verified download-byte budget without filesystem stats on the API event loop. ZIP snapshots retain explicit empty directories, count them within the existing aggregate entry limit, and refuse directory collisions with injected licenses before copying or persistence. Ancestor THIRD_PARTY_NOTICES files survive GitHub and ZIP intake verbatim.
+
+SkillHub previews retain the catalog author URL in optional original_source_url while source_url and source_revision continue to identify the pinned NVIDIA mirror. Catalog licenses are stripped and blank values become unknown before preview overrides. All 15 new regression cases fail on published 877bbc492 and pass unchanged with these corrections; round-trip cases use actual local content-addressed storage. These checks cover intake and attribution, not a fresh hosted conversion or solver trial.

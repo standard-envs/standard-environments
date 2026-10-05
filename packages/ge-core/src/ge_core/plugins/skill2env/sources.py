@@ -43,6 +43,7 @@ _MAX_PATH_BYTES = 512
 _MAX_PATH_COMPONENT_BYTES = 255
 _MAX_PATH_DEPTH = 32
 _GITHUB_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
+_LICENSE_NAMES = ("LICENSE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES")
 
 
 class _GitHubNotFound(ValueError):
@@ -189,15 +190,23 @@ async def _spool_io[T](operation: Callable[[], T]) -> T:
     return result
 
 
+async def _json_inventory(client: httpx.AsyncClient, url: str) -> dict | list:
+    """Read bounded GitHub metadata and map disk failures to intake refusals."""
+    try:
+        async with _intake_directory() as temporary:
+            path = temporary / "metadata.json"
+            await _read_url(client, url, MAX_UPLOAD_BYTES, path)
+            return await asyncio.to_thread(_load_json_metadata, path)
+    except OSError:
+        raise ValueError("GitHub metadata could not be spooled") from None
+
+
 async def _json_url(client: httpx.AsyncClient, url: str) -> dict:
-    """Parse bounded GitHub inventory metadata from its temporary disk spool."""
-    async with _intake_directory() as temporary:
-        path = temporary / "metadata.json"
-        await _read_url(client, url, MAX_UPLOAD_BYTES, path)
-        payload = await asyncio.to_thread(_load_json_metadata, path)
-        if not isinstance(payload, dict):
-            raise ValueError("GitHub returned invalid repository metadata")
-        return payload
+    """Require an object from the bounded metadata inventory."""
+    payload = await _json_inventory(client, url)
+    if not isinstance(payload, dict):
+        raise ValueError("GitHub returned invalid repository metadata")
+    return payload
 
 
 def _load_json_metadata(path: Path) -> dict | list:
@@ -217,10 +226,7 @@ async def _matching_refs(client: httpx.AsyncClient, url: str) -> list[str]:
     # Review note: GitHub matching-refs documents no page or per_page parameters.
     # https://docs.github.com/en/rest/git/refs#list-matching-references
     # A live tags/v6 response returned 164 refs with no Link header; all were retained.
-    async with _intake_directory() as temporary:
-        path = temporary / "refs.json"
-        await _read_url(client, url, MAX_UPLOAD_BYTES, path)
-        payload = await asyncio.to_thread(_load_json_metadata, path)
+    payload = await _json_inventory(client, url)
     if not isinstance(payload, list) or len(payload) > MAX_SOURCE_FILES:
         raise ValueError("GitHub returned an oversized or invalid ref inventory")
     if any(
@@ -356,7 +362,7 @@ async def preview_github(
                         PurePosixPath(entry.get("path", "")).parent in ancestors
                         and PurePosixPath(entry.get("path", ""))
                         .name.upper()
-                        .startswith(("LICENSE", "COPYING", "NOTICE"))
+                        .startswith(_LICENSE_NAMES)
                     )
                     or str(entry.get("path", "")).startswith(_license_prefixes)
                 )
@@ -433,15 +439,14 @@ async def preview_github(
                     )
             except OSError:
                 raise ValueError("GitHub source could not be spooled") from None
-        if (
-            sum(path.stat().st_size for path in files.values()) > MAX_SOURCE_BYTES
-            or len(files) > MAX_SOURCE_FILES
-        ):
+        if budget < 0 or len(files) > MAX_SOURCE_FILES:
             raise ValueError("skill folder exceeds its source limits")
         return await _snapshots(storage, files, "github", url, revision, folder)
 
 
-def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
+def _extract_upload(
+    data: bytes | Path, root: Path
+) -> tuple[dict[str, Path], frozenset[PurePosixPath]]:
     """Expand bounded members without executing files or trusting their path layout."""
     if isinstance(data, bytes):
         archive_path = root / "upload.zip"
@@ -453,6 +458,7 @@ def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
     if archive_path.stat().st_size > MAX_UPLOAD_BYTES:
         raise ValueError("skill ZIP exceeds 32 MiB")
     files: dict[str, Path] = {}
+    directories: set[PurePosixPath] = set()
     try:
         with zipfile.ZipFile(archive_path) as archive:
             entries = archive.infolist()
@@ -475,6 +481,7 @@ def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
                 if entry.flag_bits & 1:
                     raise ValueError("encrypted skill ZIPs are unsupported")
                 if entry.is_dir():
+                    directories.add(PurePosixPath(relative))
                     continue
                 total += entry.file_size
                 if total > MAX_SOURCE_BYTES:
@@ -497,7 +504,7 @@ def _extract_upload(data: bytes | Path, root: Path) -> dict[str, Path]:
     # already becomes this actionable ValueError, as the real-archive test proves.
     except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, zlib.error) as exc:
         raise ValueError("upload a valid unencrypted skill ZIP") from exc
-    return files
+    return files, frozenset(directories)
 
 
 async def preview_upload(
@@ -506,8 +513,10 @@ async def preview_upload(
     """Extract a bounded disk-spooled ZIP into separate immutable skill snapshots."""
     # Bytes support local callers; HTTP intake passes its bounded disk spool.
     async with _intake_directory() as root:
-        files = await asyncio.to_thread(_extract_upload, data, root)
-        return await _snapshots(storage, files, "upload", None, None, "")
+        files, directories = await asyncio.to_thread(_extract_upload, data, root)
+        return await _snapshots(
+            storage, files, "upload", None, None, "", source_directories=directories
+        )
 
 
 def _metadata(path: Path) -> dict[str, str]:
@@ -573,10 +582,16 @@ def _metadata(path: Path) -> dict[str, str]:
     }
 
 
-def _snapshot_roots(files: dict[str, Path]) -> list[PurePosixPath]:
+def _snapshot_roots(
+    files: dict[str, Path], source_directories: frozenset[PurePosixPath] = frozenset()
+) -> list[PurePosixPath]:
     """Bound discovery and reject conflicting path layouts before any storage write."""
     names = {PurePosixPath(name) for name in files}
-    if any(parent in names for name in names for parent in name.parents):
+    if names & source_directories or any(
+        parent in names
+        for name in names | source_directories
+        for parent in name.parents
+    ):
         raise ValueError("source file paths collide with directories")
     roots = sorted(name.parent for name in names if name.name == "SKILL.md")
     if not roots:
@@ -594,6 +609,7 @@ def _prepare_snapshot(
     remaining_staging_bytes: int,
     remaining_staging_entries: int,
     folder: str,
+    source_directories: frozenset[PurePosixPath] = frozenset(),
 ) -> tuple[dict[str, str], str, int, int, int]:
     """Copy one skill within the remaining staging budget away from the event loop."""
     from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
@@ -613,7 +629,7 @@ def _prepare_snapshot(
         if (
             license_path.parent != root
             and root.is_relative_to(license_path.parent)
-            and license_path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+            and license_path.name.upper().startswith(_LICENSE_NAMES)
         ):
             origin = "/".join(part for part in (folder, name) if part)
             _include_license(selected, f"source-licenses/{origin}", content)
@@ -623,15 +639,26 @@ def _prepare_snapshot(
     if size_bytes > remaining_staging_bytes:
         raise ValueError("source exceeds the aggregate snapshot staging byte limit")
     directories = {
-        parent
-        for name in selected
-        for parent in PurePosixPath(name).parents
-        if parent != PurePosixPath(".")
+        path.relative_to(root)
+        for path in source_directories
+        if path != root and path.is_relative_to(root)
     }
+    directories.update(
+        parent
+        for path in {*(PurePosixPath(name) for name in selected), *directories}
+        for parent in path.parents
+        if parent != PurePosixPath(".")
+    )
+    if any(PurePosixPath(name) in directories for name in selected):
+        raise ValueError("source license path collides with a selected directory")
     staged_entries = len(selected) + len(directories)
     if staged_entries > remaining_staging_entries:
         raise ValueError("source exceeds the aggregate snapshot staging entry limit")
     _metadata(selected["SKILL.md"])
+    for relative_directory in sorted(directories):
+        directory.joinpath(*safe_path(str(relative_directory)).parts).mkdir(
+            parents=True, exist_ok=True
+        )
     for name, content in selected.items():
         path = directory.joinpath(*safe_path(name).parts)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -657,9 +684,11 @@ async def _snapshots(
     url: str | None,
     revision: str | None,
     folder: str,
+    *,
+    source_directories: frozenset[PurePosixPath] = frozenset(),
 ) -> list[SkillSource]:
     """Validate every discovered skill before beginning immutable persistence."""
-    roots = await asyncio.to_thread(_snapshot_roots, files)
+    roots = await asyncio.to_thread(_snapshot_roots, files, source_directories)
     sources: list[SkillSource] = []
     async with AsyncExitStack() as stack:
         prepared = []
@@ -682,6 +711,7 @@ async def _snapshots(
                 remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
                 remaining_staging_entries=MAX_SOURCE_FILES - staged_entries,
                 folder=folder,
+                source_directories=source_directories,
             )
             staged_bytes += size_bytes
             staged_entries += entry_count
@@ -741,7 +771,7 @@ def _parse_catalog(inventory: Path, revision: str) -> list[dict]:
                         "path": path,
                         "name": item["skill_id"],
                         "description": "",
-                        "license": item["license"],
+                        "license": item["license"].strip() or "unknown",
                         "source_url": item["source_link"],
                         "source_revision": revision,
                     }
@@ -820,6 +850,12 @@ async def preview_skillhub(storage: ObjectStorage, path: str) -> list[SkillSourc
         ),
     )
     return [
-        source.model_copy(update={"source_kind": "skillhub", "license": row["license"]})
+        source.model_copy(
+            update={
+                "source_kind": "skillhub",
+                "license": row["license"],
+                "original_source_url": row["source_url"],
+            }
+        )
         for source in sources
     ]
