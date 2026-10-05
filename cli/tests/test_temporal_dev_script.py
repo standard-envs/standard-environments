@@ -34,8 +34,11 @@ def test_temporal_dev_refuses_unsupported_operating_system(tmp_path: Path) -> No
     assert result.stderr == "unsupported Temporal CLI operating system: Darwin\n"
 
 
-def _linux_run(tmp_path: Path, home: Path) -> subprocess.CompletedProcess[str]:
-    """Run the script as Linux x86_64 with fake download tools that log their calls."""
+def _linux_run(
+    tmp_path: Path, home: Path, *, failing: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the script as Linux x86_64 with fake download tools that log their calls;
+    *failing* names one more tool to replace with a command that exits 1."""
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     tools = {
@@ -47,6 +50,8 @@ def _linux_run(tmp_path: Path, home: Path) -> subprocess.CompletedProcess[str]:
         ),
         "tar": "printf '#!/usr/bin/env bash\\n' >\"$4/temporal\"",
     }
+    if failing:
+        tools[failing] = "exit 1"
     for name, body in tools.items():
         (fake_bin / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
         (fake_bin / name).chmod(0o755)
@@ -90,13 +95,9 @@ def test_a_staging_folder_that_cannot_be_made_stops_the_download(
 ) -> None:
     """A failed `mktemp` ends the run; it must not go on to fetch into `/`."""
     home = tmp_path / "home"
-    staging = home / ".cache" / "ge-temporal-dev"
-    staging.mkdir(parents=True)
-    staging.chmod(0o500)
-    try:
-        result = _linux_run(tmp_path, home)
-    finally:
-        staging.chmod(0o700)
+    home.mkdir()
+
+    result = _linux_run(tmp_path, home, failing="mktemp")
 
     assert result.returncode != 0
     assert not (tmp_path / "calls" / "curl").exists()
