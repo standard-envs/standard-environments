@@ -19,7 +19,7 @@ cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
 hour="${GE_BACKUP_HOUR:-4}"
 
 search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql; do
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
   found="$(command -v "${tool}")" || {
     echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
     exit 2
@@ -38,6 +38,7 @@ for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}"; do
   name="${pair%%:*}" folder="${pair#*:}"
   if [[ -z "${!name:-}" ]]; then
     (umask 077 && mkdir -p "${folder}")
+    chmod 700 "${folder}" # an existing folder keeps its mode under mkdir -p
   elif [[ ! -d "${folder}" ]]; then
     echo "note: ${folder} does not exist now; each run logs and fails until it does" >&2
   fi

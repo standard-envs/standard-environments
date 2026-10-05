@@ -27,8 +27,8 @@ covers:
   - "infra/control-plane/scripts/grant_db_dump.sql"
 verified:
   by: "claude/local-db-backups"
-  at: "2026-10-05T00:13:46Z"
-  method: "Read against infra/db-dumps/{dump,nightly,install-backup-agent}.sh; test_a_run_killed_while_publishing_leaves_a_matching_pair fails on a two-mv publish and passes on the pointer swap; damaged-copy, private-copy and 0700-folder tests red then green (22 passed); a real CAS prefix probe: an unchanged second rsync copied 0 files and a truncated file was re-copied. Earlier: Read against infra/db-dumps/{dump,nightly,install-backup-agent,restore}.sh, db_dumps.tf, grant_db_dump.sql and mise.toml db-dumps tasks; test_db_dump_script (10, real PostgreSQL 18 cluster; 7 red on the old script) and test_db_backup_agent_script (8) green; terraform test 12 passed; live plan 1 add, 2 destroy (empty bucket and its IAM); live check: the dump role exists but grant_db_dump.sql was never applied (no SELECT). Earlier: Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
+  at: "2026-10-05T01:41:48Z"
+  method: "Read against infra/db-dumps/{dump,nightly,install-backup-agent}.sh; lock, post-swap SIGTERM, existing-folder 0700 and python3-on-PATH tests red then green (34 passed with restore); ADC step checked against cloud-sql-database-cutover.md section 2 (application-default login --impersonate-service-account). Earlier: Read against infra/db-dumps/{dump,nightly,install-backup-agent}.sh; test_a_run_killed_while_publishing_leaves_a_matching_pair fails on a two-mv publish and passes on the pointer swap; damaged-copy, private-copy and 0700-folder tests red then green (22 passed); a real CAS prefix probe: an unchanged second rsync copied 0 files and a truncated file was re-copied. Earlier: Read against infra/db-dumps/{dump,nightly,install-backup-agent,restore}.sh, db_dumps.tf, grant_db_dump.sql and mise.toml db-dumps tasks; test_db_dump_script (10, real PostgreSQL 18 cluster; 7 red on the old script) and test_db_backup_agent_script (8) green; terraform test 12 passed; live plan 1 add, 2 destroy (empty bucket and its IAM); live check: the dump role exists but grant_db_dump.sql was never applied (no SELECT). Earlier: Attestation only (parity lane C, 2026-09-30): build_hosted_image.py gained _stage_clis, called only from the control-plane staging; the db-dump row and staging this runbook uses are unchanged. Earlier: #533 second review (2026-09-29): the Alembic head is read from the finished dump, not a query before it (test_the_head_is_the_one_inside_the_dump), and the stale alert is a 2-hour lookback held 24 hours so a never-seen series waits a day (tftest assert on the stale duration), both red then green; the control-plane note links this runbook. Earlier: #533 review (2026-09-29): restore.sh refuses a non-loopback server (test_only_a_local_server_is_restored_into), the alert queries use local.db_dump_job_name (test_the_alerts_watch_the_job_terraform_names), step 2 expects one account; red then green. Earlier: Opus review (2026-09-29): a named db_dump_image now requires alert_email (tftest a_job_without_an_alert_address_is_refused); pull.sh takes its bucket only from the agent, which reads terraform output db_dump_bucket, prints gcloud's error on a failed copy and writes with umask 077; restore.sh and db-dumps:restore restore only into a new ge_test_* database; test_db_dump_pull_script and test_db_dump_restore_script red then green. Earlier: Written against db_dumps.tf, grant_db_dump.sql, infra/db-dumps/{dump,pull,install-pull-agent}.sh, images/db-dump/Dockerfile and the db-dump row in build_hosted_image.py. terraform test (15 runs, 6 new) passes; test_db_dump_script (10, on a throwaway PostgreSQL 18 cluster migrated to Alembic head with Cloud SQL's role names) and test_db_dump_pull_script (9) are red on main and green here. The image was built on beast without a push: pg_dump 18.4 (18.4-1.pgdg13+1), cloud-sql-proxy 2.25.0, uid 65532. One production dump taken read-only as the runtime user during planning was 50.6 MB (gzip) in 12 s and restored cleanly. Nothing applied: the bucket, job and grant do not exist yet."
   status: pass
 stale_after: "2027-10-04"
 related:
@@ -50,7 +50,9 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    SHA-256, table count, Alembic head read from the dump itself). Each night writes both into a
    new hidden generation folder; only after every check passes does one rename point `current`
    at it, so the dump and manifest always change together, and older generations are then
-   removed. A failed or killed night leaves the previous good pair in place.
+   removed. A run that fails or stops before the swap leaves the previous good pair in place;
+   one that stops after it leaves tonight's pair. One run at a time holds the folder
+   (`.ge-backup.lock`); a second refuses.
 2. **Run data:** `gcloud storage rsync --recursive` copies objects in `gs://<project>-cas` that
    `~/Backups/ge-cas` lacks, and re-copies a local file whose size or modification time no
    longer matches (a damaged copy). It never deletes a local copy, so a mistaken delete in the
@@ -90,18 +92,28 @@ this Mac is the copy that survives that.
      -v migrator_user=ge-dev-migrator@general-envs-poc-20260824.iam \
      -f infra/control-plane/scripts/grant_db_dump.sql
    ```
+
+   Section 2 points your application-default credentials at the migrator; put them back with
+   a plain `gcloud auth application-default login` before step 2, since only your own login may
+   impersonate the dump account.
 2. `mise run db-dumps:install` reads the instance, dump account and database user from
    `terraform output`, copies `dump.sh` and `nightly.sh` to
    `~/Library/Application Support/ge-backup/` (a branch switch does not change what runs; rerun
    the install after either script changes), creates `~/Backups/ge-db` and `~/Backups/ge-cas`,
    and loads `com.general-environments.ge-backup`. It needs `gcloud`, `cloud-sql-proxy` (from
-   mise), `pg_dump`, `pg_restore` and `psql` on PATH and refuses otherwise.
+   mise), `pg_dump`, `pg_restore`, `psql` and `python3` on PATH and refuses otherwise.
 3. Run it once now with `mise run db-dumps:run`, then read `~/Library/Logs/ge-backup.log`.
    The first CAS copy downloads the whole bucket; later nights copy only new objects.
 
 For an external drive, install with `GE_DB_DUMP_DEST=/Volumes/<drive>/ge-db` and
 `GE_BACKUP_CAS_DEST=/Volumes/<drive>/ge-cas`; `GE_BACKUP_HOUR` moves the schedule. Remove the
-agent with `launchctl bootout gui/$(id -u)/com.general-environments.ge-backup`.
+agent, so it does not load again at the next login, with:
+
+```sh
+launchctl bootout gui/$(id -u)/com.general-environments.ge-backup
+rm ~/Library/LaunchAgents/com.general-environments.ge-backup.plist
+rm -r ~/Library/Application\ Support/ge-backup
+```
 
 ## Restore a dump
 

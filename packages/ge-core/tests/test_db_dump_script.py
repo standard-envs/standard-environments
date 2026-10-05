@@ -3,6 +3,7 @@ migrated to Alembic head with Cloud SQL's role names, writing a local backup fol
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ GRANT = REPO / "infra" / "control-plane" / "scripts" / "grant_db_dump.sql"
 MIGRATOR = "ge-dev-migrator@test.iam"
 DUMPER = "ge-dev-db-dump@test.iam"
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
+LOCK = ".ge-backup.lock"
 
 pytestmark = pytest.mark.skipif(
     not all(shutil.which(tool) for tool in ("initdb", "pg_ctl", "pg_dump", "psql")),
@@ -32,12 +34,15 @@ pytestmark = pytest.mark.skipif(
 
 @dataclass
 class Cluster:
+    """A throwaway PostgreSQL cluster at Alembic head, with Cloud SQL's role names."""
+
     socket_dir: str
     port: int
 
     def psql(
         self, database: str, user: str, *args: str
     ) -> subprocess.CompletedProcess[str]:
+        """Run psql as *user* on *database* and return the finished process."""
         return subprocess.run(
             [
                 "psql",
@@ -70,6 +75,7 @@ class Cluster:
         return name
 
     def grant(self, database: str) -> None:
+        """Apply grant_db_dump.sql to *database* as the migrator."""
         done = self.psql(
             database,
             MIGRATOR,
@@ -86,6 +92,7 @@ class Cluster:
 
 
 def _free_port() -> int:
+    """An unused loopback TCP port for the cluster."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
@@ -93,6 +100,7 @@ def _free_port() -> int:
 
 @pytest.fixture(scope="module")
 def cluster() -> Iterator[Cluster]:
+    """Start the cluster once per module, migrate a template database, stop it after."""
     # Unix socket paths are capped near 104 bytes, so not under pytest's tmp_path.
     root = Path(tempfile.mkdtemp(prefix="gedd", dir="/tmp"))
     data, port = root / "data", _free_port()
@@ -166,6 +174,7 @@ def cluster() -> Iterator[Cluster]:
 
 
 def _table_count(cluster: Cluster, database: str) -> int:
+    """How many public tables *database* holds."""
     done = cluster.psql(
         database,
         "postgres",
@@ -176,6 +185,7 @@ def _table_count(cluster: Cluster, database: str) -> int:
 
 
 def _head(cluster: Cluster, database: str) -> str:
+    """The Alembic head recorded in *database*."""
     return cluster.psql(
         database, "postgres", "-c", "select version_num from alembic_version"
     ).stdout.strip()
@@ -187,6 +197,7 @@ def _head(cluster: Cluster, database: str) -> str:
 def _dump_as_dumper(
     cluster: Cluster, database: str, out: Path
 ) -> subprocess.CompletedProcess[str]:
+    """Run pg_dump on *database* as the dump user, writing *out*."""
     return subprocess.run(
         [
             "pg_dump",
@@ -212,6 +223,7 @@ def _dump_as_dumper(
 def test_the_dump_user_can_dump_only_after_the_grant(
     cluster: Cluster, tmp_path: Path
 ) -> None:
+    """Without grant_db_dump.sql the dump user is refused; with it, pg_dump succeeds."""
     database = cluster.database("grant_before_after")
 
     before = _dump_as_dumper(cluster, database, tmp_path / "before.dump")
@@ -224,6 +236,7 @@ def test_the_dump_user_can_dump_only_after_the_grant(
 
 
 def test_the_dump_user_cannot_write(cluster: Cluster) -> None:
+    """The grant is read-only: an insert as the dump user is refused."""
     database = cluster.database("grant_read_only")
     cluster.grant(database)
 
@@ -237,6 +250,7 @@ def test_the_dump_user_cannot_write(cluster: Cluster) -> None:
 def test_a_table_the_migrator_adds_later_is_dumpable(
     cluster: Cluster, tmp_path: Path
 ) -> None:
+    """Default privileges cover tables the migrator creates after the grant."""
     database = cluster.database("grant_default_privileges")
     cluster.grant(database)
     added = cluster.psql(
@@ -252,6 +266,7 @@ def test_a_table_the_migrator_adds_later_is_dumpable(
 
 
 def _env(cluster: Cluster, database: str, dest: Path, **extra: str) -> dict[str, str]:
+    """The environment dump.sh runs with against *database*, writing into *dest*."""
     return {
         **os.environ,
         "PGHOST": cluster.socket_dir,
@@ -265,6 +280,7 @@ def _env(cluster: Cluster, database: str, dest: Path, **extra: str) -> dict[str,
 
 
 def _run(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run dump.sh with *env*."""
     return subprocess.run(
         ["bash", str(SCRIPT)],
         env=env,
@@ -291,7 +307,7 @@ def dest(tmp_path: Path) -> Path:
 def _untouched(dest: Path) -> bool:
     """Whether last night's generation is still the published one, and the only one."""
     return (dest / "current/ge.dump").read_bytes() == b"last night" and sorted(
-        p.name for p in dest.iterdir()
+        p.name for p in dest.iterdir() if p.name != LOCK
     ) == [".ge-db-dump.lastnight", "current"]
 
 
@@ -305,6 +321,7 @@ def _pair_matches(dest: Path) -> bool:
 def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     cluster: Cluster, dest: Path
 ) -> None:
+    """A good night publishes a private, restorable dump whose manifest describes it."""
     database = cluster.database("dump_happy")
     cluster.grant(database)
     head = _head(cluster, database)
@@ -313,7 +330,8 @@ def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
 
     assert done.returncode == 0, done.stderr
     generation = (dest / "current").resolve()
-    assert sorted(p.name for p in dest.iterdir()) == [generation.name, "current"]
+    names = sorted(p.name for p in dest.iterdir() if p.name != LOCK)
+    assert names == [generation.name, "current"]
     assert sorted(p.name for p in generation.iterdir()) == ["ge.dump", "ge.json"]
     dump = (dest / "current/ge.dump").read_bytes()
     manifest = json.loads((dest / "current/ge.json").read_text())
@@ -410,6 +428,7 @@ def test_a_run_killed_while_publishing_leaves_a_matching_pair(
 def test_an_older_generation_left_by_a_crash_is_removed(
     cluster: Cluster, dest: Path
 ) -> None:
+    """After publishing, every other generation in the folder is removed."""
     database = cluster.database("dump_prune")
     cluster.grant(database)
     (dest / ".ge-db-dump.crashed").mkdir()
@@ -423,9 +442,51 @@ def test_an_older_generation_left_by_a_crash_is_removed(
     assert _pair_matches(dest)
 
 
+def test_a_term_right_after_the_swap_keeps_the_new_generation(
+    cluster: Cluster, dest: Path, tmp_path: Path
+) -> None:
+    """PR 703 review: `launchctl kickstart -k` can land right after the swap."""
+    database = cluster.database("dump_term_after_swap")
+    cluster.grant(database)
+    real = shutil.which("python3")
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        f'if [[ "$*" == *os.replace* ]]; then {real} "$@"; kill -TERM "$PPID"\n'
+        "exit 0; fi\n"
+        f'exec {real} "$@"\n'
+    )
+    shim.chmod(0o755)
+    env = _env(cluster, database, dest)
+    env["PATH"] = f"{shim.parent}:{env['PATH']}"
+
+    _run(env)
+
+    assert (dest / "current").resolve().name != ".ge-db-dump.lastnight"
+    assert _pair_matches(dest)
+
+
+def test_a_second_run_refuses_while_one_holds_the_folder(
+    cluster: Cluster, dest: Path
+) -> None:
+    """PR 703 review: an on-demand run never prunes a scheduled run's generation."""
+    database = cluster.database("dump_locked")
+    cluster.grant(database)
+
+    with (dest / LOCK).open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = _run(_env(cluster, database, dest))
+
+    assert done.returncode == 1
+    assert "another backup run" in done.stderr
+    assert _untouched(dest)
+
+
 def test_a_dump_under_the_table_floor_keeps_last_nights(
     cluster: Cluster, dest: Path
 ) -> None:
+    """Too few tables fails the night and leaves last night's pair published."""
     database = cluster.database("dump_table_floor")
     cluster.grant(database)
     tables = _table_count(cluster, database)
@@ -440,6 +501,7 @@ def test_a_dump_under_the_table_floor_keeps_last_nights(
 def test_a_dump_under_the_byte_floor_keeps_last_nights(
     cluster: Cluster, dest: Path
 ) -> None:
+    """A dump under the byte floor fails the night and leaves last night's pair."""
     database = cluster.database("dump_byte_floor")
     cluster.grant(database)
 
@@ -453,6 +515,7 @@ def test_a_dump_under_the_byte_floor_keeps_last_nights(
 def test_a_client_of_another_major_is_refused(
     cluster: Cluster, dest: Path, tmp_path: Path
 ) -> None:
+    """A pg_dump whose major differs from the server's is refused before dumping."""
     database = cluster.database("dump_version")
     cluster.grant(database)
     fake = tmp_path / "bin"
@@ -470,6 +533,7 @@ def test_a_client_of_another_major_is_refused(
 def test_a_missing_destination_is_never_created(
     cluster: Cluster, tmp_path: Path
 ) -> None:
+    """A missing folder (an unmounted drive) fails the run and is never created."""
     database = cluster.database("dump_unmounted")
     cluster.grant(database)
     unmounted = tmp_path / "Volumes" / "Backup4TB" / "ge-db"
@@ -484,6 +548,7 @@ def test_a_missing_destination_is_never_created(
 def test_it_connects_through_the_proxy_as_the_impersonated_dump_user(
     cluster: Cluster, dest: Path, tmp_path: Path
 ) -> None:
+    """With an instance set, the proxy logs in as the impersonated dump account."""
     database = cluster.database("dump_proxy")
     cluster.grant(database)
     fake = tmp_path / "bin"

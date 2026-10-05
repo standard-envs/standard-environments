@@ -99,6 +99,7 @@ def mac(tmp_path: Path) -> Mac:
 
 
 def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
+    """A good night runs the dump, then rsyncs the CAS bucket into its folder."""
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
@@ -110,6 +111,7 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
 
 
 def test_a_failed_dump_still_copies_the_cas_and_notifies(mac: Mac) -> None:
+    """A failed dump still runs the CAS copy, then fails the night and notifies."""
     mac.env["FAKE_FAIL"] = "dump.sh"
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
@@ -124,6 +126,7 @@ def test_a_failed_dump_still_copies_the_cas_and_notifies(mac: Mac) -> None:
 
 
 def test_a_failed_cas_copy_fails_the_night_and_notifies(mac: Mac) -> None:
+    """A failed CAS copy fails the night with a notification."""
     mac.env["FAKE_FAIL"] = "gcloud"
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
@@ -159,6 +162,7 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
 
 
 def test_a_missing_cas_folder_is_never_created_or_synced(mac: Mac) -> None:
+    """A missing CAS folder (an unmounted drive) is neither created nor synced."""
     unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-cas"
     mac.env["GE_BACKUP_CAS_DEST"] = str(unmounted)
 
@@ -181,6 +185,7 @@ def _agent(mac: Mac) -> dict:
 def test_the_agent_runs_copies_of_the_scripts_nightly_with_terraforms_names(
     mac: Mac,
 ) -> None:
+    """The plist runs installed script copies at 04:00 with Terraform's names."""
     del mac.env["GE_BACKUP_CAS_BUCKET"], mac.env["GE_BACKUP_CAS_DEST"]
 
     done = mac.run(INSTALL)
@@ -207,6 +212,7 @@ def test_the_agent_runs_copies_of_the_scripts_nightly_with_terraforms_names(
 
 
 def test_installing_creates_the_default_folders(mac: Mac) -> None:
+    """The installer creates both default folders, mode 0700."""
     del mac.env["GE_BACKUP_CAS_DEST"]
 
     done = mac.run(INSTALL)
@@ -217,7 +223,34 @@ def test_installing_creates_the_default_folders(mac: Mac) -> None:
         assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
 
 
+def test_installing_makes_an_existing_default_folder_private(mac: Mac) -> None:
+    """PR 703 review: `mkdir -p` keeps an existing mode, so the installer sets it."""
+    del mac.env["GE_BACKUP_CAS_DEST"]
+    old = Path(mac.env["HOME"]) / "Backups/ge-cas"
+    old.mkdir(parents=True)
+    old.chmod(0o755)
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert old.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_agent_finds_the_python_the_installer_used(mac: Mac) -> None:
+    """PR 703 review: dump.sh runs python3, so its folder is on the agent's PATH."""
+    pybin = mac.root / "pybin"
+    pybin.mkdir()
+    _fake(pybin, "python3", f'#!/bin/sh\nexec {shutil.which("python3")} "$@"\n')
+    mac.env["PATH"] = f"{pybin}:{mac.env['PATH']}"
+
+    done = mac.run(INSTALL)
+
+    assert done.returncode == 0, done.stderr
+    assert str(pybin) in _agent(mac)["EnvironmentVariables"]["PATH"].split(":")
+
+
 def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
+    """A custom folder that does not exist is left alone, with a note."""
     unmounted = mac.root / "Volumes" / "Backup4TB" / "ge-db"
     mac.env["GE_DB_DUMP_DEST"] = str(unmounted)
 
@@ -229,6 +262,7 @@ def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
 
 
 def test_a_missing_tool_refuses_before_installing_anything(mac: Mac) -> None:
+    """A tool missing from PATH stops the install before any plist is written."""
     (mac.root / "bin" / "cloud-sql-proxy").unlink()
 
     done = mac.run(INSTALL)

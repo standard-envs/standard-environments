@@ -28,6 +28,8 @@ fi
 
 # Copies objects this Mac lacks or holds with another size or mtime (a damaged copy); without
 # --delete-unmatched-destination-objects rsync never deletes, so a cloud delete stays recoverable.
+# Review (2026-10-04): no --checksums-only, which rehashes ~350 GiB nightly; CAS writes are
+# create-only (if_generation_match=0, gcs_storage.py), so a re-copy never swaps good for bad.
 if [[ ! -d "${cas_dest}" ]]; then
   log "CAS destination ${cas_dest} is missing (drive not mounted?)"
   failed+=("CAS copy")

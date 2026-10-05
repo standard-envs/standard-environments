@@ -16,18 +16,22 @@ fail() {
 
 # An unmounted external drive must not become a folder on the boot disk.
 [[ -d "${dest}" ]] || fail "destination ${dest} is missing (drive not mounted?)"
+# One run at a time per folder: pruning must never remove another run's generation.
+exec 9>>"${dest}/.ge-backup.lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
+  fail "another backup run holds ${dest}"
 # Tonight's generation, beside the destination so publishing is one rename and nothing is
 # under /tmp; `current` points at the published one.
 work="$(mktemp -d "${dest}/.ge-db-dump.XXXXXX")"
 sockets=""
 proxy_pid=""
-published=""
 cleanup() {
   if [[ -n "${proxy_pid}" ]]; then
     kill "${proxy_pid}" 2>/dev/null || true
   fi
   rm -rf ${sockets:+"${sockets}"}
-  [[ -n "${published}" ]] || rm -rf "${work}"
+  # The link, not a flag, says what is published: a signal can land right after the swap.
+  [[ "$(readlink "${dest}/current" 2>/dev/null)" == "$(basename "${work}")" ]] || rm -rf "${work}"
 }
 trap cleanup EXIT
 
@@ -43,7 +47,7 @@ if [[ -n "${GE_DB_DUMP_INSTANCE:-}" ]]; then
   mkdir -p "${socket_root}"
   sockets="$(mktemp -d "${socket_root}/ge-sql.XXXXXX")"
   cloud-sql-proxy --unix-socket "${sockets}" --auto-iam-authn ${impersonate[@]+"${impersonate[@]}"} \
-    "${GE_DB_DUMP_INSTANCE}" >"${sockets}/proxy.log" 2>&1 &
+    "${GE_DB_DUMP_INSTANCE}" >"${sockets}/proxy.log" 2>&1 9>&- & # a stray proxy keeps no lock
   proxy_pid=$!
   PGHOST="${sockets}/${GE_DB_DUMP_INSTANCE}"
   for _ in $(seq 1 60); do
@@ -112,7 +116,6 @@ link="${dest}/.current.new"
 rm -f "${link}"
 ln -s "$(basename "${work}")" "${link}"
 python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "${link}" "${dest}/current"
-published=1
 for old in "${dest}"/.ge-db-dump.*; do
   [[ "${old}" == "${work}" ]] || rm -rf "${old}"
 done
