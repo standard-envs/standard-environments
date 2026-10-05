@@ -18,6 +18,7 @@ backups="${HOME}/Backups"
 db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
 hour="${GE_BACKUP_HOUR:-4}"
+min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
 
 search=""
 for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
@@ -49,7 +50,8 @@ python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "${search}/usr/bin:/bin" "${HOME}/Library/Logs/ge-backup.log" \
   "GE_DB_DUMP_INSTANCE=${instance}" "GE_DB_DUMP_USER=${dump_user}" \
   "GE_DB_DUMP_IMPERSONATE=${dump_account}" "GE_DB_DUMP_DEST=${db_dest}" \
-  "GE_BACKUP_CAS_BUCKET=${cas_bucket}" "GE_BACKUP_CAS_DEST=${cas_dest}" <<'PY'
+  "GE_BACKUP_CAS_BUCKET=${cas_bucket}" "GE_BACKUP_CAS_DEST=${cas_dest}" \
+  "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" <<'PY'
 import plistlib, sys
 
 path, label, script, hour, search, log, *pairs = sys.argv[1:]

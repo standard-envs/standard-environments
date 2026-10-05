@@ -526,6 +526,17 @@ def test_the_agent_runs_copies_of_the_scripts_nightly_with_terraforms_names(
     assert launchctl[-1] == f"launchctl bootstrap gui/{os.getuid()} {plist}"
 
 
+def test_the_agent_keeps_the_free_space_floor_chosen_at_install(mac: Mac) -> None:
+    """PR 703 review: launchd does not inherit the install command's environment."""
+    mac.env["GE_BACKUP_MIN_FREE_GB"] = "400"
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "400"
+
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    assert mac.run(INSTALL).returncode == 0
+    assert _agent(mac)["EnvironmentVariables"]["GE_BACKUP_MIN_FREE_GB"] == "50"
+
+
 def test_installing_creates_the_default_folders(mac: Mac) -> None:
     """The installer creates both default folders, mode 0700."""
     del mac.env["GE_BACKUP_CAS_DEST"]
