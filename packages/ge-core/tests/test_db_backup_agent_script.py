@@ -59,6 +59,14 @@ if args[:3] == ["storage", "objects", "describe"]:
     size = os.path.getsize(os.path.join(bucket, os.path.basename(args[3])))
     print(f"2026-08-29T04:59:12+0000\\t{{size}}")
     sys.exit(0)
+if args[:3] == ["storage", "objects", "list"]:
+    if os.environ.get("FAKE_DRYRUN_FREE_GIB"):
+        with open(os.path.join(root, "free-gib"), "w") as free:
+            free.write(os.environ["FAKE_DRYRUN_FREE_GIB"])
+    for name in sorted(os.listdir(bucket)):
+        size = os.path.getsize(os.path.join(bucket, name))
+        print(f"sha256/{{name}}\\t{{size}}\\t2026-08-29T04:59:12+0000")
+    sys.exit(0)
 if args[:2] == ["storage", "cp"]:
     shutil.copy(os.path.join(bucket, os.path.basename(args[2])), args[3])
     sys.exit(0)
@@ -75,7 +83,8 @@ for name in sorted(os.listdir(bucket)):
         continue
     if "--dry-run" in args:
         url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
-        print(f"Would copy {{url}}#17 to file://{{local}}")
+        if not os.environ.get("FAKE_QUIET"):
+            print(f"Would copy {{url}}#17 to file://{{local}}")
     else:
         shutil.copy(source, local)
         os.utime(local, ({created}, {created}))
@@ -160,7 +169,8 @@ def test_a_night_dumps_then_copies_only_new_cas_objects(mac: Mac) -> None:
         "dump.sh ",
         f"gcloud storage rsync --recursive --no-clobber {cas}",
         "gcloud holds the lock fd",
-        f"gcloud storage rsync --recursive --dry-run {cas}",
+        f"gcloud storage objects list gs://{CAS}/sha256/** "
+        "--format=value(name,size,creation_time)",
     ]
     assert "backup complete" in done.stdout
 
@@ -261,6 +271,32 @@ def test_first_copies_are_checked_whatever_the_disk_clock_records(mac: Mac) -> N
 
     assert done.returncode == 1
     assert not copy.exists()
+
+
+def test_a_damaged_copy_is_repaired_whatever_rsync_prints(mac: Mac) -> None:
+    """PR 703 review: repair candidates come from the object listing, not prose."""
+    copy = _bucket(mac, GOOD, GOOD[:4])
+    mac.env["FAKE_QUIET"] = "1"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert copy.read_bytes() == GOOD
+
+
+def test_a_failed_inventory_fails_the_night_and_keeps_the_before_list(mac: Mac) -> None:
+    """PR 703 review: a listing that cannot be read never passes for 'nothing new'."""
+    _bucket(mac, b"wrong bytes under a good name", None)
+    before = mac.root / "ge-cas" / ".ge-cas-before"
+    before.write_text("")
+    before.chmod(0o000)
+    try:
+        done = mac.run(mac.root / "scripts" / "nightly.sh")
+    finally:
+        before.chmod(0o600)
+
+    assert done.returncode == 1
+    assert before.exists()
 
 
 def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
@@ -497,7 +533,9 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
     _fake(
         mac.root / "bin",
         "gcloud",
-        f'#!/usr/bin/env bash\nprintf run-output >"${{@: -1}}/{RUN_OUTPUT}"\n',
+        "#!/usr/bin/env bash\n"
+        'case "$*" in *no-clobber*)\n'
+        f'  printf run-output >"${{@: -1}}/{RUN_OUTPUT}";; esac\n',
     )
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")

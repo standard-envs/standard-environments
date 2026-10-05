@@ -104,29 +104,24 @@ cas_copy() {
   copier=""
   # Under the floor, repairs would only add more; the marker keeps the new copies for next night.
   [[ -z "${cas_note}" ]] || return 1
-  find "${dst}" -type f | LC_ALL=C sort | LC_ALL=C comm -13 "${before}" - >"${fresh}"
-  # Pass 2 lists local files whose size or mtime differ from the cloud's, in a file: a long list
-  # in the environment would exceed macOS's exec limit.
-  if ! gcloud storage rsync --recursive --dry-run "${src}" "${dst}" >"${differ}" 2>&1 8>&-; then
-    tail -n 20 "${differ}" >&2
+  # pipefail: a listing that fails never passes for "nothing new"; the before-list stays.
+  if ! find "${dst}" -type f | LC_ALL=C sort | LC_ALL=C comm -13 "${before}" - >"${fresh}"; then
+    log "could not list ${dst} to find this run's copies; they are checked next night"
+    rm -f "${fresh}"
+    return 1
+  fi
+  # Pass 2: every object's size and creation time, in gcloud's machine-readable form, written to
+  # a file (a long list in the environment would exceed macOS's exec limit).
+  if ! gcloud storage objects list "${src}/**" --format="value(name,size,creation_time)" \
+    >"${differ}" 2>"${copylog}" 8>&-; then
+    tail -n 20 "${copylog}" >&2
     rm -f "${differ}"
     return 1
   fi
   GE_CAS_BEFORE="${before}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
-    GE_CAS_FLOOR_KB="${floor_kb}" python3 - <<'PY' 8>&- ||
-import datetime, hashlib, os, re, subprocess, sys, tempfile
-
-def cloud(url):
-    """The object's creation time (rsync's mtime for a copy) and size, or None."""
-    out = subprocess.run(
-        ["gcloud", "storage", "objects", "describe", url, "--format=value(creation_time,size)"],
-        capture_output=True, text=True,
-    )
-    if out.returncode != 0:
-        return None
-    created, size = out.stdout.split()
-    when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
-    return when, int(size)
+    GE_CAS_FLOOR_KB="${floor_kb}" GE_CAS_SRC="${src}" GE_CAS_DST="${dst}" \
+    python3 - <<'PY' 8>&- ||
+import datetime, hashlib, os, subprocess, sys, tempfile
 
 def digest(path):
     """The hex SHA-256 of the file at *path*, read in 1 MiB blocks."""
@@ -137,9 +132,19 @@ def digest(path):
     return sha.hexdigest()
 
 failed = False
-listed = re.compile(r"^Would copy (gs://[^#\s]+)(?:#\d+)? to file://(.+)$")
+# A local copy is a repair candidate when its size or rsync's mtime (the object's creation time,
+# within 2 s for coarse-clock drives) differs; a missing one is pass 1's to copy next night.
+src, dst = os.environ["GE_CAS_SRC"], os.environ["GE_CAS_DST"]
+differ = []
 with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
-    differ = [m.groups() for m in map(listed.match, handle.read().splitlines()) if m]
+    for line in handle:
+        name, size, created = line.rstrip("\n").split("\t")
+        local = os.path.join(dst, name.removeprefix("sha256/"))
+        when = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        if os.path.exists(local):
+            stat = os.stat(local)
+            if stat.st_size != int(size) or abs(stat.st_mtime - when) > 2:
+                differ.append((f"{src}/{name.removeprefix('sha256/')}", local, (when, int(size))))
 os.remove(os.environ["GE_CAS_DIFFER_FILE"])
 with open(os.environ["GE_CAS_FRESH"]) as handle:
     fresh = handle.read().splitlines()
@@ -162,7 +167,7 @@ def fetch(url, local, name):
     return None
 
 floor = int(os.environ["GE_CAS_FLOOR_KB"])
-for url, local in differ:
+for url, local, meta in differ:
     free = subprocess.run(["df", "-Pk", os.path.dirname(local)], capture_output=True, text=True)
     lines = free.stdout.splitlines()
     kb = lines[1].split()[3] if free.returncode == 0 and len(lines) > 1 else ""
@@ -171,7 +176,6 @@ for url, local in differ:
         failed = True
         break
     name = os.path.basename(local)
-    meta = cloud(url)
     good = os.path.exists(local) and digest(local) == name
     # A verified local file is compared with the cloud bytes only when the sizes match.
     same_size = meta and (not good or meta[1] == os.path.getsize(local))
