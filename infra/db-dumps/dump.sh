@@ -75,7 +75,8 @@ if ((client_major != server_num / 10000)); then
 fi
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="${work}/ge.dump"
-pg_dump --format=custom --no-owner --no-acl --file="${dump}"
+# A table lock held past ten minutes (a migration, say) fails the night instead of hanging it.
+pg_dump --format=custom --no-owner --no-acl --lock-wait-timeout=600s --file="${dump}"
 # The head comes from the dump's own snapshot, so a migration mid-night cannot mislabel it.
 head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |
   awk '/^COPY /{copy=1; next} copy && !seen && $0 != "\\." {print; seen=1}')"

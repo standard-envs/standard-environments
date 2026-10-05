@@ -398,6 +398,28 @@ def test_the_head_is_the_one_inside_the_dump(
     assert head == "zz_race_head"
 
 
+def test_pg_dump_gives_up_on_a_held_lock_instead_of_waiting_forever(
+    cluster: Cluster, dest: Path, tmp_path: Path
+) -> None:
+    """PR 703 review: a migration holding a table lock fails the night, not hangs it."""
+    database = cluster.database("dump_lock_wait")
+    cluster.grant(database)
+    real = shutil.which("pg_dump")
+    seen = tmp_path / "pg_dump-args"
+    shim = tmp_path / "bin" / "pg_dump"
+    shim.parent.mkdir()
+    shim.write_text(f'#!/bin/sh\necho "$*" >>{seen}\nexec {real} "$@"\n')
+    shim.chmod(0o755)
+    env = _env(cluster, database, dest)
+    env["PATH"] = f"{shim.parent}:{env['PATH']}"
+
+    done = _run(env)
+
+    assert done.returncode == 0, done.stderr
+    dumping = [line for line in seen.read_text().splitlines() if "--file=" in line]
+    assert dumping and "--lock-wait-timeout=" in dumping[0]
+
+
 def test_a_run_killed_while_publishing_leaves_a_matching_pair(
     cluster: Cluster, dest: Path, tmp_path: Path
 ) -> None:

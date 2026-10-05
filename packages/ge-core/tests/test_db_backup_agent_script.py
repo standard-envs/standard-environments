@@ -80,11 +80,13 @@ for name in sorted(os.listdir(bucket)):
         shutil.copy(source, local)
         os.utime(local, ({created}, {created}))
         url = f"gs://{{os.environ['FAKE_BUCKET']}}/sha256/{{name}}"
-        print(f"Copying {{url}} to file://{{local}}", file=sys.stderr)
+        if not os.environ.get("FAKE_QUIET"):
+            print(f"Copying {{url}} to file://{{local}}", file=sys.stderr)
 """
 
 GOOD = b"task bundle bytes"
 NAME = hashlib.sha256(GOOD).hexdigest()
+RUN_OUTPUT = hashlib.sha256(b"run-output").hexdigest()
 
 
 @dataclass
@@ -224,16 +226,42 @@ def test_a_new_object_whose_bytes_fail_its_name_never_enters_the_backup(
 
 
 def test_an_unchecked_copy_left_by_a_killed_run_is_checked_next_night(mac: Mac) -> None:
-    """Copies are listed before checking, so a run killed in between is caught later."""
+    """A killed run's marker stays, so its copies are hashed by the next night."""
     copy = _bucket(mac, b"wrong bytes", b"wrong bytes")
     os.utime(copy, (CREATED, CREATED))
-    pending = mac.root / "ge-cas" / ".ge-cas-unverified"
-    pending.write_text(f"Copying gs://{CAS}/sha256/{NAME} to file://{copy}\n")
+    since = mac.root / "ge-cas" / ".ge-cas-since"
+    since.touch()
+    os.utime(since, (time.time() - 100, time.time() - 100))
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 1
-    assert not copy.exists() and not pending.exists()
+    assert not copy.exists() and not since.exists()
+
+
+def test_first_copies_are_checked_whatever_gcloud_prints(mac: Mac) -> None:
+    """PR 703 review: new files are found on disk, not in gcloud's progress lines."""
+    copy = _bucket(mac, b"wrong bytes under a good name", None)
+    mac.env["FAKE_QUIET"] = "1"
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not copy.exists()
+
+
+def test_a_leftover_repair_file_is_removed_even_when_the_disk_is_low(mac: Mac) -> None:
+    """PR 703 review: cleanup runs before the floor check that may skip the copy."""
+    del mac.env["GE_BACKUP_MIN_FREE_GB"]
+    _free(mac, 40)
+    stale = mac.root / "ge-cas" / "sha256" / f".{NAME}.k2j4h1"
+    stale.parent.mkdir()
+    stale.write_bytes(b"half a download")
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    assert not stale.exists()
 
 
 def test_a_repair_never_touches_another_runs_temporary_file(mac: Mac) -> None:
@@ -456,13 +484,14 @@ def test_copied_cas_files_are_readable_only_by_this_user(mac: Mac) -> None:
     _fake(
         mac.root / "bin",
         "gcloud",
-        '#!/usr/bin/env bash\necho run-output >"${@: -1}/object"\n',
+        f'#!/usr/bin/env bash\nprintf run-output >"${{@: -1}}/{RUN_OUTPUT}"\n',
     )
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
     assert done.returncode == 0, done.stderr
-    assert (mac.root / "ge-cas" / "sha256" / "object").stat().st_mode & 0o077 == 0
+    copy = mac.root / "ge-cas" / "sha256" / RUN_OUTPUT
+    assert copy.stat().st_mode & 0o077 == 0
 
 
 def _free(mac: Mac, gib: int | None) -> None:

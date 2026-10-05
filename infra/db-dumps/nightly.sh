@@ -55,26 +55,35 @@ fi
 
 # Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
 # names; a verified local copy is never replaced, and nothing good is ever deleted.
-cas_copy() {
-  local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256"
-  local pending="${cas_dest}/.ge-cas-unverified" differ="${cas_dest}/.ge-cas-differ" status=0
-  # One run at a time: the unverified list and repairs belong to the run holding the lock.
+# Take the CAS lock and clear repair downloads a killed run left, before any space check counts
+# them; one run at a time, so the marker and repairs belong to the run holding the lock.
+cas_prepare() {
+  local dst="${cas_dest}/sha256"
   exec 8>>"${cas_dest}/.ge-backup.lock"
   python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null || {
     log "another backup run holds ${cas_dest}"
     return 1
   }
   mkdir -p "${dst}"
-  # Under the lock, a hidden file in the tree is a repair download a killed run left behind.
   # BSD find exits 0 when -delete is refused, so check that none is left.
   find "${dst}" -type f -name '.*' -delete
   if [[ -n "$(find "${dst}" -type f -name '.*' -print | head -n 1)" ]]; then
     log "could not remove a leftover repair file under ${dst}"
-    status=1
+    return 1
   fi
-  # Pass 1 copies only what is missing; its copy lines are kept until hashed, so a killed run's
-  # copies are checked next night. It keeps fd 8: while it writes here, no other run may start.
-  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >>"${pending}" 2>&1 &
+}
+
+# Mirror sha256/ (never the staging/ uploads), hashing only new or changed files against their
+# names; a verified local copy is never replaced, and nothing good is ever deleted.
+cas_copy() {
+  local src="gs://${cas_bucket}/sha256" dst="${cas_dest}/sha256" status=0
+  local since="${cas_dest}/.ge-cas-since" fresh="${cas_dest}/.ge-cas-fresh"
+  local copylog="${cas_dest}/.ge-cas-copy.log" differ="${cas_dest}/.ge-cas-differ"
+  # Every file changed after this marker (find compares to the nanosecond) is hashed; a killed
+  # run leaves it, so its copies are checked next night.
+  [[ -f "${since}" ]] || touch "${since}"
+  # Pass 1 copies only what is missing. It keeps fd 8: while it writes here, no run may start.
+  gcloud storage rsync --recursive --no-clobber "${src}" "${dst}" >"${copylog}" 2>&1 &
   copier=$!
   local free waited=0
   # Uploads are not size-capped, so the floor is watched while copying, not only before.
@@ -89,12 +98,13 @@ cas_copy() {
     fi
   done
   if ! wait "${copier}"; then
-    tail -n 20 "${pending}" >&2 # the copy lines are in the list; show gcloud's error too
+    tail -n 20 "${copylog}" >&2
     status=1
   fi
   copier=""
-  # Under the floor, repairs would only add more; the unverified list waits for the next night.
+  # Under the floor, repairs would only add more; the marker keeps the new copies for next night.
   [[ -z "${cas_note}" ]] || return 1
+  find "${dst}" -type f -newercm "${since}" >"${fresh}"
   # Pass 2 lists local files whose size or mtime differ from the cloud's, in a file: a long list
   # in the environment would exceed macOS's exec limit.
   if ! gcloud storage rsync --recursive --dry-run "${src}" "${dst}" >"${differ}" 2>&1 8>&-; then
@@ -102,8 +112,8 @@ cas_copy() {
     rm -f "${differ}"
     return 1
   fi
-  GE_CAS_PENDING="${pending}" GE_CAS_DIFFER_FILE="${differ}" GE_CAS_FLOOR_KB="${floor_kb}" \
-    python3 - <<'PY' 8>&- ||
+  GE_CAS_SINCE="${since}" GE_CAS_FRESH="${fresh}" GE_CAS_DIFFER_FILE="${differ}" \
+    GE_CAS_FLOOR_KB="${floor_kb}" python3 - <<'PY' 8>&- ||
 import datetime, hashlib, os, re, subprocess, sys, tempfile
 
 def cloud(url):
@@ -127,20 +137,19 @@ def digest(path):
     return sha.hexdigest()
 
 failed = False
-pending = os.environ["GE_CAS_PENDING"]
 listed = re.compile(r"^Would copy (gs://[^#\s]+)(?:#\d+)? to file://(.+)$")
 with open(os.environ["GE_CAS_DIFFER_FILE"]) as handle:
     differ = [m.groups() for m in map(listed.match, handle.read().splitlines()) if m]
 os.remove(os.environ["GE_CAS_DIFFER_FILE"])
-copied = re.compile(r"^Copying (gs://\S+?)(?:#\d+)? to file://(.+)$")
-with open(pending) as handle:
-    fresh = [m.group(2) for m in map(copied.match, handle.read().splitlines()) if m]
+with open(os.environ["GE_CAS_FRESH"]) as handle:
+    fresh = handle.read().splitlines()
 for local in fresh:
     if os.path.exists(local) and digest(local) != os.path.basename(local):
         os.remove(local)  # a first copy with no earlier good copy behind it
         print(f"ge-backup: {local} did not hash to its name; removed the fresh copy")
         failed = True
-os.remove(pending)
+os.remove(os.environ["GE_CAS_FRESH"])
+os.remove(os.environ["GE_CAS_SINCE"])
 
 def fetch(url, local, name):
     """Download *url* into a temporary file of this run's own; its path if it hashes to *name*."""
@@ -165,7 +174,8 @@ for url, local in differ:
     meta = cloud(url)
     good = os.path.exists(local) and digest(local) == name
     # A verified local file is compared with the cloud bytes only when the sizes match.
-    part = fetch(url, local, name) if meta and (not good or meta[1] == os.path.getsize(local)) else None
+    same_size = meta and (not good or meta[1] == os.path.getsize(local))
+    part = fetch(url, local, name) if same_size else None
     if good:
         if part:
             os.remove(part)  # the cloud bytes hash to the name too: only the time drifted
@@ -190,6 +200,8 @@ PY
 
 if [[ ! -d "${cas_dest}" ]]; then
   log "CAS destination ${cas_dest} is missing (drive not mounted?)"
+  failed+=("CAS copy")
+elif ! cas_prepare; then
   failed+=("CAS copy")
 elif ! free="$(free_kb "${cas_dest}")"; then
   log "CAS copy skipped: could not read free space on ${cas_dest}"
