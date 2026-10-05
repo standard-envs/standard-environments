@@ -62,6 +62,7 @@ class LiteLlmProxyError(RuntimeError):
     def __init__(
         self, message: str, *, status_code: int | None = None, detail: str | None = None
     ) -> None:
+        """Keep the HTTP status and the gateway's scrubbed error text for logs."""
         super().__init__(message)
         self.status_code = status_code
         #: The gateway's own error text, scrubbed and capped, for logs only.
