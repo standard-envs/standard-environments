@@ -161,17 +161,25 @@ async def catalog(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-def _require_local_source_intake(settings: Settings) -> None:
-    """Allow source writes only for enabled local Docker with local storage."""
-    if not (
-        settings.skill2env.enabled
-        and settings.is_local_environment
+def _require_source_intake(settings: Settings) -> None:
+    """Admit configured disposable-VM intake or the existing local diagnostic path."""
+    local = (
+        settings.is_local_environment
         and settings.skill2env.backend == "docker"
         and settings.storage.backend is StorageBackend.LOCAL
-    ):
+    )
+    hosted = (
+        settings.skill2env.backend == "gcpbatch"
+        and settings.storage.backend is StorageBackend.GCS
+        and not settings.skill2env.missing()
+        and not settings.gcpbatch.missing()
+        and bool(settings.gcpbatch.egress_sidecar_image)
+    )
+    if not (settings.skill2env.enabled and (local or hosted)):
         raise HTTPException(
             409,
-            "Skill2Env source intake requires enabled local Docker and local storage",
+            "Skill2Env source intake requires configured GCP execution with GCS "
+            "or enabled local Docker with local storage",
         )
 
 
@@ -184,7 +192,7 @@ async def github_source(
     services: CoreServices,
 ) -> dict:
     """Resolve a public GitHub skill folder without executing supplied content."""
-    _require_local_source_intake(services.settings)
+    _require_source_intake(services.settings)
     from ge_core.plugins.skill2env.sources import SkillSourceUnavailable, preview_github
 
     try:
@@ -217,7 +225,7 @@ async def uploaded_source(
     services: CoreServices,
 ) -> dict:
     """Accept a bounded raw ZIP and preview the selectable skills inside it."""
-    _require_local_source_intake(services.settings)
+    _require_source_intake(services.settings)
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
@@ -251,7 +259,7 @@ async def skillhub_source(
     services: CoreServices,
 ) -> dict:
     """Snapshot a selected pinned SkillHub skill for this owner."""
-    _require_local_source_intake(services.settings)
+    _require_source_intake(services.settings)
     from ge_core.plugins.skill2env.sources import (
         SkillSourceUnavailable,
         preview_skillhub,

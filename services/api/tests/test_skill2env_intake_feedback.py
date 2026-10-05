@@ -1,4 +1,4 @@
-"""Binary ZIP contracts and early local-only source intake admission."""
+"""Binary ZIP contracts and configured source intake admission."""
 
 import io
 import json
@@ -15,7 +15,7 @@ from starlette.requests import Request
 from ge_api.db.tables.skill2env import Skill2EnvSource
 from ge_api.routers import skill2env
 from ge_api.testing import as_user
-from ge_core.config import Skill2EnvSettings, StorageSettings
+from ge_core.config import GcpBatchSettings, Skill2EnvSettings, StorageSettings
 from ge_core.plugins.skill2env import sources
 from ge_core.ports.identity import Principal, Role
 
@@ -55,6 +55,44 @@ def _zip(files):
     return output.getvalue()
 
 
+def _configure_gcp(api_app, tmp_path):
+    """Model the configured disposable-VM estate with credential-free test names."""
+    services = _configure(api_app, tmp_path)
+    image = "registry.example/runner@sha256:" + "a" * 64
+    settings = services.settings.model_copy(
+        update={
+            "skill2env": Skill2EnvSettings(
+                enabled=True,
+                backend="gcpbatch",
+                generator_image=image,
+                validation_image=image,
+                codex_image=image,
+                generation_service_account="generation@example.com",
+                validation_service_account="validation@example.com",
+                isolation_policy_version="1",
+            ),
+            "gcpbatch": GcpBatchSettings(
+                project="test-project",
+                region="us-east1",
+                bucket="test-runs",
+                runner_service_account="runner@example.com",
+                worker_service_account="worker@example.com",
+                runner_image=image,
+                egress_sidecar_image=image,
+            ),
+            "storage": StorageSettings(
+                backend="gcs",
+                bucket="test-cas",
+                project="test-project",
+                signing_service_account="signer@example.com",
+            ),
+        }
+    )
+    configured = replace(services, settings=settings)
+    api_app.state.services = configured
+    return configured
+
+
 def _observe_boundaries(monkeypatch, storage):
     """Observe all intake previews, row writes, and CAS writes without external I/O."""
     previews = [AsyncMock(return_value=[]) for _ in range(3)]
@@ -74,7 +112,7 @@ def _observe_boundaries(monkeypatch, storage):
 async def test_source_admission_refuses_every_write_path_before_preview(
     client, api_app, users, bundle_storage, tmp_path, monkeypatch, refusal, route
 ):
-    """Disabled and hosted configurations refuse all intake before persistence."""
+    """Disabled and incomplete configurations refuse intake before persistence."""
     services = _configure(api_app, tmp_path, refusal)
     boundaries = _observe_boundaries(monkeypatch, bundle_storage)
     kwargs = (
@@ -91,6 +129,69 @@ async def test_source_admission_refuses_every_write_path_before_preview(
     for boundary in boundaries:
         boundary.assert_not_awaited()
     assert not (services.settings.bundle_root / "skill2env-intake").exists()
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "enabled",
+        "generator_image",
+        "isolation_policy_version",
+        "identities",
+        "estate",
+        "sidecar",
+        "gcs",
+    ],
+)
+@pytest.mark.parametrize("route", ["github", "upload", "skillhub"])
+async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
+    client, api_app, users, bundle_storage, tmp_path, monkeypatch, missing, route
+):
+    """Refuse incomplete hosted estate, isolation or persistence before writes."""
+    services = _configure_gcp(api_app, tmp_path)
+    settings = services.settings
+    if missing in {
+        "enabled",
+        "generator_image",
+        "isolation_policy_version",
+        "identities",
+    }:
+        field = "generation_service_account" if missing == "identities" else missing
+        value = (
+            settings.skill2env.validation_service_account
+            if missing == "identities"
+            else False
+            if missing == "enabled"
+            else None
+        )
+        settings = settings.model_copy(
+            update={"skill2env": settings.skill2env.model_copy(update={field: value})}
+        )
+    elif missing in {"estate", "sidecar"}:
+        field = (
+            "worker_service_account" if missing == "estate" else "egress_sidecar_image"
+        )
+        settings = settings.model_copy(
+            update={"gcpbatch": settings.gcpbatch.model_copy(update={field: None})}
+        )
+    else:
+        settings = settings.model_copy(update={"storage": StorageSettings()})
+    api_app.state.services = replace(services, settings=settings)
+    boundaries = _observe_boundaries(monkeypatch, bundle_storage)
+    kwargs = (
+        {"content": b"unread ZIP"}
+        if route == "upload"
+        else {"json": {"url": "https://github.com/demo/skill"}}
+        if route == "github"
+        else {"json": {"path": "demo"}}
+    )
+    response = await client.post(
+        f"/skill2env/sources/{route}", headers=as_user("dev-contributor"), **kwargs
+    )
+    assert response.status_code == 409, response.text
+    for boundary in boundaries:
+        boundary.assert_not_awaited()
+    assert not (settings.bundle_root / "skill2env-intake").exists()
 
 
 @pytest.mark.parametrize("refusal", REFUSALS)
@@ -160,11 +261,13 @@ def test_upload_openapi_declares_required_binary_zip(document):
     }
 
 
-async def test_enabled_local_zip_uses_real_preview_cas_and_owner_rows(
-    client, api_app, users, session, bundle_storage, tmp_path, monkeypatch
+@pytest.mark.parametrize("backend", ["docker", "gcpbatch"])
+async def test_configured_zip_uses_real_preview_cas_and_owner_rows(
+    client, api_app, users, session, bundle_storage, tmp_path, monkeypatch, backend
 ):
-    """Real local intake stores bounded skill snapshots separately for each owner."""
-    services = _configure(api_app, tmp_path)
+    """Both backends preserve real parsing, private snapshots and owner rows."""
+    configure = _configure_gcp if backend == "gcpbatch" else _configure
+    services = configure(api_app, tmp_path)
     monkeypatch.setattr(sources, "get_settings", lambda: services.settings)
     files = {
         "first/SKILL.md": (
@@ -211,11 +314,21 @@ async def test_enabled_local_zip_uses_real_preview_cas_and_owner_rows(
 
 
 @pytest.mark.parametrize("route", ["github", "skillhub"])
-async def test_enabled_local_remote_source_routes_persist_private_pinned_snapshots(
-    client, api_app, users, session, bundle_storage, tmp_path, monkeypatch, route
+@pytest.mark.parametrize("backend", ["docker", "gcpbatch"])
+async def test_configured_remote_source_routes_persist_private_pinned_snapshots(
+    client,
+    api_app,
+    users,
+    session,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    route,
+    backend,
 ):
     """Hermetic remote previews persist real CAS snapshots through enabled routes."""
-    services = _configure(api_app, tmp_path)
+    configure = _configure_gcp if backend == "gcpbatch" else _configure
+    services = configure(api_app, tmp_path)
     monkeypatch.setattr(sources, "get_settings", lambda: services.settings)
     revision, path = "a" * 40, "folder/demo"
     url = f"https://github.com/demo/skills/tree/{revision}/{path}"
