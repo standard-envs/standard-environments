@@ -598,6 +598,14 @@ alone does not isolate the shared VM metadata identity. See [existing-host setup
 
 A namespace client can write workflow data but cannot forge the builder signature. The publication workflow stays running beyond completed-history retention; both workflow identities include the verification key fingerprint, so key rotation selects new workflows. The receipt authenticates build provenance rather than signing the OCI image itself. Compromise of the trusted controller or its private key remains outside that guarantee. See [key setup and rotation](../../infra/beast/runner-publications.md).
 
+The opt-in local publisher connection uses a trusted developer/operator's
+intentional production administration authority. Hosted Temporal requires a
+CA-signed client certificate but has no per-client authorization; queue names
+and namespaces do not limit that certificate to runner builds. Compromise of the
+local API/worker or theft of its client key grants production workflow control.
+This operator development setup retains that authority and is not a restricted
+contributor credential. Production publication remains independent of the Mac.
+
 
 Caught pre-submission failures atomically fence their unsubmitted intent before releasing the global active slot. Failed preparations keep their rolling count and reserved-runtime charges; a lost cleanup acknowledgement is recoverable only from the unchanged preparation-failed marker and ledger generation. A definitive create rejection uses the same owned-generation fence and keeps its rolling charge. Timeout, rate-limit and transport failures retain the slot; a later controller may recover a lost acknowledgement only by finding one exact build and verifying its terminal status against unchanged intent and ledger generations. Global-slot contention remains retryable and adds no rolling charge; exhausted rolling allowance remains permanent.
 

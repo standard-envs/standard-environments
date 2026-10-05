@@ -411,6 +411,8 @@ def configure_runner_publications(services: Services) -> None:
 
 def runner_workflow_client(settings: Settings) -> TemporalDatasetWorkflowClient:
     """Runner requests and receipt checks can share production without sharing jobs."""
+    # The opt-in connection uses trusted developer/operator credentials.
+    # Its queue routes calls; the certificate retains production-wide authority.
     return dataset_workflow_client(
         settings.runner_publication.temporal or settings.temporal
     )

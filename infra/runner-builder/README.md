@@ -140,6 +140,14 @@ publisher instead, through `GE_RUNNER_PUBLICATION__TEMPORAL`. Do not run
 `ge_orchestrator.runner_main` or a runner-builder LaunchAgent on the Mac.
 The production publisher and managed image build keep running when the Mac is off.
 
+This opt-in connection is for trusted developer/operator checkouts with
+intentional production administration access. Hosted Temporal accepts CA-signed
+clients without per-client authorization: this certificate can start or cancel
+other production workflows. The runner queue routes calls; it does not restrict
+the credential's authority. A compromised local API/worker or stolen client key
+therefore has that production access. Protect the private client key as an
+operator credential; this setup does not grant runner-only access to contributors.
+
 Start `mise run temporal:tunnel` while developing off the tailnet. In the local
 `.env`, configure the separate connection and existing recovery-file paths:
 
