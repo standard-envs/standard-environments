@@ -339,3 +339,23 @@ def test_no_checkout_still_means_no_requirements(
 
     assert requirements_ingredient() is None
     requirements_ingredient.cache_clear()
+
+
+async def test_publication_lookup_stays_lenient_when_requirements_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lookup that never builds finds nothing, as it did before the named error."""
+    from ge_core import runner_images
+
+    def broken():
+        """The worker's contract cannot be computed."""
+        raise RequirementsUnavailable("uv not found on PATH")
+
+    monkeypatch.setattr(runner_images, "worker_runner_contract_digest", broken)
+
+    assert (
+        await runner_images.compatible_publication(
+            object(), "registry.test/ge/runner:old", "gcpbatch"
+        )
+        is None
+    )

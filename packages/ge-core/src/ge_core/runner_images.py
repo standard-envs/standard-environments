@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from ge_core.gcp_batch.registry import ImageResolver
 from ge_core.lanes import LANES
 from ge_core.runner_contract import (
+    RequirementsUnavailable,
     hosted_metadata,
     image_contract_digest,
     repo_root,
@@ -24,6 +26,8 @@ from ge_core.runner_contract import (
 
 if TYPE_CHECKING:
     from ge_core.ports.runner import JobRunner
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -302,7 +306,15 @@ async def compatible_publication(
     fresh = getattr(images, "fresh_digest_for", None)
     if refresh and fresh is None:
         raise ImageResolveError("runner image fresh resolution unavailable")
-    contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
+    try:
+        contract = contract or await asyncio.to_thread(worker_runner_contract_digest)
+    except RequirementsUnavailable:
+        # A lookup never started a build and a missing contract found nothing before;
+        # build_request is where the named cause surfaces.
+        logger.warning(
+            "runner contract unavailable for publication lookup", exc_info=True
+        )
+        return None
     if (
         not contract
         or images is None
