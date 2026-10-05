@@ -817,6 +817,10 @@ class RunnerCloudBuildSettings(BaseModel):
     service_account: str = Field(
         pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
     )
+    controller_service_account: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$",
+    )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
     # Daily spend ceilings are opt-in so needed runner replacements are not blocked.
@@ -825,6 +829,15 @@ class RunnerCloudBuildSettings(BaseModel):
     max_reserved_runtime_seconds_per_day: int | None = Field(
         default=None, ge=60, le=150000
     )
+
+    @model_validator(mode="after")
+    def _identities_are_distinct(self) -> RunnerCloudBuildSettings:
+        """Explicit build and controller identities must remain separate."""
+        if self.controller_service_account == self.service_account:
+            raise ValueError(
+                "controller service account must differ from build service account"
+            )
+        return self
 
     @model_validator(mode="after")
     def _runtime_allows_one_build(self) -> RunnerCloudBuildSettings:

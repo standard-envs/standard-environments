@@ -16,6 +16,17 @@ from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 
 from ge_core.config import RunnerCloudBuildSettings
+from ge_core.gcp_batch.credentials import worker_credentials
+
+
+def controller_credentials(config: RunnerCloudBuildSettings | None) -> Any:
+    """Refresh controller impersonation from host identity, or retain existing ADC."""
+    if config is not None and config.controller_service_account:
+        return worker_credentials(config.controller_service_account)
+    credentials, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+    return credentials
 
 
 class BuildIntentConflict(RuntimeError):
@@ -39,9 +50,7 @@ class GoogleCloudBuild:
 
     def __init__(self, config: RunnerCloudBuildSettings) -> None:
         """Use controller ADC and explicitly configured project, region and bucket."""
-        credentials, _ = google.auth.default(
-            scopes=["https://www.googleapis.com/auth/cloud-platform"]
-        )
+        credentials = controller_credentials(config)
         self.config = config
         self.session = AuthorizedSession(credentials, refresh_timeout=20)
         self.storage = storage.Client(project=config.project, credentials=credentials)

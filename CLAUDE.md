@@ -39,6 +39,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. The local Postgres on `5432` is for `ge_test*` databases only: test databases and each developer's isolated `ge_test_dev_<user>`.
 3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing it needs under `/tmp` or `~/.cache`; throwaway test temp (the gate's TMPDIR, pytest trees, downloads) goes to `~/.cache/<slug>/`, never the repo.
 
+## Production
+
+1. Macs are for local development and recovery files only; no production process, service, credential refresh or deployment automation may depend on a Mac staying online.
+
 ## OKF
 
 1. Every PR updates the OKF notes its diff touches, and the text must say what actually changed.
@@ -125,4 +129,3 @@ For multi-step tasks, state a brief plan:
 ```
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
