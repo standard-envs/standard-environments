@@ -283,3 +283,13 @@ def test_build_request_names_a_failed_requirements_export(
         RunnerPublicationConfigurationError, match="uv not found on PATH"
     ):
         build_request("gcpbatch", "registry.test/ge/runner:old")
+
+
+def test_undecodable_packed_refs_fall_back_to_git(repo: Path) -> None:
+    """A non-UTF-8 ref name in packed-refs must not turn into a permanent failure."""
+    expected = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "pack-refs", "--all", "--prune")
+    packed = repo / ".git/packed-refs"
+    packed.write_bytes(packed.read_bytes() + expected.encode() + b" refs/heads/\xff\n")
+
+    assert source_commit(repo) == expected

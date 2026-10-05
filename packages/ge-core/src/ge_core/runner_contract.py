@@ -157,7 +157,11 @@ def _commit_from_git(root: Path) -> str:
 def source_commit(root: Path) -> str:
     """The commit at `root`, resolved once per process from the repository files.
     Git runs only if they cannot be read; its failure raises with the real cause."""
-    return _commit_from_git_dir(root) or _commit_from_git(root)
+    try:
+        read = _commit_from_git_dir(root)
+    except (OSError, ValueError):  # undecodable ref files are unreadable, not fatal
+        read = None
+    return read or _commit_from_git(root)
 
 
 def harbor_commit_ingredient() -> str:
