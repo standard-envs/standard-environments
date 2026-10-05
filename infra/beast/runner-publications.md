@@ -225,7 +225,8 @@ The main-VM Compose definition mounts that dedicated public directory read-only
 into API and worker and sets their verification path. A missing directory
 refuses mounting; a missing PEM refuses trust verification. Set the catalog service's public path in its stable
 `~/.config/ge/orchestrator.env`; omit the private-key setting there. Local stacks
-set their public path in each runtime environment and use a separate runner role.
+set their public trust and production runner connection in `.env` as described in
+[local development routing](../runner-builder/README.md#local-development-uses-the-production-publisher). They run no local signer or managed build.
 
 Generate the separate admission pair once and upload its private PEM as
 `ge-main-runner-admission-private`. Retain its public PEM in

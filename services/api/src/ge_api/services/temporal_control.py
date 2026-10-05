@@ -23,7 +23,7 @@ from ge_api.services.dataset_pipelines import (
     PipelineWorkflowDispatchFailed,
     SyncedCatalog,
 )
-from ge_core.config import TemporalSettings
+from ge_core.config import Settings, TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
@@ -404,9 +404,18 @@ def configure_runner_publications(services: Services) -> None:
         # VM adapters declare this capability as None; ordinary runners omit it.
         # False skips unsupported runners and preserves any supplied verifier.
         if getattr(runner, "publication_verifier", False) is None:
-            cast(Any, runner).publication_verifier = dataset_workflow_client(
-                services.settings.temporal
+            cast(Any, runner).publication_verifier = runner_workflow_client(
+                services.settings
             ).trusted_runner_publication
+
+
+def runner_workflow_client(settings: Settings) -> TemporalDatasetWorkflowClient:
+    """Runner requests and receipt checks can share production without sharing jobs."""
+    # The opt-in connection uses trusted developer/operator credentials.
+    # Its queue routes calls; the certificate retains production-wide authority.
+    return dataset_workflow_client(
+        settings.runner_publication.temporal or settings.temporal
+    )
 
 
 __all__ = [

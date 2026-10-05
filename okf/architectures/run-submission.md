@@ -866,8 +866,11 @@ The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
 expose that nullable stage, while `SandboxStage` names known tone-map keys.
 A missing stage uses the status tone.
 
-The worker starts or joins `RunnerImageWorkflow` on
-`GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE`; receipt storage stays on the dataset queue.
+The worker starts or joins `RunnerImageWorkflow` on the selected publisher's
+runner-image queue; receipt storage stays on that publisher's dataset queue.
+Local development selects the production publisher through
+`GE_RUNNER_PUBLICATION__TEMPORAL`, independently of local evaluation workflows.
+See [local publisher configuration](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher).
 Its ID contains the repository hash, provider, requested toolchain contract and signing-authority fingerprint; a code-only commit shares that ID. The job stores the exact workflow run in typed
 `runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
 job does not cancel the shared build. Builds retry at most three times, with

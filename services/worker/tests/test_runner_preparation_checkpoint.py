@@ -111,7 +111,7 @@ async def test_preparation_checkpoint_survives_cross_host_crash(
             service._services, runners={"gcpbatch": harness.runner}
         )
         service._placement_observer = lambda *_: None
-        service._images_client = lambda: client
+        service._runner_images_client = lambda: client
         service._schedule_live_preview = lambda _: None
         service._retire_live_if_terminal = lambda *_: None
         return service

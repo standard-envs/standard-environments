@@ -43,22 +43,147 @@ _GIT_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
+class CheckoutSourceUnavailable(RuntimeError):
+    """A checkout exists but its source commit could not be resolved."""
+
+
+#: Variables that point git at some other repository than `cwd`.
+_REPOSITORY_ENV = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+    }
+)
+_HEX_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_MAX_REF_DEPTH = 8
+
+
+def _git_dir_of(root: Path) -> Path | None:
+    """The git directory of checkout `root`: its `.git` directory, or the target of a
+    worktree or submodule `.git` file (`gitdir: <path>`), `None` when unreadable."""
+    marker = root / ".git"
+    if marker.is_dir():
+        return marker
+    try:
+        text = marker.read_text().strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir: "):
+        return None  # git itself rejects "gitdir:" without the space
+    target = Path(text.removeprefix("gitdir: ").strip())
+    return target if target.is_absolute() else (root / target).resolve()
+
+
+# git's safe.directory ownership refusal is not mirrored: a worker reads its own
+# checkout, and the recipe and lock files are read from it without git anyway.
+@lru_cache(maxsize=16)
+def _checkout_root(start: Path) -> Path | None:
+    """The nearest ancestor of `start` holding a `.git`, found without running git."""
+    for candidate in (start, *start.parents):
+        marker = candidate / ".git"
+        if marker.is_file():
+            return candidate  # a gitfile is a checkout; a broken one is git's to report
+        # An empty or half-made `.git` directory is not a repository; git skips it too.
+        if marker.is_dir() and (marker / "HEAD").is_file():
+            return candidate
+    return None
+
+
 def repo_root(cwd: Path | None = None) -> Path | None:
-    """The checkout `cwd` (default: this file's directory) belongs to, or
-    `None` for a deployed install with no `.git` -- never raises."""
-    candidate = cwd or Path(__file__).resolve().parent
+    """The checkout `cwd` belongs to, `None` for an install with no `.git`.
+    Never runs git, so a crashing git cannot make a checkout look deployed."""
+    return _checkout_root((cwd or Path(__file__)).resolve())
+
+
+def _read_ref(git_dir: Path, common_dir: Path, ref: str, depth: int = 0) -> str | None:
+    """A ref's commit: the loose file, else `packed-refs`, following symbolic refs."""
+    if depth > _MAX_REF_DEPTH or not ref.startswith("refs/") or ".." in ref.split("/"):
+        return None
+    # Only these namespaces are per-worktree; every other ref lives in the common dir.
+    per_worktree = ref.startswith(("refs/bisect/", "refs/worktree/", "refs/rewritten/"))
+    for directory in (git_dir,) if per_worktree else (common_dir,):
+        try:
+            value = (directory / ref).read_text().strip()
+        except FileNotFoundError:
+            continue  # any other read error escapes, and git decides
+        if value.startswith("ref:"):
+            return _read_ref(git_dir, common_dir, value[4:].strip(), depth + 1)
+        return value if _HEX_COMMIT.fullmatch(value) else None
+    try:
+        packed = (common_dir / "packed-refs").read_text()
+    except OSError:
+        return None
+    for line in packed.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref and _HEX_COMMIT.fullmatch(parts[0]):
+            return parts[0]
+    return None
+
+
+def _commit_from_git_dir(root: Path) -> str | None:
+    """`HEAD` read from the repository files, `None` when they cannot be read."""
+    git_dir = _git_dir_of(root)
+    if git_dir is None:
+        return None
+    try:
+        common = Path((git_dir / "commondir").read_text().strip())
+    except FileNotFoundError:
+        common_dir = git_dir
+    else:
+        common_dir = common if common.is_absolute() else (git_dir / common).resolve()
+        if not common_dir.is_dir():
+            return None  # git rejects a linked worktree without its common dir
+    try:
+        head = (git_dir / "HEAD").read_text().strip()
+    except OSError:
+        return None
+    if head.startswith("ref:"):
+        return _read_ref(git_dir, common_dir, head[4:].strip())
+    return head if _HEX_COMMIT.fullmatch(head) else None
+
+
+def _commit_from_git(root: Path) -> str:
+    """`git rev-parse HEAD`; a failure names the command, status or signal, stderr."""
+    command = ["git", "rev-parse", "HEAD"]
     try:
         result = subprocess.run(
-            ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
+            command,
+            cwd=root,
+            env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    return Path(result.stdout.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CheckoutSourceUnavailable(
+            f"cannot resolve the source commit of {root}: {command} failed: {exc}"
+        ) from exc
+    commit = result.stdout.strip()
+    if result.returncode != 0 or not _HEX_COMMIT.fullmatch(commit):
+        status = (
+            f"signal {-result.returncode}"
+            if result.returncode < 0
+            else f"exit code {result.returncode}"
+        )
+        raise CheckoutSourceUnavailable(
+            f"cannot resolve the source commit of {root}: {command} ended with "
+            f"{status}; stderr: {result.stderr.strip() or '(empty)'}"
+        )
+    return commit
+
+
+@lru_cache(maxsize=16)
+def source_commit(root: Path) -> str:
+    """The commit at `root`, resolved once per process from the repository files.
+    Git runs only if they cannot be read; its failure raises with the real cause."""
+    try:
+        read = _commit_from_git_dir(root)
+    except (OSError, ValueError):  # undecodable ref files are unreadable, not fatal
+        read = None
+    return read or _commit_from_git(root)
 
 
 def harbor_commit_ingredient() -> str:
@@ -421,16 +546,36 @@ def hosted_metadata() -> dict[str, str]:
     return metadata
 
 
+def describe_export_failure(exc: BaseException) -> str:
+    """A failed requirements export in words: missing uv, or status and stderr."""
+    if isinstance(exc, subprocess.CalledProcessError):
+        status = (
+            f"signal {-exc.returncode}"
+            if exc.returncode < 0
+            else f"exit code {exc.returncode}"
+        )
+        stderr = str(exc.stderr).strip() or "(empty)"
+        return f"{exc.cmd} ended with {status}; stderr: {stderr}"
+    if isinstance(exc, FileNotFoundError) and exc.filename in (None, "uv"):
+        return "uv not found on PATH"
+    return f"{type(exc).__name__}: {exc}"
+
+
 @lru_cache(maxsize=1)
-def requirements_ingredient() -> str | None:
-    """This checkout's requirements digest, or `None` for a deployed install."""
+def _requirements_ingredient() -> str:
+    """Cache successful exports only; failed exports remain retryable."""
     from ge_core.runner_code import export_requirements, requirements_digest
 
     root = repo_root()
     if root is None:
-        return None
+        raise FileNotFoundError("runner source checkout is unavailable")
+    return requirements_digest(export_requirements(root))
+
+
+def requirements_ingredient() -> str | None:
+    """This checkout's requirements digest, or `None` when unavailable."""
     try:
-        return requirements_digest(export_requirements(root))
+        return _requirements_ingredient()
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -450,7 +595,7 @@ def contract_digest(
 
 def runner_contract_digest() -> str | None:
     """This process's contract: the Harbor pin, its dependency lock and the
-    bootstrap it expects; `None` when the lock cannot be read."""
+    bootstrap it expects; `None` without a checkout, an error if the lock fails."""
     requirements = requirements_ingredient()
     if requirements is None:
         return None
@@ -529,7 +674,10 @@ __all__ = [
     "bootstrap_ingredient",
     "harbor_commit_ingredient",
     "image_contract_digest",
+    "CheckoutSourceUnavailable",
     "repo_root",
+    "source_commit",
+    "describe_export_failure",
     "requirements_ingredient",
     "runner_contract_digest",
     "worker_runner_contract_digest",

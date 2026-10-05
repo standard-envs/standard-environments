@@ -103,7 +103,7 @@ async def test_selected_policy_stays_current_across_build_checkpoints(
             start_runner_image=AsyncMock(side_effect=start),
             runner_image_result=AsyncMock(side_effect=result),
         )
-        monkeypatch.setattr(service, "_images_client", lambda: client)
+        monkeypatch.setattr(service, "_runner_images_client", lambda: client)
         commit = session.commit
         commits = 0
 
@@ -208,7 +208,7 @@ async def test_run_checkpoint_defers_result_after_job_changes(
             ),
             runner_image_result=AsyncMock(return_value=digest),
         )
-        monkeypatch.setattr(service, "_images_client", lambda: client)
+        monkeypatch.setattr(service, "_runner_images_client", lambda: client)
         monkeypatch.setattr(
             "ge_core.runner_build_admission.issue_build_admission", lambda r: r
         )

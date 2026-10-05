@@ -1,11 +1,72 @@
 """Demand-driven runner preparation reuses only verified toolchains."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from ge_core import runner_contract
+
+
+def test_source_process_abort_uses_configuration_hold(monkeypatch, tmp_path):
+    """A failed Git child holds preparation and can recover on the next request."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core import runner_images, runner_publications
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    monkeypatch.setattr(runner_images, "hosted_metadata", lambda: {})
+    monkeypatch.setattr(runner_images, "repo_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        runner_images, "worker_runner_contract_digest", lambda: "b" * 16
+    )
+    key = Ed25519PrivateKey.generate().public_key()
+    monkeypatch.setattr(runner_publications, "public_key", lambda: key)
+    calls = 0
+
+    def git_head(command, **kwargs):
+        """Replay the observed SIGABRT, followed by a successful source lookup."""
+        nonlocal calls
+        calls += 1
+        assert command == ["git", "rev-parse", "HEAD"]
+        assert kwargs["cwd"] == tmp_path
+        if calls == 1:
+            raise subprocess.CalledProcessError(-6, command)
+        return subprocess.CompletedProcess(command, 0, stdout="a" * 40 + "\n")
+
+    runner_contract.source_commit.cache_clear()
+    monkeypatch.setattr(runner_contract.subprocess, "run", git_head)
+    with pytest.raises(RunnerPublicationConfigurationError, match="SIGABRT"):
+        runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
+    request = runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
+    assert request.source_commit == "a" * 40
+    assert request.contract == "b" * 16
+    assert calls == 2
+
+
+@pytest.mark.parametrize("source_missing", [False, True])
+def test_missing_build_metadata_uses_configuration_hold(monkeypatch, source_missing):
+    """Unavailable metadata must not permanently fail an already queued trial."""
+    from ge_core import runner_images
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+
+    monkeypatch.setattr(
+        runner_images,
+        "hosted_metadata",
+        lambda: {} if source_missing else {"source_commit": "a" * 40},
+    )
+    monkeypatch.setattr(runner_images, "repo_root", lambda: None)
+    monkeypatch.setattr(
+        runner_images,
+        "worker_runner_contract_digest",
+        lambda: "b" * 16 if source_missing else None,
+    )
+    with pytest.raises(
+        RunnerPublicationConfigurationError,
+        match="runner source or toolchain metadata is unavailable",
+    ):
+        runner_images.build_request("gcpbatch", "registry.test/ge/runner:main")
 
 
 def test_hosted_contract_needs_no_checkout(tmp_path: Path, monkeypatch):

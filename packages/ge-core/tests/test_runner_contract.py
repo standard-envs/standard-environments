@@ -26,6 +26,32 @@ from ge_core.runner_contract import (
 )
 
 
+def test_failed_requirement_export_recovers_in_the_same_process(tmp_path, monkeypatch):
+    """One failed export cannot disable runner preparation until restart."""
+    import subprocess
+    from unittest.mock import Mock
+
+    from ge_core import runner_code
+
+    runner_contract._requirements_ingredient.cache_clear()
+    monkeypatch.setattr(runner_contract, "repo_root", lambda: tmp_path)
+    export = Mock(
+        side_effect=[
+            subprocess.CalledProcessError(1, ["uv", "export"]),
+            "anyio==4.12.0\n",
+        ]
+    )
+    monkeypatch.setattr(runner_code, "export_requirements", export)
+    try:
+        assert requirements_ingredient() is None
+        expected = runner_code.requirements_digest("anyio==4.12.0\n")
+        assert requirements_ingredient() == expected
+        assert requirements_ingredient() == expected
+        assert export.call_count == 2
+    finally:
+        runner_contract._requirements_ingredient.cache_clear()
+
+
 def _labels(**overrides: str) -> dict[str, str]:
     """What `images/batch-runner/Dockerfile` bakes for this checkout."""
     requirements = requirements_ingredient()

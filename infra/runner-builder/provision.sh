@@ -105,6 +105,7 @@ curl -fsSL --max-time 120 -o "${cache}/buildx" \
 echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
 install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
 git config --system --add safe.directory "${RELEASE}"
+git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=
 if [[ -L /srv/ge-runner-release ]]; then
   previous_release=$(readlink -f /srv/ge-runner-release)

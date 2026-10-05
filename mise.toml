@@ -42,8 +42,12 @@ NEXT_PUBLIC_GE_API_URL=http://localhost:8001 pnpm dev 2>&1 | tee -a "../logs/web
 [tasks.worker]
 description = "Job worker — needed when running trials (logs/worker-<date>.log)"
 shell = "bash -c"
+env = { _.file = { path = ".env", redact = true } }
 run = """
 set -o pipefail
+if [[ -n "${GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE:-}" ]]; then
+  export GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE="$GE_RUNNER_ADMISSION_PRIVATE_KEY_FILE"
+fi
 mkdir -p logs
 uv run python -m ge_worker.main 2>&1 | tee -a "logs/worker-$(date +%F).log"
 """

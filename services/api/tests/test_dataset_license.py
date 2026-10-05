@@ -468,6 +468,10 @@ def test_extracts_spdx_from_readme_list_item_markers() -> None:
         "- License: CC-BY-NC-ND-4.0 (per the HF dataset card).": "CC-BY-NC-ND-4.0",
         "* License: MIT": "MIT",
         "+ License: MIT": "MIT",
+        "- License: ODC-By-1.0 (dataset card)": "ODC-By-1.0",
+        "- License: `odc-by` (HF dataset card)": "ODC-By-1.0",
+        "- License: CC-BY-NC-SA-4.0 (per the dataset card).": "CC-BY-NC-SA-4.0",
+        "- License: cdla-permissive-2.0": "CDLA-Permissive-2.0",
     }
     for line, expected in cases.items():
         readmes = {"README.md": f"# Bundle\n\n## Provenance\n\n{line}\n"}

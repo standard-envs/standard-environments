@@ -685,6 +685,15 @@ contract includes `ge.recipe` over provider Docker instructions, bootstrap, the
 build script's static local Python import closure and selected backend settings
 and hooks, alongside Harbor and dependency labels. Leading docstrings, comments
 and formatting do not change it. Other job code still ships per job.
+
+A checkout worker finds its root by walking up to a `.git` (directory or worktree
+file) and reads `HEAD` from the repository files, once per process, with no git
+subprocess; git runs only if those files cannot be read, and a checkout whose
+commit cannot be resolved fails with the command, exit status or signal and stderr
+instead of looking like a deployed install. When no toolchain contract can be
+computed, the build request reports uv's command, status and stderr (or `uv not
+found on PATH`) in its configuration error.
+
 Signed v2 publications require the runtime public PEM and the builder's separate
 private PEM, configured once as described in
 [runner-build setup](../../infra/beast/runner-publications.md). Missing or mismatched
@@ -749,6 +758,13 @@ Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a
 ## Durable runner preparation (stack layer 6)
 
 A missing or invalid runner publication key is isolated to its image lane during control startup and admission. The controller logs that configuration error and retains the lane’s last selected SQL policy, while other queues continue; unexpected request errors still refuse startup. A policy-aware worker with a local publication-key fault preserves the selected proof and original 45-minute deadline while waiting for a healthy worker.
+
+Unavailable source or toolchain metadata uses the same bounded configuration hold
+instead of permanently failing an unlaunched trial. Failed local dependency
+exports are retried; only successful digests are cached. Recovery preserves the
+selected proof and original 45-minute deadline.
+An unsuccessful Git source lookup, including a child process aborted by SIGABRT,
+also enters that hold and retains the command failure in its configuration cause.
 
 The worker retains the exact shared build run and original 45-minute preparation clock on the job row. After starting a build, it rechecks the selected policy under the workflow-owner fence before committing the exact run. It returns the ordinary wait and consumes the result on the next poll under the existing current-policy check, so recovery can rejoin that run without accepting a superseded selection. A published digest still missing from the registry waits within that original clock, including when the refusal contains operator guidance. New phase launches bind preparation before attempts and capacity; live accepted jobs recover without rebuilding. Late joiners may replace execution-timed-out runs within their original budget; application and activity failures remain terminal. Migration c81a9e20f601 follows main 3b8d5f2a0c6e and adds the hold columns and validates the new wait reason after releasing its DDL lock. Readiness/UI activation is supplied by the next layer.
 
