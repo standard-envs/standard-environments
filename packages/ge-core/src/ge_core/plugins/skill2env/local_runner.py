@@ -36,6 +36,15 @@ from ge_core.plugins.skill2env.contracts import (
 )
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
+# Retain fallback tasks until they reap their child, across runner reconstruction.
+_REAPERS: set[asyncio.Task[None]] = set()
+
+
+async def _reap_process(process: subprocess.Popen[bytes]) -> None:
+    """Reap the child without allocating another waiter thread."""
+    while process.poll() is None:
+        await asyncio.sleep(0.2)
+
 
 class LocalConversionState(BaseModel):
     """Record local phase progress without retaining credential values."""
@@ -242,7 +251,12 @@ class Skill2EnvLocalRunner:
                 state.status, state.error = RunStatus.FAILED, "local launch failed"
                 save_state(root, state)
                 raise
-            threading.Thread(target=process.wait, daemon=True).start()
+            try:
+                threading.Thread(target=process.wait, daemon=True).start()
+            except RuntimeError:
+                task = asyncio.create_task(_reap_process(process))
+                _REAPERS.add(task)
+                task.add_done_callback(_REAPERS.discard)
             return handle
         finally:
             os.close(lock)

@@ -468,6 +468,11 @@ async def test_revalidation_uses_job_scoped_container_names(tmp_path, monkeypatc
         """Stage the pinned sidecar at a mocked local Docker boundary."""
         return ""
 
+    async def platform():
+        """Return the native platform at the mocked Docker boundary."""
+        return "linux/arm64"
+
+    monkeypatch.setattr(runtime, "default_docker_platform", platform)
     monkeypatch.setattr(runtime, "materialise_bundle", materialise)
     monkeypatch.setattr(runtime, "docker_command", docker)
     monkeypatch.setattr(engine, "validate_candidates", validate)

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import suppress
 from threading import Event
@@ -56,7 +57,10 @@ def test_concurrent_finalizers_preserve_rotation(tmp_path, monkeypatch):
     assert not (credentials / "rotation-pending.json").exists()
 
 
-async def test_reaper_failure_preserves_adoptable_launch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("outcome", ["active", "crashed", "terminal"])
+async def test_reaper_failure_preserves_adoptable_launch(
+    tmp_path, monkeypatch, outcome
+):
     """A spawned supervisor survives thread exhaustion without losing its login."""
     runner, request = Skill2EnvLocalRunner(configured(tmp_path)), spec()
     request = request.model_copy(
@@ -85,9 +89,20 @@ async def test_reaper_failure_preserves_adoptable_launch(tmp_path, monkeypatch):
 
     monkeypatch.setattr(local_runner.subprocess, "Popen", launch)
     monkeypatch.setattr(local_runner.threading.Thread, "start", fail)
+
+    async def cleanup(root, job_id):
+        """Allow owned cleanup without Docker after the controlled child crashes."""
+        assert job_id == request.job_id
+
+    monkeypatch.setattr(local_runtime, "cleanup", cleanup)
     try:
-        with pytest.raises(RuntimeError, match="can't start new thread"):
-            await runner.submit(request)
+        accepted = True
+        try:
+            first = await runner.submit(request)
+        except RuntimeError:
+            accepted = False
+            first = runner.read_handle(request.job_id)
+        assert first is not None
         root = runner._directory(request.job_id)
         for _ in range(100):
             if (
@@ -101,10 +116,33 @@ async def test_reaper_failure_preserves_adoptable_launch(tmp_path, monkeypatch):
         assert (root / "credential/auth.json").read_text() == login("old")
         assert (await runner.submit(request)).status is RunStatus.RUNNING
         assert len(launches) == 1
+        if outcome != "active":
+            if outcome == "terminal":
+                shutil.rmtree(root / "credential")
+                state = local_runner.LocalConversionState.model_validate_json(
+                    first.external_ref
+                )
+                local_runner.save_state(
+                    root, state.model_copy(update={"status": RunStatus.SUCCEEDED})
+                )
+            launches[0].kill()
+            replacement = Skill2EnvLocalRunner(configured(tmp_path))
+            for _ in range(100):
+                if launches[0].returncode is not None:
+                    break
+                await asyncio.sleep(0.02)
+            assert launches[0].returncode is not None
+            current = await replacement.status(first)
+            assert current.status is (
+                RunStatus.SUCCEEDED if outcome == "terminal" else RunStatus.FAILED
+            )
+            assert not (root / "credential/auth.json").exists()
+        assert accepted
     finally:
         for child in launches:
             child.terminate()
             child.wait(timeout=5)
+        await asyncio.sleep(0.25)
 
 
 @pytest.mark.parametrize("field", ["generation_allowed_hosts", "build_allowed_hosts"])
