@@ -1999,7 +1999,7 @@ async def test_submission_lock_pins_complete_history_before_concurrent_regate(
         # regression blocks or raises, so the 60s bounds are hang guards only.
         submission_task = asyncio.create_task(submit_first())
         submission_ready = asyncio.create_task(submission_has_lock.wait())
-        tasks = [submission_task]
+        tasks = [submission_task, submission_ready]
         try:
             done, _ = await asyncio.wait(
                 {submission_task, submission_ready},
