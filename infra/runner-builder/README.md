@@ -145,7 +145,8 @@ Start `mise run temporal:tunnel` while developing off the tailnet. In the local
 
 Before switching an existing worker to this connection, drain its outstanding
 runner preparations: let the requesting jobs finish, or cancel those jobs and
-retry them after the switch. Do not cancel their shared build workflows.
+submit new jobs after the switch. Cancelled jobs are not eligible for the built-in
+failed-trial retry. Do not cancel their shared build workflows.
 A job's saved `runner_image_run_id` belongs to the server that started it;
 changing publisher endpoint or namespace does not move that run. The same drain
 is required before any later publisher endpoint or namespace change.
