@@ -239,9 +239,10 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
 
 
 def test_the_data_dir_is_the_scratch_folder() -> None:
-    """Production's `GE_DATA_DIR` is the tmpfs, so no data-dir path reaches a disk."""
-    lines = (COMPOSE.parent / "env.example").read_text().splitlines()
+    """Compose sets `GE_DATA_DIR` to the tmpfs it mounts, in one file, and the secret's
+    template does not: a value there could name a folder no container has."""
+    for name in ("api", "worker", "identity-sync"):
+        assert _services()[name]["environment"]["GE_DATA_DIR"] == SCRATCH, name
+    template = (COMPOSE.parent / "env.example").read_text().splitlines()
 
-    assert [line for line in lines if line.startswith("GE_DATA_DIR=")] == [
-        f"GE_DATA_DIR={SCRATCH}"
-    ]
+    assert [line for line in template if line.startswith("GE_DATA_DIR=")] == []

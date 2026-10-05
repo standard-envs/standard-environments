@@ -415,9 +415,10 @@ fails open.
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`
-and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532), and
-`GE_DATA_DIR=/run/ge` points every data-dir path there, so a file a process writes is in
-memory and is gone with the container. The static guard
+and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+`GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
+process writes is in memory and is gone with the container. The secret does not carry
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. The static guard
 (`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
 a vendor CLI home per model-listing call, and the skill2env authoring intake's temporary
 folder (128 MiB of sources at most, not yet called by any service). Each is removed by
@@ -426,8 +427,8 @@ its writer before the call returns. The cap is a ceiling, not a reservation: the
 
 The worker serves the shared and control queues only (`GE_WORKER_SERVES`), so it makes no
 host-queue marker and no lock file; the database lease refuses a second control worker.
-`GE_DATA_DIR` and the compose file change together: `/run/ge` exists only once the
-compose file that mounts it is in the VM's metadata and the boot script has rerun.
+Both arrive with the compose file: after an apply puts it in the VM's metadata, the boot
+script rerun recreates the containers with the folder and the setting at once.
 
 `startup.sh` still mounts the 50 GiB disk at `/mnt/ge-data` until it is removed. Nothing
 reads it: on 2026-10-05 it held an 11 GiB bundle cache last changed on 2026-10-03, old
