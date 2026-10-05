@@ -239,9 +239,8 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
 
 
 def test_a_control_plane_container_can_write_nowhere_else() -> None:
-    """The root filesystem is read-only, so a write outside the tmpfs fails instead
-    of landing in the container layer on the VM's boot disk; library temp files
-    follow `TMPDIR` into the tmpfs, since a read-only root leaves no `/tmp`."""
+    """The root filesystem is read-only, so a write outside the tmpfs fails, and
+    `TMPDIR` sends library temp files to the tmpfs (a read-only root has no `/tmp`)."""
     for name in ("api", "worker", "identity-sync"):
         service = _services()[name]
         assert service["read_only"] is True, name

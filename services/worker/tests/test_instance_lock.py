@@ -264,9 +264,10 @@ async def test_the_hosted_worker_starts_without_touching_its_work_dir(
     from ge_worker.settings import WorkerSettings
 
     class Stop(Exception):
-        pass
+        """Raised where the worker first reaches the database, to end the run there."""
 
     def sessionmaker(_settings):
+        """Stand in for the database connection and stop the worker at that point."""
         raise Stop
 
     work_dir = tmp_path / "never-created"
