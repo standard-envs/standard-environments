@@ -16,6 +16,7 @@ related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "packages/ge-core/tests/plugins/skill2env/test_intake_selection_lifecycle.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_snapshot_fidelity.py"
   - "packages/ge-core/tests/plugins/skill2env/test_intake_fourth_wave.py"
   - "packages/ge-core/tests/control_plane_allowlist.toml"
@@ -57,3 +58,7 @@ Ancestor licenses discovered inside a selected collection use repository-relativ
 Metadata spool open, write and read failures now produce actionable intake refusals. Final GitHub admission uses the already verified download-byte budget without filesystem stats on the API event loop. ZIP snapshots retain explicit empty directories, count them within the existing aggregate entry limit, and refuse directory collisions with injected licenses before copying or persistence. Ancestor THIRD_PARTY_NOTICES files survive GitHub and ZIP intake verbatim.
 
 SkillHub previews retain the catalog author URL in optional original_source_url while source_url and source_revision continue to identify the pinned NVIDIA mirror. Catalog licenses are stripped and blank values become unknown before preview overrides. All 15 new regression cases fail on published 877bbc492 and pass unchanged with these corrections; round-trip cases use actual local content-addressed storage. These checks cover intake and attribution, not a fresh hosted conversion or solver trial.
+
+Intake creation and cleanup, ZIP extraction, metadata and blob reads, and snapshot preparation now use the existing joined-worker helper. Repeated cancellation waits for active work before removing its spools. Recursive GitHub tree selection runs in one worker pass; spool permissions and license remapping also leave the API loop. Preparation I/O failures become actionable refusals before persistence.
+
+SkillHub admits only the catalog-selected entry document; nested skills remain complete assets of that snapshot without becoming extra selections or inheriting another row’s provenance. A missing selected entry cannot substitute a descendant. Tree URLs and explicit folder overrides retain directories named SKILL.md; only blob targets lose the entry-document suffix. On published 2e8818032, the final unchanged assertions fail 16 cases with two blob-URL controls passing. The fixes pass all 173 intake, contract and control-plane storage checks, including actual local CAS round trips. This evidence does not establish a fresh hosted conversion or solver trial.

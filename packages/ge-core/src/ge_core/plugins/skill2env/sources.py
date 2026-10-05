@@ -117,11 +117,14 @@ def intake_root() -> Path:
 @asynccontextmanager
 async def _intake_directory() -> AsyncIterator[Path]:
     """Create owned intake spools and remove potentially large trees off the loop."""
-    temporary = await asyncio.to_thread(tempfile.TemporaryDirectory, dir=intake_root())
+    owned = ExitStack()
     try:
-        yield Path(temporary.name)
+        temporary = await _spool_io(
+            lambda: owned.enter_context(tempfile.TemporaryDirectory(dir=intake_root()))
+        )
+        yield Path(temporary)
     finally:
-        await asyncio.to_thread(temporary.cleanup)
+        await _spool_io(owned.close)
 
 
 async def _read_url(
@@ -196,7 +199,7 @@ async def _json_inventory(client: httpx.AsyncClient, url: str) -> dict | list:
         async with _intake_directory() as temporary:
             path = temporary / "metadata.json"
             await _read_url(client, url, MAX_UPLOAD_BYTES, path)
-            return await asyncio.to_thread(_load_json_metadata, path)
+            return await _spool_io(partial(_load_json_metadata, path))
     except OSError:
         raise ValueError("GitHub metadata could not be spooled") from None
 
@@ -292,12 +295,56 @@ def _include_license(files: dict[str, Path], name: str, content: Path) -> None:
     files[name] = content
 
 
+def _github_entries(
+    tree: dict, folder: str, license_prefixes: tuple[str, ...]
+) -> tuple[list[dict], list[dict]]:
+    """Select bounded blobs and ancestor notices in one off-loop inventory pass."""
+    if tree.get("truncated"):
+        raise ValueError("repository inventory is too large; upload the skill ZIP")
+    prefix = folder + "/" if folder else ""
+    ancestors = (
+        {PurePosixPath(folder).parent, *PurePosixPath(folder).parents}
+        if folder
+        else set()
+    )
+    entries, license_entries = [], []
+    for entry in tree.get("tree", []):
+        if not isinstance(entry, dict):
+            continue
+        path = str(entry.get("path", ""))
+        selected = path.startswith(prefix)
+        if selected and (
+            entry.get("type") == "commit" or entry.get("mode") == "160000"
+        ):
+            raise ValueError("GitHub skill folders cannot contain submodule file modes")
+        if entry.get("type") != "blob":
+            continue
+        if selected:
+            entries.append(entry)
+        license_path = PurePosixPath(path)
+        if (
+            license_path.parent in ancestors
+            and license_path.name.upper().startswith(_LICENSE_NAMES)
+        ) or path.startswith(license_prefixes):
+            license_entries.append(entry)
+    if not entries or len(entries) > MAX_SOURCE_FILES:
+        raise ValueError("skill folder is missing or exceeds the file limit")
+    if any(entry.get("mode") == "120000" for entry in entries):
+        raise ValueError("GitHub skill folders cannot contain symlinks")
+    if sum(int(entry.get("size", 0)) for entry in entries) > MAX_SOURCE_BYTES:
+        raise ValueError("skill folder exceeds 128 MiB")
+    if len(entries) + len(license_entries) > MAX_SOURCE_FILES:
+        raise ValueError("skill and license inventory exceeds the file limit")
+    return entries, license_entries
+
+
 async def preview_github(
     storage: ObjectStorage,
     url: str,
     skill_path: str | None = None,
     *,
     _license_prefixes: tuple[str, ...] = (),
+    _single_skill: bool = False,
 ) -> list[SkillSource]:
     """Snapshot selected GitHub skill folders at one immutable repository commit."""
     owner, repository, ref, folder = github_location(url)
@@ -309,7 +356,12 @@ async def preview_github(
             commit, folder = await _resolve_github_ref(client, origin, ref, folder)
             if skill_path is not None:
                 folder = str(safe_path(skill_path)) if skill_path else ""
-            if folder.endswith("/SKILL.md") or folder == "SKILL.md":
+            is_blob = unquote(urlsplit(url).path).strip("/").split("/")[2:3] == ["blob"]
+            if (
+                skill_path is None
+                and is_blob
+                and (folder.endswith("/SKILL.md") or folder == "SKILL.md")
+            ):
                 folder = str(PurePosixPath(folder).parent)
                 if folder == ".":
                     folder = ""
@@ -320,55 +372,10 @@ async def preview_github(
             ):
                 raise ValueError("GitHub did not resolve an immutable commit")
             tree = await _json_url(client, f"{origin}/git/trees/{revision}?recursive=1")
-            if tree.get("truncated"):
-                raise ValueError(
-                    "repository inventory is too large; upload the skill ZIP"
-                )
-            prefix = folder + "/" if folder else ""
-            if any(
-                isinstance(entry, dict)
-                and str(entry.get("path", "")).startswith(prefix)
-                and (entry.get("type") == "commit" or entry.get("mode") == "160000")
-                for entry in tree.get("tree", [])
-            ):
-                raise ValueError(
-                    "GitHub skill folders cannot contain submodule file modes"
-                )
-            entries = [
-                entry
-                for entry in tree.get("tree", [])
-                if isinstance(entry, dict)
-                and str(entry.get("path", "")).startswith(prefix)
-                and entry.get("type") == "blob"
-            ]
-            if not entries or len(entries) > MAX_SOURCE_FILES:
-                raise ValueError("skill folder is missing or exceeds the file limit")
-            if any(entry.get("mode") == "120000" for entry in entries):
-                raise ValueError("GitHub skill folders cannot contain symlinks")
-            if sum(int(entry.get("size", 0)) for entry in entries) > MAX_SOURCE_BYTES:
-                raise ValueError("skill folder exceeds 128 MiB")
-            ancestors = (
-                {PurePosixPath(folder).parent, *PurePosixPath(folder).parents}
-                if folder
-                else set()
+            entries, license_entries = await _spool_io(
+                partial(_github_entries, tree, folder, _license_prefixes)
             )
-            license_entries = [
-                entry
-                for entry in tree.get("tree", [])
-                if isinstance(entry, dict)
-                and entry.get("type") == "blob"
-                and (
-                    (
-                        PurePosixPath(entry.get("path", "")).parent in ancestors
-                        and PurePosixPath(entry.get("path", ""))
-                        .name.upper()
-                        .startswith(_LICENSE_NAMES)
-                    )
-                    or str(entry.get("path", "")).startswith(_license_prefixes)
-                )
-            ]
-            if len(entries) + len(license_entries) > MAX_SOURCE_FILES:
-                raise ValueError("skill and license inventory exceeds the file limit")
+            prefix = folder + "/" if folder else ""
             files: dict[str, Path] = {}
             budget = MAX_SOURCE_BYTES
             semaphore = asyncio.Semaphore(4)
@@ -399,11 +406,15 @@ async def preview_github(
                     )
                     if size != int(entry.get("size", size)):
                         raise ValueError("GitHub file size differs from its inventory")
-                    await asyncio.to_thread(_verify_blob, path, entry, size)
+                    await _spool_io(partial(_verify_blob, path, entry, size))
                     budget -= size
                     if budget < 0:
                         raise ValueError("skill folder exceeds 128 MiB")
-                    path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
+                    await _spool_io(
+                        partial(
+                            path.chmod, 0o755 if entry["mode"] == "100755" else 0o644
+                        )
+                    )
                     files[relative] = path
 
             try:
@@ -429,19 +440,30 @@ async def preview_github(
                     size = await _read_url(client, remote, 1024**2, path)
                     if size != int(entry.get("size", size)):
                         raise ValueError("GitHub file size differs from its inventory")
-                    await asyncio.to_thread(_verify_blob, path, entry, size)
+                    await _spool_io(partial(_verify_blob, path, entry, size))
                     budget -= size
                     if budget < 0:
                         raise ValueError("skill folder exceeds 128 MiB")
-                    path.chmod(0o755 if entry["mode"] == "100755" else 0o644)
-                    _include_license(
-                        files, "source-licenses/" + str(safe_path(entry["path"])), path
+                    await _spool_io(
+                        partial(
+                            path.chmod, 0o755 if entry["mode"] == "100755" else 0o644
+                        )
+                    )
+                    await _spool_io(
+                        partial(
+                            _include_license,
+                            files,
+                            "source-licenses/" + str(safe_path(entry["path"])),
+                            path,
+                        )
                     )
             except OSError:
                 raise ValueError("GitHub source could not be spooled") from None
         if budget < 0 or len(files) > MAX_SOURCE_FILES:
             raise ValueError("skill folder exceeds its source limits")
-        return await _snapshots(storage, files, "github", url, revision, folder)
+        return await _snapshots(
+            storage, files, "github", url, revision, folder, single_skill=_single_skill
+        )
 
 
 def _extract_upload(
@@ -513,7 +535,7 @@ async def preview_upload(
     """Extract a bounded disk-spooled ZIP into separate immutable skill snapshots."""
     # Bytes support local callers; HTTP intake passes its bounded disk spool.
     async with _intake_directory() as root:
-        files, directories = await asyncio.to_thread(_extract_upload, data, root)
+        files, directories = await _spool_io(partial(_extract_upload, data, root))
         return await _snapshots(
             storage, files, "upload", None, None, "", source_directories=directories
         )
@@ -583,7 +605,9 @@ def _metadata(path: Path) -> dict[str, str]:
 
 
 def _snapshot_roots(
-    files: dict[str, Path], source_directories: frozenset[PurePosixPath] = frozenset()
+    files: dict[str, Path],
+    source_directories: frozenset[PurePosixPath] = frozenset(),
+    single_skill: bool = False,
 ) -> list[PurePosixPath]:
     """Bound discovery and reject conflicting path layouts before any storage write."""
     names = {PurePosixPath(name) for name in files}
@@ -593,7 +617,12 @@ def _snapshot_roots(
         for parent in name.parents
     ):
         raise ValueError("source file paths collide with directories")
-    roots = sorted(name.parent for name in names if name.name == "SKILL.md")
+    roots = sorted(
+        name.parent
+        for name in names
+        if name.name == "SKILL.md"
+        and (not single_skill or name.parent == PurePosixPath("."))
+    )
     if not roots:
         raise ValueError("source contains no SKILL.md")
     if len(roots) > _MAX_SKILLS:
@@ -686,33 +715,41 @@ async def _snapshots(
     folder: str,
     *,
     source_directories: frozenset[PurePosixPath] = frozenset(),
+    single_skill: bool = False,
 ) -> list[SkillSource]:
     """Validate every discovered skill before beginning immutable persistence."""
-    roots = await asyncio.to_thread(_snapshot_roots, files, source_directories)
+    roots = await _spool_io(
+        partial(_snapshot_roots, files, source_directories, single_skill)
+    )
     sources: list[SkillSource] = []
     async with AsyncExitStack() as stack:
         prepared = []
         staged_bytes = 0
         staged_entries = 0
         for root in roots:
-            owned = await stack.enter_async_context(_intake_directory())
-            directory = owned / (root.name or "skill")
-            (
-                metadata,
-                digest,
-                file_count,
-                size_bytes,
-                entry_count,
-            ) = await asyncio.to_thread(
-                _prepare_snapshot,
-                root,
-                files,
-                directory,
-                remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
-                remaining_staging_entries=MAX_SOURCE_FILES - staged_entries,
-                folder=folder,
-                source_directories=source_directories,
-            )
+            try:
+                owned = await stack.enter_async_context(_intake_directory())
+                directory = owned / (root.name or "skill")
+                (
+                    metadata,
+                    digest,
+                    file_count,
+                    size_bytes,
+                    entry_count,
+                ) = await _spool_io(
+                    partial(
+                        _prepare_snapshot,
+                        root,
+                        files,
+                        directory,
+                        remaining_staging_bytes=MAX_SOURCE_BYTES - staged_bytes,
+                        remaining_staging_entries=MAX_SOURCE_FILES - staged_entries,
+                        folder=folder,
+                        source_directories=source_directories,
+                    )
+                )
+            except OSError:
+                raise ValueError("skill snapshot could not be prepared") from None
             staged_bytes += size_bytes
             staged_entries += entry_count
             prepared.append((root, directory, metadata, digest, file_count, size_bytes))
@@ -844,6 +881,7 @@ async def preview_skillhub(storage: ObjectStorage, path: str) -> list[SkillSourc
     sources = await preview_github(
         storage,
         f"{UPSTREAM_URL}/tree/{row['source_revision']}/{path}",
+        _single_skill=True,
         _license_prefixes=(
             f"SkillHub/licenses/{owner}/{repository}/",
             "SkillHub/licenses/supplemental/",
