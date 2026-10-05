@@ -16,7 +16,7 @@ export const STUDIO_LOAD_HELP = {
   contextLength: {
     label: "Context length",
     what: "How many tokens of prompt and reply the model keeps in view. A larger window fits longer tasks and uses more memory.",
-    enter: "a whole number of tokens, 1024 or more, up to the native max shown below",
+    enter: "a whole number of tokens, 1024 or more, up to the model's native maximum",
   },
   lanes: {
     label: "Lanes",

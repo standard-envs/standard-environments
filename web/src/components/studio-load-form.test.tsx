@@ -767,6 +767,22 @@ describe("StudioLoadForm field help", () => {
     expect(help("GPU memory mode")).toContain("auto");
   });
 
+  it("does not point at a native max the form is not showing", () => {
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loadOptions: null })}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/native max/)).toBeNull();
+    expect(help("Context length")).toContain("1024 or more");
+    expect(help("Context length")).not.toContain("below");
+  });
+
   it("says where sampling goes, since a sampling flag here does not reach a run", () => {
     renderForm();
     expect(help("Extra arguments")).toContain("Sampling");
