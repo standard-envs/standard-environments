@@ -6263,7 +6263,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
 
     monkeypatch.setattr(GcpBatchRunner, "contract_reason", reason)
     monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt)
-    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
     monkeypatch.setattr(GcpBatchRunner, "runner_image_request", lambda *_: request)
 
     class Preparation:
@@ -6306,7 +6306,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     restarted = make_service(
         session, FakeRunner(), data_dir=tmp_path / "restart", storage=bundle_storage
     )
-    monkeypatch.setattr(restarted, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(restarted, "_runner_for", lambda _, **kwargs: runner)
     monkeypatch.setattr(restarted, "_images_client", lambda: client)
     assert await restarted.prepare(job.job_id, owner) == 10
     assert await restarted.prepare(job.job_id, owner) == 10

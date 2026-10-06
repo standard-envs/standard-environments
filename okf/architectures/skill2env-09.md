@@ -83,3 +83,5 @@ Registered generation and validation images have separate selected-policy keys u
 Creation readiness is checked only for waiting, admission-eligible jobs on the registered backend in this deployment. A tool with no such job is skipped; its unavailable runner emits no idle warning. Active conversion status observation and the operator enablement switch are unchanged.
 
 Inactive creation cancellation journals the request before status can advance to another phase; a completed validation receipt and successful provider state retain the finished result. Queued workflow reads use the durable phase policy key, so a matching prepared image remains in the capacity wait. Unconfigured creation images are omitted from policy publication.
+
+The legacy worker controls now accept the session argument used by runner selection and include the production JSON configuration column in literal SQL rows. Their existing ingest, cleanup and host-lane assertions are unchanged; all 392 controls in the four affected worker suites pass on the fresh owned database.

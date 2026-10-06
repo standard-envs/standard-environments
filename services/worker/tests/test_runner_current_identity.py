@@ -145,7 +145,7 @@ async def test_structural_vm_capability_completes_without_a_gcp_type(
     job.environment = "futurevm"
     job.runner_image_workflow_id = None
     job.runner_image_run_id = None
-    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_workflow_id == preparation_identity(
         request.workflow_id, runner.runner_image_reference
@@ -158,7 +158,7 @@ async def test_unsupported_vm_fails_clearly_but_local_runner_skips(
 ):
     """Missing VM preparation support refuses instead of clearing an incomplete hold."""
     service, job, _, _, session, _ = preparation
-    monkeypatch.setattr(service, "_runner_for", lambda _: object())
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: object())
     with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
         await service._prepare_runner_image(session, job)
     job.environment = "docker"
@@ -300,7 +300,7 @@ async def test_host_vm_skips_image_preparation_but_image_vm_requires_capability(
     service, job, _, _, session, _ = preparation
     runner = object()
     job.environment = environment
-    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
     if environment == "gcpbatch":
         with pytest.raises(RunnerPreparationFailed, match="preparation capability"):
             await service._prepare_runner_image(session, job)
@@ -317,6 +317,7 @@ def _evaluate_admission_predicate(expression, environment, **overrides):
     now = datetime.now(UTC)
     values = {
         "environment": environment,
+        "harbor_job_config": {},
         "status": RunStatus.PENDING,
         "available_at": now - timedelta(seconds=1),
         "cancel_requested_at": None,

@@ -1353,11 +1353,7 @@ class JobService:
     def _runner_for(
         self, job: JobSubmission, *, session: AsyncSession | None = None
     ) -> JobRunner:
-        """The runner registered for this job's environment.
-
-        A job whose environment no runner on this worker serves is a
-        configuration fault, never something to run locally by accident.
-        """
+        """Resolve the registered runner and bind this operation's phase authority."""
         runner = self._services.runner_for(job.environment, job.kind)
         if runner is None:
             raise UnservedEnvironment(job.environment)
