@@ -13,7 +13,7 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-10-06T20:37:34Z"
+timestamp: "2026-10-06T20:58:43Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
@@ -21,7 +21,7 @@ sources:
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
   by: "claude/self-hosted-reasoning"
-  at: "2026-10-06T20:37:34Z"
+  at: "2026-10-06T20:58:43Z"
   details: "Self-hosted reasoning (2026-10-06): added what Studio's /v1/status states about reasoning style, that an idle status names a style without reasoning, and which per-request fields stopped the Nemotron build from thinking."
   method: "Self-hosted reasoning (2026-10-06): read that paragraph against v1_status.json, props.json, reasoning_switch.json and reasoning_delivery.json in .notes/plans/probes/2026-10-06-unsloth-reasoning/ and the fixtures under packages/ge-core/tests/fixtures/studio_control/; the rest of the note was not re-read. Earlier: Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass

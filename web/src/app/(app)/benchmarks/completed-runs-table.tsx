@@ -82,6 +82,7 @@ export function runHarnessLabel(run: Run): string {
   ) ?? "—";
 }
 
+/** Every reasoning effort the run's configurations and config name, each once. */
 export function runReasoningLabel(run: Run): string {
   const efforts = [
     ...(run.evaluationConfigurations ?? []).map((configuration) =>

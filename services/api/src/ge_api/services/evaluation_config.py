@@ -773,13 +773,11 @@ def evaluation_config(
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
     ) or "reasoning_effort"
-    # A self-hosted route's frozen reasoning is the run's effort, stated once there.
+    # A self-hosted route's frozen reasoning is the run's effort, stated once there;
+    # it leaves the frozen values first, so they stay numbers whichever effort wins.
     frozen = dict(model_parameters or {})
-    effort = (
-        _text(options.get(effort_key))
-        or _text(frozen.pop(REASONING, None))
-        or PROVIDER_DEFAULT
-    )
+    frozen_reasoning = _text(frozen.pop(REASONING, None))
+    effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {
         name: value
         for name, value in (judge_env or {}).items()

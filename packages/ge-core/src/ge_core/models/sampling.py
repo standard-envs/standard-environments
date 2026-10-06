@@ -58,8 +58,8 @@ class SamplingField:
     protocols: tuple[GatewayProtocol, ...] = _BOTH
     #: A choice field's values; which of them one model offers is `reasoning_choices`.
     choices: tuple[str, ...] = ()
-    #: A model that offers the field always has a value, so a run frozen without
-    #: one predates the field and has nothing to compare.
+    #: A model that offers the field always has a value (its first choice unless
+    #: the owner picks another), so a run frozen without one predates the field.
     always_set: bool = False
 
     def parse(self, value: object) -> float | int | str:
@@ -221,12 +221,13 @@ def sampling_drifted(
     frozen: Mapping[str, float | int | str] | None,
     current: Mapping[str, float | int | str] | None,
 ) -> bool:
-    """Whether a run's frozen values differ from the model's now; an always-set
-    field the run never froze is left out of the comparison."""
+    """Whether a run's frozen values differ from the model's now; a run from before
+    an always-set field ran at its first choice, so only another value is drift."""
     then, now = dict(frozen or {}), dict(current or {})
     for field in SAMPLING_FIELDS:
-        if field.always_set and field.name not in then:
-            now.pop(field.name, None)
+        unfrozen = field.always_set and field.name not in then
+        if unfrozen and now.get(field.name) == field.choices[0]:
+            del now[field.name]
     return then != now
 
 

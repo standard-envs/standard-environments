@@ -195,10 +195,15 @@ def test_validate_refuses_a_reasoning_value_outside_its_choices() -> None:
             validate_sampling({"reasoning": value})
 
 
-def test_drift_ignores_a_reasoning_literal_the_run_never_froze() -> None:
-    """A route frozen before reasoning was recorded is not refused for lacking it."""
+def test_a_run_frozen_without_reasoning_drifts_only_once_it_is_off() -> None:
+    """A route from before reasoning was recorded ran with thinking on, so it still
+    matches a model at `on` and no longer matches one switched `off`."""
     assert not sampling_drifted(None, {"reasoning": "on"})
     assert not sampling_drifted(
+        {"temperature": 0.6}, {"temperature": 0.6, "reasoning": "on"}
+    )
+    assert sampling_drifted(None, {"reasoning": "off"})
+    assert sampling_drifted(
         {"temperature": 0.6}, {"temperature": 0.6, "reasoning": "off"}
     )
     assert sampling_drifted({"reasoning": "on"}, {"reasoning": "off"})

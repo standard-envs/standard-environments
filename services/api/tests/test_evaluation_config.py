@@ -1301,6 +1301,37 @@ def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:
     assert only[0]["reasoning_effort"] == "off"
 
 
+def test_frozen_reasoning_never_stays_among_the_parameters() -> None:
+    """Whatever effort the document ends up with, `model_parameters` holds numbers
+    only: the reasoning literal is taken out before the effort is chosen."""
+    trial = _self_hosted_trial(
+        "claude-code",
+        "2.1.291",
+        {"name": f"self-hosted/{_NEMOTRON}", "provider": "self-hosted"},
+        {
+            "model_name": f"self-hosted/{_NEMOTRON}",
+            "kwargs": {"version": "2.1.291", "reasoning_effort": "high"},
+            "env": {
+                "ANTHROPIC_API_KEY": "[redacted:credential]",
+                "ANTHROPIC_BASE_URL": "https://gateway.example",
+            },
+        },
+    )
+    resolved = evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=f"self-hosted/{_NEMOTRON}",
+        uses_gateway_route=True,
+        model_quantization="UD-Q4_K_XL",
+        model_parameters={"context_length": 128000, "reasoning": "off"},
+    )
+
+    assert resolved is not None
+    assert resolved[0]["model_parameters"] == {"context_length": 128000}
+    # The agent's own effort wins the effort key; the literal is still taken out.
+    assert resolved[0]["reasoning_effort"] == "high"
+
+
 def test_a_run_with_no_frozen_parameter_keeps_its_document_and_digest() -> None:
     """A hosted run freezes none, so the new key never moves an existing digest."""
     plain = resolved_config(payload())

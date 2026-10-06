@@ -3932,6 +3932,38 @@ async def test_a_model_with_a_reported_switch_offers_reasoning_and_registers_it(
     assert params["temperature"] == 0.6 and "reasoning" not in params
 
 
+async def test_an_idle_refresh_keeps_the_reasoning_switch_last_stated(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Studio states the switch only for the loaded model, and an idle status names
+    a style with no reasoning: a refresh then keeps what the model last stated."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (
+        200,
+        _nemotron_status(),
+    )
+    await _refresh_models(client, endpoint_id, headers)
+    saved = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/"
+        f"{_expected(endpoint_id, QWEN, 'UD-IQ1_M')}/sampling",
+        json={"sampling": {"reasoning": "off"}},
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (
+        200,
+        _recorded_status("v1_status_idle.json"),
+    )
+    idle = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+
+    assert idle["loaded"] is False
+    assert idle["sampling"] == {"reasoning": "off"}
+    fields = {field["name"]: field for field in idle["sampling_fields"]}
+    assert fields["reasoning"]["choices"] == ["on", "off"]
+
+
 async def test_a_newly_stated_switch_re_registers_without_undoing_certification(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session, relay_services
 ) -> None:

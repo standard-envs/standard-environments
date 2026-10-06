@@ -1480,21 +1480,67 @@ async def test_submission_freezes_the_reasoning_literal_and_a_retry_checks_it(
     assert fresh.gateway_route.model_sampling == {"reasoning": "off"}
 
 
-async def test_a_run_frozen_before_reasoning_was_recorded_still_retries(
+async def test_a_run_frozen_before_reasoning_was_recorded_retries_while_it_is_on(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
-    """A route that froze no reasoning has none to compare once the server states it."""
+    """A route that froze no reasoning ran with thinking on: it retries while the
+    model is `on`, and is refused once the owner turned it `off`."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     source = await _failed_self_hosted_job(client, session, task, alias)
+    # A second run from before the change: a job's retry answers once per source.
+    other = await _failed_self_hosted_job(client, session, task, alias)
     assert source.gateway_route.model_sampling is None
+    assert other.gateway_route.model_sampling is None
 
     await _state_reasoning_switch(session, alias)
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
     )
-
     assert retried.status_code == 202, retried.text
+
+    # The retry is unfinished, so finish it before the owner may change the model.
+    clone = await session.get(JobSubmission, UUID(retried.json()["job_id"]))
+    assert clone is not None
+    clone.status = RunStatus.FAILED
+    clone.finished_at = datetime.now(UTC)
+    await session.commit()
+    off = await _set_sampling(client, endpoint, alias, {"reasoning": "off"})
+    assert off.status_code == 200, off.text
+    refused = await client.post(
+        f"/jobs/{other.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "from the server default to reasoning off" in refused.text
+
+
+async def test_reasoning_off_is_refused_on_a_model_whose_template_always_reasons(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """An always-on model lists reasoning with `on` alone and refuses `off`."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(
+            supports_reasoning=True,
+            reasoning_style="enable_thinking",
+            reasoning_always_on=True,
+        )
+    )
+    await session.commit()
+    listed = await client.get("/settings/endpoints", headers=as_user("dev-contributor"))
+    model = listed.json()[0]["models"][0]
+    fields = {field["name"]: field for field in model["sampling_fields"]}
+    assert fields["reasoning"]["choices"] == ["on"]
+    assert model["sampling"] == {"reasoning": "on"}
+
+    refused = await _set_sampling(client, endpoint, alias, {"reasoning": "off"})
+
+    assert refused.status_code == 409, refused.text
+    assert "reasoning cannot be set" in refused.text
 
 
 async def test_reasoning_is_refused_on_a_model_whose_server_reports_no_switch(
