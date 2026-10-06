@@ -2619,16 +2619,19 @@ def test_a_head_that_could_not_be_read_at_start_is_learned_later(
     assert len(_started(log, 2)) == 2
 
 
-def test_a_terminated_web_dev_wrapper_stops_its_server(tmp_path: Path) -> None:
-    """Closing the terminal or stopping the task sends a signal, not Ctrl+C."""
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_signalled_web_dev_wrapper_stops_its_server(
+    tmp_path: Path, signum: signal.Signals
+) -> None:
+    """Ctrl+C, stopping the task and closing the terminal each end the server too."""
     command, log = _dev_server(tmp_path, exit_on_start=0)
     script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
     wrapper = subprocess.Popen([sys.executable, str(script), *command], cwd=tmp_path)
     (pids,) = _started(log, 1)
 
-    wrapper.send_signal(signal.SIGTERM)
+    wrapper.send_signal(signum)
 
-    assert wrapper.wait(timeout=15) == 128 + signal.SIGTERM
+    assert wrapper.wait(timeout=15) == 128 + signum
     assert not any(_alive(pid) for pid in pids)
 
 
@@ -2659,3 +2662,42 @@ def test_stopping_the_web_dev_server_outlasts_a_zombie_only_group(
     web_dev.stop(server)
 
     assert server.returncode is not None and not _alive(server.pid)
+
+
+def test_a_signal_during_a_stop_waits_until_the_server_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit (PR 748): a second signal raised inside the stop and left a server
+    that ignores SIGTERM alive; closing a terminal can deliver two."""
+    web_dev = _load_web_dev()
+    ready = tmp_path / "ready"
+    stubborn = (
+        "import pathlib, signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"pathlib.Path({str(ready)!r}).touch()\n"
+        "time.sleep(60)\n"
+    )
+    server = subprocess.Popen([sys.executable, "-c", stubborn], start_new_session=True)
+    for _ in range(100):
+        if ready.exists():
+            break
+        time.sleep(0.05)
+    real_sleep = time.sleep
+    signals = iter([signal.SIGTERM])
+
+    def sleep(seconds: float) -> None:
+        """A sleep the handler runs in once, as it does between any two steps."""
+        if (signum := next(signals, None)) is not None:
+            web_dev._leave(signum, None)
+        real_sleep(seconds)
+
+    monkeypatch.setattr(web_dev, "STOP_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(web_dev.time, "sleep", sleep)
+    try:
+        with pytest.raises(SystemExit) as left:
+            web_dev.stop(server)
+        assert left.value.code == 128 + signal.SIGTERM
+        assert server.poll() is not None
+    finally:
+        server.kill()
+        server.wait()
