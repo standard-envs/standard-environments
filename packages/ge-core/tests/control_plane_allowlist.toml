@@ -2,8 +2,9 @@
 # module, optionally one function (dotted qualname, covering what it nests), the
 # guarded names it uses, the host it runs on and why. Hosts: EH execution host
 # (Batch VM, Harbor task container, the local Docker lane), BH build host (beast),
-# DT developer or operator tooling, CONFIG the setting's own definition, OPEN a
-# control-plane writer still on the VM's data disk and reported to the principal.
+# DT developer or operator tooling, CONFIG the setting's own definition, SCRATCH a
+# control-plane writer whose files sit under GE_DATA_DIR (a capped tmpfs on the VM)
+# and are deleted by that writer before its call returns.
 # An entry nothing uses fails the test; `get_bytes` is never allowed outside the
 # test fixtures.
 
@@ -276,27 +277,27 @@ names = ["data_dir"]
 host = "CONFIG"
 reason = "each data-dir setting's own default"
 
-# -- still on the VM's data disk, reported (SN-U12) ----------------------------
+# -- control-plane scratch: written and removed within one call ------------------
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/pinned_clis.py"
 names = ["tempfile"]
-host = "OPEN"
-reason = "vendor CLI homes for model catalogs; Q-SN3 left them to the model-listing lane"
+host = "SCRATCH"
+reason = "make_home: one private vendor CLI home per listing call, removed by its caller"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
 function = "JobService.list_cli_models"
 names = ["cli_home_root"]
-host = "OPEN"
-reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit (Q-SN3)"
+host = "SCRATCH"
+reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit"
 
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "run"
 names = ["runner_work_dir"]
-host = "OPEN"
-reason = "the worker's Temporal host-queue marker and per-queue instance locks"
+host = "EH"
+reason = "host scope only: the host queue's marker and lock, made by a worker that serves `host`"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
@@ -319,8 +320,8 @@ reason = "the explicit Harbor publication CLI rewrites private temporary copies,
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 names = ["tempfile", "bundle_root", "put_dir_layered"]
-host = "OPEN"
-reason = "bounded local authoring intake spools selected source files under bundle_root before private CAS storage"
+host = "SCRATCH"
+reason = "bounded authoring intake: a TemporaryDirectory under bundle_root, removed on exit once the files are in the CAS"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"

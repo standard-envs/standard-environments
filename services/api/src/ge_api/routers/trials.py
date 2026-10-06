@@ -137,6 +137,7 @@ from ge_api.services.trial_stream_auth_cache import (
     trial_stream_authorization_cache,
 )
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -944,6 +945,13 @@ def _refusal_detail(exc: TrialAnalysisRefused) -> dict[str, str] | str:
     return {"code": exc.code, "message": str(exc)} if exc.code else str(exc)
 
 
+def _analysis_lane(services: Services) -> tuple[str, str | None]:
+    """The lane an analysis job is stored on, and why this deployment refuses it;
+    analysis runs Harbor on the worker's own host, so it uses the default lane."""
+    lane = services.settings.runner.environment.value
+    return lane, services.settings.runner.lane_refusal(lane)
+
+
 @router.get(
     "/{trial_id}/analysis-readiness",
     response_model=TrialAnalysisReadiness,
@@ -952,6 +960,7 @@ def _refusal_detail(exc: TrialAnalysisRefused) -> dict[str, str] | str:
 async def get_trial_analysis_readiness(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     trial_id: UUID,
 ) -> TrialAnalysisReadiness:
     """Server-owned readiness (ticket 170). Guidance for the setup control,
@@ -965,14 +974,16 @@ async def get_trial_analysis_readiness(
         session, trial, user_id=principal.user_id
     )
     options = [_credential_option(c) for c in readiness.credential_options]
+    _, lane_refusal = _analysis_lane(services)
     return TrialAnalysisReadiness(
         artifact_available=readiness.artifact_available,
         agent=readiness.agent,
         model=readiness.model,
         credential_required=readiness.credential_required,
-        runnable=readiness.runnable,
-        blocked_code=readiness.blocked_code,
-        blocked_reason=readiness.blocked_reason,
+        # No credential or artifact repairs a lane this deployment does not run.
+        runnable=readiness.runnable and lane_refusal is None,
+        blocked_code=None if lane_refusal else readiness.blocked_code,
+        blocked_reason=lane_refusal or readiness.blocked_reason,
         credential_options=options,
         preselected_credential_id=readiness.preselected_credential_id,
     )
@@ -997,6 +1008,9 @@ async def analyze_trial(
         raise HTTPException(
             status_code=403, detail="only the trial owner can analyze it"
         )
+    lane, lane_refusal = _analysis_lane(services)
+    if lane_refusal:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=lane_refusal)
     try:
         analysis = await enqueue_trial_analysis(
             session,
@@ -1005,7 +1019,7 @@ async def analyze_trial(
             model=body.model,
             credential_id=body.credential_id,
             submitted_by=principal.user_id,
-            environment=services.settings.runner.environment.value,
+            environment=lane,
         )
     except TrialAnalysisRefused as exc:
         raise HTTPException(status_code=409, detail=_refusal_detail(exc)) from exc

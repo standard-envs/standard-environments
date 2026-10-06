@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
   by: "claude/tooling-tmp-guard"
-  at: "2026-10-05T19:56:38Z"
-  method: "No OS temp folder in tooling (2026-10-05): attestation only; control_plane_allowlist.toml gains a second table for files outside the app, and the intake row is unchanged. No OS temp folder in tooling (2026-10-05): read the allow-list diff: only the new [[outside]] table. Earlier: Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
+  at: "2026-10-05T23:59:20Z"
+  method: "No OS temp folder in tooling (2026-10-05): attestation only; control_plane_allowlist.toml gains a second table for files outside the app, and the intake row is unchanged. No OS temp folder in tooling (2026-10-05): read the allow-list diff: only the new [[outside]] table. Earlier: No host state (2026-10-05): read the added paragraph against sources.intake_root and _intake_directory, contracts.MAX_SOURCE_BYTES, control_plane_allowlist.toml and infra/main-vm/compose.yaml; the rest of the note is unchanged. Earlier: Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -66,3 +66,5 @@ SkillHub admits only the catalog-selected entry document; nested skills remain c
 Snapshot persistence now joins the storage operation before cancellation removes its staged source. A regression pauses the real local CAS worker, cancels twice, and materializes its completed manifest after cleanup. CSV download and parser open failures produce an actionable SkillHub index refusal, leave the cache empty and allow a corrected next fetch.
 
 Direct SKILL.md blob links select only their entry root and keep nested files as assets. Missing entries refuse instead of substituting a descendant; tree links and explicit folder overrides retain recursive collection discovery. The final assertions fail seven cases on published f3cc577396, with three controls passing, and all ten pass after the fixes. Claude Opus 5.5 independently agreed with the URL-selection correction. These are intake checks, not hosted conversion or solver acceptance.
+
+The intake's temporary folder (a `TemporaryDirectory` under `bundle_root/skill2env-intake`, removed on exit) is a `SCRATCH` row in the control-plane allow-list since 2026-10-05, the class for files written and removed within one call. On the hosted VM `bundle_root` sits under a `tmpfs` at `/run/ge` capped at 512 MiB per container, so one intake at the 128 MiB source limit fits, and several large intakes at once can fill it and fail with no space left ([main VM runbook](../runbooks/main-vm.md), "Host state").

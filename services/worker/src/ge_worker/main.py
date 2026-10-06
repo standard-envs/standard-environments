@@ -74,10 +74,9 @@ async def run() -> None:
     temporal = get_settings().job_temporal
     queues = served_queues(settings, temporal, get_settings().runner_work_dir)
     # Before any database work: a second process on one host queue races the
-    # first on its output trees, and one on control on Studio loads.
+    # first on its output trees.
     locks = acquire_instance_locks(
-        get_settings().runner_work_dir,
-        [queue for scope, queue in queues.items() if scope != "shared"],
+        get_settings().runner_work_dir, locked_queues(queues)
     )
 
     database = database_settings(settings, get_api_settings())
@@ -85,7 +84,7 @@ async def run() -> None:
     lease: ControlLease | None = None
     try:
         await assert_database_schema_current(sessionmaker)
-        # The flock sees one host; two hosts on one deployment's control race too.
+        # One control worker per deployment, on any host: two race on Studio loads.
         if "control" in queues:
             lease = await acquire_control_lease(
                 database.required_database_url(),
@@ -114,7 +113,9 @@ async def run() -> None:
             service,
             client,
             temporal,
-            host_queue=host_task_queue(temporal, get_settings().runner_work_dir),
+            host_queue=host_queue_for(
+                settings, temporal, get_settings().runner_work_dir
+            ),
         )
         workers = [
             _worker(client, scope, queue, activities, settings)
@@ -180,15 +181,31 @@ def database_settings(settings: WorkerSettings, api: ApiSettings) -> ApiSettings
     return api.model_copy(update={"database_max_overflow": overflow})
 
 
+def host_queue_for(
+    settings: WorkerSettings, temporal: TemporalSettings, work_dir: Path
+) -> str | None:
+    """This host's queue, or None when the process serves no host scope; only a
+    host-scope worker keeps the queue's marker file under `work_dir`."""
+    if "host" not in settings.serves:
+        return None
+    return host_task_queue(temporal, work_dir)
+
+
 def served_queues(
     settings: WorkerSettings, temporal: TemporalSettings, work_dir: Path
 ) -> dict[str, str]:
+    """The Temporal task queue for each scope in `settings.serves`."""
     names = {
-        "shared": temporal.run_task_queue,
-        "host": host_task_queue(temporal, work_dir),
-        "control": temporal.control_task_queue,
+        "shared": lambda: temporal.run_task_queue,
+        "host": lambda: host_task_queue(temporal, work_dir),
+        "control": lambda: temporal.control_task_queue,
     }
-    return {scope: names[scope] for scope in settings.serves}
+    return {scope: names[scope]() for scope in settings.serves}
+
+
+def locked_queues(queues: Mapping[str, str]) -> list[str]:
+    """Queues that take a file lock: the host queue, whose trees are on this disk."""
+    return [queue for scope, queue in queues.items() if scope == "host"]
 
 
 def split_activities(

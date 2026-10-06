@@ -104,6 +104,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
 - [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
 - [AWS EC2 Lane](architectures/aws-ec2-lane.md) — retired 2026-10-05 (tombstone).
+- [Lane Contract](architectures/lane-contract.md) — what an execution lane must do; read before designing one.
 - [Harbor Fork Chain: Pin, Wheels, Install and Proof Identity](architectures/harbor-fork-chain.md)
 - [Harness Release Catalog](architectures/harness-release-catalog.md)
 - [Per-Task Image Builds](architectures/per-task-image-builds.md)
