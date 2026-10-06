@@ -373,6 +373,7 @@ async def dataset_leaderboard(
             authoritative_trial(Trial),
             ~superseded_by_successful_retry,
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
             public_task_trial_clause(),
             JobSubmission.kind == HARBOR_RUN_KIND,
             Trial.evaluation_config.is_not(None),

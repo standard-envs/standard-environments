@@ -423,3 +423,5 @@ A non-owner outside `local` also gets `gateway_models: null`: the launcher offer
 `openapi.json` gains the custom benchmark, fork and private-version routes and
 `custom_benchmark_id` on run groups. The agent roster's schemas and routes in the
 export are unchanged.
+
+The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`.

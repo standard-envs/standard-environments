@@ -804,3 +804,5 @@ Migration b95e8a0c7d21 follows c81a9e20f601 and stores that selected policy. The
 Placement tests that launch directly through `test_placement_decision._launch` create the selected policy with `ge_worker.testing.select_runner_policy` before preparing the synthetic runner. They assert the composite identity of the request and configured reference, the immutable digest, and completed preparation before entering the launch path; placement assertions remain unchanged.
 
 For the initial rollout, migrate and restart evaluation workers predating this policy protocol before activating automatic holds. Existing binaries do not consult the new selection table. The policy migration refuses downgrade while unfinished jobs depend on a selection, preparation hold or composite proof, including when the policy row is missing.
+
+The worker executes benchmarks populated through [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks) through the same run-group path.

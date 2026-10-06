@@ -1,25 +1,26 @@
 ---
 type: dataset
 title: "Custom Benchmarks and One-Step Forks"
-description: "Private, user-owned benchmarks built from forked tasks: the fork path, image inheritance, private saves, membership, and runs over them."
+description: "Private, user-owned benchmarks of exact owned task versions: the fork path, image inheritance, private saves, membership, and runs over them."
 resource: "services/api/src/ge_api/services/custom_benchmarks.py"
 tags:
   - dataset
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-02T19:52:04Z"
+timestamp: "2026-10-05T18:05:20Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/retire-ec2-lane"
-  at: "2026-10-05T17:41:55Z"
-  method: "EC2 lane retired (2026-10-05): read against run_group_lanes.EXECUTION_LANES, whose two rows both accept drafts. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Forking section says a parent whose Compose the runtime refuses is refused with ForkRefused before anything is stored; read against forks.fork_task (parse_bundle before derive_bundle, TaskComposeRefused mapped); test_task_compose_admission.py and test_forks.py green. Re-read after merging the PR 662 sweep."
+  by: "codex/skill2env"
+  at: "2026-10-05T18:05:20Z"
+  method: "Main restack membership check (2026-10-05): re-read only the owned-version append and membership-lock paragraphs against append_owned_tasks and _append_members. All 44 selected ownership, API, constraint and lock tests pass on the owned ge_test_skill2env_710_membership_20261005 database. No production behavior, hosted run or whole-note verification is attested. Earlier: Read the changed membership and fork paragraphs against custom_benchmarks.py, private_versions.py, forks.py and generated-origin database guards. Admin appends check the benchmark owner; sorted task locks precede the refreshed benchmark lock; generated forks stay private drafts without copied approval. All 258 touched PostgreSQL/API tests passed against an owned local database."
   details: "EC2 lane retired (2026-10-05): a saved draft version runs on docker and gcpbatch. Earlier: Earlier: OKF sweep (2026-10-02): read the private-saves paragraph against services/api/src/ge_api/services/run_group_lanes.py (EXECUTION_LANES, accepts_drafts default) and services/api/src/ge_api/services/sandbox.py (_ec2_sandbox). Earlier: Store nothing, layer 2 (SN-U3, 2026-10-02): the fork paragraph says a fork stores one renamed task.toml plus a derived manifest via forks.rewrite_task_name on the parent's in-memory tree; read against forks.py; test_a_fork_stores_one_file_and_a_manifest green. OKF sweep (2026-10-02): the private-save paragraph now says docker, gcpbatch and ec2 run an edited draft version with no review."
   status: pass
 stale_after: "2027-09-30"
@@ -28,6 +29,8 @@ related:
   - "okf/datasets/dataset-taxonomy-publication.md"
   - "okf/architectures/ui-lab-consoles.md"
 covers:
+  - "services/api/src/ge_api/custom_benchmark_limits.py"
+  - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -46,13 +49,13 @@ covers:
 
 # Custom Benchmarks and One-Step Forks
 
-A custom benchmark is a user's own ordered list of forked tasks, with a name,
+A custom benchmark is a user's own ordered list of owned tasks, with a name,
 a description, taxonomy and up to 20 tags of at most 128 characters each. Each taxonomy
 key list holds at most 32 keys of at most 128 characters, bounds above every
 registry cap, so oversized input is refused before the registry reads it. It is private: only its owner (and an admin)
 reads it, and it never enters `/datasets`, the catalog filters or their facets.
-It has no converter, licence or upstream source, because every member is a fork
-of a task that already went through import.
+The benchmark has no converter, licence or upstream source; individual member
+tasks retain their own provenance and licensing.
 
 ## Forking
 
@@ -74,10 +77,12 @@ parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
 records `forked_from_digest` (a fork stores one new object, its renamed `task.toml`,
 plus a manifest derived from the parent's entries; `forks.rewrite_task_name` edits the
 in-memory `task.toml` of the parent's manifest tree, so no bundle is copied:
-`test_a_fork_stores_one_file_and_a_manifest`), and is `accepted` when its parent is, so the
-approved-source checks in `sandbox.py` treat it like its parent. Any
-other parent state starts the fork as `draft`: a mid-review state has no
-submission or gate row behind it on the fork. A parent whose Compose the runtime
+`test_a_fork_stores_one_file_and_a_manifest`), and inherits `accepted` from an
+accepted parent only when the fork has no
+Skill2Env origin, so ordinary accepted forks retain their approved-source access.
+Generated-lineage forks remain private drafts with fresh unapproved origins, even
+after parent security approval. Any other parent state starts the fork as `draft`:
+a mid-review state has no submission or gate row behind it on the fork. A parent whose Compose the runtime
 refuses (published before admission checked it, 2026-10-02) is refused with
 `ForkRefused` naming the file and reason before any object is stored
 (`test_forking_a_task_published_before_admission_is_a_refusal`).
@@ -113,10 +118,15 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
+Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
+
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
-pair by foreign key, in `ordinal` order. The service admits a task only when its
-contributor is the benchmark's owner and `forked_from_digest` is set, so forking
-is the only way in. `PUT /custom-benchmarks/{id}/tasks` takes the full list in
+pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate
+owned-version append accepts exact task IDs and digests without requiring a fork.
+It checks the benchmark owner's task ownership even when an administrator acts,
+and locks sorted tasks before the benchmark to agree with private saves.
+It refreshes the benchmark under its final lock before checking archived state.
+`PUT /custom-benchmarks/{id}/tasks` takes the full list in
 its new order with `expected_task_ids`, the members the client read; a member
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale
@@ -252,3 +262,7 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   state-dump choice counts only while a stateful app is selected) (both `onStagedChange`), since the redirect after a save would discard
   them. Leaving
   the page mid-save drops the redirect; the saved version still lands in My tasks.
+
+## Owned generated tasks
+
+`POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-06.md).

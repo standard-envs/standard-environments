@@ -422,6 +422,7 @@ excepted); creating, editing, archiving, reordering, `POST /forks` and
 either `dataset_id` or `custom_benchmark_id` through the same bridge origin, and
 `openapi.json` carries the new routes. Identity, session and bridge behavior are unchanged.
 
+The [owned-version append route](../datasets/custom-benchmarks.md#owned-generated-tasks) also takes `Contributor` and validates task ownership against the benchmark owner.
 
 ## Runner preparation (2026-10-01)
 
