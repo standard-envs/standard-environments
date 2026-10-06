@@ -267,6 +267,10 @@ def _reads_verifier_files(
 ) -> bool:
     """Whether ingest reads a trial's verifier files: the classifier allowed them, or
     the task shares its verifier with the agent on purpose, so no isolation was owed."""
+    # Review (Codex, PR 745): a shared verifier is read on purpose. The classifier
+    # already sends that topology to the compatibility projection, sidecars allowed,
+    # (`_declares_unsupported_topology`); this is the same answer for a run that
+    # never reaches that branch because no lane writes attestation state.
     return evidence.sidecars_allowed or (
         evidence.reason in UNPROVEN_EVIDENCE_REASONS
         and trial.get("verifier_environment_mode") == "shared"

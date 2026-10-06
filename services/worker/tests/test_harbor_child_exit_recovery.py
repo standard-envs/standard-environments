@@ -880,6 +880,37 @@ async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
     assert bool(criteria) is (basis == "judged")
 
 
+def test_a_rotation_receipt_that_is_not_a_private_file_is_refused_unread(
+    tmp_path: Path,
+) -> None:
+    """A FIFO where the receipt should be is refused before it is opened, so a
+    worker reading terminal evidence cannot be parked on it."""
+    import threading
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    trial_id = uuid4()
+    fifo = state / f"rotation-status-{trial_id}.json"
+    os.mkfifo(fifo, 0o600)
+    answers: list[bool] = []
+    reader = threading.Thread(
+        target=lambda: answers.append(
+            harbor_evidence._rotated_before_grading(state, tmp_path, trial_id)  # noqa: SLF001
+        ),
+        daemon=True,
+    )
+    reader.start()
+    reader.join(timeout=5)
+    parked = reader.is_alive()
+    if parked:
+        # Release a reader the old code left blocked in open().
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(timeout=5)
+
+    assert not parked
+    assert answers == [False]
+
+
 class _NoRelaunchRunner(LocalHarborRunner):
     def __init__(self, work_dir: Path) -> None:
         super().__init__(work_dir)

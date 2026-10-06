@@ -661,9 +661,9 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
             if attested
             else {AUTHORITY_KEY: "invalid", AUTHORITY_REASON_KEY: expected_reason}
         ),
-        # Sidecars are blocked for every refusal but one: a run with no run binding
-        # is every Docker-lane run, and its rotation receipt still vouches for them.
-        "criteria_present": attested or variant == "run_binding_deleted",
+        # Sidecars are blocked for every refusal, so no criterion row may exist
+        # regardless of which one fired. Only the attested control carries them.
+        "criteria_present": attested,
         "receipt_sealed": receipt_allowed,
         "receipt_temp": False,
         "relaunched": False,

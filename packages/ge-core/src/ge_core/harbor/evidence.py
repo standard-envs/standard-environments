@@ -1837,17 +1837,34 @@ def _confirms_rotation(
     )
 
 
+#: State files only a run with END attestation state has; no lane writes them today.
+_ATTESTATION_STATE_FILES = (
+    "run-binding.json",
+    "reference-envelope.json",
+    "end-observation.json",
+)
+
+
 def _rotated_before_grading(
     state_dir: Path, output_dir: Path, trial_id: UUID | None
 ) -> bool:
     """Whether the shim's receipt shows this trial's verifier folder was replaced
-    before grading, which is what makes the files in it the grader's own."""
+    before grading, for a run that never had attestation state to damage."""
     if trial_id is None:
         return False
+    path = state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json"
     try:
-        document = json.loads(
-            (state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json").read_bytes()
-        )
+        # Damaged or partial attestation state keeps its refusal: only the END
+        # hashes could say its verifier files are unchanged (Codex, PR 745).
+        if any(
+            (state_dir / name).exists() or (state_dir / name).is_symlink()
+            for name in _ATTESTATION_STATE_FILES
+        ):
+            return False
+        if path.is_symlink() or not path.is_file():
+            return False
+        _require_private_state_file(path)
+        document = json.loads(path.read_bytes())
     except (OSError, UnicodeError, ValueError):
         return False
     name = document.get("trial_name") if isinstance(document, Mapping) else None
