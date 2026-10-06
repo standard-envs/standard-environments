@@ -8,18 +8,18 @@ from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
+from test_skill2env_intake_feedback import _configure_gcp
 
 from ge_api.db.tables import JobSubmission
 from ge_api.plugins import skill2env as lifecycle
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.config import Settings, Skill2EnvSettings, StorageSettings
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.testing import (
+    PROJECT,
     FakeBatch,
     FakeImages,
     FakeSecrets,
-    batch_settings,
     code_wheel,
 )
 from ge_core.models.credential import CredentialMaterial, CredentialShapeRejected
@@ -35,27 +35,15 @@ from ge_core.scrubber import CredentialTooShort
 
 
 @pytest.fixture
-async def rotation_runtime(tmp_path):
+async def rotation_runtime(tmp_path, api_app):
     """Submit a real conversion runner with local journal and fake cloud clients."""
     image = "registry.example.com/ge/conversion@sha256:" + "a" * 64
-    settings = Settings(
-        storage=StorageSettings(
-            backend="gcs",
-            bucket="cas",
-            project="proj",
-            signing_service_account="signer",
-        ),
-        gcpbatch=batch_settings(egress_sidecar_image=image),
-        skill2env=Skill2EnvSettings(
-            enabled=True,
-            generator_image=image,
-            validation_image=image,
-            codex_image=image,
-            generation_service_account="creator@example.com",
-            validation_service_account="validator@example.com",
-            isolation_policy_version="1",
-        ),
-    )
+    settings = _configure_gcp(api_app, tmp_path).settings
+    settings.skill2env.generator_image = image
+    settings.skill2env.validation_image = image
+    settings.skill2env.codex_image = image
+    settings.gcpbatch.egress_sidecar_image = image
+    settings.gcpbatch.project = PROJECT
     batch, secrets = FakeBatch(), FakeSecrets()
     named = LocalNamedObjectStore(tmp_path / "named")
     images = FakeImages("sha256:" + "a" * 64)
@@ -69,7 +57,8 @@ async def rotation_runtime(tmp_path):
         batch=batch,
         secrets=secrets,
         named=named,
-        batch_cas=LocalFileStorage(tmp_path / "cas"),
+        batch_cas=LocalFileStorage(tmp_path / "batch-cas"),
+        tree_cas=LocalFileStorage(tmp_path / "shared-cas"),
     )
 
     async def clients():
@@ -156,6 +145,7 @@ async def test_restarted_lifecycle_retries_partial_release(
     saved = await runner.read_handle(job.job_id)
     partial = ConversionHandle.model_validate_json(saved.external_ref)
     assert partial.auth_reconciled and partial.secret_version is not None
+    assert partial.phase == "generation" and len(batch.requests) == 1
     assert initial.secret_id in secrets.payloads
     publish.assert_awaited_once_with(
         session, services.secrets, job, "original", "rotated"
@@ -169,11 +159,23 @@ async def test_restarted_lifecycle_retries_partial_release(
         admit_phase=runner._admit_phase,
     )
     assert await resumed.read_auth_rotation(job.job_id) is None
+    original_create = batch.create_job
+
+    async def create_after_deletion(request):
+        """Require durable credential deletion before the next VM is allocated."""
+        observed = await resumed.read_handle(job.job_id)
+        assert (
+            ConversionHandle.model_validate_json(observed.external_ref).secret_version
+            is None
+        )
+        assert initial.secret_id not in secrets.payloads
+        return await original_create(request)
+
+    monkeypatch.setattr(batch, "create_job", create_after_deletion)
     waiting = await resumed.status(saved)
-    assert (
-        ConversionHandle.model_validate_json(waiting.external_ref).phase == "generation"
-    )
-    assert len(batch.requests) == 1
+    advanced = ConversionHandle.model_validate_json(waiting.external_ref)
+    assert advanced.phase == "validation" and advanced.auth_reconciled
+    assert advanced.secret_version is None and len(batch.requests) == 2
     await lifecycle.reconcile_credential(session, services, job, resumed)
     cleared = await resumed.read_handle(job.job_id)
     state = ConversionHandle.model_validate_json(cleared.external_ref)

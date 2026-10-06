@@ -61,7 +61,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
         row.external_ref = held.external_ref
         await session.commit()
     service = _service(factory, [], crash=False)
-    service._services = SimpleNamespace(runner_for=lambda _: harness.runner)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: harness.runner)
     entered, release = asyncio.Event(), asyncio.Event()
     original = (
         harness.runner.restore_preparation_slot
@@ -81,7 +81,7 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
         paused,
     )
 
-    async def actual_status(_, handle):
+    async def actual_status(_, handle, *, session=None):
         """Exercise the production GCP placement and create path."""
         return await harness.runner.status(handle)
 
