@@ -111,7 +111,7 @@ async def test_directory_manifest_expansion_work_is_bounded(
     else:
         content = artifacts.read_artifact(resolved, "artifacts/output/nested/0000.txt")
         assert content is not None and content.text == "safe output\n"
-    assert scans == [501]
+    assert scans == [500]
     assert work[0] <= work[1]
     work[0] = 0
     assert (
@@ -216,3 +216,124 @@ async def test_directory_member_cap_excludes_only_root_manifest(
         )
     folder, _ = artifacts._run_folder(resolved)
     assert "trial/artifacts/manifest.json" in [row.name for row, _ in folder]
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+@pytest.mark.parametrize("location", ["root", "sibling"])
+@pytest.mark.parametrize("operation", ["list", "read"])
+async def test_undeclared_artifacts_do_not_spend_directory_member_budget(
+    tmp_path, monkeypatch, shipped, location, operation
+):
+    """Declared list/read results survive excess undeclared root or sibling files."""
+    trial = tmp_path / "job/trial"
+    output = trial / "artifacts/output"
+    output.mkdir(parents=True)
+    (output / "result.txt").write_text("declared result")
+    filler = trial / "artifacts" if location == "root" else trial / "artifacts/aaa"
+    filler.mkdir(exist_ok=True)
+    for index in range(5):
+        (filler / f"{index:04}.txt").write_text("undeclared")
+    sibling = trial / "artifacts/output-other"
+    sibling.mkdir()
+    (sibling / "private.txt").write_text("undeclared sibling")
+    (trial / "artifacts/manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "destination": "artifacts/aaa",
+                    "type": "directory",
+                    "status": "error",
+                },
+                {"destination": "artifacts/aaa", "type": [], "status": "ok"},
+                {
+                    "destination": "artifacts/../aaa",
+                    "type": "directory",
+                    "status": "ok",
+                },
+                {
+                    "destination": "artifacts/missing",
+                    "type": "directory",
+                    "status": "ok",
+                },
+                {
+                    "destination": "artifacts/output",
+                    "type": "directory",
+                    "status": "ok",
+                },
+                {
+                    "destination": "artifacts/output",
+                    "type": "directory",
+                    "status": "ok",
+                },
+            ]
+        )
+    )
+    tree = None
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "cas")
+        archive = await storage.put_dir_layered(trial.parent)
+        tree = await load_stored_tree(JobOutputReference(None, storage, archive.digest))
+    resolved = artifacts.ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial") if shipped else trial,
+        PurePosixPath(".") if shipped else trial.parent,
+        "codex",
+        tree=tree,
+    )
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBERS", 3)
+    if operation == "list":
+        assert [row.name for row in artifacts.list_artifacts(resolved)] == [
+            "artifacts/output/result.txt"
+        ]
+    else:
+        content = artifacts.read_artifact(resolved, "artifacts/output/result.txt")
+        assert content is not None and content.text == "declared result"
+    assert (
+        artifacts.read_artifact(resolved, "artifacts/output-other/private.txt") is None
+    )
+    relative = (filler / "0000.txt").relative_to(trial).as_posix()
+    assert artifacts.read_artifact(resolved, relative) is None
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+async def test_declared_member_quota_follows_manifest_not_discovery_order(
+    tmp_path, monkeypatch, shipped
+):
+    """A later-sorted directory declared first survives other declared files."""
+    trial = tmp_path / "job/trial"
+    first = trial / "artifacts/a"
+    first.mkdir(parents=True)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (first / name).write_text(name)
+    later = trial / "artifacts/z"
+    later.mkdir()
+    (later / "result.txt").write_text("first declaration")
+    (trial / "artifacts/manifest.json").write_text(
+        json.dumps(
+            [
+                {"destination": "artifacts/z", "type": "directory", "status": "ok"},
+                {"destination": "artifacts/a", "type": "directory", "status": "ok"},
+            ]
+        )
+    )
+    tree = None
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "cas")
+        archive = await storage.put_dir_layered(trial.parent)
+        tree = await load_stored_tree(JobOutputReference(None, storage, archive.digest))
+    resolved = artifacts.ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial") if shipped else trial,
+        PurePosixPath(".") if shipped else trial.parent,
+        "codex",
+        tree=tree,
+    )
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBERS", 2)
+    assert [row.name for row in artifacts.list_artifacts(resolved)] == [
+        "artifacts/z/result.txt",
+        "artifacts/a/a.txt",
+    ]
+    assert artifacts.read_artifact(resolved, "artifacts/z/result.txt").text == (
+        "first declaration"
+    )
+    assert artifacts.read_artifact(resolved, "artifacts/a/b.txt") is None
