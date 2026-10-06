@@ -82,7 +82,8 @@ def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
     files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
-    assert merges == ["149a1b2c3d4e"]  # ticket 149's merge revision, the only one
+    # Ticket 149, then the 2026-10-05 Skill2Env + gateway login models merge.
+    assert merges == ["149a1b2c3d4e", "b980fe205c1b"]
 
 
 def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
