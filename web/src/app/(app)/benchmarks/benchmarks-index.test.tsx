@@ -13,6 +13,7 @@ import * as runsApi from "@/data/runs-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
 import * as identityStore from "@/lib/identity-store";
 
+import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
 function renderPage() {
@@ -971,18 +972,23 @@ describe("BenchmarksPage", () => {
     const description = await screen.findByText(
       "Long-horizon tasks for autonomous workplace agents.",
     );
-    expect(screen.getByText("Published Jun 18, 2026")).toBeInTheDocument();
+    // 21:09 UTC is Jun 18 in New York and already Jun 19 in Tokyo.
+    expect(publishedLine("2026-06-18T21:09:53Z", "America/New_York")).toBe("Published Jun 18, 2026");
+    expect(publishedLine("2026-06-18T21:09:53Z", "Asia/Tokyo")).toBe("Published Jun 19, 2026");
+    const tasksPublished = publishedLine("2026-06-18T21:09:53Z");
+    const agencyPublished = publishedLine("2026-01-19T10:43:31Z");
+    expect(screen.getByText(tasksPublished)).toBeInTheDocument();
     expect(
-      screen.getByText("Published Jun 18, 2026").compareDocumentPosition(description) &
+      screen.getByText(tasksPublished).compareDocumentPosition(description) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const agencyDescription = screen.getByText(
       "Backend, code, MCP, and research agency tasks.",
     );
-    expect(screen.getByText("Published Jan 19, 2026")).toBeInTheDocument();
+    expect(screen.getByText(agencyPublished)).toBeInTheDocument();
     expect(
       screen
-        .getByText("Published Jan 19, 2026")
+        .getByText(agencyPublished)
         .compareDocumentPosition(agencyDescription) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });

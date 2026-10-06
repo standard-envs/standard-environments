@@ -35,6 +35,43 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
+/** Formats `value` in `timeZone` (default: the viewer's own) on a 24-hour clock. */
+function viewerFormat(
+  value: string,
+  options: Intl.DateTimeFormatOptions,
+  timeZone?: string,
+): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    ...options,
+    hourCycle: "h23",
+    timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
+    .format(new Date(value))
+    .replace(",", "");
+}
+
+const DAY: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit" };
+const CLOCK: Intl.DateTimeFormatOptions = {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+
+/** `2026-10-06 13:20 EDT` in the viewer's own time zone; `timeZone` is for tests. */
+export function formatViewerTimestamp(value: string, timeZone?: string): string {
+  return viewerFormat(value, { ...DAY, ...CLOCK }, timeZone);
+}
+
+/** `2026-10-06` in the viewer's own time zone. */
+export function formatViewerDate(value: string, timeZone?: string): string {
+  return viewerFormat(value, DAY, timeZone);
+}
+
+/** `13:20 EDT` in the viewer's own time zone. */
+export function formatViewerTime(value: string, timeZone?: string): string {
+  return viewerFormat(value, CLOCK, timeZone);
+}
+
 export function formatRelative(iso: string, now = Date.now()): string {
   const diff = now - new Date(iso).getTime();
   const mins = Math.round(diff / 60_000);

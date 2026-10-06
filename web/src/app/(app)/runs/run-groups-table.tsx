@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
+import { formatViewerTime } from "@/lib/utils";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -968,9 +969,9 @@ function stockoutLabel(stockout: NonNullable<RunGroup["stockout"]>): string {
   const zones = stockout.zones
     .map((zone, i) => (i > 0 && zone.startsWith(prefix) ? `-${zone.slice(prefix.length)}` : zone))
     .join(", ");
-  const seen = new Date(stockout.lastSeenAt).toISOString().slice(11, 16);
+  const seen = formatViewerTime(stockout.lastSeenAt);
   return (
-    `no ${stockout.machineType} stock in ${zones} (last seen ${seen}Z); ` +
+    `no ${stockout.machineType} stock in ${zones} (last seen ${seen}); ` +
     "placing elsewhere when a region has room"
   );
 }

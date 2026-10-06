@@ -9,9 +9,9 @@ import * as jobsApi from "@/data/client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
+import { formatViewerTimestamp } from "@/lib/utils";
 import RunsPage from "./page";
 import { RunsSurface } from "./runs-surface";
-import { formatRunTimestamp } from "./runs-table";
 
 const routerPush = vi.hoisted(() => vi.fn());
 
@@ -227,14 +227,14 @@ describe("RunsSurface table", () => {
 
   it("formats run times in the viewer's timezone", () => {
     expect(
-      formatRunTimestamp("2026-08-27T02:15:00Z", "America/New_York"),
-    ).toBe("2026-08-26 22:15");
+      formatViewerTimestamp("2026-08-27T02:15:00Z", "America/New_York"),
+    ).toBe("2026-08-26 22:15 EDT");
   });
 
   it("uses hour zero rather than hour 24 at local midnight", () => {
     expect(
-      formatRunTimestamp("2026-08-27T04:15:00Z", "America/New_York"),
-    ).toBe("2026-08-27 00:15");
+      formatViewerTimestamp("2026-08-27T04:15:00Z", "America/New_York"),
+    ).toBe("2026-08-27 00:15 EDT");
   });
 
   it("lets the owner cancel an active run from the table", async () => {
