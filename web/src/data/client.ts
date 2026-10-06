@@ -622,7 +622,8 @@ export function requestErrorDetail(
     | "Endpoint"
     | "Gate run"
     | "Run group"
-    | "Custom benchmark",
+    | "Custom benchmark"
+    | "Skill2Env",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -901,6 +902,7 @@ export async function fetchJudgeCatalog(
     : "";
   const response = await fetch(`${API_BASE_URL}/judges/models${query}`, {
     method: "GET",
+    cache: "no-store",
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -1611,6 +1613,7 @@ export async function fetchCredentials(
 ): Promise<readonly Credential[]> {
   const response = await fetch(`${API_BASE_URL}/settings/credentials`, {
     method: "GET",
+    cache: "no-store",
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
