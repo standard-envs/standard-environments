@@ -5,10 +5,12 @@ Lives below the provider table so a row can reference a shape without a cycle.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from uuid import UUID
 
 __all__ = [
+    "login_deployment_alias",
     "AGY_EFFORT_BASE_PATTERN",
     "AGY_EFFORT_SUFFIX_PATTERN",
     "AGY_EFFORT_VALUES",
@@ -35,7 +37,6 @@ __all__ = [
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
     "is_self_hosted_judge_route",
-    "job_deployment_alias",
 ]
 
 # Claude accepts its account aliases (including ``sonnet[1m]``) and full IDs.
@@ -142,16 +143,17 @@ def is_openrouter_judge_route(value: str) -> bool:
     return bool(_OPENROUTER_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
 
 
+def login_deployment_alias(credential_id: UUID, upstream_model: str) -> str:
+    """The gateway's housekeeping name for one login's entry for one model; it
+    never leaves the gateway and its registration row (jobs carry the real model)."""
+    digest = hashlib.sha256(upstream_model.encode()).hexdigest()[:12]
+    return f"ge-own-{credential_id.hex}-{digest}"
+
+
 def is_self_hosted_alias(value: str) -> bool:
     """Shape only, equal to the exported pattern the DB CHECK and the TS mirror
     carry: a derived alias may legitimately contain ``sk-`` (``task-router-7b``)."""
     return bool(_SELF_HOSTED_ALIAS.fullmatch(value))
-
-
-def job_deployment_alias(job_id: UUID) -> str:
-    """The gateway name of the one-run deployment a key-funded job gets: slash-free
-    like a self-hosted alias, and made from the job's id so it fits that job alone."""
-    return f"ge-ci-{job_id.hex}"
 
 
 def is_self_hosted_judge_route(value: str) -> bool:

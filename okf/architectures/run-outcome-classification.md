@@ -25,10 +25,10 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/self-hosted-sampling"
-  at: "2026-10-04T21:20:00Z"
-  details: "Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
-  method: "Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
+  by: "claude/own-key-real-model-name"
+  at: "2026-10-06T00:23:54Z"
+  details: "Own-key routes (2026-10-05): the canonical-model bullet no longer describes a transient alias that ingest replaces; the job carries the canonical model and ingest sets the route's canonical name and provider. Earlier: Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
+  method: "Own-key routes (2026-10-05): read the bullet against ingest_job_result (the transient_model_alias parameter and _canonicalize_model_alias are removed), the canonical overwrite in _ingest_trial and the worker's _byok_model_identity; test_cheaperinference_admission_freezes_user_route_without_key and the DeepSeek ingest test pass with Harbor reporting the canonical model. Earlier: Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -153,11 +153,11 @@ Rules that keep it honest:
   count as evidence that a model was reached (so a multi-round job with
   zero-counter harnesses is not failed wholesale), but tokens and spend are
   merged into a trial only when the job has exactly one.
-- **Canonical model identity survives ephemeral routes.** User-funded gateway
-  jobs execute through a transient LiteLLM deployment alias, but ingest replaces
-  that alias with the admitted provider model in `agent_info`, `model_name`, and
-  `resolved_model_name`. Results remain comparable across repeated submissions
-  and never expose the internal route alias as the evaluated model.
+- **A user-funded run records the admitted provider model.** The job names the
+  canonical model from submit (the login's gateway entry name stays on the route
+  and at the gateway), and ingest writes the route's canonical name and provider
+  into `agent_info`, `model_name`, and `resolved_model_name`
+  (`_byok_model_identity`). Results stay comparable across repeated submissions.
 - **A failed attempt's numbers are retained, not scored.** The verifier's
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same

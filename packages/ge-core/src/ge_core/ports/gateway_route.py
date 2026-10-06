@@ -187,20 +187,14 @@ class GatewayRoutePlan:
 class GatewayRouteRequest:
     job_id: UUID
     user_id: str
+    #: The model name the run asks for; on an own-key route it is the real model.
     model: str
     #: 461: the submitter's per-run cap, or None for a key with no spend limit.
     max_budget_usd: float | None
     #: Further gateway models the same key may reach (a self-hosted judge).
     extra_models: tuple[str, ...] = ()
+    #: An own-key route's gateway entry; the key serves `model` from it.
     deployment_alias: str | None = None
-    upstream_model: str | None = None
-    upstream_api_base: str | None = None
-    upstream_api_key: SecretStr | None = None
-    credential_id: UUID | None = None
-    input_cost_per_token: float | None = None
-    output_cost_per_token: float | None = None
-    cache_read_input_token_cost: float | None = None
-    cache_creation_input_token_cost: float | None = None
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
@@ -211,33 +205,40 @@ class GatewayRouteRequest:
             not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0
         ):
             raise ValueError("gateway route budget must be finite and positive")
-        byok = self.deployment_alias is not None
-        fields = (
-            self.upstream_model,
-            self.upstream_api_base,
-            self.upstream_api_key,
-            self.credential_id,
+        # Review (own-key routing PR): a route admitted before 2026-10-05 names
+        # `ge-ci-<job id>` as both model and entry and is refused here. The principal
+        # chose not to carry such runs over: one existed, a throwaway, already released.
+        if self.deployment_alias is not None and (
+            not self.deployment_alias or self.deployment_alias == self.model
+        ):
+            raise ValueError("gateway route entry must differ from the model name")
+
+
+@dataclass(frozen=True)
+class LoginModelRegistration:
+    """One login's lasting gateway entry for one provider model, with its key."""
+
+    alias: str
+    upstream_model: str
+    api_base: str
+    api_key: SecretStr
+    input_cost_per_token: float
+    output_cost_per_token: float
+    cache_read_input_token_cost: float | None = None
+    cache_creation_input_token_cost: float | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse an entry with a blank name or a price that is not a real number."""
+        if not self.alias or not self.upstream_model or not self.api_base:
+            raise ValueError("login model registration fields must be nonempty")
+        prices = (
             self.input_cost_per_token,
             self.output_cost_per_token,
-        )
-        if byok != all(value is not None for value in fields):
-            raise ValueError("BYOK gateway route fields must be complete or absent")
-        if not byok and any(
-            value is not None
-            for value in (
-                self.cache_read_input_token_cost,
-                self.cache_creation_input_token_cost,
-            )
-        ):
-            raise ValueError("BYOK gateway route fields must be complete or absent")
-        for value in (
             self.cache_read_input_token_cost,
             self.cache_creation_input_token_cost,
-        ):
-            if value is not None and (not isfinite(value) or value < 0):
-                raise ValueError(
-                    "gateway route cache prices must be finite and nonnegative"
-                )
+        )
+        if any(v is not None and (not isfinite(v) or v < 0) for v in prices):
+            raise ValueError("login model prices must be finite and nonnegative")
 
 
 @dataclass(frozen=True)
@@ -247,7 +248,6 @@ class GatewayRoute:
     key_alias: str
     secret_ref: str
     token_id: str | None = None
-    deployment_alias: str | None = None
 
     def __post_init__(self) -> None:
         if not self.gateway_id or not self.key_alias or not self.secret_ref:
@@ -302,6 +302,14 @@ class GatewayRouteLifecycle(Protocol):
     def secret_ref(self, job_id: UUID) -> str: ...
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
+
+    async def register_login_model(self, registration: LoginModelRegistration) -> None:
+        """Create or update one login's lasting entry for one model."""
+        ...
+
+    async def forget_login_model(self, alias: str) -> None:
+        """Remove one login's entry; a missing entry counts as removed."""
+        ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...
 
