@@ -3,6 +3,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 # Short and outside the OS temp folder: the cluster's socket lives in this folder.
+# No length check (Codex, #728): the socket path is about 50 bytes under an ordinary
+# home, this test is run by hand, and GE_DB_TEST_SCRATCH_ROOT moves it for a long one.
 scratch_root="${GE_DB_TEST_SCRATCH_ROOT:-${HOME}/.cache/ge-db-test}"
 mkdir -p "${scratch_root}"
 cluster_dir="$(mktemp -d "${scratch_root}/it.XXXXXX")"

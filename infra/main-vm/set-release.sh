@@ -24,7 +24,9 @@ fi
 # The token file is private and removed on exit; never the OS temp folder.
 (umask 077 && mkdir -p "${HOME}/.cache/ge-ops")
 # A killed run cannot run its trap: clear each file whose owner (the pid in its name)
-# is no longer running, and any a day old, since a pid can be reused and no run lasts one.
+# is no longer running, and any a day old, since a pid can be reused. The age pass does
+# not ask whether the owner is alive (Codex, #728): a run a day old is a hung terminal,
+# and telling a reused pid from its owner needs a start time each OS's ps prints its own way.
 for left in "${HOME}/.cache/ge-ops"/release.* "${HOME}/.cache/ge-ops"/auth.*; do
   owner="${left##*/}" owner="${owner#*.}"
   [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -f -- "${left}"
