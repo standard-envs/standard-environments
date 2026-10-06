@@ -780,7 +780,7 @@ export function AgentSelector({
   onSetModelSampling?: (
     endpointId: string,
     gatewayAlias: string,
-    sampling: Readonly<Record<string, number | null>>,
+    sampling: Readonly<Record<string, number | string | null>>,
   ) => Promise<void>;
   /** Mirrors one sampling form's unsaved or in-flight edits to the launch gate. */
   onModelSamplingPending?: (

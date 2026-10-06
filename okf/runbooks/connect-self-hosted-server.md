@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-10-06T15:55:19Z"
+timestamp: "2026-10-06T20:58:43Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,10 +18,10 @@ sources:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
-  by: "claude/sampling-save-button"
-  at: "2026-10-06T15:55:19Z"
-  details: "Sampling save button (2026-10-06): the section says the launcher waits on an unsaved sampling edit and that the Save button is highlighted when there is one. Earlier: Field help (2026-10-05): the load passage gains a paragraph on the ? beside each load and sampling field and the value suggestions on three load fields. Earlier: Self-hosted sampling (2026-10-04): new Set sampling for runs section for the fields on each model row and in the launcher."
-  method: "Sampling save button (2026-10-06): read the Set sampling section against model-sampling-form.tsx and samplingPendingRefusal, and walked the launcher's form in a browser on a seeded server; the rest of the note was not re-read. Earlier: Field help (2026-10-05): read against web components/ui/field-help.tsx, lib/studio-load-help.ts, components/studio-load-form.tsx and components/model-sampling-form.tsx, and checked in a browser on servers started from the worktree. Earlier: Self-hosted sampling (2026-10-04): read against web components/model-sampling-form.tsx, modules/self-hosted-servers/module.tsx ModelRow, components/agent-selector.tsx and routers/endpoints.py set_user_endpoint_model_sampling. Earlier: OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
+  by: "claude/self-hosted-reasoning"
+  at: "2026-10-06T20:58:43Z"
+  details: "Self-hosted reasoning (2026-10-06): added the Reasoning select to Set sampling for runs: where it appears, its values, its start value and when it is fixed or absent. Earlier: Sampling save button (2026-10-06): the section says the launcher waits on an unsaved sampling edit and that the Save button is highlighted when there is one. Earlier: Field help (2026-10-05): the load passage gains a paragraph on the ? beside each load and sampling field and the value suggestions on three load fields. Earlier: Self-hosted sampling (2026-10-04): new Set sampling for runs section for the fields on each model row and in the launcher."
+  method: "Self-hosted reasoning (2026-10-06): read that paragraph against model-sampling-form.tsx, its test and routers/endpoints._sampling_fields; the rest of the note was not re-read. Earlier: Sampling save button (2026-10-06): read the Set sampling section against model-sampling-form.tsx and samplingPendingRefusal, and walked the launcher's form in a browser on a seeded server; the rest of the note was not re-read. Earlier: Field help (2026-10-05): read against web components/ui/field-help.tsx, lib/studio-load-help.ts, components/studio-load-form.tsx and components/model-sampling-form.tsx, and checked in a browser on servers started from the worktree. Earlier: Self-hosted sampling (2026-10-04): read against web components/model-sampling-form.tsx, modules/self-hosted-servers/module.tsx ModelRow, components/agent-selector.tsx and routers/endpoints.py set_user_endpoint_model_sampling. Earlier: OKF sweep (2026-10-02): read the load passage against web/src/lib/harness-routing.ts studioLoadRefusal. Earlier: Self-hosted alias quant (2026-09-30): step 5 gains the build-named alias, its rename on a variant change and the reasoning chip listing stated tiers; read against routers/endpoints.py _model_read (reasoning_efforts, default_reasoning_effort), endpoints.py refresh_endpoint and web lib/self-hosted.ts capabilityChips. Earlier: Roster verdict split (2026-09-30): mapped through self-hosted-servers/module.tsx, whose proven-harness note now takes verdicts; it reads routing.selfHostedSmokeProven, a verdict field, so step 5's proven-harness listing reads the same; re-read steps 5-6 against the diff. Earlier: studio-load layer 2: documented the Load/Unload control on the settings card and launcher (web unit/RTL suite green, no new live probe run); then as before: automated-schema-check; token/clear-checkbox mutual exclusivity fix added 2026-09-15 (unit and component tests only, no new live probe run); prior steps last exercised live on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -163,6 +163,13 @@ every request of a run that does not set its own, and each run records the
 values it was submitted with. The launcher does not launch while an edit there
 is unsaved: the button turns highlighted when there is an edit to save, and the
 launch warning names it. Undoing the edit also clears the warning.
+
+A model whose server reports a thinking switch (Unsloth Studio, style
+`enable_thinking`) also has a **Reasoning** select beside those fields, with the
+values the server offers: **on** or **off**. It starts at **on**, is saved by the
+same button, and each run records the value it was submitted with. The select is
+shown but cannot be changed for a model whose template always reasons, and is
+absent for a model with no reported switch.
 
 - Top-k is not applied for agents that use the Anthropic protocol, such as
   Claude Code; temperature and top-p are.

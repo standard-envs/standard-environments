@@ -17,7 +17,7 @@ def read_sampling(row: object, prefix: str) -> SamplingValues | None:
 
 
 def write_sampling(
-    row: object, prefix: str, values: Mapping[str, float | int] | None
+    row: object, prefix: str, values: Mapping[str, float | int | str] | None
 ) -> None:
     """Set every `<prefix><field>` column from `values`, clearing the absent ones."""
     for field in SAMPLING_FIELDS:
@@ -29,7 +29,9 @@ def sampling_columns(table: type, prefix: str) -> list[Any]:
     return [getattr(table, f"{prefix}{field.name}") for field in SAMPLING_FIELDS]
 
 
-def sampling_from(columns: Sequence[float | int | None]) -> SamplingValues | None:
+def sampling_from(
+    columns: Sequence[float | int | str | None],
+) -> SamplingValues | None:
     """The mapping for column values selected in registry order."""
     values = {
         field.name: value

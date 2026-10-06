@@ -118,6 +118,70 @@ describe("ModelSamplingForm", () => {
     ]);
   });
 
+  // The row the API adds for a model whose server reports a thinking switch.
+  const REASONING: SamplingField = {
+    name: "reasoning",
+    label: "Reasoning",
+    description:
+      "Whether the model thinks before it answers. Off is faster and uses fewer tokens; on usually solves harder tasks.",
+    kind: "choice",
+    minimum: 0,
+    maximum: null,
+    exclusiveMinimum: false,
+    protocols: ["openai_compatible", "anthropic_compatible"],
+    choices: ["on", "off"],
+  };
+
+  it("offers the server's reasoning choices and saves the one picked", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model({
+          sampling: { reasoning: "on" },
+          samplingFields: [...FIELDS, REASONING],
+        })}
+        onSave={onSave}
+      />,
+    );
+    const select = screen.getByLabelText("Reasoning", { exact: false }) as HTMLSelectElement;
+    expect(select.value).toBe("on");
+    expect([...select.options].map((option) => option.value)).toEqual(["on", "off"]);
+    expect(screen.getByRole("button", { name: "Save sampling" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    fireEvent.change(select, { target: { value: "off" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(ENDPOINT_ID, ALIAS, {
+        temperature: null,
+        top_p: null,
+        top_k: null,
+        reasoning: "off",
+      }),
+    );
+  });
+
+  it("shows reasoning as fixed when the model's template cannot switch it", () => {
+    render(
+      <ModelSamplingForm
+        endpointId={ENDPOINT_ID}
+        model={model({
+          sampling: { reasoning: "on" },
+          samplingFields: [{ ...REASONING, choices: ["on"] }],
+        })}
+        onSave={vi.fn()}
+      />,
+    );
+    const select = screen.getByLabelText("Reasoning", { exact: false }) as HTMLSelectElement;
+    expect(select.value).toBe("on");
+    expect(select.disabled).toBe(true);
+    expect(screen.getByText("fixed by this model")).toBeTruthy();
+  });
+
   it("saves the typed values and sends a blank field as null", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={onSave} />);

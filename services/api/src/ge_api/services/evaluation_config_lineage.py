@@ -13,8 +13,9 @@ from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
 from ge_core.models.model_shapes import self_hosted_canonical_model
 
-#: A model's frozen run parameters by name: each sampling field, and its context window.
-type ModelParameters = dict[str, float | int]
+#: What a route froze for its model: the context window and each set field, the
+#: reasoning literal among them.
+type ModelParameters = dict[str, float | int | str]
 
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
@@ -23,7 +24,7 @@ _PARAMETER_COLUMNS = (
 
 
 def _parameters(
-    context_length: int | None, sampling: tuple[float | int | None, ...]
+    context_length: int | None, sampling: tuple[float | int | str | None, ...]
 ) -> ModelParameters | None:
     """The set values as one mapping; None when the route froze none."""
     values: ModelParameters = dict(sampling_from(sampling) or {})

@@ -52,8 +52,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
 
 
-def _sampling_fields() -> list[SamplingFieldRead]:
-    """The registry rows the web renders its sampling fields from."""
+def _sampling_fields(model: EndpointModel) -> list[SamplingFieldRead]:
+    """The registry rows the web renders this model's fields from; a choice field
+    is listed only with the values the model's server offers."""
     return [
         SamplingFieldRead(
             name=field.name,
@@ -64,8 +65,10 @@ def _sampling_fields() -> list[SamplingFieldRead]:
             maximum=field.maximum,
             exclusive_minimum=field.exclusive_minimum,
             protocols=[protocol.value for protocol in field.protocols],
+            choices=list(model.reasoning_choices) if field.kind == "choice" else [],
         )
         for field in SAMPLING_FIELDS
+        if field.kind != "choice" or model.reasoning_choices
     ]
 
 
@@ -105,8 +108,8 @@ def _model_read(model: EndpointModel, endpoint: ModelEndpoint) -> EndpointModelR
         seen_at=model.seen_at,
         disappeared_at=model.disappeared_at,
         load_options=options,
-        sampling=model.sampling,
-        sampling_fields=_sampling_fields(),
+        sampling=model.run_sampling,
+        sampling_fields=_sampling_fields(model),
     )
 
 

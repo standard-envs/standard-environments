@@ -55,9 +55,12 @@ from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import (
+    REASONING,
     SamplingValues,
     carried_sampling,
     describe_sampling,
+    effective_sampling,
+    sampling_drifted,
 )
 from ge_core.models.self_hosted import (
     EndpointAccess,
@@ -1051,6 +1054,13 @@ async def refresh_endpoint(
             else row.context_length
         )
         loaded = probed.loaded if probed.loaded is not None else row.loaded
+        # Studio states the style only for the loaded model: keep the last stated.
+        reasoning_switch = (
+            probed.reasoning_style or row.reasoning_style,
+            probed.reasoning_always_on
+            if probed.reasoning_always_on is not None
+            else row.reasoning_always_on,
+        )
         # Studio states tiers only for the loaded model: keep the last stated.
         efforts = (
             list(probed.efforts)
@@ -1131,13 +1141,17 @@ async def refresh_endpoint(
         ):
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
+        # A newly stated switch re-registers the entry with its explicit value; the
+        # model serves as before, so it does not undo a judge certification.
         if (
             not existed
             or facts != served_before
+            or reasoning_switch != (row.reasoning_style, row.reasoning_always_on)
             or row.disappeared_at is not None
             or row.gateway_detached_at is not None
         ):
             changed_rows.append(row)
+        row.reasoning_style, row.reasoning_always_on = reasoning_switch
         row.display_name = probed.display_name
         row.supports_tools = supports_tools
         row.supports_vision = supports_vision
@@ -1272,7 +1286,8 @@ async def _register_models(
                                 else None,
                                 user_id=endpoint.user_id,
                                 endpoint_id=endpoint.endpoint_id,
-                                sampling=row.sampling or {},
+                                sampling=row.run_sampling or {},
+                                reasoning_style=row.reasoning_style,
                             )
                         ),
                     )
@@ -1376,7 +1391,8 @@ class SelfHostedAliasFacts:
     #: The model's stated reasoning, frozen on the job route beside its quant.
     supports_reasoning: bool | None = None
     default_reasoning_effort: str | None = None
-    #: The owner's sampling, frozen on the job route; None is the server's default.
+    #: What a run on the model uses (`EndpointModel.run_sampling`), frozen on the
+    #: job route; an absent number is the server's default.
     sampling: SamplingValues | None = None
     #: The context window the server runs the model with, frozen on the job route.
     context_length: int | None = None
@@ -1488,9 +1504,21 @@ async def set_model_sampling(
     )
     if row is None:
         raise EndpointNotFound(gateway_alias)
+    chosen = sampling.get(REASONING)
+    if chosen is not None and chosen not in row.reasoning_choices:
+        raise EndpointRefused(
+            f"{row.display_name} has no reasoning switch its server reports; "
+            "reasoning cannot be set"
+        )
     before = row.sampling
-    if (sampling or None) == before:
-        # Nothing to change: a repeated save never touches the gateway.
+    proposed = effective_sampling(
+        sampling,
+        supports_reasoning=row.supports_reasoning,
+        reasoning_style=row.reasoning_style,
+        reasoning_always_on=row.reasoning_always_on,
+    )
+    if proposed == row.run_sampling:
+        # Nothing a run would use changes: a repeated save never touches the gateway.
         return row
     running = await _unfinished_runs_on(session, row)
     if running:
@@ -1632,7 +1660,7 @@ async def owned_alias_facts(
             requires_quantization=model_reproducibility_refusal(model) is not None,
             supports_reasoning=model.supports_reasoning,
             default_reasoning_effort=model.default_reasoning_effort,
-            sampling=model.sampling,
+            sampling=model.run_sampling,
             context_length=model.context_length,
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
@@ -1757,7 +1785,7 @@ async def self_hosted_route_refusal(
             if (
                 alias
                 and is_self_hosted_alias(alias)
-                and (current or {}) != (frozen or {})
+                and sampling_drifted(frozen, current)
             ):
                 return (
                     f"self-hosted {role} {alias} sampling changed from "

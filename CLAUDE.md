@@ -11,6 +11,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 5. Default to the narrowest, backwards-compatible value.
 6. Harbor owns execution and grading; we own the marketplace, calibration, catalog and authoring.
 7. Run `uv run ruff format .` before committing, and keep ruff, mypy, `tsc` and eslint clean on what you touched.
+8. Keep parity: what a change does for one lane, route, harness, model kind or page it does for every one of that kind in the same PR, and a case left out is named in the PR body with its reason, never left as a known gap nobody stated.
 
 ## Tests
 

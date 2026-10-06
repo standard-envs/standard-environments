@@ -22,7 +22,7 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
-from ge_core.models.sampling import SamplingValues
+from ge_core.models.sampling import SamplingValues, gateway_defaults
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
 from ge_core.ports.model_gateway import (
     CatalogModel,
@@ -117,8 +117,10 @@ class ModelRegistration(BaseModel):
     api_key: SecretStr | None = None
     user_id: str = Field(min_length=1)
     endpoint_id: UUID
-    #: The owner's sampling values; LiteLLM sends each when a request carries none.
+    #: The model's set values; LiteLLM sends each when a request carries none.
     sampling: SamplingValues = Field(default_factory=dict)
+    #: The server's reasoning style, which names the switch `sampling`'s reasoning sets.
+    reasoning_style: str | None = None
 
     def payload(self) -> dict[str, Any]:
         key = self.api_key.get_secret_value() if self.api_key else "none"
@@ -133,7 +135,7 @@ class ModelRegistration(BaseModel):
                 "drop_params": True,
                 "input_cost_per_token": 0.0,
                 "output_cost_per_token": 0.0,
-                **self.sampling,
+                **gateway_defaults(self.sampling, self.reasoning_style),
             },
             "model_info": {
                 "id": self.alias,

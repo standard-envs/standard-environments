@@ -22,7 +22,7 @@ def _fields(harness: str) -> tuple[str, ...]:
 
 
 def run_sampling_kwargs(
-    harness: str, sampling: Mapping[str, float | int] | None
+    harness: str, sampling: Mapping[str, float | int | str] | None
 ) -> SamplingValues:
     """The kwargs that hand a run's set values to *harness*; empty when it sends
     no sampling of its own."""
