@@ -16,6 +16,7 @@ logs/
 .claude/worktrees/
 /Plans/
 .agents/
+.cloudflare/
 .backup/
 .worktrees
 .harbor
