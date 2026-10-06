@@ -283,8 +283,11 @@ def _verify_pulled(
     for the platform it was pulled for."""
     inspected = _inspect(local, run=run)
     if platform is None:
+        # Probe the builder only when the image is not on the host's own platform.
+        if _carries(inspected, remote, lambda p: p == host):
+            return
         runnable = _runnable(run=run)
-        accept = lambda p: p == host or p in runnable  # noqa: E731
+        accept = lambda p: p in runnable  # noqa: E731
     else:
         accept = lambda p: p == platform  # noqa: E731
     if not _carries(inspected, remote, accept):

@@ -467,3 +467,22 @@ def test_the_host_platform_comes_from_the_daemon(monkeypatch) -> None:
         assert staging.host_platform() == ARM
     finally:
         staging.host_platform.cache_clear()
+
+
+def test_a_native_single_manifest_pull_needs_no_builder_probe() -> None:
+    other = "docker.io/library/alpine@sha256:" + "a" * 64
+    pulled: list[bool] = []
+
+    def run(argv, **kwargs):
+        verb = argv[1]
+        assert argv[1:3] != ["buildx", "inspect"], "native pulls must not probe"
+        if verb == "image":
+            if not pulled:
+                return subprocess.CompletedProcess(argv, 1, "", "none")
+            return subprocess.CompletedProcess(argv, 0, f'{ARM} ["{other}"]\n', "")
+        if verb == "pull":
+            pulled.append(True)
+        out = '{"config": {}}' if verb == "manifest" else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    assert stage_local_images({"a:1": other}, run=run, host=ARM) == ["a:1"]
