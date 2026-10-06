@@ -125,9 +125,8 @@ def _runnable(*, run: Runner) -> set[str]:
 def _target_platform(
     remote: str, client: list[str], host: str, *, run: Runner
 ) -> str | None:
-    """The platform to pull `remote` for, decided from its manifest. A central
-    image on the central platform's own host needs no lookup; an image whose
-    manifest is a single image (no index) is pulled as published (None)."""
+    """The platform to pull `remote` for, from its manifest; no lookup on the
+    central platform's own host, None for a single-image manifest."""
     if host == CENTRAL_REGISTRY_PLATFORM:
         return CENTRAL_REGISTRY_PLATFORM
     inspected = _run([*client, "manifest", "inspect", remote], run=run, timeout=120)
@@ -230,9 +229,8 @@ def _carries(
     remote: str,
     ok_platform: Callable[[str], bool] = lambda p: p == CENTRAL_REGISTRY_PLATFORM,
 ) -> bool:
-    """Whether an inspect result is `remote`'s exact repository@digest for a
-    platform `ok_platform` accepts; Docker may record docker.io under a familiar
-    name."""
+    """Whether an inspect result is `remote`'s exact repository@digest on a platform
+    `ok_platform` accepts (Docker may record docker.io under a familiar name)."""
     platform, _, recorded = inspected.stdout.strip().partition(" ")
     try:
         carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
@@ -296,8 +294,7 @@ def stage_local_images(
 ) -> list[str]:
     """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
     non-central pull is verified against its digest before Harbor sees it. Each
-    image is pulled for its host's platform, or one the host emulates when the
-    manifest has none native; an image the host cannot run is refused by name."""
+    image is pulled for the host's platform or one it emulates, else refused."""
     host = host or host_platform()
     central = {remote: _is_central(remote, repository) for remote in images.values()}
     wanted = [

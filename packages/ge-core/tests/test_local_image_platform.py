@@ -1,11 +1,11 @@
-"""The local Docker lane runs an amd64-only registry image on an arm64 host by
-naming the platform the manifest has, at staging, build and run; it never
-hard-codes one and refuses an image the host cannot run."""
+"""The local Docker lane names the manifest's platform for an image the host
+runs under emulation, at staging, build and run, and refuses one it cannot run."""
 
 from __future__ import annotations
 
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from test_image_sources import source_task
@@ -274,3 +274,100 @@ def test_a_failed_builder_probe_is_not_reported_as_missing_emulation() -> None:
         LocalImageUnavailable, match="builder's platforms failed: daemon"
     ):
         stage_local_images({LOCAL: REMOTE}, run=run, host=ARM)
+
+
+def test_a_build_service_not_using_the_emulated_alias_stays_native(tmp_path) -> None:
+    (tmp_path / "Dockerfile").write_text("FROM python:3.12\n")
+    (tmp_path / "Dockerfile.grader").write_text(f"FROM {LOCAL}\n")
+    services = {
+        "other": {"build": {"context": str(tmp_path), "dockerfile": "Dockerfile"}},
+        "grader": {
+            "build": {"context": str(tmp_path), "dockerfile": "Dockerfile.grader"}
+        },
+    }
+    overlay = pin_overlay({LOCAL: REMOTE}, services, {REMOTE: "linux/amd64"})[
+        "services"
+    ]
+    assert "platform" not in overlay["other"]
+    assert overlay["grader"]["platform"] == "linux/amd64"
+
+
+def test_an_unreadable_dockerfile_keeps_the_platform(tmp_path) -> None:
+    services = {"grader": {"build": {"context": str(tmp_path / "missing")}}}
+    overlay = pin_overlay({LOCAL: REMOTE}, services, {REMOTE: "linux/amd64"})[
+        "services"
+    ]
+    assert overlay["grader"]["platform"] == "linux/amd64"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_base_manifest_leaves_buildkits_own_choice(
+    tmp_path, monkeypatch
+):
+    root = source_task(tmp_path / "task", approved=False)
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    monkeypatch.setattr(image_build, "host_platform", lambda: ARM)
+
+    async def command(*args, **kwargs):
+        if args[:3] == ("buildx", "imagetools", "inspect"):
+            raise TaskImageBuildError("registry unreachable")
+        return ""
+
+    monkeypatch.setattr(builder, "command", command)
+    recipe = next(iter(builder.sources.recipes))
+    assert await builder._dependency_platform(recipe) is None
+
+
+@pytest.mark.asyncio
+async def test_bases_for_different_platforms_are_refused(tmp_path, monkeypatch):
+    root = source_task(tmp_path / "task", approved=False)
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    monkeypatch.setattr(image_build, "host_platform", lambda: ARM)
+    builder.platforms["tests/x"] = "linux/amd64"
+    builder.platforms["tests/y"] = "linux/riscv64"
+    recipe = next(iter(builder.sources.recipes))
+    aliases = {
+        "x": type("A", (), {"key": "tests/x"})(),
+        "y": type("A", (), {"key": "tests/y"})(),
+    }
+    monkeypatch.setattr(builder, "sources", SimpleNamespace(aliases=aliases))
+    from dataclasses import replace
+
+    recipe = replace(recipe, dependencies=("x", "y"))
+    with pytest.raises(TaskImageBuildError, match="different platforms"):
+        await builder._dependency_platform(recipe)
+
+
+@pytest.mark.asyncio
+async def test_a_recipe_built_from_an_emulated_sibling_inherits_its_platform(
+    tmp_path, monkeypatch
+):
+    root = source_task(tmp_path / "task", approved=False)
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    monkeypatch.setattr(image_build, "host_platform", lambda: ARM)
+    builder.platforms["tests/base"] = "linux/amd64"
+    from dataclasses import replace
+
+    recipe = replace(next(iter(builder.sources.recipes)), dependencies=("base",))
+    aliases = {"base": type("A", (), {"key": "tests/base"})()}
+    monkeypatch.setattr(builder, "sources", SimpleNamespace(aliases=aliases))
+    assert await builder._dependency_platform(recipe) == "linux/amd64"

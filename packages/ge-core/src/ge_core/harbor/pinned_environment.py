@@ -78,6 +78,28 @@ def _image_mounts(service: Mapping[str, Any], tags: Mapping[str, str]) -> list[A
     ]
 
 
+def _consumed(build: Any, contexts: Mapping[str, str]) -> set[str]:
+    """The refs among a build's pinned *contexts* its Dockerfile names; every ref
+    when the Dockerfile cannot be read, so a platform is never dropped."""
+    refs = {ref.removeprefix(_IMAGE_CONTEXT) for ref in contexts.values()}
+    if not isinstance(build, dict):
+        return refs
+    text = build.get("dockerfile_inline")
+    if not isinstance(text, str):
+        try:
+            context = Path(str(build.get("context", ".")))
+            text = (context / str(build.get("dockerfile", "Dockerfile"))).read_text(
+                errors="replace"
+            )
+        except OSError:
+            return refs
+    return {
+        ref.removeprefix(_IMAGE_CONTEXT)
+        for name, ref in contexts.items()
+        if re.search(rf"(?<![\w./:@-]){re.escape(name)}(?![\w./:@-])", text)
+    }
+
+
 def _service_platform(
     name: str, refs: set[str], platforms: Mapping[str, str]
 ) -> str | None:
@@ -97,10 +119,8 @@ def pin_overlay(
     services: Mapping[str, Any],
     platforms: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """A Compose overlay over Compose's own resolved *services*: each alias becomes
-    its digest as a build context, a service image and an image mount. *platforms*
-    (`digest ref -> os/arch`, non-native only) sets each service's `platform` so an
-    emulated image builds and runs for the platform it has."""
+    """A Compose overlay over resolved *services*: each alias becomes its digest as
+    a context, image and mount; *platforms* (non-native only) set `platform`."""
     platforms = platforms or {}
     refs = set(aliases.values())
     declared = {
@@ -128,8 +148,8 @@ def pin_overlay(
         used = {image} if isinstance(image, str) and image in refs else set()
         if "image" in pin:
             used.add(pin["image"])
-        for context in pin.get("build", {}).get("additional_contexts", {}).values():
-            used.add(context.removeprefix(_IMAGE_CONTEXT))
+        if "build" in pin:
+            used |= _consumed(build, pin["build"]["additional_contexts"])
         if platform := _service_platform(name, used, platforms):
             pin["platform"] = platform
         if pin:

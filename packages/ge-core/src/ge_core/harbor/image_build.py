@@ -122,6 +122,7 @@ class TaskImageBuilder:
             self.evidence = evidence
             self.images: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
+            self.platforms: dict[str, str] = {}
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
@@ -323,21 +324,20 @@ class TaskImageBuilder:
         return images
 
     async def _dependency_platform(self, recipe: ImageRecipe) -> str | None:
-        """On a host that is not the central registry's platform, the platform an
-        approved registry image the recipe builds from needs, decided from its
-        manifest: None when every image has the host's own platform (or the host
-        is the central platform, where nothing changes), else one platform the
-        host emulates. An unreadable manifest leaves BuildKit's own choice."""
+        """The one non-native platform the recipe's bases need, from their manifests
+        (None on the central platform's host, or when every base is native)."""
         host = host_platform()
         if host == CENTRAL_REGISTRY_PLATFORM:
             return None
-        refs = {
-            ref
-            for dep in recipe.dependencies
-            if (ref := self.registry_images.get(dep))
-            or (dep in self.registry_images.values() and (ref := dep))
-        }
-        chosen: set[str] = set()
+        refs, chosen = set(), set()
+        for dep in recipe.dependencies:
+            built = self.sources.aliases.get(dep)
+            if built and built.key in self.platforms:
+                chosen.add(self.platforms[built.key])  # a sibling built emulated
+            elif ref := self.registry_images.get(dep):
+                refs.add(ref)
+            elif dep in self.registry_images.values():
+                refs.add(dep)
         runnable: set[str] | None = None
         for ref in sorted(refs):
             try:
@@ -432,6 +432,8 @@ class TaskImageBuilder:
         platform = recipe.platform or await self._dependency_platform(recipe)
         if platform:
             args.extend(["--platform", platform])
+            if platform != host_platform():
+                self.platforms[recipe.key] = platform
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
