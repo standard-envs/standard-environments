@@ -2494,6 +2494,7 @@ def test_install_hooks_points_every_worktree_at_this_checkout() -> None:
 
 
 def _load_web_dev():
+    """The web dev wrapper, loaded from its file as the task runs it."""
     path = Path(__file__).parents[2] / "scripts" / "web_dev.py"
     spec = importlib.util.spec_from_file_location("ge_test_web_dev", path)
     assert spec is not None and spec.loader is not None
@@ -2523,6 +2524,7 @@ def _dev_server(tmp_path: Path, *, exit_on_start: int) -> tuple[list[str], Path]
 
 
 def _alive(pid: int) -> bool:
+    """Whether a process with this pid still exists."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -2563,6 +2565,7 @@ def test_the_web_dev_server_restarts_when_head_moves(tmp_path: Path) -> None:
 def test_the_web_dev_server_keeps_running_when_git_cannot_name_head(
     tmp_path: Path,
 ) -> None:
+    """A failed HEAD read is not a move: the server is left alone."""
     web_dev = _load_web_dev()
     command, log = _dev_server(tmp_path, exit_on_start=1)
     heads = iter(["aaa", "", ""])
@@ -2581,10 +2584,12 @@ def test_the_web_dev_server_keeps_running_when_git_cannot_name_head(
 def test_an_interrupted_web_dev_server_takes_its_whole_process_group_with_it(
     tmp_path: Path,
 ) -> None:
+    """Ctrl+C reaches only the wrapper, so it must end pnpm and next-server itself."""
     web_dev = _load_web_dev()
     command, log = _dev_server(tmp_path, exit_on_start=0)
 
     def interrupt(_seconds: float) -> None:
+        """Ctrl+C, once the server is up."""
         _started(log, 1)
         raise KeyboardInterrupt
 
@@ -2595,7 +2600,40 @@ def test_an_interrupted_web_dev_server_takes_its_whole_process_group_with_it(
     assert not any(_alive(pid) for pid in pids)
 
 
+def test_a_head_that_could_not_be_read_at_start_is_learned_later(
+    tmp_path: Path,
+) -> None:
+    """Review, 2026-10-06: an empty first read left the wrapper blind to later moves."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=2)
+    heads = iter(["", "aaa", "bbb"])
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        head=lambda _cwd: next(heads, "bbb"),
+        sleep=lambda _s: _started(log, 1),
+    )
+
+    assert code == 0
+    assert len(_started(log, 2)) == 2
+
+
+def test_a_terminated_web_dev_wrapper_stops_its_server(tmp_path: Path) -> None:
+    """Closing the terminal or stopping the task sends a signal, not Ctrl+C."""
+    command, log = _dev_server(tmp_path, exit_on_start=0)
+    script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
+    wrapper = subprocess.Popen([sys.executable, str(script), *command], cwd=tmp_path)
+    (pids,) = _started(log, 1)
+
+    wrapper.send_signal(signal.SIGTERM)
+
+    assert wrapper.wait(timeout=15) == 128 + signal.SIGTERM
+    assert not any(_alive(pid) for pid in pids)
+
+
 def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
+    """`mise run web` is the one documented way to start the web dev server."""
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
 
     assert "../scripts/web_dev.py pnpm dev" in mise["tasks"]["web"]["run"]
@@ -2611,6 +2649,7 @@ def test_stopping_the_web_dev_server_outlasts_a_zombie_only_group(
     answers = iter([PermissionError(), PermissionError()])
 
     def killpg(pgid: int, signum: int) -> None:
+        """The real call, except the first two liveness checks answer EPERM."""
         if signum == 0 and (answer := next(answers, None)) is not None:
             raise answer
         real_killpg(pgid, signum)

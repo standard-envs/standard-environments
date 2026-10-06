@@ -70,7 +70,9 @@ def serve(
             while server.poll() is None:
                 sleep(POLL_SECONDS)
                 now = head(cwd)
-                if now and seen and now != seen:
+                # A start that could not read HEAD takes the first one it can.
+                seen = seen or now
+                if now and now != seen:
                     print(f"web dev: HEAD moved to {now[:9]}, restarting", flush=True)
                     break
             else:
