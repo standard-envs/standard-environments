@@ -450,6 +450,103 @@ def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> N
     assert _frozen_build(None) == ()
 
 
+_NAME = "self-hosted/qwen/qwen3.8-27b"
+_ENTRY = "sh-1a2b3c4d-qwen-qwen3.8-27b"
+
+
+@pytest.mark.parametrize(
+    ("model", "entry", "judge", "funded"),
+    [
+        # A self-hosted route under the model's name, alone or with its own judge.
+        (_NAME, _ENTRY, None, False),
+        (_NAME, _ENTRY, "sh-1a2b3c4d-gemma", False),
+        # A route admitted before 2026-10-06: the alias is its model, no entry.
+        (_ENTRY, None, None, False),
+        # A judge the owner's key pays for makes the route platform-funded.
+        (_NAME, _ENTRY, "cheaperinference/gpt-5.4-mini", True),
+        ("openrouter/openai/gpt-5.5", None, None, True),
+        # A self-hosted-looking name with no self-hosted entry is not exempt.
+        (_NAME, None, None, True),
+    ],
+)
+def test_only_a_route_served_wholly_by_self_hosted_entries_spends_no_platform_key(
+    model: str, entry: str | None, judge: str | None, funded: bool
+) -> None:
+    from ge_api.services.platform_spend import platform_funded
+
+    route = JobGatewayRoute(model=model, deployment_alias=entry, judge_model=judge)
+
+    assert platform_funded("platform", route.entry_model, route.judge_model) is funded
+    assert platform_funded("byo_api_key", route.entry_model, route.judge_model) is False
+
+
+@pytest.mark.parametrize(
+    ("usage", "trials", "cost"),
+    [
+        (None, 1, None),
+        # The gateway saw no request: nothing was metered.
+        ((0, 0.0), 1, None),
+        ((20, 0.0), 1, 0.0),
+        ((20, 0.42), 1, 0.42),
+        # A job that spent nothing cost each trial nothing; a spend cannot be split.
+        ((20, 0.0), 3, 0.0),
+        ((20, 0.42), 3, None),
+    ],
+)
+def test_a_self_hosted_trials_cost_is_what_the_gateway_metered(
+    usage: tuple[int, float] | None, trials: int, cost: float | None
+) -> None:
+    from ge_api.services.results import _gateway_metered_cost
+    from ge_core.models.trial import CostMeasurementSource
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    metered = (
+        GatewayUsage(
+            requests=usage[0], prompt_tokens=10, completion_tokens=5, spend_usd=usage[1]
+        )
+        if usage is not None
+        else None
+    )
+
+    assert _gateway_metered_cost(metered, trials) == (
+        cost,
+        CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT if cost is not None else None,
+    )
+
+
+async def test_a_retry_keeps_the_frozen_context_window_and_refuses_once_it_changed(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=32768)
+    )
+    await session.commit()
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_context_length == 32768
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert route is not None and route.model_context_length == 32768
+
+    # The owner reloads the model with another window: the frozen run is not this one.
+    reloaded = await _failed_self_hosted_job(client, session, task, alias)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=8192)
+    )
+    await session.commit()
+    refused = await client.post(f"/jobs/{reloaded.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "context window changed from 32768 to 8192" in refused.text
+
+
 def test_replacement_routes_keep_the_judge_alias() -> None:
     from decimal import Decimal
 
@@ -462,6 +559,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         judge_model="sh-1a2b3c4d-gemma",
         model_quantization="UD-IQ1_M",
         judge_model_quantization="Q4_K_M",
+        model_context_length=32768,
         model_supports_reasoning=True,
         model_default_reasoning_effort="high",
         protocol="openai_compatible",
@@ -475,6 +573,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone.model == source.model
     assert clone.model_quantization == "UD-IQ1_M"
     assert clone.judge_model_quantization == "Q4_K_M"
+    assert clone.model_context_length == 32768
     assert clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
 

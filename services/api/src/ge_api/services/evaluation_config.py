@@ -724,9 +724,8 @@ def evaluation_config(
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
-    """Return comparable configuration identity; unresolved input returns None.
-    `model_parameters` are the values the route froze for a self-hosted model, and
-    `self_hosted_model` names one whose trial was stored under its gateway alias."""
+    """Return comparable configuration identity; unresolved input returns None. A
+    self-hosted run passes its route's frozen values and, if stored by alias, a name."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (

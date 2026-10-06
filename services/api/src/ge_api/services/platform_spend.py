@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, RunGroupJob
 from ge_core.config import IdentityBackend, Settings
-from ge_core.models.model_shapes import names_self_hosted_model
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 
 PLATFORM_SPEND_REFUSAL = (
@@ -26,13 +26,12 @@ def may_spend_platform(principal: Principal, settings: Settings) -> bool:
     )
 
 
-def platform_funded(funding_route: str, model: str, judge_model: str | None) -> bool:
-    """A platform route spends the owner's key unless all its models are self-hosted."""
+def platform_funded(funding_route: str, entry: str, judge_model: str | None) -> bool:
+    """A platform route spends the owner's key unless all its models are self-hosted;
+    `entry` is the route's gateway entry (`JobGatewayRoute.entry_model`)."""
     if funding_route != "platform":
         return False
-    return not all(
-        names_self_hosted_model(name) for name in (model, judge_model) if name
-    )
+    return not all(is_self_hosted_alias(name) for name in (entry, judge_model) if name)
 
 
 async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:
@@ -40,7 +39,7 @@ async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:
     routes = await session.execute(
         sa.select(
             JobGatewayRoute.funding_route,
-            JobGatewayRoute.model,
+            JobGatewayRoute.entry_model,
             JobGatewayRoute.judge_model,
         )
         .join(RunGroupJob, RunGroupJob.job_id == JobGatewayRoute.job_id)

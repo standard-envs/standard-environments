@@ -889,7 +889,7 @@ async def _retry_gateway_route(
     if source is None:
         return None
     if not may_spend_platform and platform_funded(
-        source.funding_route, source.model, source.judge_model
+        source.funding_route, source.entry_model, source.judge_model
     ):
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if credential_override:
@@ -2864,7 +2864,7 @@ async def submit_task_job(
         and gateway_intent is not None
         and platform_funded(
             "byo_api_key" if gateway_intent.credential_id else "platform",
-            gateway_intent.plan.gateway_model,
+            gateway_intent.deployment_alias or gateway_intent.plan.gateway_model,
             gateway_intent.judge_model,
         )
     ):

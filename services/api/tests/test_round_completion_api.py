@@ -942,6 +942,39 @@ def test_a_gateway_runs_target_is_its_routes_model_as_the_launcher_states_it(
     assert {target.harness for target in targets} <= {"codex"}
 
 
+@pytest.mark.parametrize(
+    ("route_model", "entry"),
+    [
+        # Since 2026-10-06 the route names the model and the alias is its entry.
+        ("self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF", "sh-a08ef901-unsloth-qwen3.8"),
+        # A route admitted earlier names the alias as its model and no entry.
+        ("sh-a08ef901-unsloth-qwen3.8", None),
+    ],
+    ids=("named", "alias-model"),
+)
+def test_a_self_hosted_runs_target_is_the_alias_the_launcher_picks_it_by(
+    route_model: str, entry: str | None
+) -> None:
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_api.services.round_completion import _gateway_targets
+
+    job = JobSubmission(
+        harbor_job_config={
+            "agents": [{"name": "opencode", "model_name": f"openai/{route_model}"}]
+        },
+        gateway_route=JobGatewayRoute(model=route_model, deployment_alias=entry),
+    )
+    # The round's model is the name the configuration records, or the alias itself.
+    round_model = route_model.removeprefix("self-hosted/")
+
+    targets = _gateway_targets(job, "opencode", round_model)
+
+    assert targets is not None
+    assert [target.provider_model_id for target in targets] == [
+        "sh-a08ef901-unsloth-qwen3.8"
+    ]
+
+
 def test_a_run_off_the_gateway_names_no_gateway_target() -> None:
     """A run without a gateway route keeps the existing replay of its own entries."""
     from ge_api.services.round_completion import _gateway_targets

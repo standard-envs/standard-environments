@@ -77,7 +77,7 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
-from ge_core.models.model_shapes import names_self_hosted_model
+from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -830,7 +830,7 @@ async def _self_hosted_models_by_job(
     rows = await session.execute(
         sa.select(
             JobGatewayRoute.job_id,
-            JobGatewayRoute.model,
+            JobGatewayRoute.entry_model,
             JobGatewayRoute.model_quantization,
             JobGatewayRoute.model_supports_reasoning,
             JobGatewayRoute.model_default_reasoning_effort,
@@ -843,8 +843,8 @@ async def _self_hosted_models_by_job(
             SelfHostedReasoningRead(supports=supports, default_effort=default),
             sampling_from(sampling),
         )
-        for job_id, model, quantization, supports, default, *sampling in rows.all()
-        if names_self_hosted_model(model)
+        for job_id, entry, quantization, supports, default, *sampling in rows.all()
+        if is_self_hosted_alias(entry)
     }
 
 

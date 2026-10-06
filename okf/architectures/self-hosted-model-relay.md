@@ -350,6 +350,8 @@ rows are never rewritten.
   namespace, so a server cannot claim a platform model's name. Code that needs the
   entry reads `JobGatewayRoute.entry_model` (`coalesce(deployment_alias, model)`),
   which also resolves a route admitted before the change, whose model is the alias.
+  Whether a route is self-hosted is decided from that entry too (platform spend, the
+  run page, round completion), so one rule covers both shapes.
 - `REWARDKIT_JUDGE = openai/<alias>` is accepted only for a certified alias
   and only on a gateway-routed job; the worker passes it as `extra_models`
   when minting the key, and the verifier receives `OPENAI_BASE_URL` plus the

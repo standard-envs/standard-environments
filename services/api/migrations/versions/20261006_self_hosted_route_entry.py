@@ -17,7 +17,8 @@ _ENTRY_SHAPE = "^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
 
 
 def _funding_route_check(platform_entry: str) -> str:
-    # Pasted from ge_api.db.gateway_routes_sql.render_funding_route_check().
+    """The funding CHECK with `platform_entry` as the platform branch's entry clause;
+    pasted from ge_api.db.gateway_routes_sql.render_funding_route_check()."""
     return (
         "(funding_route = 'platform' AND credential_id IS NULL AND "
         "provider IS NULL AND upstream_model IS NULL AND "

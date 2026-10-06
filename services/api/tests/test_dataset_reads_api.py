@@ -53,6 +53,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource
@@ -1550,6 +1551,7 @@ async def test_leaderboard_credits_an_unnamed_account_as_contributor(
         "missing_credential_source",
         "empty_model_name",
         "empty_quantization",
+        "parameters_not_an_object",
     ),
 )
 async def test_leaderboard_skips_malformed_complete_configuration(
@@ -1580,6 +1582,8 @@ async def test_leaderboard_skips_malformed_complete_configuration(
             configuration.pop("credential_source")
         elif malformation == "empty_model_name":
             configuration["model_name"] = "  "
+        elif malformation == "parameters_not_an_object":
+            configuration["model_parameters"] = "temperature 0.65"
         else:
             configuration["model_quantization"] = " "
         trial.evaluation_config = configuration
@@ -1592,6 +1596,57 @@ async def test_leaderboard_skips_malformed_complete_configuration(
 
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
+
+
+async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
+    client, session, two_publications
+) -> None:
+    """A self-hosted round's parameters are part of its public configuration, and a
+    round that froze none keeps the digest it had before the key existed."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    trials = []
+    for index, task in enumerate(tasks):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trials.append(
+            await _score(
+                session, job, task, seed=f"parameters-{index}", config_version="1.0.0"
+            )
+        )
+    await session.flush()
+    url = f"/datasets/{two_publications['alpha']}/leaderboard"
+
+    plain = (await client.get(url, headers=as_user(READER))).json()["items"]
+    assert len(plain) == 1
+    assert plain[0]["configuration"]["model_parameters"] is None
+
+    parameters = {"context_length": 128000, "temperature": 0.65, "top_p": 0.95}
+    for trial in trials:
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_parameters": parameters,
+        }
+    await session.flush()
+    listed = (await client.get(url, headers=as_user(READER))).json()["items"]
+
+    assert len(listed) == 1
+    assert listed[0]["configuration"]["model_parameters"] == parameters
+    assert listed[0]["configuration"]["digest"] != plain[0]["configuration"]["digest"]
+    # The plain round's digest is over a document without the key, as before it existed.
+    without_key = {
+        key: value
+        for key, value in plain[0]["configuration"].items()
+        if key not in ("digest", "model_parameters")
+    }
+    assert plain[0]["configuration"]["digest"] == (
+        public_evaluation_configuration_digest(without_key)
+    )
 
 
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(
