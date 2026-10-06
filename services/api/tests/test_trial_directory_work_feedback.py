@@ -1,14 +1,22 @@
 """Directory declarations cannot multiply retained-file catalog work."""
 
 import json
+import logging
+import shutil
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 import pytest
+from harbor.models.task.config import ArtifactConfig
+from harbor.trial.artifact_handler import ArtifactHandler
 
 from ge_api.services import trial_artifacts as artifacts
-from ge_api.services.run_outputs import JobOutputReference, load_stored_tree
+from ge_api.services.run_outputs import (
+    JobOutputReference,
+    load_stored_tree,
+    trial_slice,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 
 
@@ -337,3 +345,100 @@ async def test_declared_member_quota_follows_manifest_not_discovery_order(
         "first declaration"
     )
     assert artifacts.read_artifact(resolved, "artifacts/a/b.txt") is None
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+@pytest.mark.parametrize("refusal", ["retained-view", "member-size"])
+@pytest.mark.parametrize("kind", ["file", "directory"])
+@pytest.mark.parametrize("operation", ["list", "read"])
+async def test_refused_collected_outputs_do_not_spend_member_quota(
+    tmp_path, monkeypatch, shipped, refusal, kind, operation
+):
+    """Successful collection does not let refused output files displace safe ones."""
+
+    class CopyEnvironment:
+        """Copy real fixture files through Harbor's collection interface."""
+
+        async def service_is_dir(self, source, **kwargs):
+            """Report the fixture source type to Harbor's collector."""
+            return Path(source).is_dir()
+
+        async def service_download_file(self, source_path, target_path, **kwargs):
+            """Preserve fixture permissions through a successful file collection."""
+            shutil.copy2(source_path, target_path)
+
+        async def service_download_dir(self, source_dir, target_dir, **kwargs):
+            """Collect fixture directories and preserve their member permissions."""
+            shutil.copytree(source_dir, target_dir, dirs_exist_ok=True)
+
+    job_id = uuid4()
+    phase = tmp_path / "phase"
+    trial = phase / "jobs" / str(job_id) / "trial"
+    target = trial / "artifacts"
+    target.mkdir(parents=True)
+    sources = tmp_path / "sources"
+    refused = sources / "refused"
+    refused.mkdir(parents=True)
+    for index in range(3):
+        path = refused / f"{index}.txt"
+        path.write_text("x" * (4097 if refusal == "retained-view" else 5))
+        if refusal == "retained-view" and not shipped:
+            path.chmod(0o666)
+    configs = (
+        [ArtifactConfig(source=str(refused), destination="refused")]
+        if kind == "directory"
+        else [
+            ArtifactConfig(source=str(path), destination=f"refused/{path.name}")
+            for path in sorted(refused.iterdir())
+        ]
+    )
+    for index in range(3):
+        safe = sources / f"safe{index}.txt"
+        safe.write_text("safe")
+        configs.append(ArtifactConfig(source=str(safe), destination=safe.name))
+    handler = ArtifactHandler(artifacts=[], logger=logging.getLogger(__name__))
+    records = [
+        await handler._download_artifact(
+            source_env=CopyEnvironment(),
+            artifacts_dir=target,
+            artifact=config,
+            convention_source="/logs/artifacts",
+        )
+        for config in configs
+    ]
+    assert all(record.status == "ok" for record in records)
+    handler._write_manifest(target, records)
+    tree = None
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "cas")
+        stored = await storage.put_dir_layered(phase)
+        tree = await load_stored_tree(
+            JobOutputReference(
+                None,
+                storage,
+                stored.digest,
+                select=trial_slice(
+                    job_id, "trial", trace_file_cap=100000, output_file_cap=4096
+                ),
+            )
+        )
+    resolved = artifacts.ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("jobs") / str(job_id) / "trial" if shipped else trial,
+        PurePosixPath("jobs") / str(job_id) if shipped else trial.parent,
+        "codex",
+        tree=tree,
+    )
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBERS", 2)
+    if refusal == "member-size":
+        monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBER_BYTES", 4)
+    if operation == "list":
+        assert [row.name for row in artifacts.list_artifacts(resolved)] == [
+            "artifacts/safe0.txt",
+            "artifacts/safe1.txt",
+        ]
+    else:
+        assert artifacts.read_artifact(resolved, "artifacts/safe0.txt").text == "safe"
+        assert artifacts.read_artifact(resolved, "artifacts/safe1.txt").text == "safe"
+    assert artifacts.read_artifact(resolved, "artifacts/refused/0.txt") is None
+    assert artifacts.read_artifact(resolved, "artifacts/safe2.txt") is None

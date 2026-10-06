@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import { openTaskDraft, submitTaskForReview } from "@/data/authoring-client";
@@ -29,8 +30,8 @@ import { EntityChip } from "@/components/ui/entity-chip";
 import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
-import { workbenchLayout } from "@/data/layouts";
-import { fetchTrialTraces } from "@/data/trial-stream";
+import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
+import { fetchTrialTraces, fetchTrialVerifier } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -47,6 +48,11 @@ function tracesQueryKey(trialId: string | undefined, devUserId: string) {
   return ["trial", trialId, "traces", devUserId] as const;
 }
 
+/** Shares the retained verifier cache between rendering and terminal refresh. */
+function verifierQueryKey(trialId: string, devUserId?: string) {
+  return ["trial", trialId, "verifier", devUserId] as const;
+}
+
 export function Workbench({
   taskId,
   initialJobId,
@@ -57,12 +63,15 @@ export function Workbench({
   const router = useRouter();
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
+  const [deletedJobIds, setDeletedJobIds] = useState<ReadonlySet<string>>(new Set());
+  const visibleInitialJobId = initialJobId && !deletedJobIds.has(initialJobId)
+    ? initialJobId : undefined;
   const { capabilities, identity } = useIdentity();
-  const setup = useRunSetupController(taskId, identity.userId, initialJobId);
+  const setup = useRunSetupController(taskId, identity.userId, visibleInitialJobId);
   const executionLanes = useExecutionLanes(identity.userId);
   const lanes = executionLanes.data?.lanes ?? [];
   const {
-    run,
+    run: observedRun,
     picker,
     agentsLoading,
     agentsError,
@@ -100,6 +109,11 @@ export function Workbench({
     setCredentialListings,
     start,
   } = setup;
+  const run = {
+    ...observedRun,
+    job: observedRun.job && deletedJobIds.has(observedRun.job.id)
+      ? undefined : observedRun.job,
+  };
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
   /* A live reference (`<job uuid>:<trial name>`, jobs.py's stream_ref) is not
      a trial UUID: the artifacts and trial-detail routes both 422 on it. Only
@@ -115,7 +129,16 @@ export function Workbench({
   const sourceJobTerminal = ["failed", "cancelled", "succeeded"].includes(
     run.job?.status ?? "",
   );
-  const trackedJobId = run.job?.id ?? initialJobId;
+  const trackedJobId = run.job?.id ?? visibleInitialJobId;
+  /** Hides confirmed deletions immediately, including while exact-job route props persist. */
+  const onRunsDeleted = useCallback((jobIds: string[]) => {
+    if (!jobIds.length) return;
+    setDeletedJobIds((previous) => new Set([...previous, ...jobIds]));
+    if ((trackedJobId && jobIds.includes(trackedJobId)) ||
+        (visibleInitialJobId && jobIds.includes(visibleInitialJobId))) {
+      router.replace(`/tasks/${taskId}`);
+    }
+  }, [router, taskId, trackedJobId, visibleInitialJobId]);
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -174,17 +197,23 @@ export function Workbench({
     if (!job) {
       return;
     }
-    const observed = `${job.id}:${job.status}`;
+    const observed = `${job.id}:${job.status}:${retainedTrial ?? ""}`;
     if (refreshedJobState.current === observed) return;
     refreshedJobState.current = observed;
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["skill2env", "history", identity.userId, taskId],
     });
     /* A retained trial ingested before the job's own status turns terminal
        can still have a partial archive; re-read once it does. */
     if (retainedTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
       void queryClient.invalidateQueries({
         queryKey: tracesQueryKey(retainedTrial, identity.userId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: verifierQueryKey(retainedTrial, identity.userId),
       });
     }
   }, [retainedTrial, identity.userId, queryClient, run.job, taskId]);
@@ -396,6 +425,7 @@ export function Workbench({
             <Chip>task.toml</Chip>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
             <ModuleHost
               layout={workbenchLayout}
               slot="author"
@@ -446,7 +476,7 @@ export function Workbench({
               capabilities={capabilities}
               className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
-                <RunDataPending missing={missing} />
+                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} />
               )}
               toolbar={
                 <div className="flex items-center gap-1.5">
@@ -614,7 +644,32 @@ export function WorkbenchOutputsTab({
   );
 }
 
-export function RunDataPending({ missing }: { missing: readonly string[] }) {
+/** Display retained Harbor dimensions when no aggregate grade was reported. */
+function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?: string }) {
+  const verifier = useQuery({
+    queryKey: verifierQueryKey(trialId, userId),
+    queryFn: () => fetchTrialVerifier(trialId),
+  });
+  if (verifier.isError) {
+    return <p role="alert" className="p-3 text-xs text-err">Unable to load Harbor rewards: {verifier.error.message}</p>;
+  }
+  if (!verifier.data) return <RunDataPending missing={["grade"]} />;
+  return <ModuleHost
+    layout={trialReviewLayout}
+    slot="verifier"
+    resources={{ verifier: verifier.data, validityGate: null }}
+    actions={{}}
+    capabilities={{ canWrite: false, canReview: false, isAdmin: false, isOwner: false }}
+  />;
+}
+
+/** Show an ingestion state or the retained trial's own verifier verdict. */
+export function RunDataPending({ missing, trialId, userId }: {
+  missing: readonly string[]; trialId?: string; userId?: string;
+}) {
+  if (missing.includes("grade") && trialId) {
+    return <RetainedHarborVerifier trialId={trialId} userId={userId} />;
+  }
   return (
     <div className="m-3 rounded-[var(--radius)] border border-border-soft bg-panel p-3.5">
       <div className="text-[12.5px] font-medium text-muted">
@@ -848,4 +903,3 @@ export function GatePanel({
     </footer>
   );
 }
-

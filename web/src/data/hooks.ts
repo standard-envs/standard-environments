@@ -1,5 +1,7 @@
 "use client";
 
+import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
+
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the
  * envelopes `ModuleHost` expects.
@@ -170,11 +172,6 @@ export const queryKeys = {
     ["task", taskId, devUserId, "runs"] as const,
 };
 
-const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
-  "succeeded",
-  "failed",
-  "cancelled",
-]);
 const ACTIVE_GATE_POLL_INTERVAL_MS = 2_000;
 const STARTED_GATE_POLLING_GRACE_MS = 8_000;
 
