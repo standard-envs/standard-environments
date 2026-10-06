@@ -10,6 +10,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, SamplingField, SamplingValues } from "@/contracts";
+import { cn } from "@/lib/utils";
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
@@ -184,15 +185,22 @@ export function ModelSamplingForm({
         })}
       </div>
       <div className="flex min-w-0 items-center gap-2">
+        {/* A real button, accented once there is an edit: as plain text it went unfound. */}
         <Button
           type="submit"
-          variant="ghost"
+          variant={dirty ? "primary" : "default"}
           size="sm"
           disabled={saving || !dirty || firstError !== undefined}
         >
           {saving ? "Saving…" : "Save sampling"}
         </Button>
-        <p className="min-w-0 text-[10.5px] text-faint" role="status">
+        <p
+          className={cn(
+            "min-w-0 text-[10.5px]",
+            firstError || failure ? "text-err" : "text-faint",
+          )}
+          role="status"
+        >
           {firstError && "error" in firstError
             ? firstError.error
             : failure ??
