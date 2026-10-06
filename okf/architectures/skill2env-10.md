@@ -7,15 +7,21 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-04T07:30:01Z"
-  method: "Scoped review feedback (2026-10-06): read the changed source-admission, Claude setup-origin, artifact-budget/type and reward-only dimension passages against code; 586 affected Python tests and 25 verifier UI tests passed, with Ruff, four-file mypy, TypeScript, scoped eslint and single-head migration checks. Earlier baseline: reviewed local admission, harness phase policies, artifact expansion and partial grades against code; 579 canonical Python tests and 24 UI tests passed. Earlier Docker/browser evidence is separate; hosted acceptance remains deferred."
-  status: pass
+  - by: "codex/skill2env"
+    at: "2026-10-04T07:30:01Z"
+    method: "Earlier baseline: reviewed local admission, harness phase policies, artifact expansion and partial grades against code; 579 canonical Python tests and 24 UI tests passed. Docker/browser evidence is separate; hosted acceptance remains deferred."
+    status: pass
+  - by: "codex/skill2env"
+    at: "2026-10-06T15:00:33Z"
+    method: "Scoped review: read receipt reuse, lane scope, helper admission/persistence/staging, retry recovery and output metadata budgeting against code; 707 affected Python tests passed, including grouped intent and migrations, with Ruff and seven-file mypy. Real owned Docker probes verified registry resolution/staging and recovery before configuration, not a full trial. Previous 586-test and 25-UI-test evidence is historical; no UI retest or hosted acceptance is claimed."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/skill2env.py"
+  - "services/api/src/ge_api/services/run_group_lanes.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/tests/test_source_token_phase.py"
   - "packages/ge-core/src/ge_core/harbor/harness_releases.py"
@@ -42,13 +48,19 @@ covers:
 
 An exact trusted runtime receipt admits a private generated source task only to the local Docker bounded builder. Direct and grouped GCP source builds still require a published, accepted task version. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
 
+The receipt service owns the exact task-and-digest validation predicate for both single checks and batched admission. A group reads generated origins once; ordinary tasks retain their existing admission rules. The Docker lane registry declares source pins as task-scoped, alongside its image and resource mappings.
+
+Local source admission freezes the configured trusted egress helper into the job's existing image rows. Tagged configuration uses the platform registry resolver and application ADC once per admission group; pinned configuration skips that lookup. Missing or unreadable bootstrap configuration refuses the source run. Ordinary prebuilt local runs do not depend on this lookup. Reloaded jobs retain both source dependencies and the helper pin, and the existing image stager supplies the builder alias plus Harbor's default-platform alias. A real arm64 Docker probe resolved the configured tag and staged its amd64 pin under emulation into two initially absent, owned aliases, verifying the registry digest and removing both aliases afterward. Shared aliases were preserved; this was not a fresh-daemon or full-trial check.
+
+After the existing ACTIVE/UNKNOWN runtime fence excludes a live Harbor process, local retry recovers only `.image-builds/<job-id>` through the existing journal cleanup. Cleanup failure preserves retry evidence and refuses a new launch. A real Docker recovery probe reclaimed its owned container, internal network, image and production builder journal before configuration; it stopped before Harbor or model execution. Neither probe created cloud resources or changed IAM, settings or vault material.
+
 Claude's pinned Harbor installer uses native downloads from `downloads.claude.ai` on Debian and npm on Alpine. The obsolete `storage.googleapis.com` setup origin is removed. A real Docker probe on an arm64 client with the amd64 trusted egress sidecar under emulation installed Claude Code 2.1.7 and reported that version while a request to GCS port 443 failed. The probe used a dummy credential and cleaned up its containers and network; it did not run model inference or prove isolation from arbitrary task processes. Gemini uses nvm and npm for setup; its native Code Assist endpoint is declared in Google's [CLI server](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts). Its configuration tests cover phase policy and refusal before build-state creation, without a live Gemini installation or inference claim.
 
 The workbench shows reward-only dimensions, including `mean_score`, alongside partially explained GE dimensions, suppresses duplicate names, and keeps the reported aggregate grade.
 
 Debian APT follows a DNS service record to `debian.map.fastlydns.net`; Codex setup metadata includes that exact CDN hostname, while inference hosts do not. A real Docker regression fetches metadata for curl, Node.js, npm and ripgrep under the release setup allowlist. Debian documents the [CDN-backed service records](https://deb.debian.org/index.html). This local dependency setup requires no cloud resources.
 
-Harbor can retain a declared output directory rather than individual files. The output catalog indexes this trial's artifact subtree once by directory ancestors, under an independent output file and visit budget, then expands each declared directory once. Agent files that fill the 5,000-file run-folder cap do not displace directory outputs. Overlapping declarations preserve order and file deduplication. The shared bounded reader still enforces scrubbing and link refusal for local and stored trees. Deterministic list/read regressions cover 5,000 unrelated agent files and 12,000 unmatched or repeated directory declarations. Malformed manifest types are skipped without breaking valid output reads.
+Harbor can retain a declared output directory rather than individual files. The output catalog indexes this trial's artifact subtree once by directory ancestors, under an independent output file and visit budget, then expands each declared directory once. Agent files that fill the 5,000-file run-folder cap do not displace directory outputs. Only the root `artifacts/manifest.json` metadata is excluded from the output-member budget; nested user files with that name still count, and the ordinary run folder still exposes the root manifest. Overlapping declarations preserve order and file deduplication. The shared bounded reader still enforces scrubbing and link refusal for local and stored trees. Deterministic list/read regressions cover 5,000 unrelated agent files and 12,000 unmatched or repeated directory declarations. Malformed manifest types are skipped without breaking valid output reads.
 
 EC2 was retired on main. Its removed settings fixture and two EC2-only source-refusal cases are superseded by the supported direct/group GCP Batch private-refusal and accepted-source controls; their assertions remain intact.
 

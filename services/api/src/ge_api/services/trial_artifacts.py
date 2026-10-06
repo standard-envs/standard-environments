@@ -1499,7 +1499,11 @@ def _run_folder(
         stored: list[tuple[_Entry, _Stat]] = [
             (entry, (row.size_bytes, None))
             for row in rows
-            if not outputs_only or row.path.startswith(output_prefix)
+            if not outputs_only
+            or (
+                row.path.startswith(output_prefix)
+                and row.path != output_prefix + "manifest.json"
+            )
             if (entry := _run_entry_at(resolved, tuple(row.path.split("/"))))
             is not None
         ]
@@ -1525,6 +1529,12 @@ def _run_folder(
                         cut = True
                         continue
                     if not _listable(item.name):
+                        continue
+                    if outputs_only and (*prefix, item.name) == (
+                        resolved.trial_dir.name,
+                        "artifacts",
+                        "manifest.json",
+                    ):
                         continue
                     if item.is_file(follow_symlinks=False):
                         names[(*prefix, item.name)] = _local_stat(

@@ -533,21 +533,20 @@ class JobSubmission(Base):
     def environment_kwargs(self) -> dict[str, Any]:
         """The provider selection as the runner port carries it (121)."""
         if self.environment == "docker":
+            kwargs: dict[str, Any] = {}
             source_images = (
                 ((self.harbor_job_config or {}).get("environment") or {}).get("kwargs")
                 or {}
             ).get("source_build_images")
             if source_images is not None:
-                return {"source_build_images": source_images}
-            if not self.sandbox_images:
-                return {}
-            return {
-                "images": {
+                kwargs["source_build_images"] = source_images
+            if self.sandbox_images:
+                kwargs["images"] = {
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
-            }
+            return kwargs
         # A GCP row names its estate; a row without one keeps only the shape it froze.
-        kwargs: dict[str, Any] = {}
+        kwargs = {}
         if self.sandbox_project_id is not None or self.sandbox_region is not None:
             kwargs["project_id"] = self.sandbox_project_id
             kwargs["region"] = self.sandbox_region

@@ -2414,3 +2414,11 @@ async def test_a_dev_cannot_retry_a_group_that_spends_the_platform_key(
             == "operator-retry-platform-funded-dev"
         )
     )
+
+
+def test_lane_registry_owns_docker_source_image_scope():
+    """Only Docker declares its new source pins as task-scoped configuration."""
+    from ge_api.services.run_group_lanes import lane_for
+
+    assert "source_build_images" in lane_for("docker").per_task_kwargs
+    assert "source_build_images" not in lane_for("gcpbatch").per_task_kwargs

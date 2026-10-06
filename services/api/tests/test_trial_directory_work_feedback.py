@@ -111,7 +111,7 @@ async def test_directory_manifest_expansion_work_is_bounded(
     else:
         content = artifacts.read_artifact(resolved, "artifacts/output/nested/0000.txt")
         assert content is not None and content.text == "safe output\n"
-    assert scans == [502]
+    assert scans == [501]
     assert work[0] <= work[1]
     work[0] = 0
     assert (
@@ -173,3 +173,46 @@ async def test_directory_expansion_preserves_manifest_order_and_member_cap(
         "artifacts/output/a.txt",
     ]
     assert artifacts.read_artifact(resolved, "artifacts/output/b.txt") is None
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+@pytest.mark.parametrize("operation", ["list", "read"])
+async def test_directory_member_cap_excludes_only_root_manifest(
+    tmp_path, monkeypatch, shipped, operation
+):
+    """Manifest metadata never displaces declared members at the output cap."""
+    trial = tmp_path / "job/trial"
+    output = trial / "artifacts/output"
+    output.mkdir(parents=True)
+    (output / "a.txt").write_text("first")
+    (output / "manifest.json").write_text("user output")
+    (trial / "artifacts/manifest.json").write_text(
+        json.dumps(
+            [{"destination": "artifacts/output", "type": "directory", "status": "ok"}]
+        )
+    )
+    tree = None
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "cas")
+        archive = await storage.put_dir_layered(trial.parent)
+        tree = await load_stored_tree(JobOutputReference(None, storage, archive.digest))
+    resolved = artifacts.ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial") if shipped else trial,
+        PurePosixPath(".") if shipped else trial.parent,
+        "codex",
+        tree=tree,
+    )
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBERS", 2)
+    if operation == "list":
+        assert [row.name for row in artifacts.list_artifacts(resolved)] == [
+            "artifacts/output/a.txt",
+            "artifacts/output/manifest.json",
+        ]
+    else:
+        assert (
+            artifacts.read_artifact(resolved, "artifacts/output/manifest.json").text
+            == "user output"
+        )
+    folder, _ = artifacts._run_folder(resolved)
+    assert "trial/artifacts/manifest.json" in [row.name for row, _ in folder]

@@ -31,7 +31,7 @@ PINNED = "docker.io/library/alpine@sha256:" + "b" * 64
 
 
 @pytest.fixture
-async def admission_case(isolated_engine, tmp_path):
+async def admission_case(isolated_engine, tmp_path, monkeypatch):
     """Persist exact generated lineage and a real source-build bundle in local CAS."""
     storage = LocalFileStorage(tmp_path / "cas")
     root = write_bundle(tmp_path / "bundle", name="skill2env-test/stored-source")
@@ -114,7 +114,18 @@ async def admission_case(isolated_engine, tmp_path):
             egress_sidecar_image="us-central1-docker.pkg.dev/test-project/ge/egress:tested",
         ),
     )
+    helper_pin = (
+        settings.gcpbatch.egress_sidecar_image.split(":")[0] + "@sha256:" + "e" * 64
+    )
+    monkeypatch.setattr(
+        "google.auth.default", lambda **kwargs: (object(), "test-project")
+    )
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.registry.RegistryImageResolver",
+        lambda **kwargs: SimpleNamespace(digest_for=AsyncMock(return_value=helper_pin)),
+    )
     return SimpleNamespace(
+        helper_pin=helper_pin,
         factory=factory,
         storage=storage,
         settings=settings,
@@ -206,6 +217,14 @@ async def test_private_runtime_receipt_keeps_docker_admission(admission_case, gr
         resolved = await resolve(
             case, session, task, group, "docker", publisher, liveness
         )
-    assert resolved == ("docker", {"source_build_images": {"alpine:3": PINNED}})
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    assert resolved == (
+        "docker",
+        {
+            "source_build_images": {"alpine:3": PINNED},
+            "images": {sidecar_local_name(): case.helper_pin},
+        },
+    )
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()

@@ -276,10 +276,7 @@ async def _resolve_sandboxes(
                 sorted(
                     (key, repr(value))
                     for key, value in kwargs.items()
-                    if key
-                    not in (
-                        lane_for(environment).per_task_kwargs | {"source_build_images"}
-                    )
+                    if key not in lane_for(environment).per_task_kwargs
                 )
             ),
         )

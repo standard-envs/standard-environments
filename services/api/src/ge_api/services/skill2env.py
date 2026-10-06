@@ -4,6 +4,7 @@ Worker admission is supplied by the subsequent plugin lifecycle layer."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -562,20 +563,35 @@ async def _complete_generation(
     return result
 
 
-async def runtime_validated(session: AsyncSession, task_id: UUID, digest: str) -> bool:
-    """Read exact persisted validation for later launch integration."""
-    return bool(
-        await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    Skill2EnvTaskOrigin.task_id == task_id,
-                    Skill2EnvTaskOrigin.digest == digest,
-                    Skill2EnvTaskOrigin.validated_at.is_not(None),
-                    Skill2EnvTaskOrigin.evidence_digest.is_not(None),
-                )
+async def runtime_validated_tasks(
+    session: AsyncSession, tasks: Sequence[tuple[UUID, str | None]]
+) -> dict[tuple[UUID, str | None], bool]:
+    """Read generated origins once and apply exact receipts to every subject."""
+    if not tasks:
+        return {}
+    origins = {
+        origin.task_id: origin
+        for origin in await session.scalars(
+            sa.select(Skill2EnvTaskOrigin).where(
+                Skill2EnvTaskOrigin.task_id.in_({task_id for task_id, _ in tasks})
             )
         )
-    )
+    }
+    return {
+        (task_id, digest): (
+            origin.digest == digest
+            and origin.validated_at is not None
+            and origin.evidence_digest is not None
+        )
+        for task_id, digest in tasks
+        if (origin := origins.get(task_id)) is not None
+    }
+
+
+async def runtime_validated(session: AsyncSession, task_id: UUID, digest: str) -> bool:
+    """Read exact persisted validation for later launch integration."""
+    receipts = await runtime_validated_tasks(session, [(task_id, digest)])
+    return receipts.get((task_id, digest), False)
 
 
 async def reconcile_generation_credential(
