@@ -2299,7 +2299,7 @@ export function useVault(
       "endpoints.setSampling": async (
         endpointId: string,
         gatewayAlias: string,
-        sampling: Readonly<Record<string, number | null>>,
+        sampling: Readonly<Record<string, number | string | null>>,
       ) => {
         // A save the gateway did not confirm hides the model: re-read either way.
         try {

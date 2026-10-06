@@ -7,9 +7,10 @@ tags: [skill2env, harbor]
 sources:
   - resource: "services/api/src/ge_api/main.py"
 verified:
-  by: "claude/launch-spend-limit"
-  at: "2026-10-06T12:57:13Z"
-  method: "Attestation only (launch spend limit, 2026-10-06): RunGroupLaunchRequest gains the optional max_spend_per_run_usd, run_groups stores it, and a launch's child and replacement jobs take it as their gateway budget; searched the body for budget, cap, limit, spend, per-run and launch request and read each hit against the diff: none describes a run's gateway budget or lists the launch request's fields. Earlier: Review follow-up (2026-10-06): read intake transaction ownership, whole-batch cancellation, sharing pagination and static readiness against their callers. Before-fix HTTP/PostgreSQL and FileCAS regressions reproduced each valid finding. All 440 affected API, 168 core intake and 58 settings/runner tests pass; three existing retained remote-purge HTTP controls also pass. A final atomic sharing-quota regression fails before and passes after; all 34 sharing/portfolio cases pass on the final write path. No cloud, migration or hosted acceptance."
+  by: "claude/self-hosted-reasoning"
+  at: "2026-10-06T20:36:46Z"
+  details: "Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; schemas.py changed only in the types of a self-hosted model's settings."
+  method: "Attestation only (self-hosted reasoning, 2026-10-06): searched the note for sampling and reasoning; it names neither. The body was not otherwise re-read. Earlier: Attestation only (launch spend limit, 2026-10-06): RunGroupLaunchRequest gains the optional max_spend_per_run_usd, run_groups stores it, and a launch's child and replacement jobs take it as their gateway budget; searched the body for budget, cap, limit, spend, per-run and launch request and read each hit against the diff: none describes a run's gateway budget or lists the launch request's fields. Earlier: Review follow-up (2026-10-06): read intake transaction ownership, whole-batch cancellation, sharing pagination and static readiness against their callers. Before-fix HTTP/PostgreSQL and FileCAS regressions reproduced each valid finding. All 440 affected API, 168 core intake and 58 settings/runner tests pass; three existing retained remote-purge HTTP controls also pass. A final atomic sharing-quota regression fails before and passes after; all 34 sharing/portfolio cases pass on the final write path. No cloud, migration or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:

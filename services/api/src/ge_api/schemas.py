@@ -33,6 +33,7 @@ from pydantic import (
     RootModel,
     StrictFloat,
     StrictInt,
+    StrictStr,
     StringConstraints,
     computed_field,
     field_serializer,
@@ -1255,9 +1256,9 @@ class JobSubmissionRead(BaseModel):
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     #: The self-hosted model's sampling frozen at submission; null is its default.
-    model_sampling: dict[str, float | int] | None = None
+    model_sampling: dict[str, float | int | str] | None = None
     #: The same for a self-hosted judge; null when it had none or the judge is not one.
-    judge_model_sampling: dict[str, float | int] | None = None
+    judge_model_sampling: dict[str, float | int | str] | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store
@@ -2216,10 +2217,12 @@ class SamplingFieldRead(BaseModel):
     name: str
     label: str
     description: str
-    kind: Literal["float", "int"]
+    kind: Literal["float", "int", "choice"]
     minimum: float
     maximum: float | None
     exclusive_minimum: bool
+    #: A choice field's values for this model; one value means it cannot be changed.
+    choices: list[str] = Field(default_factory=list)
     #: Gateway protocols whose requests carry the field to the server.
     protocols: list[str]
 
@@ -2257,8 +2260,9 @@ class EndpointModelRead(BaseModel):
     disappeared_at: datetime | None
     #: Prefill for the Studio launcher; null for every other server kind.
     load_options: StudioLoadOptionsRead | None = None
-    #: The owner's sampling for runs on this model; null is the server's default.
-    sampling: dict[str, float | int] | None = None
+    #: What a run on this model uses: the owner's values and the reasoning literal;
+    #: an absent number is the server's default.
+    sampling: dict[str, float | int | str] | None = None
     sampling_fields: list[SamplingFieldRead] = Field(default_factory=list)
 
 
@@ -2276,7 +2280,7 @@ class EndpointModelSamplingSet(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    sampling: dict[str, StrictFloat | StrictInt | None]
+    sampling: dict[str, StrictFloat | StrictInt | StrictStr | None]
 
     @field_validator("sampling")
     @classmethod
@@ -2984,7 +2988,7 @@ class RunRead(BaseModel):
     model_quantization: str | None = None
     model_reasoning: SelfHostedReasoningRead | None = None
     #: The self-hosted model's sampling frozen at submission; null is its default.
-    model_sampling: dict[str, float | int] | None = None
+    model_sampling: dict[str, float | int | str] | None = None
     #: Set when the run asked to continue until budget; None is single-turn.
     continuation: RunContinuationRead | None = None
 

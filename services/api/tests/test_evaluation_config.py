@@ -1271,6 +1271,36 @@ def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() 
         assert other is not None and other[1] != base[1]
 
 
+def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:
+    """The route's reasoning literal replaces `provider_default`, is stated once,
+    and two runs that differ only in it are two configurations."""
+    parameters = {"context_length": 128000, "temperature": 0.65}
+    on = _named_run(
+        model_quantization="UD-Q4_K_XL",
+        model_parameters={**parameters, "reasoning": "on"},
+    )
+    off = _named_run(
+        model_quantization="UD-Q4_K_XL",
+        model_parameters={**parameters, "reasoning": "off"},
+    )
+    unrecorded = _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters=parameters
+    )
+
+    assert on is not None and off is not None and unrecorded is not None
+    assert on[0]["reasoning_effort"] == "on"
+    assert off[0]["reasoning_effort"] == "off"
+    assert on[0]["model_parameters"] == parameters == off[0]["model_parameters"]
+    assert unrecorded[0]["reasoning_effort"] == "provider_default"
+    assert len({on[1], off[1], unrecorded[1]}) == 3
+    # Reasoning alone frozen leaves no parameters key behind.
+    only = _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters={"reasoning": "off"}
+    )
+    assert only is not None and "model_parameters" not in only[0]
+    assert only[0]["reasoning_effort"] == "off"
+
+
 def test_a_run_with_no_frozen_parameter_keeps_its_document_and_digest() -> None:
     """A hosted run freezes none, so the new key never moves an existing digest."""
     plain = resolved_config(payload())

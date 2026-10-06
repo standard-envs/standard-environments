@@ -133,6 +133,9 @@ class ProbedModel:
     supports_tools: bool | None = None
     supports_vision: bool | None = None
     supports_reasoning: bool | None = None
+    #: How the server says its template switches reasoning, and whether it can.
+    reasoning_style: str | None = None
+    reasoning_always_on: bool | None = None
     #: Effort tiers the server states; None is unknown, () is none stated.
     efforts: tuple[str, ...] | None = None
     default_effort: str | None = None
@@ -474,6 +477,8 @@ def _enrich_unsloth_status(
                 or model.training_context_length,
                 supports_tools=_flag(payload.get("supports_tools")),
                 supports_reasoning=_flag(payload.get("supports_reasoning")),
+                reasoning_style=_short_ascii(payload.get("reasoning_style")),
+                reasoning_always_on=_flag(payload.get("reasoning_always_on")),
                 efforts=_efforts(payload.get("reasoning_effort_levels")),
                 parallel_slots=_positive_int(
                     payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX

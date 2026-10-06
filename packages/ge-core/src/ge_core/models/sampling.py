@@ -1,32 +1,44 @@
-"""Sampling values an owner sets on a self-hosted model: one registry row per
-field, read by validation, the gateway registration, the run record and the web."""
+"""Values an owner sets on a self-hosted model, sampling and reasoning: one registry
+row per field, read by validation, gateway registration, the run record and the web."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from ge_core.ports.gateway_route import GatewayProtocol
 
 __all__ = [
+    "REASONING",
+    "REASONING_STYLES",
     "SAMPLING_FIELDS",
     "SamplingField",
     "SamplingValues",
     "carried_sampling",
     "describe_sampling",
+    "effective_sampling",
+    "gateway_defaults",
+    "reasoning_choices",
+    "sampling_drifted",
     "validate_sampling",
 ]
 
 #: A model's or a run's set values; a field that is absent uses the server's default.
-type SamplingValues = dict[str, float | int]
+type SamplingValues = dict[str, float | int | str]
+
+#: The reasoning field's name and its two values.
+REASONING = "reasoning"
+_ON, _OFF = "on", "off"
 
 _BOTH = (GatewayProtocol.OPENAI_COMPATIBLE, GatewayProtocol.ANTHROPIC_COMPATIBLE)
 
 
-def _plain(number: float) -> str:
+def _plain(number: float | str) -> str:
     """A bound or value in plain digits: 2147483647 and 0.95, never 2.14748e+09."""
+    if isinstance(number, str):
+        return number
     return str(int(number)) if number == int(number) else f"{number:g}"
 
 
@@ -37,16 +49,25 @@ class SamplingField:
     name: str
     label: str
     description: str
-    kind: Literal["float", "int"]
-    minimum: float
+    kind: Literal["float", "int", "choice"]
+    minimum: float = 0
     maximum: float | None = None
     #: The lower bound itself is refused (top-p 0 selects no token).
     exclusive_minimum: bool = False
     #: Protocols whose requests carry the field to the server (2026-10-04 probe).
     protocols: tuple[GatewayProtocol, ...] = _BOTH
+    #: A choice field's values; which of them one model offers is `reasoning_choices`.
+    choices: tuple[str, ...] = ()
+    #: A model that offers the field always has a value, so a run frozen without
+    #: one predates the field and has nothing to compare.
+    always_set: bool = False
 
-    def parse(self, value: object) -> float | int:
+    def parse(self, value: object) -> float | int | str:
         """The stored form of `value`, or ValueError naming this field."""
+        if self.kind == "choice":
+            if not isinstance(value, str) or value not in self.choices:
+                raise ValueError(f"{self.name} must be {' or '.join(self.choices)}")
+            return value
         # An int is finite by nature; `math.isfinite` overflows on a huge one.
         if (
             isinstance(value, bool)
@@ -115,7 +136,22 @@ SAMPLING_FIELDS: tuple[SamplingField, ...] = (
         maximum=2**31 - 1,
         protocols=(GatewayProtocol.OPENAI_COMPATIBLE,),
     ),
+    SamplingField(
+        name=REASONING,
+        label="Reasoning",
+        description=(
+            "Whether the model thinks before it answers. Off is faster and uses "
+            "fewer tokens; on usually solves harder tasks."
+        ),
+        kind="choice",
+        choices=(_ON, _OFF),
+        always_set=True,
+    ),
 )
+
+#: Server-reported reasoning style -> the chat-template switch a gateway entry sets
+#: for it on both protocols (live test 2026-10-06); a style without a row has no choice.
+REASONING_STYLES: dict[str, str] = {"enable_thinking": "enable_thinking"}
 
 _BY_NAME = {field.name: field for field in SAMPLING_FIELDS}
 
@@ -132,7 +168,69 @@ def validate_sampling(values: Mapping[str, object]) -> SamplingValues:
     }
 
 
-def describe_sampling(values: Mapping[str, float | int] | None) -> str:
+def reasoning_choices(
+    supports: bool | None, style: str | None, always_on: bool | None
+) -> tuple[str, ...]:
+    """What an owner may pick for a model as its server describes it: on alone when
+    the template cannot switch, nothing without reasoning or a measured switch."""
+    if supports is not True:
+        return ()
+    if always_on:
+        return (_ON,)
+    return (_ON, _OFF) if style in REASONING_STYLES else ()
+
+
+def effective_sampling(
+    values: Mapping[str, float | int | str] | None,
+    *,
+    supports_reasoning: bool | None,
+    reasoning_style: str | None,
+    reasoning_always_on: bool | None,
+) -> SamplingValues | None:
+    """The values a run on the model uses: the set ones plus a literal for reasoning
+    (on unless the owner chose off) when its server reports a style with a switch."""
+    effective: SamplingValues = {
+        name: value for name, value in (values or {}).items() if name != REASONING
+    }
+    choices = reasoning_choices(
+        supports_reasoning, reasoning_style, reasoning_always_on
+    )
+    chosen = (values or {}).get(REASONING)
+    if choices:
+        effective[REASONING] = chosen if chosen in choices else choices[0]
+    return effective or None
+
+
+def gateway_defaults(
+    values: Mapping[str, float | int | str] | None, reasoning_style: str | None
+) -> dict[str, Any]:
+    """The deployment parameters LiteLLM sends when a request carries none: each
+    number as itself, and reasoning as the chat-template switch its style names."""
+    params: dict[str, Any] = {
+        name: value for name, value in (values or {}).items() if name != REASONING
+    }
+    switch = REASONING_STYLES.get(reasoning_style or "")
+    if switch and values and REASONING in values:
+        params["extra_body"] = {
+            "chat_template_kwargs": {switch: values[REASONING] == _ON}
+        }
+    return params
+
+
+def sampling_drifted(
+    frozen: Mapping[str, float | int | str] | None,
+    current: Mapping[str, float | int | str] | None,
+) -> bool:
+    """Whether a run's frozen values differ from the model's now; an always-set
+    field the run never froze is left out of the comparison."""
+    then, now = dict(frozen or {}), dict(current or {})
+    for field in SAMPLING_FIELDS:
+        if field.always_set and field.name not in then:
+            now.pop(field.name, None)
+    return then != now
+
+
+def describe_sampling(values: Mapping[str, float | int | str] | None) -> str:
     """The values in words, in registry order; none reads as the server default."""
     if not values:
         return "the server default"
@@ -144,7 +242,7 @@ def describe_sampling(values: Mapping[str, float | int] | None) -> str:
 
 
 def carried_sampling(
-    values: Mapping[str, float | int] | None, protocol: str
+    values: Mapping[str, float | int | str] | None, protocol: str
 ) -> SamplingValues | None:
     """The set values a request on `protocol` carries to the server; a field
     its protocol drops (top-k on the Anthropic route) is left out."""

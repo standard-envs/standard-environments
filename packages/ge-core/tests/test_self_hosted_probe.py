@@ -822,10 +822,14 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
     assert gguf.context_length == 8192
     assert gguf.training_context_length == 262144
     assert gguf.supports_tools is True and gguf.supports_reasoning is True
+    # The recorded Qwen build states a style with effort levels and a switch.
+    assert gguf.reasoning_style == "enable_thinking_effort"
+    assert gguf.reasoning_always_on is False
     assert gguf.speculative_decoding is True
     assert gguf.server_build == "b10909"
     other = by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
     assert other.loaded is False and other.parallel_slots is None
+    assert other.reasoning_style is None and other.reasoning_always_on is None
 
 
 async def test_unsloth_studio_loaded_status_states_its_effort_levels() -> None:

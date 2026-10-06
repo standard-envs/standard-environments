@@ -1437,6 +1437,82 @@ async def test_a_run_frozen_before_sampling_existed_refuses_a_retry_once_it_is_s
     assert "from the server default to top_k 20" in refused.text
 
 
+async def _state_reasoning_switch(session, alias: str) -> None:
+    """Write the reasoning columns a Studio refresh stores for the loaded Nemotron
+    (its recorded /v1/status, 2026-10-06)."""
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(
+            supports_reasoning=True,
+            reasoning_style="enable_thinking",
+            reasoning_always_on=False,
+        )
+    )
+    await session.commit()
+
+
+async def test_submission_freezes_the_reasoning_literal_and_a_retry_checks_it(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A model with a switch freezes `on` unasked; once the owner turns it off a
+    retry is refused naming both values, and a new run freezes `off`."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await _state_reasoning_switch(session, alias)
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_sampling == {"reasoning": "on"}
+    read = await client.get(
+        f"/jobs/{source.job_id}", headers=as_user("dev-contributor")
+    )
+    assert read.json()["model_sampling"] == {"reasoning": "on"}
+    off = await _set_sampling(client, endpoint, alias, {"reasoning": "off"})
+    assert off.status_code == 200, off.text
+    assert off.json()["sampling"] == {"reasoning": "off"}
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 409, refused.text
+    assert "sampling changed from reasoning on to reasoning off" in refused.text
+    fresh = await _failed_self_hosted_job(client, session, task, alias)
+    assert fresh.gateway_route.model_sampling == {"reasoning": "off"}
+
+
+async def test_a_run_frozen_before_reasoning_was_recorded_still_retries(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route that froze no reasoning has none to compare once the server states it."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_sampling is None
+
+    await _state_reasoning_switch(session, alias)
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 202, retried.text
+
+
+async def test_reasoning_is_refused_on_a_model_whose_server_reports_no_switch(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Without a reported switch the model has no reasoning field and takes none."""
+    endpoint = await _connected_endpoint(client, api_app)
+    model = endpoint["models"][0]
+    assert "reasoning" not in {field["name"] for field in model["sampling_fields"]}
+
+    refused = await _set_sampling(
+        client, endpoint, model["gateway_alias"], {"reasoning": "off"}
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "no reasoning switch" in refused.text
+
+
 async def test_sampling_cannot_change_while_a_run_on_the_model_is_unfinished(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:

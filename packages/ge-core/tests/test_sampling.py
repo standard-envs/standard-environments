@@ -11,12 +11,16 @@ from ge_core.adapters.litellm_proxy import ModelRegistration
 from ge_core.models.sampling import (
     SAMPLING_FIELDS,
     carried_sampling,
+    describe_sampling,
+    effective_sampling,
+    reasoning_choices,
+    sampling_drifted,
     validate_sampling,
 )
 from ge_core.ports.gateway_route import GatewayProtocol
 
 
-def _registration(**sampling: float) -> ModelRegistration:
+def _registration(**sampling: float | str) -> ModelRegistration:
     """A registration shaped like the one `_register_models` builds, with `sampling`."""
     return ModelRegistration(
         alias="sh-1a2b3c4d-qwen",
@@ -29,13 +33,16 @@ def _registration(**sampling: float) -> ModelRegistration:
     )
 
 
-def test_registry_names_the_three_fields_and_the_protocols_that_carry_them() -> None:
-    """The registry rows and their protocols match what the gateway probe measured."""
+def test_registry_names_its_fields_and_the_protocols_that_carry_them() -> None:
+    """The registry rows and their protocols match what the gateway probes measured."""
     by_name = {field.name: field for field in SAMPLING_FIELDS}
-    assert list(by_name) == ["temperature", "top_p", "top_k"]
+    assert list(by_name) == ["temperature", "top_p", "top_k", "reasoning"]
     both = (GatewayProtocol.OPENAI_COMPATIBLE, GatewayProtocol.ANTHROPIC_COMPATIBLE)
     assert by_name["temperature"].protocols == both
     assert by_name["top_p"].protocols == both
+    # 2026-10-06 gateway probe: an entry's thinking switch decided on both routes.
+    assert by_name["reasoning"].protocols == both
+    assert by_name["reasoning"].choices == ("on", "off")
     # 2026-10-04 gateway probe: top_k reached llama-server as 0 on /v1/messages.
     assert by_name["top_k"].protocols == (GatewayProtocol.OPENAI_COMPATIBLE,)
 
@@ -106,6 +113,100 @@ def test_registration_without_sampling_is_the_payload_sent_today() -> None:
         "input_cost_per_token": 0.0,
         "output_cost_per_token": 0.0,
     }
+
+
+#: What Unsloth Studio's /v1/status states for the loaded Nemotron (2026-10-06 probe).
+_STUDIO_SWITCH = {
+    "supports_reasoning": True,
+    "reasoning_style": "enable_thinking",
+    "reasoning_always_on": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("supports", "style", "always_on", "expected"),
+    [
+        (True, "enable_thinking", False, ("on", "off")),
+        (True, "enable_thinking", True, ("on",)),
+        (True, "reasoning_effort", True, ("on",)),
+        # A style with no measured switch, and a server that states no style.
+        (True, "reasoning_effort", False, ()),
+        (True, None, None, ()),
+        # Studio names a style even for a model it says does not reason.
+        (False, "enable_thinking", False, ()),
+        (None, "enable_thinking", False, ()),
+    ],
+)
+def test_reasoning_choices_come_from_what_the_server_states(
+    supports: bool | None,
+    style: str | None,
+    always_on: bool | None,
+    expected: tuple[str, ...],
+) -> None:
+    """A model offers on and off only when its server reports a style with a switch."""
+    assert reasoning_choices(supports, style, always_on) == expected
+
+
+def test_a_model_with_a_switch_always_has_a_reasoning_literal() -> None:
+    """Unset reads as on, an owner's off is kept, and no switch means no literal."""
+    assert effective_sampling(None, **_STUDIO_SWITCH) == {"reasoning": "on"}
+    assert effective_sampling(
+        {"temperature": 0.6, "reasoning": "off"}, **_STUDIO_SWITCH
+    ) == {"temperature": 0.6, "reasoning": "off"}
+    always_on = _STUDIO_SWITCH | {"reasoning_always_on": True}
+    assert effective_sampling({"reasoning": "off"}, **always_on) == {"reasoning": "on"}
+    no_switch = {
+        "supports_reasoning": False,
+        "reasoning_style": None,
+        "reasoning_always_on": None,
+    }
+    assert effective_sampling(None, **no_switch) is None
+    assert effective_sampling({"top_k": 20, "reasoning": "off"}, **no_switch) == {
+        "top_k": 20
+    }
+
+
+@pytest.mark.parametrize(("value", "switch"), [("on", True), ("off", False)])
+def test_registration_sends_reasoning_as_the_templates_switch(
+    value: str, switch: bool
+) -> None:
+    """The entry carries the switch the 2026-10-06 probe showed both routes obey."""
+    registration = _registration(temperature=0.6, reasoning=value).model_copy(
+        update={"reasoning_style": "enable_thinking"}
+    )
+    params = registration.payload()["litellm_params"]
+    assert params["extra_body"] == {"chat_template_kwargs": {"enable_thinking": switch}}
+    assert params["temperature"] == 0.6
+    assert "reasoning" not in params
+
+
+def test_registration_sends_no_switch_for_a_style_without_one() -> None:
+    """A reasoning value never reaches the gateway under its own name."""
+    params = _registration(reasoning="on").payload()["litellm_params"]
+    assert "extra_body" not in params
+    assert "reasoning" not in params
+
+
+def test_validate_refuses_a_reasoning_value_outside_its_choices() -> None:
+    """Reasoning takes on or off; a level or a boolean names the field."""
+    assert validate_sampling({"reasoning": "off"}) == {"reasoning": "off"}
+    for value in ("high", True, 1):
+        with pytest.raises(ValueError, match="reasoning must be on or off"):
+            validate_sampling({"reasoning": value})
+
+
+def test_drift_ignores_a_reasoning_literal_the_run_never_froze() -> None:
+    """A route frozen before reasoning was recorded is not refused for lacking it."""
+    assert not sampling_drifted(None, {"reasoning": "on"})
+    assert not sampling_drifted(
+        {"temperature": 0.6}, {"temperature": 0.6, "reasoning": "off"}
+    )
+    assert sampling_drifted({"reasoning": "on"}, {"reasoning": "off"})
+    assert sampling_drifted({"reasoning": "on"}, None)
+    assert sampling_drifted(None, {"temperature": 0.6, "reasoning": "on"})
+    assert describe_sampling({"temperature": 0.6, "reasoning": "off"}) == (
+        "temperature 0.6, reasoning off"
+    )
 
 
 def test_carried_sampling_leaves_out_what_the_protocol_drops() -> None:

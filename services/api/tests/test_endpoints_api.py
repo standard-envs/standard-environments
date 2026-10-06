@@ -3884,6 +3884,86 @@ async def test_a_model_read_lists_the_sampling_fields_the_registry_holds(
     assert fields["top_k"]["protocols"] == ["openai_compatible"]
 
 
+def _nemotron_status() -> dict[str, Any]:
+    """The recorded loaded status with the reasoning facts Studio stated for the
+    Nemotron build on 2026-10-06 (`reasoning_style` enable_thinking, no levels)."""
+    status = _recorded_status("v1_status_loaded.json")
+    status["reasoning_style"] = "enable_thinking"
+    status["reasoning_effort_levels"] = []
+    return status
+
+
+def _last_registration(seen, alias: str) -> dict[str, Any]:
+    """The `litellm_params` of the newest registration of `alias`, new or updated."""
+    return seen[_registered(seen, alias)[-1]][1]["litellm_params"]
+
+
+async def test_a_model_with_a_reported_switch_offers_reasoning_and_registers_it(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
+) -> None:
+    """Once the server states its switch the model reads `on`, lists the field with
+    both choices, and its entry sends the switch; saving `off` flips the entry."""
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (
+        200,
+        _nemotron_status(),
+    )
+    model = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    alias = model["gateway_alias"]
+
+    assert model["sampling"] == {"reasoning": "on"}
+    fields = {field["name"]: field for field in model["sampling_fields"]}
+    assert fields["reasoning"]["kind"] == "choice"
+    assert fields["reasoning"]["choices"] == ["on", "off"]
+    switch = {"chat_template_kwargs": {"enable_thinking": True}}
+    assert _last_registration(relay_services, alias)["extra_body"] == switch
+
+    saved = await client.put(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/sampling",
+        json={"sampling": {"temperature": 0.6, "reasoning": "off"}},
+        headers=headers,
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["sampling"] == {"temperature": 0.6, "reasoning": "off"}
+    params = _last_registration(relay_services, alias)
+    assert params["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert params["temperature"] == 0.6 and "reasoning" not in params
+
+
+async def test_a_newly_stated_switch_re_registers_without_undoing_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session, relay_services
+) -> None:
+    """A judge certified before the style column existed keeps its certification
+    when the next refresh records the switch and re-registers the entry."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import EndpointModel
+
+    headers = as_user(users["contributor"])
+    endpoint_id = await _studio_endpoint(client, api_app, headers)
+    api_app.state.endpoint_transport.routes[("GET", "/v1/status")] = (
+        200,
+        _nemotron_status(),
+    )
+    model = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+    row = await session.get(EndpointModel, (UUID(endpoint_id), QWEN))
+    assert row is not None
+    # The row as it stood before the migration: served the same, no style stored.
+    row.reasoning_style = None
+    row.reasoning_always_on = None
+    row.judge_certified_at = datetime.now(UTC)
+    await session.commit()
+    registered = len(_registered(relay_services, model["gateway_alias"]))
+
+    after = (await _refresh_models(client, endpoint_id, headers))[QWEN]
+
+    assert after["judge_certified"] is True
+    assert after["sampling"] == {"reasoning": "on"}
+    assert len(_registered(relay_services, after["gateway_alias"])) > registered
+
+
 async def test_clearing_a_sampling_value_removes_it_from_the_next_registration(
     client: httpx.AsyncClient, users: dict[str, str], api_app, relay_services
 ) -> None:

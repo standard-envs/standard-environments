@@ -6482,6 +6482,9 @@
                     },
                     {
                       "type": "integer"
+                    },
+                    {
+                      "type": "string"
                     }
                   ]
                 },
@@ -6622,6 +6625,9 @@
                 },
                 {
                   "type": "integer"
+                },
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -8388,6 +8394,9 @@
                     },
                     {
                       "type": "integer"
+                    },
+                    {
+                      "type": "string"
                     }
                   ]
                 },
@@ -8442,6 +8451,9 @@
                     },
                     {
                       "type": "integer"
+                    },
+                    {
+                      "type": "string"
                     }
                   ]
                 },
@@ -13062,6 +13074,9 @@
                     },
                     {
                       "type": "integer"
+                    },
+                    {
+                      "type": "string"
                     }
                   ]
                 },
@@ -13386,6 +13401,13 @@
       "SamplingFieldRead": {
         "description": "One sampling field a model's owner may set, as the registry states it.",
         "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -13397,7 +13419,8 @@
           "kind": {
             "enum": [
               "float",
-              "int"
+              "int",
+              "choice"
             ],
             "title": "Kind",
             "type": "string"

@@ -136,7 +136,10 @@ const runWireSchema = z.object({
   models: z.array(z.string()).default([]),
   reasoning_efforts: z.array(z.string()).default([]),
   model_quantization: z.string().nullable().default(null),
-  model_sampling: z.record(z.string(), z.number()).nullable().default(null),
+  model_sampling: z
+    .record(z.string(), z.union([z.number(), z.string()]))
+    .nullable()
+    .default(null),
   model_reasoning: z
     .object({
       supports: z.boolean().nullable().default(null),
@@ -216,7 +219,7 @@ export interface Run {
   readonly modelQuantization?: string;
   readonly modelReasoning?: SelfHostedReasoning;
   /** A self-hosted run's sampling, frozen at submission; absent is the server default. */
-  readonly modelSampling?: Readonly<Record<string, number>>;
+  readonly modelSampling?: Readonly<Record<string, number | string>>;
   /** Set when the run continued until budget; absent is a single-turn run. */
   readonly continuation?: {
     readonly applied: readonly string[];

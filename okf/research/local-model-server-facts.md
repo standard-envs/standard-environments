@@ -13,16 +13,17 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-10-05T11:56:23Z"
+timestamp: "2026-10-06T20:37:34Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
   - "packages/ge-core/tests/test_self_hosted_probe.py"
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
-  by: "claude/field-help"
-  at: "2026-10-05T11:56:23Z"
-  method: "Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  by: "claude/self-hosted-reasoning"
+  at: "2026-10-06T20:37:34Z"
+  details: "Self-hosted reasoning (2026-10-06): added what Studio's /v1/status states about reasoning style, that an idle status names a style without reasoning, and which per-request fields stopped the Nemotron build from thinking."
+  method: "Self-hosted reasoning (2026-10-06): read that paragraph against v1_status.json, props.json, reasoning_switch.json and reasoning_delivery.json in .notes/plans/probes/2026-10-06-unsloth-reasoning/ and the fixtures under packages/ge-core/tests/fixtures/studio_control/; the rest of the note was not re-read. Earlier: Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -99,6 +100,17 @@ and no default effort field; the chat template defaults to `xhigh`, but the
 platform reads no template, so the row's `default_reasoning_effort` stays null.
 An idle status states `[]` with no active model, and `/v1/models` carries no
 reasoning field, so an idle model keeps its last stated tiers.
+
+`/v1/status` also states `reasoning_style` and `reasoning_always_on`, which the
+platform stores since 2026-10-06. The Qwen body above has style
+`enable_thinking_effort`; the Nemotron `UD-Q4_K_XL` build probed on 2026-10-06 has
+`enable_thinking`, no effort levels and `reasoning_always_on: false`. An idle status
+states `supports_reasoning: false` with style `enable_thinking`, so the style alone
+does not mean a model reasons. Sent straight to Studio, `enable_thinking: false`,
+`reasoning_effort: "none"` and `thinking: {type: disabled}` each stopped the
+Nemotron build from thinking on `/v1/chat/completions`, and `thinking` disabled
+did on Studio's own `/v1/messages`; `reasoning_effort` low or high changed nothing. A plain llama.cpp
+`/props` states `supports_reasoning_effort` only and no style.
 
 Load blocks server-side until the model is resident: a 30 second client
 timeout fired on a large model, 240 seconds succeeded. `max_seq_length: 0`
