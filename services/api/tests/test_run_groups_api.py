@@ -545,34 +545,44 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
     assert paged.json()["members"] == expected_members[1:]
 
 
+@pytest.mark.parametrize(
+    "provider,image_key", [("gcpbatch", "images"), ("docker", "source_build_images")]
+)
 async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_groups(
-    client, session, users, monkeypatch
+    client, session, users, monkeypatch, provider, image_key
 ) -> None:
+    """Each child keeps its own admitted images on either execution path."""
     dataset_id, tasks = await _benchmark(session, count=2)
 
     async def task_scoped_sandboxes(_selection, *, tasks, **_kwargs):
+        """Return distinct pinned dependencies for each selected task."""
         return [
             (
-                "gcpbatch",
+                provider,
                 {
-                    "images": {
+                    **(
+                        {"project_id": "p", "region": "r"}
+                        if provider == "gcpbatch"
+                        else {}
+                    ),
+                    image_key: {
                         f"task-{task.name[-1]}:latest": (
                             "registry.example/"
                             f"task-{task.name[-1]}@sha256:{task.name[-1] * 64}"
                         )
-                    }
+                    },
                 },
             )
             for task in tasks
         ]
 
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    _stub_lane_reasons(monkeypatch, provider, [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes",
         task_scoped_sandboxes,
     )
     request = _request(dataset_id, tasks, key="task-scoped-images")
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    request["run"]["sandbox"] = {"provider": provider}
 
     response = await client.post(
         "/run-groups",
@@ -581,11 +591,13 @@ async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_g
     )
 
     assert response.status_code == 202, response.text
-    assert response.json()["environment"] == "gcpbatch"
+    assert response.json()["environment"] == provider
     for child in response.json()["children"]:
         retained = await client.get(f"/jobs/{child['job_id']}", headers=as_user(USER))
         assert retained.status_code == 200, retained.text
-        assert retained.json()["environment"] == "gcpbatch"
+        assert retained.json()["environment"] == provider
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert image_key in job.environment_kwargs
     assert response.json()["comparison_fingerprint"]["digest"].startswith("sha256:")
 
 
@@ -2402,3 +2414,11 @@ async def test_a_dev_cannot_retry_a_group_that_spends_the_platform_key(
             == "operator-retry-platform-funded-dev"
         )
     )
+
+
+def test_lane_registry_owns_docker_source_image_scope():
+    """Only Docker declares its new source pins as task-scoped configuration."""
+    from ge_api.services.run_group_lanes import lane_for
+
+    assert "source_build_images" in lane_for("docker").per_task_kwargs
+    assert "source_build_images" not in lane_for("gcpbatch").per_task_kwargs

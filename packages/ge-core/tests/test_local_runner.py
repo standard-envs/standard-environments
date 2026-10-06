@@ -78,6 +78,55 @@ def _spec(**overrides) -> JobSpec:
     return JobSpec(**(base | overrides))
 
 
+def test_admitted_source_images_use_bounded_builder(tmp_path):
+    """Admitted private image pins select the bounded source builder."""
+    images = {"alpine:3": "docker.io/library/alpine@sha256:" + "b" * 64}
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(environment_kwargs={"source_build_images": images})
+    )
+    assert rendered["environment"]["import_path"] == (
+        "ge_core.harbor.source_environment:SourceDockerEnvironment"
+    )
+    assert rendered["environment"]["kwargs"]["source_build_images"] == images
+    assert "images" not in rendered["environment"]["kwargs"]
+
+
+def test_source_harness_setup_and_inference_have_distinct_allowlists(tmp_path):
+    """Install hosts stay in setup; an explicit offline verifier remains offline."""
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.config import TaskConfig, VerifierEnvironmentMode
+    from harbor.trial.network_policy import resolve_trial_network_plan
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(
+            harbor_job_config={"agents": [{"name": "codex"}]},
+            environment_kwargs={"source_build_images": {}},
+        )
+    )
+    parsed = JobConfig.model_validate(rendered)
+    task = TaskConfig.model_validate(
+        {
+            "agent": {"network_mode": "no-network"},
+            "environment": {"network_mode": "no-network"},
+            "verifier": {"network_mode": "no-network"},
+        }
+    )
+    plan = resolve_trial_network_plan(
+        task,
+        parsed.agents[0],
+        parsed.environment,
+        None,
+        verifier_mode=VerifierEnvironmentMode.SHARED,
+    )
+    assert "registry.npmjs.org" in plan.agent_env_baseline.allowed_hosts
+    assert "chatgpt.com" in plan.agent_phase.allowed_hosts
+    assert "registry.npmjs.org" not in plan.agent_phase.allowed_hosts
+    assert plan.verifier_phase.network_mode.value == "no-network"
+    assert not plan.verifier_phase.allowed_hosts
+
+
 def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
     tmp_path: Path,
 ) -> None:
@@ -4058,3 +4107,126 @@ def test_a_runner_that_never_runs_a_job_makes_no_work_dir(tmp_path: Path) -> Non
 
     assert runner.job_dir(uuid4()).parent == work_dir.resolve()
     assert not work_dir.exists()
+
+
+@pytest.mark.parametrize("platform", ["linux/arm64", "linux/amd64"])
+def test_source_helper_stages_builder_and_runtime_aliases(
+    tmp_path, monkeypatch, platform
+):
+    """The persisted helper pin fills both source and Harbor cache names."""
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    helper = "registry.example/egress@sha256:" + "e" * 64
+    captured = []
+
+    async def default_platform():
+        """Expose Harbor's configured daemon platform without calling Docker."""
+        return platform
+
+    def stage(images, **kwargs):
+        """Observe frozen aliases at the existing staging boundary."""
+        captured.append(images)
+        return list(images)
+
+    monkeypatch.setattr(
+        local_runner_module, "default_docker_platform", default_platform, raising=False
+    )
+    monkeypatch.setattr(local_runner_module, "stage_local_images", stage)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner._stage_frozen_images(
+        _spec(
+            environment_kwargs={
+                "source_build_images": {},
+                "images": {sidecar_local_name(): helper},
+            }
+        )
+    )
+    assert captured == [
+        {
+            alias: helper
+            for alias in {sidecar_local_name(), sidecar_local_name(platform)}
+        }
+    ]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_local_retry_recovers_only_its_orphaned_source_build(
+    tmp_path, monkeypatch, fails
+):
+    """Retry cleans durable builder state before preparing Harbor, or refuses."""
+    from ge_core.harbor.image_build import TaskImageBuilder, TaskImageBuildError
+
+    class Prepared(RuntimeError):
+        """Stop the fake launch exactly at new plugin preparation."""
+
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+    spec = _spec(environment_kwargs={"source_build_images": {}})
+    other = uuid4()
+    name = "ge-task-build-" + "a" * 32
+    state = runner._work_dir / ".image-builds" / str(spec.job_id)
+    journal = state / name / "state.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(
+        json.dumps(
+            {
+                "name": name,
+                "role": "environment",
+                "evidence": str(tmp_path / "build.jsonl"),
+                "images": {"main": name + "-main"},
+                "created": True,
+                "network_created": True,
+            }
+        )
+    )
+    other_journal = (
+        runner._work_dir / ".image-builds" / str(other) / name / "state.json"
+    )
+    other_journal.parent.mkdir(parents=True)
+    other_journal.write_text(journal.read_text())
+    commands = []
+
+    async def command(self, *args, **kwargs):
+        """Emulate recorded Docker resources, including a durable cleanup refusal."""
+        commands.append(args)
+        if fails and args[:2] == ("buildx", "rm"):
+            raise RuntimeError("builder remains live")
+        if args[:2] == ("buildx", "ls"):
+            return name
+        if args[:2] in (("image", "ls"), ("ps", "--all"), ("network", "ls")):
+            return "owned-resource"
+        return ""
+
+    def prepare(*args):
+        """Assert recovery finished before new Harbor state can be created."""
+        assert not journal.exists()
+        raise Prepared()
+
+    monkeypatch.setattr(TaskImageBuilder, "command", command)
+    monkeypatch.setattr(runner, "_prepare_harbor_plugin", prepare)
+    with pytest.raises(TaskImageBuildError if fails else Prepared):
+        runner._submit_sync(spec)
+    assert other_journal.exists()
+    assert ("buildx", "rm", "--force", name) in commands
+    assert journal.exists() is fails
+
+
+@pytest.mark.parametrize("state", [RuntimeState.ACTIVE, RuntimeState.UNKNOWN])
+def test_source_recovery_never_crosses_runtime_liveness_fence(
+    tmp_path, monkeypatch, state
+):
+    """An active or unidentifiable Harbor process keeps its builder journals."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(environment_kwargs={"source_build_images": {}})
+    calls = []
+
+    async def cleanup(path):
+        """Catch cleanup before the existing liveness refusal."""
+        calls.append(path)
+
+    monkeypatch.setattr(runner, "_runtime_state_sync", lambda _id: state)
+    monkeypatch.setattr(
+        local_runner_module, "cleanup_image_builds", cleanup, raising=False
+    )
+    with pytest.raises(UnsafeRuntimeState):
+        runner._submit_sync(spec)
+    assert calls == []

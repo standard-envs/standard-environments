@@ -3,7 +3,8 @@
 All `gcpbatch` refusals happen here, at submit, while the caller is still on
 the line: estate names unset on this deployment, a task the grader phase
 cannot regrade, or a task store a Batch VM cannot read. Nothing about the
-platform GCP credential is consulted -- that stays inside the worker's runner.
+platform GCP credential is consulted for those checks. Local source bootstrap
+freezes the configured helper with application ADC; runners own execution.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -32,6 +33,7 @@ from ge_api.services.task_runtime import (
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
+from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.image_sources import (
@@ -187,9 +189,14 @@ def _approved_sources(
     task: StoredRunSubject,
     provider: str,
     selected: dict[str, str] | None = None,
+    *,
+    trusted_runtime: bool = False,
 ) -> dict[str, str]:
-    """The approved base for each source recipe on *provider*."""
-    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+    """Approve source bases, with private receipt trust limited to Docker."""
+    if task.task_id is None or (
+        task.state is not ReviewState.ACCEPTED
+        and not (provider == RunnerEnvironment.DOCKER.value and trusted_runtime)
+    ):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
         )
@@ -286,6 +293,30 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
     ]
 
 
+async def _require_generated_validation(
+    session: AsyncSession | None, tasks: Sequence[StoredRunSubject]
+) -> set[UUID]:
+    """Require exact receipts for generated versions and return their trusted IDs."""
+    ids = [task.task_id for task in tasks if task.task_id is not None]
+    if session is None or not ids:
+        return set()
+    from ge_api.services.skill2env import runtime_validated_tasks
+
+    receipts = await runtime_validated_tasks(
+        session,
+        [
+            (task.task_id, getattr(task, "digest", None))
+            for task in tasks
+            if task.task_id is not None
+        ],
+    )
+    if not all(receipts.values()):
+        raise JobSubmissionRefused(
+            "generated task version requires revalidation before it can run"
+        )
+    return {task_id for task_id, _ in receipts}
+
+
 async def resolve_sandbox(
     selection: SandboxSelection | None,
     *,
@@ -298,6 +329,7 @@ async def resolve_sandbox(
     gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
+    trusted_ids = await _require_generated_validation(session, [task])
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
         # that runner is Docker it freezes exactly like an explicit selection.
@@ -305,11 +337,19 @@ async def resolve_sandbox(
         if environment != RunnerEnvironment.DOCKER.value:
             return environment, {}
         return environment, await _docker_frozen_images(
-            task, storage=storage, session=session
+            task,
+            storage=storage,
+            session=session,
+            trusted_runtime=task.task_id in trusted_ids,
+            egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
         )
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
-            task, storage=storage, session=session
+            task,
+            storage=storage,
+            session=session,
+            trusted_runtime=task.task_id in trusted_ids,
+            egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -332,6 +372,7 @@ async def resolve_sandbox(
     )
     if gateway == "litellm":
         reasons.extend(gateway_reach_reasons(settings.meter, GCPBATCH))
+    trusted_runtime = task.task_id in trusted_ids
     if task.archive_digest is None:
         reasons.append("task has no stored bundle to run")
     else:
@@ -347,7 +388,9 @@ async def resolve_sandbox(
                 _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
             )
             approved = (
-                _approved_sources(root, sources, task, GCPBATCH)
+                _approved_sources(
+                    root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+                )
                 if sources is not None
                 else None
             )
@@ -476,6 +519,9 @@ async def _docker_frozen_images(
     *,
     storage: ObjectStorage | None,
     session: AsyncSession | None,
+    trusted_runtime: bool = False,
+    egress_sidecar_image: str | None = None,
+    bootstrap_pins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
@@ -501,7 +547,14 @@ async def _docker_frozen_images(
                 "docker refused at submit: task bundle unreadable while freezing "
                 f"images ({type(exc).__name__}); retry the submission"
             ) from exc
-        return await _docker_images_from(root, task, session)
+        return await _docker_images_from(
+            root,
+            task,
+            session,
+            trusted_runtime=trusted_runtime,
+            egress_sidecar_image=egress_sidecar_image,
+            bootstrap_pins=bootstrap_pins,
+        )
 
 
 def _require_stageable(reference: str, subject: str) -> None:
@@ -514,8 +567,49 @@ def _require_stageable(reference: str, subject: str) -> None:
         ) from exc
 
 
+async def _trusted_egress_image(
+    reference: str | None, pins: dict[str, str] | None
+) -> str:
+    """Freeze the configured helper once per admission pass, without local Docker."""
+    if not reference:
+        raise JobSubmissionRefused(
+            "docker source build requires the trusted egress image"
+        )
+    if pins is not None and reference in pins:
+        return pins[reference]
+    resolved = reference
+    if "@sha256:" not in reference:
+        import google.auth
+
+        from ge_core.gcp_batch.registry import RegistryImageResolver
+
+        try:
+            credentials, _ = await asyncio.to_thread(
+                google.auth.default,
+                scopes=["https://www.googleapis.com/auth/cloud-platform"],
+            )
+            resolved = await RegistryImageResolver(credentials=credentials).digest_for(
+                reference
+            )
+        except Exception as exc:  # noqa: BLE001 -- unresolved bootstrap must refuse admission
+            raise JobSubmissionRefused(
+                "docker trusted egress image could not be resolved; "
+                "retry the submission"
+            ) from exc
+    _require_stageable(resolved, "trusted egress image")
+    if pins is not None:
+        pins[reference] = resolved
+    return resolved
+
+
 async def _docker_images_from(
-    root: TaskPath, task: StoredRunSubject, session: AsyncSession
+    root: TaskPath,
+    task: StoredRunSubject,
+    session: AsyncSession,
+    *,
+    trusted_runtime: bool = False,
+    egress_sidecar_image: str | None = None,
+    bootstrap_pins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The Docker lane's image map from the task's Compose files."""
     policies = _compose_pull_policies(root)
@@ -530,6 +624,17 @@ async def _docker_images_from(
         )
     sources = _admission_sources(root, "docker")
     if sources is not None:
+        approved = _approved_sources(
+            root, sources, task, "docker", trusted_runtime=trusted_runtime
+        )
+        if trusted_runtime:
+            egress_sidecar_image = await _trusted_egress_image(
+                egress_sidecar_image, bootstrap_pins
+            )
+            return {
+                "source_build_images": approved,
+                "images": {sidecar_local_name(): egress_sidecar_image},
+            }
         # The local lane has no source builder (build_job_runner): Harbor builds
         # the Dockerfile itself, so its approved bases are staged like any image;
         # approval already requires a digest, which the worker pulls and verifies.
@@ -537,7 +642,6 @@ async def _docker_images_from(
         # only an operator's own docker stack runs this lane (the hosted VM allows
         # gcpbatch alone), so a reviewed task retagging another's base mid-build
         # needs both on one local daemon at once; a follow-up pins build contexts.
-        approved = _approved_sources(root, sources, task, "docker")
         for base, target in sorted(approved.items()):
             _require_stageable(target, f"approved source for {base!r}")
         return {"images": approved}
@@ -608,11 +712,20 @@ async def resolve_run_group_sandboxes(
     that task's job instead of failing the whole group. A per-task
     `SandboxPreflightPending` entry (427) carries that task's frozen images,
     whose liveness the worker probes at claim instead of this call."""
+    trusted_ids = await _require_generated_validation(session, tasks)
+    bootstrap_pins: dict[str, str] = {}
     if selection.provider == "docker":
         return [
             (
                 RunnerEnvironment.DOCKER.value,
-                await _docker_frozen_images(task, storage=storage, session=session),
+                await _docker_frozen_images(
+                    task,
+                    storage=storage,
+                    session=session,
+                    trusted_runtime=task.task_id in trusted_ids,
+                    egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+                    bootstrap_pins=bootstrap_pins,
+                ),
             )
             for task in tasks
         ]
@@ -644,9 +757,12 @@ async def resolve_run_group_sandboxes(
     reads = asyncio.Semaphore(_ADMISSION_READS)
 
     async def inspect(task: StoredRunSubject) -> _GroupFacts:
+        """Read immutable bundle facts with the preloaded exact-version receipt."""
         assert storage is not None and task.archive_digest is not None
         async with reads:
-            return await _group_facts(task, storage)
+            return await _group_facts(
+                task, storage, trusted_runtime=task.task_id in trusted_ids
+            )
 
     with _timed_stage("admission_files", context=f"{len(stored)} tasks"):
         outcomes = await asyncio.gather(
@@ -763,6 +879,8 @@ _ADMISSION_READS = 16
 
 @dataclass(frozen=True, slots=True)
 class _GroupFacts:
+    """Immutable admission sources, approved images, references, and runtime facts."""
+
     sources: ImageSources | None
     approved: dict[str, str] | None
     refs: list[str]
@@ -770,12 +888,17 @@ class _GroupFacts:
     gpus: dict[str, Any]
 
 
-async def _group_facts(task: StoredRunSubject, storage: ObjectStorage) -> _GroupFacts:
+async def _group_facts(
+    task: StoredRunSubject, storage: ObjectStorage, *, trusted_runtime: bool = False
+) -> _GroupFacts:
+    """Read immutable admission facts for one exact task version."""
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         sources = _admission_sources(root, GCPBATCH)
         approved = (
-            _approved_sources(root, sources, task, GCPBATCH)
+            _approved_sources(
+                root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+            )
             if sources is not None
             else None
         )

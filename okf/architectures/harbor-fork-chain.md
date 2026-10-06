@@ -135,3 +135,15 @@ Harbor wheels needs one line that copies the staged manifest to
 The batch toolchain contract now includes the executable runner recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.
 
 Fresh registry probes return an immutable digest for the caller to retain. The shared tag cache records completed lookups and can change when a concurrent probe finishes; it does not bind a later tag lookup to an earlier probe.
+
+## Skill2Env integration (2026-10-01)
+
+The batch image builder adds the `skill2env` target and dedicated repository using the same pinned Harbor toolchain. Its bootstrap entrypoint loads `ge_core.plugins.skill2env.runtime` from per-job worker-shipped wheels. This does not change the Harbor/rewardkit pin or bake a second copy of conversion code into the image.
+
+The optional local Skill2Env backend uses the installed GE and Harbor packages
+and an immutable Codex child image. Validated private source tasks retain their
+admitted image pins in the persisted Harbor job configuration, so the local
+runner uses GE's bounded source builder after a restart. Harness release data
+declares Codex setup and inference hosts separately; an explicitly offline
+verifier retains its own network policy. These changes do not change the Harbor
+pin, wheel manifests or installed-commit proof rules.

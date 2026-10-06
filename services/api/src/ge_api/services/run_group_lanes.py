@@ -161,6 +161,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "this worker (docker or gke)",
         readiness=_docker_reasons,
         images=ImagePullPolicy("environment_images", "docker_config", "none"),
+        per_task_kwargs=frozenset({"images", "resources", "source_build_images"}),
     ),
     ExecutionLane(
         RunnerEnvironment.GCPBATCH.value,

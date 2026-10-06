@@ -2670,7 +2670,11 @@ def stored_sandbox_kwargs(
 ) -> dict[str, Any]:
     """*environment_kwargs* as a row stores and rebuilds them, so a replay compares
     what was persisted (an empty `images` map is stored as no rows)."""
-    row = JobSubmission(environment=environment, **sandbox_columns(environment_kwargs))
+    row = JobSubmission(
+        environment=environment,
+        harbor_job_config={"environment": {"kwargs": environment_kwargs or {}}},
+        **sandbox_columns(environment_kwargs),
+    )
     return row.environment_kwargs
 
 
@@ -3197,6 +3201,12 @@ async def submit_task_job(
             [target.harness for target in normalized_targets] or launched_agents,
         ),
     )
+    source_images = (environment_kwargs or {}).get("source_build_images")
+    if environment == "docker" and source_images is not None:
+        config["environment"] = {
+            "type": "docker",
+            "kwargs": {"source_build_images": source_images},
+        }
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,

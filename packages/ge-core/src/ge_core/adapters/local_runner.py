@@ -50,8 +50,10 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import yaml
+from harbor.environments.docker.utils import default_docker_platform
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
@@ -69,6 +71,7 @@ from ge_core.harbor.harness_releases import (
     harness_release,
     pinned_version,
 )
+from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -593,18 +596,45 @@ class LocalHarborRunner:
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
         environment["type"] = spec.environment or self._environment
+        source_images = spec.environment_kwargs.get(
+            "source_build_images", self._source_build_images
+        )
+        source_image_builds = (
+            self._source_image_builds
+            or "source_build_images" in spec.environment_kwargs
+        )
         environment["import_path"] = (
             "ge_core.harbor.source_environment:SourceDockerEnvironment"
-            if self._source_image_builds
+            if source_image_builds
             else None
         )
-        if self._source_image_builds:
+        if source_image_builds:
+            setup_hosts = list(environment.get("extra_allowed_hosts") or [])
+            for agent in agents:
+                if agent["name"] in {"oracle", "nop"}:
+                    continue
+                release = harness_release(agent["name"])
+                if release is None or not release.setup_hosts:
+                    raise UnsafeModelRoute(
+                        "Source builds require reviewed setup host metadata for "
+                        f"{agent['name']}"
+                    )
+                setup_hosts.extend(release.setup_hosts)
+                agent["extra_allowed_hosts"] = list(
+                    dict.fromkeys(
+                        [
+                            *(agent.get("extra_allowed_hosts") or []),
+                            *release.inference_hosts,
+                        ]
+                    )
+                )
+            environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
                 **(environment.get("kwargs") or {}),
                 "source_build_state": str(build_state),
-                "source_build_images": self._source_build_images,
+                "source_build_images": source_images,
                 "source_build_registry_hosts": self._source_build_registry_hosts,
                 "source_build_gcp_registry_host": self._source_build_gcp_registry_host,
                 "source_build_registry_token_path": (
@@ -1184,6 +1214,10 @@ class LocalHarborRunner:
         images = frozen_images(spec.environment_kwargs)
         if not images:
             return
+        if "source_build_images" in spec.environment_kwargs and (
+            helper := images.get(sidecar_local_name())
+        ):
+            images[sidecar_local_name(asyncio.run(default_docker_platform()))] = helper
         staged = stage_local_images(
             images,
             registry_host=self._source_build_gcp_registry_host,
@@ -1202,6 +1236,9 @@ class LocalHarborRunner:
         self._stage_frozen_images(spec)
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
+        build_state = self._work_dir / ".image-builds" / str(spec.job_id)
+        if build_state.exists():
+            asyncio.run(cleanup_image_builds(build_state))
         self._discard_orphaned_secrets_before_submit(spec.job_id)
         prior_cleanup = self._discard_inert_evidence(spec.job_id)
         if not prior_cleanup.complete:

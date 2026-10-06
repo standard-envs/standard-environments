@@ -51,7 +51,11 @@ export default function VerifierPanel({ config, data, actions }: Props) {
 
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
   // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
-  const graded = verdict.hasDetails || verdict.foreignDetails;
+  const detailedNames = new Set(verdict.dimensions.map((dimension) => dimension.name));
+  const reportedDimensions = Object.entries(data.verifier.reward ?? {}).filter(
+    ([name]) => name !== "reward" && !detailedNames.has(name),
+  );
+  const graded = verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0;
 
   return (
     <div>
@@ -62,7 +66,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
             ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · server validity-gate row" : ""}`
             : verdict.foreignDetails
               ? `reward-details.json · task-specific report${gateRan ? " · server validity-gate row" : ""}`
-              : undefined
+              : reportedDimensions.length > 0 ? "reward.json · reported dimensions" : undefined
         }
         awaiting={
           !graded
@@ -192,10 +196,22 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         <Dimension key={dimension.name} dimension={dimension} config={config} />
       ))}
 
+      {reportedDimensions.length > 0 ? (
+        <dl aria-label="Reported Harbor reward dimensions" className="divide-y divide-border-soft">
+          {reportedDimensions.map(([name, score]) => (
+            <div key={name} className="flex justify-between px-3.5 py-2 font-mono text-xs">
+              <dt>{name}</dt><dd>{score.toFixed(2)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
       {!verdict.hasDetails && !voided ? (
         <p className="px-3.5 py-8 text-center text-[12.5px] text-faint">
           {verdict.foreignDetails
             ? "task-specific reward details (download reward-details.json)"
+            : reportedDimensions.length > 0
+              ? "The verifier reported dimension scores without per-criterion explanations."
             : "No reward-details.json for this trial — a score with nothing to explain it."}
         </p>
       ) : null}

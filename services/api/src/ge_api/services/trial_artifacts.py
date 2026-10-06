@@ -709,6 +709,30 @@ def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
     )
 
 
+def _output_declaration(record: object) -> tuple[str, str] | None:
+    """The accepted output kind and normalized destination, or no declaration."""
+    if not isinstance(record, dict):
+        return None
+    destination = record.get("destination")
+    kind = record.get("type")
+    if (
+        record.get("status") != "ok"
+        or kind not in ("file", "directory")
+        or not isinstance(destination, str)
+    ):
+        return None
+    path = PurePosixPath(destination)
+    if (
+        path.is_absolute()
+        or len(path.parts) < 2
+        or path.parts[0] != "artifacts"
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or path.as_posix() != destination
+    ):
+        return None
+    return kind, destination
+
+
 def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     """The output files and archives the trial's manifest records."""
     opened = _open_entry(_manifest_entry(resolved))
@@ -729,40 +753,60 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         return []
     if not isinstance(manifest, list):
         return []
+    declarations = [
+        declaration
+        for record in manifest
+        if (declaration := _output_declaration(record)) is not None
+    ]
+    directory_prefixes = frozenset(
+        (resolved.trial_dir.name, *PurePosixPath(destination).parts)
+        for kind, destination in declarations
+        if kind == "directory"
+    )
     entries: list[_Entry] = []
     seen: set[str] = set()
-    for record in manifest:
-        if not isinstance(record, dict):
+    expanded_directories: set[str] = set()
+    directory_files: dict[str, list[str]] | None = None
+    for kind, destination in declarations:
+        if destination in seen:
             continue
-        destination = record.get("destination")
-        if (
-            record.get("status") != "ok"
-            or record.get("type") != "file"
-            or not isinstance(destination, str)
-        ):
-            continue
-        path = PurePosixPath(destination)
-        if (
-            path.is_absolute()
-            or len(path.parts) < 2
-            or path.parts[0] != "artifacts"
-            or any(part in {"", ".", ".."} for part in path.parts)
-            or path.as_posix() != destination
-            or destination in seen
-        ):
-            continue
-        seen.add(destination)
-        kind = "output-archive" if _is_tar_archive(destination) else "output-file"
-        entries.append(
-            _Entry(
-                name=destination,
-                kind=kind,
-                root=resolved.trial_dir,
-                segments=tuple(path.parts[:-1]),
-                filename=path.name,
-                tree=resolved.tree,
+        destinations = [destination]
+        if kind == "directory":
+            if destination in expanded_directories:
+                continue
+            expanded_directories.add(destination)
+            if directory_files is None:
+                folder, _ = _run_folder(
+                    resolved,
+                    outputs_only=True,
+                    output_directories=directory_prefixes,
+                )
+                prefix = resolved.trial_dir.name + "/"
+                directory_files = {}
+                for entry, _ in folder:
+                    if not entry.name.startswith(prefix):
+                        continue
+                    name = entry.name.removeprefix(prefix)
+                    for parent in PurePosixPath(name).parents:
+                        directory_files.setdefault(parent.as_posix(), []).append(name)
+            destinations = directory_files.get(destination, [])
+        for name in destinations:
+            if name in seen:
+                continue
+            seen.add(name)
+            member = PurePosixPath(name)
+            entries.append(
+                _Entry(
+                    name=name,
+                    kind="output-archive" if _is_tar_archive(name) else "output-file",
+                    root=resolved.trial_dir,
+                    segments=tuple(member.parts[:-1]),
+                    filename=member.name,
+                    tree=resolved.tree,
+                )
             )
-        )
+            if len(entries) >= MAX_OUTPUT_MEMBERS:
+                return entries
     return entries
 
 
@@ -1464,20 +1508,38 @@ def _run_entry_at(
 
 def _run_folder(
     resolved: ResolvedTrialArtifacts,
+    *,
+    outputs_only: bool = False,
+    output_directories: frozenset[tuple[str, ...]] | None = None,
 ) -> tuple[list[tuple[_Entry, _Stat]], bool]:
-    """Harbor's job folder for this trial, and whether a cap cut it short.
+    """Safe capped run files or output candidates under traversal/manifest bounds.
+    Never the storage root above the job, sibling trials or dotfiles."""
+    limit = MAX_OUTPUT_MEMBERS if outputs_only else MAX_RUN_FILES
+    output_prefix = resolved.trial_dir.name + "/artifacts/"
 
-    Never the storage root above it (handle, attestation keys) and no dotfiles.
-    """
+    def matches_output(parts: tuple[str, ...]) -> bool:
+        """Match whole directory ancestors before charging the output member quota."""
+        return output_directories is None or any(
+            parts[:end] in output_directories for end in range(2, len(parts))
+        )
+
     if resolved.tree is not None:
         rows, cuts = _manifest_run_rows(resolved)
         stored: list[tuple[_Entry, _Stat]] = [
             (entry, (row.size_bytes, None))
             for row in rows
+            if not outputs_only
+            or (
+                row.path.startswith(output_prefix)
+                and row.path != output_prefix + "manifest.json"
+            )
             if (entry := _run_entry_at(resolved, tuple(row.path.split("/"))))
             is not None
+            if not outputs_only or matches_output(tuple(row.path.split("/")))
         ]
-        return stored[:MAX_RUN_FILES], bool(cuts) or len(stored) > MAX_RUN_FILES
+        return (stored if outputs_only else stored[:limit]), bool(cuts) or (
+            not outputs_only and len(stored) > limit
+        )
     harbor_job = Path(resolved.trial_dir.parent)
     names: dict[tuple[str, ...], _Stat] = {}
     cut = False
@@ -1492,7 +1554,7 @@ def _run_folder(
                 for item in listing:
                     # Every entry costs a visit, so empty directories are bounded too.
                     visited += 1
-                    if visited > _MAX_RUN_VISITS * MAX_RUN_FILES:
+                    if visited > _MAX_RUN_VISITS * limit:
                         cut = True
                         return False
                     if not _encodable(item.name):
@@ -1500,11 +1562,19 @@ def _run_folder(
                         continue
                     if not _listable(item.name):
                         continue
+                    if outputs_only and (*prefix, item.name) == (
+                        resolved.trial_dir.name,
+                        "artifacts",
+                        "manifest.json",
+                    ):
+                        continue
                     if item.is_file(follow_symlinks=False):
+                        if outputs_only and not matches_output((*prefix, item.name)):
+                            continue
                         names[(*prefix, item.name)] = _local_stat(
                             item.stat(follow_symlinks=False)
                         )
-                        if len(names) > MAX_RUN_FILES:
+                        if len(names) > limit and not outputs_only:
                             return False
                     elif depth is not None and item.is_dir(follow_symlinks=False):
                         below.append(item.name)
@@ -1520,20 +1590,27 @@ def _run_folder(
         return True
 
     # The job's own files only: every other child of the job folder is a trial.
-    more = scan(harbor_job, (), None)
-    if ("harbor.log",) not in names:
+    more = True if outputs_only else scan(harbor_job, (), None)
+    if not outputs_only and ("harbor.log",) not in names:
         fallback = _run_entry_at(resolved, ("harbor.log",))
         root_log = None if fallback is None else _stat_entry(fallback)
         if root_log is not None:
             names[("harbor.log",)] = root_log
     if more:
-        scan(Path(resolved.trial_dir), (resolved.trial_dir.name,), 0)
+        target = Path(resolved.trial_dir)
+        prefix: tuple[str, ...] = (resolved.trial_dir.name,)
+        if outputs_only:
+            target /= "artifacts"
+            prefix += ("artifacts",)
+        scan(target, prefix, len(prefix) - 1)
     entries = [
         (entry, file_stat)
         for parts, file_stat in sorted(names.items())
         if (entry := _run_entry_at(resolved, parts)) is not None
     ]
-    return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
+    return (entries if outputs_only else entries[:limit]), cut or (
+        not outputs_only and len(entries) > limit
+    )
 
 
 def _run_directory(
