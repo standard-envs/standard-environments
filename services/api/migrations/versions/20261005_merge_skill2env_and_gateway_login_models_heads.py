@@ -15,8 +15,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    pass
+    """No-op merge: joins the two heads and changes no schema."""
 
 
 def downgrade() -> None:
-    pass
+    """No-op merge: splits back into the two heads and changes no schema."""
