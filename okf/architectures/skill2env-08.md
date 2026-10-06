@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "okf/architectures/security-threat-model.md"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-05T03:17:26Z"
-  method: "Read the changed receipt mutation and local-admission fixture against the production receipt contract and readiness settings; earlier sections retain their prior evidence. Both existing cases failed individually on fresh owned databases before the fixture corrections; 77 review and portfolio tests passed afterward with unchanged assertions. Hosted acceptance remains pending."
+  by: "claude/list-unattested-graded-runs"
+  at: "2026-10-06T13:13:27Z"
+  method: "Attestation only (threat-model evidence row, 2026-10-06): no note text changes. Searched the body for evidence, attest, isolation, Docker lane, leaderboard and cohort; the two hits are Skill2Env receipt and preview-token tests, not the Harbor evidence stamp. The body was not otherwise re-read. Earlier: Read the changed receipt mutation and local-admission fixture against the production receipt contract and readiness settings; earlier sections retain their prior evidence. Both existing cases failed individually on fresh owned databases before the fixture corrections; 77 review and portfolio tests passed afterward with unchanged assertions. Hosted acceptance remains pending."
   status: pass
 stale_after: "2027-01-01"
 related:

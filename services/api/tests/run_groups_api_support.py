@@ -207,6 +207,7 @@ async def _finish_with_receipt_evidence(
     session: AsyncSession,
     group: dict[str, object],
     tasks: list[Task],
+    evidence: dict[str, str] | None = None,
 ) -> None:
     task_by_id = {str(task.task_id): task for task in tasks}
     children = group["children"]
@@ -232,7 +233,8 @@ async def _finish_with_receipt_evidence(
                     agent_name="nop",
                     submitted_by=group["submitted_by"],
                     credential_source=CredentialSource.UNKNOWN,
-                    harbor_payload={"_ge_evidence_authority": "host_attested"},
+                    harbor_payload=evidence
+                    or {"_ge_evidence_authority": "host_attested"},
                 )
             )
     await session.commit()

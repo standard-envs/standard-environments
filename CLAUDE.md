@@ -54,6 +54,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. Every PR updates the OKF notes its diff touches, and the text must say what actually changed.
 2. Do not cheat the OKF checks: stamping a note as re-verified without reading it against the code is a false attestation.
+3. A rule that hides, refuses or relabels a result a user expects to see is stated in the note for the page or API that enforces it, naming the lanes it affects.
 
 ## Git and pull requests
 
