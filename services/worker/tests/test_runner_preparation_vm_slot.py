@@ -117,12 +117,12 @@ def _service(factory, creates, *, crash=True):
     service._sessionmaker = factory
     service._settings = WorkerSettings(max_concurrent_vms=1)
     adapter = PhaseCapacityAdapter(PostgresHandleStore(factory))
-    service._services = SimpleNamespace(runner_for=lambda _: adapter)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: adapter)
     service._prepare_runner_image = AsyncMock(return_value=None)
     service._schedule_live_preview = lambda _: None
     service._retire_live_if_terminal = lambda *_: None
 
-    async def phase_status(job, handle):
+    async def phase_status(job, handle, *, session=None):
         """GCP adopts existing jobs first; this absent intended job must prepare."""
         try:
             await prepare_before_launch()
@@ -314,7 +314,7 @@ async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
     creates = []
     service = _service(factory, creates, crash=False)
 
-    async def phase_status(job, handle):
+    async def phase_status(job, handle, *, session=None):
         """Run the real observer after the actual worker slot callback."""
         await prepare_before_launch()
         await observer.attempt_started(
@@ -385,7 +385,9 @@ async def test_deducted_idle_phase_without_capacity_capability_fails_before_crea
     ids = await _rows(factory)
     creates = []
     service = _service(factory, creates)
-    service._services = SimpleNamespace(runner_for=lambda _: SimpleNamespace())
+    service._services = SimpleNamespace(
+        runner_for=lambda _, kind=None: SimpleNamespace()
+    )
     service._runner_cancel = AsyncMock(
         return_value=RunHandle(job_id=ids[0], status=RunStatus.CANCELLED)
     )
@@ -422,10 +424,12 @@ async def test_ordinary_future_vm_handle_stays_counted_without_gcp_parsing(
         service_module, "VM_LANES", {*service_module.VM_LANES, "futurevm"}
     )
     service = _service(factory, [], crash=False)
-    service._services = SimpleNamespace(runner_for=lambda _: SimpleNamespace())
+    service._services = SimpleNamespace(
+        runner_for=lambda _, kind=None: SimpleNamespace()
+    )
     called = []
 
-    async def future_status(job, handle):
+    async def future_status(job, handle, *, session=None):
         """The provider's own opaque JSON handle survives its ordinary phase gate."""
         await prepare_before_launch()
         called.append(job.job_id)
@@ -481,7 +485,7 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
         row.external_ref = held.external_ref
         await session.commit()
     service = _service(factory, [], crash=False)
-    service._services = SimpleNamespace(runner_for=lambda _: h.runner)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: h.runner)
     original_read = AsyncSession.scalar
     changed_ref = []
     observed = []
@@ -537,7 +541,7 @@ async def test_same_owner_checkpoint_ref_change_blocks_actual_gcp_placement(
             )
         return await original_create(request)
 
-    async def actual_status(_, handle):
+    async def actual_status(_, handle, *, session=None):
         """Exercise real _place beneath the actual worker preparation callback."""
         return await h.runner.status(handle)
 
@@ -584,9 +588,9 @@ async def test_vm_slot_handle_store_sql_failure_prevents_provider_create(engine)
                 )
 
     adapter = PhaseCapacityAdapter(FailedHandleStore(factory))
-    service._services = SimpleNamespace(runner_for=lambda _: adapter)
+    service._services = SimpleNamespace(runner_for=lambda _, kind=None: adapter)
 
-    async def phase_status(job, handle):
+    async def phase_status(job, handle, *, session=None):
         """The provider would create immediately after its preparation callback."""
         await prepare_before_launch()
         creates.append(job.job_id)

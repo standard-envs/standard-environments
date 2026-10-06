@@ -163,7 +163,7 @@ def _polling_service(factory):
         side_effect=RunnerPreparationFailed("build refused permanently")
     )
 
-    async def phase_status(_, handle):
+    async def phase_status(_, handle, *, session=None):
         """Enter the real worker preparation callback at a GCP phase boundary."""
         await prepare_before_launch()
         raise AssertionError("failed preparation reached launch")
@@ -191,7 +191,7 @@ async def test_preparation_failure_survives_crash_after_provider_cancellation(en
     observed = []
     provider_cancelled = [False]
 
-    async def cancel_after_checkpoint(_, handle):
+    async def cancel_after_checkpoint(_, handle, *, session=None):
         """Read the committed cause, then simulate provider cancellation and a crash."""
         async with factory() as reader:
             observed.append(

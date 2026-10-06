@@ -101,7 +101,7 @@ async def test_local_key_fault_preserves_selected_job(
         row.status = RunStatus.RUNNING
         row.external_ref = "fake-live-agent"
 
-        async def boundary(*_):
+        async def boundary(*_, session=None):
             """Invoke the production phase callback through a fake status response."""
             await prepare_before_launch()
             return RunHandle(job_id=row.job_id, status=RunStatus.RUNNING)

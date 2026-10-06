@@ -463,7 +463,7 @@ async def test_public_poll_policy_timeout_retains_original_permanent_error(
     row.runner_image_error = "signed receipt permanently refused"
     await session.commit()
 
-    async def phase_boundary(*args):
+    async def phase_boundary(*args, session=None):
         """Enter the production phase callback through the public poll boundary."""
         await prepare_before_launch()
 
