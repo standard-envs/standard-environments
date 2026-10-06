@@ -230,7 +230,7 @@ def _platform_gateway_catalog(
     )
 
 
-def _gateway_selection_id(model: str) -> str:
+def gateway_selection_id(model: str) -> str:
     """Keep the historical bare OpenRouter id; other providers stay qualified."""
     return model.removeprefix("openrouter/")
 
@@ -660,7 +660,7 @@ async def list_agent_roster(
                     platform_openrouter_catalog, platform_gateway_models
                 ) or AgentModelCatalogRead(
                     state=ModelCatalogState.GATEWAY_PROVEN,
-                    choices=[_gateway_selection_id(gateway_model)],
+                    choices=[gateway_selection_id(gateway_model)],
                 )
                 model_routes.append(
                     AgentModelRouteRead(
