@@ -196,8 +196,8 @@ function BenchmarkRunLauncherIntent({
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
   // Blank takes the Settings number, which may itself be no limit.
   const [maxSpend, setMaxSpend] = useState("");
-  const settingsSpendLimit =
-    useSpendLimit(devUserId).data?.maxSpendPerRunUsd ?? null;
+  // `undefined` while the Settings number is unread, so the form never claims "no limit".
+  const settingsSpendLimit = useSpendLimit(devUserId).data?.maxSpendPerRunUsd;
   // "" keeps each task's own default; "on"/"off" applies to every task.
   const [continuation, setContinuation] = useState<"" | "on" | "off">("");
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
@@ -361,7 +361,7 @@ function BenchmarkRunLauncherIntent({
     ? null
     : maxSpend
       ? Number(maxSpend)
-      : settingsSpendLimit;
+      : (settingsSpendLimit ?? null);
   // Each gateway launch makes one run, with one budgeted key, per selected task.
   const gatewayTaskRuns = selectedCount * gatewayLaunches;
   const laneRefusal =
@@ -817,9 +817,11 @@ function BenchmarkRunLauncherIntent({
               step={0.01}
               value={maxSpend}
               placeholder={
-                settingsSpendLimit === null
-                  ? "No limit"
-                  : `${formatUsd(settingsSpendLimit)} from Settings`
+                settingsSpendLimit === undefined
+                  ? "Settings limit"
+                  : settingsSpendLimit === null
+                    ? "No limit"
+                    : `${formatUsd(settingsSpendLimit)} from Settings`
               }
               disabled={isSubmitting}
               className="input w-56"
@@ -828,9 +830,12 @@ function BenchmarkRunLauncherIntent({
             />
             {maxSpendRefusal ? <span role="alert">{maxSpendRefusal}</span> : null}
             <span>
-              {settingsSpendLimit === null
-                ? "The most one task's run may spend through the gateway, all rounds included. Leave blank for no limit."
-                : `The most one task's run may spend through the gateway, all rounds included. Leave blank to use your Settings limit of ${formatUsd(settingsSpendLimit)}.`}
+              {"The most one task's run may spend through the gateway, all rounds included. "}
+              {settingsSpendLimit === undefined
+                ? "Leave blank to use your Settings limit."
+                : settingsSpendLimit === null
+                  ? "Leave blank for no limit."
+                  : `Leave blank to use your Settings limit of ${formatUsd(settingsSpendLimit)}.`}
             </span>
             {spendLimitPerTask !== null && gatewayTaskRuns > 0 ? (
               <span>

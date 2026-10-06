@@ -2720,7 +2720,6 @@ async def submit_task_job(
     `image_publish_workflow_id` holds the job on the publish submit started
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     `continue_until_budget` overrides `task_continuation`'s default when set.
-    `max_spend_per_run_usd` is the launch's own gateway cap; None takes Settings'.
     """
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):

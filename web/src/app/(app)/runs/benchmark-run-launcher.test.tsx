@@ -1882,6 +1882,19 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run).not.toHaveProperty("maxSpendPerRunUsd");
   });
 
+  it("does not say 'no limit' while the Settings number cannot be read", async () => {
+    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockRejectedValue(
+      new spendLimitApi.SpendLimitRequestError("unavailable", 503),
+    );
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    const limit = await screen.findByRole("spinbutton", { name: "Max spend per task" });
+    expect(limit).toHaveAttribute("placeholder", "Settings limit");
+    expect(screen.getByText(/Leave blank to use your Settings limit\./)).toBeInTheDocument();
+    expect(screen.queryByText(/for no limit/)).toBeNull();
+  });
+
   it("refuses a spend limit that is not above zero before anything is sent", async () => {
     vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({
       maxSpendPerRunUsd: 3,
