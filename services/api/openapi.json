@@ -1918,6 +1918,7 @@
           "archive_digest": {
             "anyOf": [
               {
+                "pattern": "^sha256:[a-f0-9]{64}$",
                 "type": "string"
               },
               {
@@ -1929,6 +1930,7 @@
           "evidence_digest": {
             "anyOf": [
               {
+                "pattern": "^sha256:[a-f0-9]{64}$",
                 "type": "string"
               },
               {
@@ -1972,6 +1974,7 @@
           "task_digest": {
             "anyOf": [
               {
+                "pattern": "^sha256:[a-f0-9]{64}$",
                 "type": "string"
               },
               {
@@ -13860,6 +13863,7 @@
         "description": "An immutable source snapshot identified within its owner's portfolio.",
         "properties": {
           "bundle_digest": {
+            "pattern": "^(?:sha256:)?[a-f0-9]{64}$",
             "title": "Bundle Digest",
             "type": "string"
           },
@@ -13880,12 +13884,24 @@
             "type": "string"
           },
           "manifest_digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
             "title": "Manifest Digest",
             "type": "string"
           },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "original_source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Source Url"
           },
           "size_bytes": {
             "maximum": 134217728.0,

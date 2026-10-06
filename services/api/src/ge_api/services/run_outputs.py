@@ -315,6 +315,8 @@ async def job_output_reference(
         return None
     snapshot = task_reference_digest(job.output_dir)
     if snapshot is not None:
+        if job.purged_at is not None:
+            return None
         # A CLI import's snapshot exists only in the store; its path names the digest.
         return JobOutputReference(None, default_storage, snapshot)
     local = JobOutputReference(Path(job.output_dir), default_storage)

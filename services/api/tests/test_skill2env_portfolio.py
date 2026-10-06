@@ -360,8 +360,18 @@ async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio
     assert await runtime_validated(session, task.task_id, task.digest)
 
 
-async def test_generated_public_task_never_exposes_unselected_trials(session, users):
-    """Future task approval leaves unselected trials and transcripts private."""
+@pytest.mark.parametrize(
+    ("approved", "visibility", "public"),
+    [
+        (False, TaskVisibility.PRIVATE, False),
+        (True, TaskVisibility.PRIVATE, False),
+        (True, TaskVisibility.LISTED, True),
+    ],
+)
+async def test_generated_trial_visibility_requires_security_approval_and_public_task(
+    session, users, approved, visibility, public
+):
+    """Security approval restores ordinary public rules; private runs stay private."""
     from datetime import UTC, datetime
 
     from ge_api.db.tables import Trial
@@ -371,10 +381,10 @@ async def test_generated_public_task_never_exposes_unselected_trials(session, us
 
     task = await generated_task(session, users)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    origin.security_approved_at = datetime.now(UTC)
+    origin.security_approved_at = datetime.now(UTC) if approved else None
     await session.flush()
-    task.state = ReviewState.ACCEPTED
-    task.visibility = TaskVisibility.LISTED
+    task.state = ReviewState.ACCEPTED if approved else ReviewState.DRAFT
+    task.visibility = visibility
     await session.flush()
     trial = Trial(
         trial_id=uuid4(),
@@ -391,8 +401,15 @@ async def test_generated_public_task_never_exposes_unselected_trials(session, us
     await session.flush()
     viewer = Principal(user_id="dev-lab", role=Role.LAB)
     for clause in (trial_visible_to(viewer), trial_traces_visible_to(viewer)):
-        assert not await session.scalar(
-            sa.select(Trial.trial_id).where(Trial.trial_id == trial.trial_id, clause)
+        assert (
+            bool(
+                await session.scalar(
+                    sa.select(Trial.trial_id).where(
+                        Trial.trial_id == trial.trial_id, clause
+                    )
+                )
+            )
+            is public
         )
 
 

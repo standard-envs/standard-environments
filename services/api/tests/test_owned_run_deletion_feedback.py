@@ -215,13 +215,11 @@ async def stop_tasks(tasks):
     await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
 
 
-@pytest.mark.parametrize("kind", ["regrade", "lineage", "analysis"])
+@pytest.mark.parametrize("kind", ["regrade", "analysis"])
 async def test_admission_wins_keeps_source_until_replacement_commits(
     evidence, monkeypatch, kind
 ):
     """A source SHARE lock blocks deletion until accepted work is visible."""
-    if kind == "lineage":
-        await replacement_trial(evidence)
     token = await preview(evidence)
     entered, release = asyncio.Event(), asyncio.Event()
     target = grading if kind != "analysis" else analysis
@@ -285,13 +283,11 @@ async def test_admission_wins_keeps_source_until_replacement_commits(
             assert accepted_job.source_agent_job_id == evidence.source_id
 
 
-@pytest.mark.parametrize("kind", ["regrade", "lineage", "analysis"])
+@pytest.mark.parametrize("kind", ["regrade", "analysis"])
 async def test_deletion_wins_refuses_stale_admission_before_expensive_work(
     evidence, monkeypatch, kind
 ):
     """A waiter reloads cached source state and refuses after purge commits."""
-    if kind == "lineage":
-        await replacement_trial(evidence)
     token = await preview(evidence)
     entered, release, expensive = asyncio.Event(), asyncio.Event(), asyncio.Event()
     holder = None

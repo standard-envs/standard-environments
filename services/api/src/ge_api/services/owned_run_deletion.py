@@ -78,6 +78,24 @@ async def _eligible(
         .where(RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id)
         .correlate(JobSubmission),
     )
+    regrade = aliased(JobSubmission)
+    retained_regrade = (
+        sa.exists()
+        .where(
+            regrade.purged_at.is_(None),
+            sa.or_(
+                regrade.source_agent_job_id == JobSubmission.job_id,
+                sa.exists()
+                .where(
+                    Trial.trial_id == regrade.retry_of_trial_id,
+                    Trial.job_id == JobSubmission.job_id,
+                )
+                .correlate(regrade, JobSubmission),
+            ),
+            sa.exists().where(Trial.job_id == regrade.job_id).correlate(regrade),
+        )
+        .correlate(JobSubmission)
+    )
     public_score = sa.and_(
         completed_graded_run(),
         sa.exists()
@@ -108,6 +126,7 @@ async def _eligible(
             ~active_analysis,
             ~shared_trial,
             ~recoverable_child,
+            ~retained_regrade,
             ~public_score,
         )
         .order_by(JobSubmission.job_id)
@@ -126,7 +145,8 @@ async def preview_owned_deletion(
     if {job.job_id for job in jobs} != set(ids):
         raise ValueError(
             "select only your terminal runs without active regrades, analyses, "
-            "sharing requests, recoverable group results, or public canonical scores"
+            "sharing requests, retained regrades, recoverable group results, "
+            "or public canonical scores"
         )
     token, expires = await _store_preview(
         session,

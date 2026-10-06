@@ -67,8 +67,8 @@ def _configure_gcp(api_app, tmp_path):
                 generator_image=image,
                 validation_image=image,
                 codex_image=image,
-                generation_service_account="generation@example.com",
-                validation_service_account="validation@example.com",
+                generation_service_account="generation@test-project.iam.gserviceaccount.com",
+                validation_service_account="validation@test-project.iam.gserviceaccount.com",
                 isolation_policy_version="1",
             ),
             "gcpbatch": GcpBatchSettings(

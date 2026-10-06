@@ -578,6 +578,8 @@ async def resolve_trial_artifacts(
         and projection.get("policy") == "numeric-grading-v1"
         and storage is not None
     ):
+        if job.purged_at is not None:
+            return None
         from ge_api.services.cli_evidence_storage import private_storage_scope
 
         original = projection.get("private_snapshot_digest")

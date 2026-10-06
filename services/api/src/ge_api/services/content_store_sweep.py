@@ -45,8 +45,7 @@ _TERMINAL = frozenset({RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLE
 
 #: Digest columns the schema does not `digest_check` (they predate it or wrap the
 #: digest), and whose owning job's purge drops them from the live set.
-_JOB_SCOPED_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
-    JobProviderPhase.__table__.c.output_digest,
+_SUBMISSION_ROOT_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
     JobSubmission.__table__.c.retained_output_ref,
     JobSubmission.__table__.c.source_evidence_digest,
     JobSubmission.__table__.c.output_dir,
@@ -56,6 +55,10 @@ _JOB_SCOPED_COLUMNS: tuple[sa.ColumnElement[Any], ...] = (
         )
         for key in _PROJECTION_DIGEST_KEYS
     ),
+)
+_JOB_SCOPED_COLUMNS = (
+    JobProviderPhase.__table__.c.output_digest,
+    *_SUBMISSION_ROOT_COLUMNS,
 )
 
 
@@ -164,8 +167,7 @@ async def reachable_digests(
 
 
 async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> list[str]:
-    """*job_id*'s tree roots: its phase rows, else the runner handle it kept
-    (a job that failed before ingest has the handle only)."""
+    """Return phase, handle and imported snapshot roots retained by this tombstone."""
     rows = await session.execute(
         sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest)
         .where(JobProviderPhase.job_id == job_id)
@@ -181,6 +183,15 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
     seen: list[str] = []
     for digest in digests.values():
         if digest and _BARE_DIGEST.fullmatch(digest) and digest not in seen:
+            seen.append(digest)
+    snapshot_values = (
+        await session.execute(
+            sa.select(*_SUBMISSION_ROOT_COLUMNS).where(JobSubmission.job_id == job_id)
+        )
+    ).first()
+    for value in snapshot_values or ():
+        digest = _extract_digest(value) if value else None
+        if digest and digest not in seen:
             seen.append(digest)
     return seen
 

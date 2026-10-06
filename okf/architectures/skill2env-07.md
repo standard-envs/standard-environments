@@ -8,8 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/main.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T18:19:40Z"
-  method: "Read retained authority, public canonical score protection, recovery and cancellation locks, upstream exception propagation, and sidecar admission against changed code; 27 targeted cases passed and failed 20 cases against original production, with 302 related cases passing before the final two admission cases. Exact lower config was temporarily overlaid and restored; no Docker, provider or cloud acceptance was run."
+  at: "2026-10-06T03:35:46Z"
+  method: "Read owner API, retained regrade eligibility, imported output readers and CAS root tracing against current main; 137 targeted and migration cases pass. Six retention cases fail before their fixes, the private-original case fails without its tombstone guard, and both head checks fail before migration repair. Historical offline checks below remain scoped; no new hosted or model acceptance was run."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -31,6 +31,7 @@ covers:
   - "services/api/tests/test_owned_run_deletion_feedback.py"
   - "services/api/tests/test_skill2env_intake_feedback.py"
   - "services/api/tests/test_skill2env_portfolio.py"
+  - "services/api/tests/test_skill2env_684_retention.py"
 ---
 
 Owner-scoped routes expose bounded intake, conversion, cancellation, revalidation, task history and sharing intent. Sharing records one exact version and explicit selected trials; it grants no publication authority. Selected terminal-run deletion uses an owner-bound preview and confirmation.
@@ -47,7 +48,7 @@ Deletion previews persist across API replicas and restart; atomic owner-scoped c
 
 Regrade and trial-analysis admission hold the retained source job before accepting dependent work. Confirmed deletion holds that job through cleanup and its outcome commit, and refuses sources feeding pending or running analyses. Waiting admissions recheck purged state before using evidence. Successful deletion clears only the selected trials' artifact CAS roots so the sweep can exclude them, while retaining task roots, adjacent runs and audit tombstones; a failed cleanup retains those trial roots.
 
-Revalidation uses the shared admission service and preserves its credential-free exact bundle request. Configuration returns the server model, effort and upload limit. Import fixtures retain the complete Harbor audit report written by the validator. The portfolio fixture now distinguishes passing deterministic checks from the unrun Harbor analyze quality check; its integrated test awaits the lower receipt-contract restack.
+Revalidation uses the shared admission service and preserves its credential-free exact bundle request. Configuration returns the server model, effort and upload limit. Import fixtures retain the complete Harbor audit report written by the validator. The portfolio fixture now distinguishes passing deterministic checks from the unrun Harbor analyze quality check; its integrated test passes on the merged lower receipt contract.
 
 Purged regrade jobs do not supersede a retained grade or outrank a surviving replacement. Analysis readiness also requires an unpurged source job, matching admission. Exact owner deletion has no age cutoff; the admin bulk sweep retains its separate minimum age. Owner deletion refuses completed graded public canonical runs, using exact task/digest membership and the shared public-task predicate; private and ungraded controls remain eligible. A public leaderboard regression checks the surviving score and round after refusal.
 
@@ -55,4 +56,10 @@ Current group children awaiting result recovery cannot be selected for deletion.
 
 GitHub and SkillHub intake return retryable HTTP 503 for rate limits, upstream server failures and transport failures, including concurrent selected-file downloads. Malformed input remains HTTP 422. Source tests retain the actual streaming downloader with an in-process HTTP transport.
 
-Generation, revalidation and the Tasks tool configuration use the existing immutable sidecar readiness setting introduced in the local-runtime layer. Missing or mutable references make the tool unavailable before admission. These checks were exercised with a temporary overlay of that lower layer's exact config and restored afterward; the parent stack must restack and rerun on a fresh migrated test database. No registry pulls, sandbox execution, cloud mutation or external credential access was part of this offline review batch.
+Generation, revalidation and the Tasks tool configuration use the existing immutable sidecar readiness setting introduced in the local-runtime layer. Missing or mutable references make the tool unavailable before admission. These checks now pass directly against the merged lower layer on an isolated migrated test database. No registry pulls, sandbox execution, cloud mutation or external credential access was part of this offline review batch.
+
+Retained replacement trials keep their original agent source ineligible for owner deletion, including after grading completes. Preview and confirmation both refuse, and a later grading retry can still read the source. The concurrency cases for fresh regrades and analysis remain; the earlier completed-lineage deletion cases are replaced by pre-admission refusal checks because that source no longer qualifies for deletion.
+
+Deleted CLI imports stop resolving both public snapshots and retained private originals before storage reads. The existing content sweep traces imported output references and private/public projection roots using the same column registry as live references. It reclaims only unreferenced roots and leaves shared manifests and files available to other runs.
+
+The current-main restack places Skill2Env revision `2ea34cde8901` after gateway revision `e6a1c4d8b702`. Both head checks fail on the forked migration graph and pass after repair; round-trip and ORM drift checks pass on the isolated test database. Hosted execution acceptance remains pending.
