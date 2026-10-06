@@ -3,6 +3,9 @@
 from uuid import uuid4
 
 import pytest
+from harbor.models.job.config import JobConfig
+from harbor.models.task.config import TaskConfig, VerifierEnvironmentMode
+from harbor.trial.network_policy import resolve_trial_network_plan
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
 from ge_core.ports.runner import JobSpec
@@ -103,6 +106,48 @@ def test_claude_setup_refuses_shared_storage_origin(tmp_path):
     setup = set(rendered["environment"]["extra_allowed_hosts"])
     assert {"downloads.claude.ai", "registry.npmjs.org"} <= setup
     assert "storage.googleapis.com" not in setup
+
+
+def test_gemini_inference_refuses_shared_storage_origins(tmp_path):
+    """Gemini keeps inference and refresh without opening a shared GCS origin."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "gemini-cli"}]},
+        environment_kwargs={"source_build_images": {}},
+    )
+    parsed = JobConfig.model_validate(runner._render_config(spec))
+    task = TaskConfig.model_validate(
+        {
+            "agent": {"network_mode": "no-network"},
+            "environment": {"network_mode": "no-network"},
+            "verifier": {"network_mode": "no-network"},
+        }
+    )
+    plan = resolve_trial_network_plan(
+        task,
+        parsed.agents[0],
+        parsed.environment,
+        None,
+        verifier_mode=VerifierEnvironmentMode.SHARED,
+    )
+    inference = set(plan.agent_phase.allowed_hosts)
+    assert {
+        "cloudcode-pa.googleapis.com",
+        "oauth2.googleapis.com",
+        "accounts.google.com",
+        "generativelanguage.googleapis.com",
+    } <= inference
+    assert not {
+        "www.googleapis.com",
+        "storage.googleapis.com",
+        "content-storage.googleapis.com",
+    }.intersection(inference)
+    setup = {"raw.githubusercontent.com", "nodejs.org", "registry.npmjs.org"}
+    assert setup <= set(plan.agent_env_baseline.allowed_hosts)
+    assert not setup.intersection(inference)
+    assert plan.verifier_phase.network_mode.value == "no-network"
+    assert not plan.verifier_phase.allowed_hosts
 
 
 @pytest.mark.parametrize("harness", ["codex", "oracle", "nop"])

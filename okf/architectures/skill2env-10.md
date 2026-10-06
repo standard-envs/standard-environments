@@ -15,6 +15,10 @@ verified:
     at: "2026-10-06T15:00:33Z"
     method: "Scoped review: read receipt reuse, lane scope, helper admission/persistence/staging, retry recovery and output metadata budgeting against code; 707 affected Python tests passed, including grouped intent and migrations, with Ruff and seven-file mypy. Real owned Docker probes verified registry resolution/staging and recovery before configuration, not a full trial. Previous 586-test and 25-UI-test evidence is historical; no UI retest or hosted acceptance is claimed."
     status: pass
+  - by: "codex/skill2env"
+    at: "2026-10-06T15:27:02Z"
+    method: "Scoped Gemini origin review: removed only the shared Google API inference host; the rendered-policy regression failed before and 301 affected core tests passed after using root pytest isolation. Ruff, touched mypy and the full formatter passed. Real Docker HTTPS reachability and the offline v0.40.0 user-info fallback probes passed; no full Gemini login, model trial or hosted acceptance is claimed."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
@@ -55,6 +59,8 @@ Local source admission freezes the configured trusted egress helper into the job
 After the existing ACTIVE/UNKNOWN runtime fence excludes a live Harbor process, local retry recovers only `.image-builds/<job-id>` through the existing journal cleanup. Cleanup failure preserves retry evidence and refuses a new launch. A real Docker recovery probe reclaimed its owned container, internal network, image and production builder journal before configuration; it stopped before Harbor or model execution. Neither probe created cloud resources or changed IAM, settings or vault material.
 
 Claude's pinned Harbor installer uses native downloads from `downloads.claude.ai` on Debian and npm on Alpine. The obsolete `storage.googleapis.com` setup origin is removed. A real Docker probe on an arm64 client with the amd64 trusted egress sidecar under emulation installed Claude Code 2.1.7 and reported that version while a request to GCS port 443 failed. The probe used a dummy credential and cleaned up its containers and network; it did not run model inference or prove isolation from arbitrary task processes. Gemini uses nvm and npm for setup; its native Code Assist endpoint is declared in Google's [CLI server](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/server.ts). Its configuration tests cover phase policy and refusal before build-state creation, without a live Gemini installation or inference claim.
+
+Gemini's local source-run inference allowlist excludes `www.googleapis.com`, which also serves the [GCS JSON API](https://docs.cloud.google.com/storage/docs/request-endpoints). Token refresh and Gemini inference retain their service hosts. The CLI's optional account-email cache cannot fetch user info from that origin; the [v0.40.0 helper](https://github.com/google-gemini/gemini-cli/blob/v0.40.0/packages/core/src/code_assist/oauth2.ts) logs a failed fetch and returns. An offline probe of that helper confirmed the fallback with fake data. A real Docker probe blocked HTTPS to `www.googleapis.com` and `storage.googleapis.com` while `oauth2.googleapis.com`, `cloudcode-pa.googleapis.com` and `generativelanguage.googleapis.com` returned HTTP 404. It used no credentials or model calls, cleaned up its owned containers and network, and did not validate a full Gemini login or trial.
 
 The workbench shows reward-only dimensions, including `mean_score`, alongside partially explained GE dimensions, suppresses duplicate names, and keeps the reported aggregate grade.
 

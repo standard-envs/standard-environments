@@ -259,7 +259,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 "cloudcode-pa.googleapis.com",
                 "oauth2.googleapis.com",
                 "accounts.google.com",
-                "www.googleapis.com",
                 "generativelanguage.googleapis.com",
             ),
         ),
