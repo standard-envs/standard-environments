@@ -49,7 +49,12 @@ def test_absent_docker_identities_remain_optional():
         is settings.validation_service_account
         is None
     )
-    assert settings.missing() == []
+    assert (
+        settings.missing(
+            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
+        )
+        == []
+    )
 
 
 def test_hosted_phase_identity_presence_and_distinctness_remain_required():
