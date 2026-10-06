@@ -1,4 +1,5 @@
-"""Owner-scoped conversion intake and trusted, idempotent portfolio import."""
+"""Owner-scoped conversion records and trusted, idempotent portfolio import.
+Owner APIs and worker admission are supplied by later stack layers."""
 
 from __future__ import annotations
 
@@ -117,7 +118,7 @@ async def submit_generation(
     cfg = settings.skill2env
     if not cfg.enabled:
         raise Skill2EnvRefused("Skill2Env generation is not enabled")
-    missing = cfg.missing()
+    missing = cfg.missing(egress_sidecar_image=settings.gcpbatch.egress_sidecar_image)
     if missing:
         raise Skill2EnvRefused(
             "Skill2Env deployment is not ready: " + "; ".join(missing)
@@ -276,6 +277,8 @@ async def submit_revalidation(
     assert parent is not None
     source = await session.get(Skill2EnvSource, parent.source_id)
     assert source is not None
+    if source.owner_id != task.contributor_id:
+        raise Skill2EnvRefused("revalidation source belongs to another owner")
     await session.scalar(
         sa.select(User.user_id)
         .where(User.user_id == task.contributor_id)
@@ -513,7 +516,7 @@ async def _complete_generation(
 
 
 async def runtime_validated(session: AsyncSession, task_id: UUID, digest: str) -> bool:
-    """Only an exact persisted worker receipt enables private source builds."""
+    """Read exact persisted validation for later launch integration."""
     return bool(
         await session.scalar(
             sa.select(

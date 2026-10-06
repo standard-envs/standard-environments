@@ -300,3 +300,5 @@ see [host installation and recovery](../../infra/runner-builder/README.md).
 The attended installer normalizes known_hosts to root:ge-runner-builder mode 0640
 and creates non-secret Git checkouts and environments under umask 022. Private
 keys stay mode 0600; the service can read and execute deployment files but not write them. The same setup repairs existing restrictive deployment files before environment setup; nested links to outside files retain their targets' permissions.
+
+Benchmarks populated through [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks) use this run-group and job path.

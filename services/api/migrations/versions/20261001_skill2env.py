@@ -233,11 +233,25 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Refuse to erase generated lineage; remove an unused conversion schema."""
-    if op.get_bind().scalar(
-        sa.text("SELECT EXISTS(SELECT 1 FROM skill2env_task_origins)")
+    """Refuse to erase conversion records or owner scope; remove an unused schema."""
+    tables = (
+        "skill2env_sources",
+        "skill2env_generations",
+        "skill2env_task_origins",
+        "skill2env_share_requests",
+    )
+    bind = op.get_bind()
+    op.execute(
+        "LOCK TABLE " + ", ".join((*tables, "run_purge_previews"))
+        + " IN SHARE ROW EXCLUSIVE MODE"
+    )
+    if any(
+        bind.scalar(sa.text(f"SELECT EXISTS(SELECT 1 FROM {table})"))
+        for table in tables
+    ) or bind.scalar(
+        sa.text("SELECT EXISTS(SELECT 1 FROM run_purge_previews WHERE owner_id IS NOT NULL)")
     ):
-        raise RuntimeError("cannot downgrade: Skill2Env task origins exist")
+        raise RuntimeError("cannot downgrade: Skill2Env records or owner-scoped previews exist")
     op.drop_column("run_purge_previews", "owner_id")
     for table, trigger in (
         ("tasks", "trg_skill2env_task"),
@@ -248,10 +262,5 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER {trigger} ON {table}")
     op.execute("DROP FUNCTION guard_skill2env_task()")
     op.execute("DROP FUNCTION guard_skill2env_exposure()")
-    for table in (
-        "skill2env_share_requests",
-        "skill2env_task_origins",
-        "skill2env_generations",
-        "skill2env_sources",
-    ):
+    for table in reversed(tables):
         op.drop_table(table)

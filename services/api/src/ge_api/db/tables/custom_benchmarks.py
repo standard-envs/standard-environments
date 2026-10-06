@@ -1,5 +1,5 @@
-"""A user's own benchmark: an ordered, owner-only collection of their forks.
-Not a publication: forks have no upstream source, converter or licence to pin."""
+"""A user's own benchmark: an ordered, owner-only collection of exact task versions.
+Member tasks retain their provenance and licence records."""
 
 from __future__ import annotations
 

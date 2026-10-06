@@ -1,4 +1,4 @@
-"""Custom benchmarks: owner-only collections of the owner's own forks.
+"""Custom benchmarks: owner-only collections of the owner's exact task versions.
 Every read and write goes through `load_owned`, so a foreign id reads as missing."""
 
 from __future__ import annotations

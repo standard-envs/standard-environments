@@ -231,6 +231,7 @@ def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
             JobSubmission.kind == HARBOR_RUN_KIND,
             exact_member,
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
         )
         .correlate(CanonicalDatasetPublication)

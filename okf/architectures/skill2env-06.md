@@ -9,7 +9,7 @@ sources:
 verified:
   by: "codex/skill2env"
   at: "2026-10-05T17:26:14Z"
-  method: "Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
+  method: "PR 683 feedback: read the changed record, visibility, retention and readiness paragraphs against their services and migration. The before-fix PostgreSQL cases failed; 356 affected API tests and four migration chain, round-trip and ORM-drift checks pass locally. Hosted acceptance is not attested. Earlier: Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -19,6 +19,9 @@ covers:
   - "services/api/src/ge_api/db/tables/run_purges.py"
   - "services/api/src/ge_api/services/run_purge.py"
   - "services/api/tests/test_skill2env_evidence.py"
+  - "services/api/tests/test_skill2env_683_feedback.py"
+  - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/services/dataset_leaderboard.py"
   - "services/api/migrations/versions/20261001_skill2env.py"
   - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
@@ -39,7 +42,7 @@ covers:
   - "services/api/tests/test_no_local_task_data.py"
 ---
 
-The migration persists source snapshots, conversion progress and exact task-version origins. Database guards retain private lineage until explicit security approval. Services validate the owner-selected credential and stored CLI model list before admission; trusted receipts import immutable private drafts. Benchmark membership pins the owned version.
+This layer supplies records and services; owner routes and worker dispatch are later stack layers. It does not yet admit generated draft source builds. The migration persists source snapshots, conversion progress and exact task-version origins. Database guards retain private lineage until explicit security approval. Services validate the owner-selected credential and stored CLI model list before admission; trusted receipts import immutable private drafts. Benchmark membership pins the owned version.
 
 Validation receipts use the bounded storage port and verify their content address before import. An adapter-specific whole-object reader is not required.
 
@@ -47,7 +50,7 @@ Forking and owned-version append share ordinal allocation and member persistence
 
 Failed and infrastructure-failed revalidation preserve their reason without renewing the task origin. Owner deletion extends the existing hashed-token preview table with a nullable owner scope. Admin previews retain null scope; each owner keeps at most five previews within the existing global limit. Migration round-trip and ORM drift checks run against a local test database.
 
-The owner lock and active-conversion check precede native preflight refresh, so a refused second request cannot rotate a running creator's credential. Creation and exact-version revalidation share queued request persistence and the active-owner guard. Downgrade refuses to remove containment when task origins exist. API configuration exposes the converter defaults and compressed upload limit.
+The owner lock and active-conversion check precede native preflight refresh, so a refused second request cannot rotate a running creator's credential. Creation and exact-version revalidation share queued request persistence and the active-owner guard. Downgrade locks all conversion tables and purge previews before checking for retained data. It refuses while any source, generation, task origin, share request or owner-scoped preview exists. API configuration exposes the converter defaults and compressed upload limit.
 
 The benchmark append endpoint ships its generated OpenAPI contract in this layer.
 Its documentation links to this note so intermediate revisions have no missing target.
@@ -57,3 +60,7 @@ Exact-version benchmark append validates task ownership against the benchmark ow
 Forks with generated lineage remain private drafts with a new unapproved origin, even when the parent has security approval and accepted review state. Ordinary accepted task forks retain their existing state inheritance. Database publication guards stay unchanged; generated fork approval is never copied from the parent.
 
 After rebasing onto main, revision `2ea34cde8901` follows `d3f4a7b9c015`, preserving main's runner and sampling migrations in one linear chain. The runtime readiness head remains `2ea34cde8901`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
+
+Revalidation refuses a foreign owner's immutable source before queueing a job. Same-owner revalidation remains credential-free. Local conversion readiness uses the configured digest-pinned egress sidecar as well as the Codex image.
+
+Unapproved generated runs remain owner-only. Explicit security approval restores ordinary task/run visibility rules; private tasks remain private. Grade completeness is independent of retention, so an owner's explicit graded purged-history request still returns audit rows. Public projections and benchmark run counts continue to exclude purged jobs.

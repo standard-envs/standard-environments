@@ -59,6 +59,8 @@ def _invalidate_trial_stream_authorization_for_write(
 
 def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
+    # Generated imports commit their private task and origin in one transaction.
+    # Other sessions cannot read the intermediate row; triggers guard publication.
     if principal is None:
         return Task.visibility == TaskVisibility.BENCHMARK
     if principal.is_admin:
@@ -119,7 +121,10 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
         sa.and_(
             Task.task_id == Trial.task_id,
             ~sa.exists()
-            .where(Skill2EnvTaskOrigin.task_id == Trial.task_id)
+            .where(
+                Skill2EnvTaskOrigin.task_id == Trial.task_id,
+                Skill2EnvTaskOrigin.security_approved_at.is_(None),
+            )
             .correlate(Trial),
             public_task_clause(),
         )

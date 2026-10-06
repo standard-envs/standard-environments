@@ -24,7 +24,10 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     A visitor (None) sees only completed, graded runs of benchmark tasks."""
     generated = (
         sa.exists()
-        .where(Skill2EnvTaskOrigin.task_id == JobSubmission.task_id)
+        .where(
+            Skill2EnvTaskOrigin.task_id == JobSubmission.task_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
         .correlate(JobSubmission)
     )
     if principal is None:
@@ -36,6 +39,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             )
             .correlate(JobSubmission),
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
             ~generated,
         )
     if principal.is_admin:
@@ -70,6 +74,7 @@ def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.task_id == Task.task_id,
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
         )
         .correlate(Task)

@@ -550,7 +550,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   remote lane keeps no folder on any host, so a batch job has no local step.
 - **A purged run is hidden, not gone from the database; its tree is meant to be
   gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
-  unless `include_purged=true`, and `RunRead.purged_at` tells them apart. Run
+  unless `include_purged=true`, including when `graded_only=true`; grade completeness
+  does not imply retention. Public projections and benchmark counts still exclude
+  purged jobs, and `RunRead.purged_at` tells audit rows apart. Run
   groups still count the job, so a group's attempt history and totals do not
   change. `run_outputs.phase_output_digests` returns nothing for a job whose
   `purged_at` is set (459) -- the one rule both `job_output_reference` (trial

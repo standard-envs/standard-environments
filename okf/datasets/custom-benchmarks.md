@@ -1,7 +1,7 @@
 ---
 type: dataset
 title: "Custom Benchmarks and One-Step Forks"
-description: "Private, user-owned benchmarks built from forked tasks: the fork path, image inheritance, private saves, membership, and runs over them."
+description: "Private, user-owned benchmarks of exact owned task versions: the fork path, image inheritance, private saves, membership, and runs over them."
 resource: "services/api/src/ge_api/services/custom_benchmarks.py"
 tags:
   - dataset
