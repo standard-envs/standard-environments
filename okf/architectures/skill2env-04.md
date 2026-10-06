@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
-  by: "codex/skill2env-portfolio-api"
-  at: "2026-10-06T06:42:48Z"
-  method: "Static readiness follow-up (2026-10-06): compared shared settings and owner admission with both selected runners, including exact local environment and Artifact Registry host matching. Eight casing and sixteen registry regressions fail before and pass after; all 440 affected API and 58 settings/runner tests pass. Dynamic inspection remains runner-owned. No VM launch or hosted acceptance."
+  by: "codex/skill2env-phase-admission"
+  at: "2026-10-06T21:30:00Z"
+  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -55,7 +55,7 @@ Artifact Registry sidecars require the matching Docker login host during readine
 
 Skill2Env requests version-add rights only for its generation identity on the job-owned secret. Existing secret clients retain accessor-only defaults. Reconciliation reports malformed managed secret IDs as foreign resources and preserves them for operator review.
 
-Mock regressions cover these boundaries without cloud resources or credentials. Shared estate admission and hosted acceptance remain unimplemented; local phase tests cannot establish either.
+Mock regressions cover these boundaries without cloud resources or credentials. The worker now binds shared job admission and image preparation. Hosted acceptance still requires a real conversion through the app; local phase tests do not establish it.
 
 Both phase launches ship worker wheels through `GcpBatchClients.tree_cas` and set `CODE_STORE_ENV` to `gs://{settings.storage.bucket}`, matching the ordinary Batch runner. Task trees use the same shared CAS bucket. Control records remain in the Batch bucket under `skill2env/control/<job>/`. The two-phase regression uses distinct CAS stores and checks actual wheel bytes in the shared store and their absence from the Batch store.
 
@@ -69,7 +69,7 @@ Cancellation has a separate durable marker that stale handle writes cannot erase
 
 Readiness requires the configured registry login for private Codex child images. Trusted operator images may use another Codex release; the upstream version pin covers the default generated image. Revalidation follows the inventory path independently of the generated task name. Login release journals reconciliation before deletion, so a lost deletion acknowledgement can retry without rereading the deleted secret.
 
-The owner retained existing run isolation and shared phase identities for the current single-owner exploratory deployment. Only the trusted host receives that identity; generated workloads have enforced network isolation without cloud credentials or a Docker socket. Future multi-user runs still require owner-scoped authority through GE's run integration. This decision adds no IAM integration or provisioning; hosted admission remains unbound. A compromised-host scenario is distinct from a demonstrated sandbox access path.
+The owner retained existing run isolation and shared phase identities for the current single-owner exploratory deployment. Only the trusted host receives that identity; generated workloads have enforced network isolation without cloud credentials or a Docker socket. Future multi-user runs still require owner-scoped authority through GE's run integration. This decision adds no IAM integration or provisioning. The worker binds hosted admission to the existing claimed job and shared VM ceiling. A compromised-host scenario is distinct from a demonstrated sandbox access path.
 
 The fake-login Docker control uses an owned offline network container, matching the enforced creator namespace; setup and cleanup commands pass through the inference probe unchanged. Direct, symlink and procfs credential reads are denied, workspace writes remain usable, and both owned containers are removed. This control invokes no model or cloud API.
 
@@ -90,3 +90,5 @@ Both phase account settings reuse the runner-builder service-account email patte
 Polls waiting on a running VM or owner-login reconciliation return progress without rewriting the phase journal. Delayed provider replies therefore cannot erase a later phase transition or terminal validation result. Controlled overlapping-poll regressions cover both paths; ordinary workflow polling remains sequential, while Temporal heartbeat retries can overlap before an old worker receives cancellation.
 
 Owner intake, generation, revalidation and tool configuration share the runner's static readiness settings through `Settings.skill2env_missing()`. Hosted settings require both the private Batch network and subnetwork and matching Artifact Registry sidecar and Codex image hosts before source I/O or quota admission. Docker intake keeps the local runner's exact lowercase environment boundary. Dynamic image inspection and the trusted phase-admission callback remain runner checks.
+
+Generation and validation register their existing trusted host images with GE runner preparation. The worker selects a separate policy for each phase and checks the selected immutable image again before Batch creation. Wheel staging continues through the shared task CAS. Generated Harbor task images and verifier isolation are unchanged.

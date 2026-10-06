@@ -29,6 +29,8 @@ class TaskCreationPlugin:
         JobRunner | None,
     ]
     environment_resolver: Callable[[Settings], str] | None = None
+    runner_module: str | None = None
+    runner_images: tuple[tuple[str, str], ...] = ()
 
     def execution_environment(self, settings: Settings) -> str:
         """Resolve the operator's backend or retain the registered default."""
@@ -37,6 +39,19 @@ class TaskCreationPlugin:
             if self.environment_resolver
             else self.environment
         )
+
+    def image_references(self, settings: Settings) -> tuple[str, ...]:
+        """Read only the operator's registered phase-image settings."""
+        configured = getattr(settings, self.plugin_id, None)
+        return tuple(
+            reference
+            for _, field in self.runner_images
+            if (reference := getattr(configured, field, None))
+        )
+
+    def image_policy_key(self, phase: str) -> str:
+        """Namespace the registered phase within its shared execution lane."""
+        return f"{self.environment}/{self.plugin_id}/{phase}"
 
 
 def task_creation_plugins() -> tuple[TaskCreationPlugin, ...]:

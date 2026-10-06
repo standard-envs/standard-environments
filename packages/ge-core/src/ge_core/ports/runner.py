@@ -19,6 +19,7 @@ plumbing differ. That is the whole reason the GCP move is cheap.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -223,6 +224,17 @@ class JobRunner(Protocol):
         Harbor's model, stored verbatim in jsonb and indexed on promoted
         columns. Do not shred it here.
         """
+        ...
+
+
+@runtime_checkable
+class RunnerPhaseAdmission(Protocol):
+    """A phased runner accepts job-local authority from the durable worker."""
+
+    def for_phase_admission(
+        self, admit: Callable[[UUID], Awaitable[None]]
+    ) -> JobRunner:
+        """Return a job-local runner that checks its reservation before launch."""
         ...
 
 

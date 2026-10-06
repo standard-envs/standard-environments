@@ -1747,7 +1747,7 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
     monkeypatch.setattr(worker_service, "ingest_job_result", spy)
     runner = FakeRunner(result=job_result([trial_result()]))
     service = make_service(session, runner, worker_settings)
-    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
@@ -5045,7 +5045,7 @@ async def test_a_finished_job_has_no_runner_output_for_the_worker_to_discard(
     service = make_service(
         session, runner, worker_settings, trial_watcher=RecordingTrialWatcher()
     )
-    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
@@ -5259,7 +5259,7 @@ async def test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succee
         storage=storage,
         trial_watcher=RecordingTrialWatcher(),
     )
-    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
@@ -5309,7 +5309,7 @@ async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
         storage=storage,
         trial_watcher=RecordingTrialWatcher(),
     )
-    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
@@ -5336,7 +5336,7 @@ async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     runner = FakeRunner(result=job_result([trial_result()]))
     watcher = RecordingTrialWatcher()
     service = make_service(session, runner, worker_settings, trial_watcher=watcher)
-    monkeypatch.setattr(service, "_runner_for", lambda job: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda job, **kwargs: runner)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None

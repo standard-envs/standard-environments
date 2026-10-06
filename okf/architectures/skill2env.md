@@ -10,9 +10,9 @@ sources:
   - resource: "services/api/src/ge_api/services/skill2env.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-01T17:24:03Z"
-  method: "Read against the source intake, conversion adapter, runner, worker, migration, portfolio APIs, and web components; focused adapter and portfolio tests. Live GCP acceptance and deployment are pending."
+  by: "codex/skill2env-phase-admission"
+  at: "2026-10-06T21:39:11Z"
+  method: "Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -40,6 +40,107 @@ covers:
 ---
 
 # Skill2Env private task conversion
+
+## What the tool does
+
+Skill2Env uses a creator agent to turn a skill into a runnable Harbor task. The
+skill supplies the workflow and standards. The task supplies a concrete project
+or other starting material, an assignment, and a grader. GE adapts
+[NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env) and retains its
+license and attribution.
+
+Local Docker conversions and real solver trials have been exercised; the
+[README's dated evidence](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
+records the projects, commits, scores and limitations. Hosted GCP conversion
+still needs live acceptance. Passing unit tests does not establish that path.
+The generated draft receipt currently permits local Docker execution; GCP
+submission does not receive that unreviewed-task exception.
+
+## Inputs and the project-commit gap
+
+The GE form currently takes a skill, a saved Codex login, and generation options.
+A skill can be one Markdown file or a folder with supporting files. A GitHub
+skill is frozen at a commit. That commit identifies the **skill's source**, not
+the project the solver will work on.
+
+**The GE form does not currently accept a target project repository and commit.**
+Its planner recommends starting material, including real public repositories;
+the creator obtains and bundles that material. A user cannot currently require
+the app to use their own codebase at a selected commit.
+
+The separate local Skill2Env plugin accepts `--project <checkout>` and
+`--revision <commit>`. Its preparation helper resolves the commit SHA, snapshots
+tracked files with `git archive`, records an archive hash, and excludes working
+tree edits. The host agent then authors the task from that frozen project. Adding
+this project input to the GE form and generation request remains work to do.
+
+## How a conversion becomes a task
+
+1. **Snapshot the skill.** GE retains the selected skill and its supporting files
+   without running them during intake.
+2. **Plan the assignment.** The planner reads the skill, selects a workflow and
+   recommends concrete starting material. One skill can produce up to eight
+   task variants; set the task limit to one for a small exploratory conversion.
+3. **Author the task.** A creator agent writes the instructions, project files,
+   agent/world Dockerfile, separate grader Dockerfile, verifier and reference
+   solution. These files are newly authored task output; the user does not need
+   to provide the task Dockerfiles.
+4. **Build and validate.** The validator checks the candidate, pins image inputs,
+   builds through GE's source builder, and runs Harbor Oracle and NOP trials.
+   Oracle must pass and NOP must score zero. Failed candidates are retained as
+   diagnostics and do not become portfolio tasks.
+5. **Retain the exact version.** The trusted importer saves accepted task bytes
+   and validation receipts as an owned private draft. The owner can inspect it,
+   run a normal solver trial, or add that version to a custom benchmark.
+
+A typical generated task has this layout:
+
+```text
+task/
+  instruction.md
+  task.toml
+  environment/
+    Dockerfile          # agent/world image
+    project/            # bundled starting project
+  tests/
+    Dockerfile          # separate grader image
+    test.sh
+    ...                 # verifier and private reference data
+  solution/
+    solve.sh
+```
+
+The creator places the project in the environment build context and writes the
+Dockerfile to copy it into the solver's workspace and install its dependencies.
+The grader gets the retained solver outputs through Harbor's artifact contract;
+private answers stay in the grader. Conversion creates these files once. Later
+trials execute the retained task version rather than regenerate it.
+
+Oracle/NOP prove setup and grading controls. They do not prove review quality,
+real-agent success or a benefit from supplying the skill. Those claims require
+real solver evidence against the unchanged task. The generated task uses the
+normal Harbor environment and grader contract; the conversion host is the
+machine that authors and validates that task.
+
+## Enablement and background checks
+
+The stack operator enables the tool with this line in the stack's `.env`, then
+restarts the API and worker:
+
+```dotenv
+GE_SKILL2ENV__ENABLED=true
+```
+
+This is the feature switch. Backend images and runtime configuration belong to
+[local setup](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#local-conversion)
+and the [hosted runtime](../../infra/gcpbatch/skill2env-runtime.md).
+
+The worker checks creation-runner readiness only for a job waiting for admission
+on that tool's selected backend. An idle tool makes no readiness probe. Active
+conversion status checks collect progress and completion; closing the tile does
+not cancel that work. See [worker integration](skill2env-09.md).
+
+## Implementation details and retained validation history
 
 My Tasks includes a collapsed Skill2Env tile. Clicking it opens the conversion
 form for public GitHub URLs, ZIP uploads, and a
@@ -109,8 +210,8 @@ its secret before a fresh validation VM starts under a distinct service account.
 Malformed, too-short, or foreign-account rotation never replaces saved auth or
 blocks terminal cleanup. The native refresh sweep excludes credentials attached
 to active conversions. Reconciliation retains foreign deployment jobs and secrets.
-Validation receives no model credential. Phase-scoped IAM prevents generation
-from writing trusted validation receipts.
+Validation receives no model credential. Hosted IAM restrictions on validation
+receipt writes remain a live deployment acceptance check.
 
 The validator freezes public image dependencies and uses GE's isolated source
 builder through Harbor. Task agent, verifier, and environment networks are denied.

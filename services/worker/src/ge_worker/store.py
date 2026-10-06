@@ -48,8 +48,17 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+from ge_worker.runner_policy import RUNNER_IMAGE_POLICY_KEY
 
 DEFAULT_KIND = "harbor_run"
+
+
+def runner_policy_selector() -> Any:
+    """Use the worker-recorded phase namespace or the historical lane key."""
+    return sa.func.coalesce(
+        JobSubmission.harbor_job_config[RUNNER_IMAGE_POLICY_KEY].as_string(),
+        JobSubmission.environment,
+    )
 
 
 def claim_readiness_conditions(
@@ -84,7 +93,7 @@ def claim_readiness_conditions(
                 JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
                 *[
                     sa.and_(
-                        JobSubmission.environment == environment,
+                        runner_policy_selector() == environment,
                         JobSubmission.runner_image_workflow_id == workflow_id,
                     )
                     for environment, workflow_id in runner_requests.items()

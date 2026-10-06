@@ -400,7 +400,11 @@ def dataset_workflow_client(
 
 def configure_runner_publications(services: Services) -> None:
     """Bind remote adoption to the deployment's existing trusted Temporal authority."""
-    for runner in [services.runner, *services.runners.values()]:
+    for runner in [
+        services.runner,
+        *services.runners.values(),
+        *getattr(services, "kind_runners", {}).values(),
+    ]:
         # VM adapters declare this capability as None; ordinary runners omit it.
         # False skips unsupported runners and preserves any supplied verifier.
         if getattr(runner, "publication_verifier", False) is None:

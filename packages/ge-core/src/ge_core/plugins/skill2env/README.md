@@ -4,6 +4,11 @@ Skill2Env converts an external agent skill into a Harbor task: an instruction,
 project or other working environment, verifier, rubric, and reference solution.
 Harbor then runs an agent against that task and grades its output.
 
+The [OKF walkthrough](../../../../../../okf/architectures/skill2env.md#what-the-tool-does)
+explains the inputs, Dockerfile authoring, validation and saved portfolio task.
+The app currently accepts the skill but has no target-project-and-commit input;
+the standalone local plugin can snapshot a supplied checkout at a commit.
+
 The converter is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
 pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. NVIDIA's Apache-2.0 license
 and notices remain in [_upstream](./_upstream/). Imported skills and project assets

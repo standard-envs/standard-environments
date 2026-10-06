@@ -105,7 +105,7 @@ def preparation(monkeypatch):
     monkeypatch.setattr(
         service, "_selected_runner_policy", AsyncMock(return_value=policy)
     )
-    monkeypatch.setattr(service, "_runner_for", lambda _: runner)
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
     monkeypatch.setattr(service, "_runner_images_client", lambda: client)
     monkeypatch.setattr(
         GcpBatchRunner, "runner_image_request", lambda *_: request, raising=False

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import re
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -27,15 +30,31 @@ from ge_core.gcp_batch.client import (
     BatchJobRequest,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
 from ge_core.plugins.skill2env.contracts import (
     MAX_VARIANTS,
     PROGRESS_STATUSES,
     GenerationInput,
     GenerationResult,
 )
+from ge_core.plugins.skill2env.plugin import PLUGIN
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest, worker_runner_contract_digest
+from ge_core.runner_images import (
+    PublicationVerifier,
+    RunnerImageRequest,
+    RunnerPreparationFailed,
+    RunnerPreparationPending,
+    build_request,
+    checkpoint_runner_preparation,
+    compatible_publication,
+    expected_entrypoint,
+    prepare_before_launch,
+    probe_failed,
+    provider_reason,
+    repository_of,
+)
 
 SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
 MAX_GCP_AUTH_BYTES = 64 * 1024
@@ -93,7 +112,173 @@ class Skill2EnvGcpRunner:
         self._clients = clients
         self._code = code or RunnerCode()
         self._admit_phase = admit_phase
+        self._admit_job: Callable[[UUID], Awaitable[None]] | None = None
         self._egress_sidecar_image: str | None = None
+        self._phase = "generation"
+        self._job_id: UUID | None = None
+        self._image_probe_owner = self
+        self._admit_image: Callable[[UUID, str, str], Awaitable[None]] | None = None
+        self._prepared_runner_image: str | None = None
+        self._launch_runner_image: ContextVar[tuple[UUID | None, str, str] | None] = (
+            ContextVar("skill2env_phase_runner_image", default=None)
+        )
+        self.publication_verifier: PublicationVerifier | None = None
+
+    @property
+    def runner_image_reference(self) -> str:
+        """Return the configured image authority for this conversion phase."""
+        setting = dict(PLUGIN.runner_images)[self._phase]
+        return str(getattr(self.settings.skill2env, setting) or "")
+
+    @property
+    def runner_image_policy_key(self) -> str:
+        """Keep phase selections separate from the ordinary Harbor runner policy."""
+        return PLUGIN.image_policy_key(self._phase)
+
+    @property
+    def runner_image_probe_key(self) -> tuple[int, str, str, int]:
+        """Share a configured phase's queued probe across its job-local copies."""
+        return (
+            id(self._image_probe_owner),
+            self._phase,
+            self.runner_image_reference,
+            id(self.publication_verifier),
+        )
+
+    def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        """Request the conversion bootstrap within this phase's repository."""
+        return build_request(PLUGIN.plugin_id, self.runner_image_reference)
+
+    def for_preparation(
+        self, external_ref: str | None, config: dict[str, Any]
+    ) -> Skill2EnvGcpRunner:
+        """Select the durable phase or the frozen validation-only request."""
+        candidate = copy(self)
+        state = (
+            ConversionHandle.model_validate_json(external_ref) if external_ref else None
+        )
+        request = config.get(PLUGIN.plugin_id, {})
+        candidate._phase = (
+            state.phase
+            if state
+            else "validation"
+            if request.get("revalidate_task_id") is not None
+            else "generation"
+        )
+        candidate._job_id = (
+            state.job_id
+            if state
+            else UUID(str(request["job_id"]))
+            if request.get("job_id")
+            else None
+        )
+        candidate._prepared_runner_image = None
+        return candidate
+
+    def runner_image_profiles(self) -> dict[str, Skill2EnvGcpRunner]:
+        """Expose each registered phase for control-holder policy selection."""
+        profiles = {}
+        for phase, setting in PLUGIN.runner_images:
+            if not getattr(self.settings.skill2env, setting):
+                continue
+            candidate = copy(self)
+            candidate._phase = phase
+            profiles[candidate.runner_image_policy_key] = candidate
+        return profiles
+
+    def for_runner_image(self, reference: str) -> Skill2EnvGcpRunner:
+        """Pin only this launch adapter without editing the operator settings."""
+        candidate = copy(self)
+        candidate._prepared_runner_image = reference
+        return candidate
+
+    def select_runner_image(self, reference: str) -> None:
+        """Carry this task's verified image across phase-preparation awaits."""
+        self._launch_runner_image.set((self._job_id, self._phase, reference))
+
+    def for_runner_image_admission(
+        self, admit: Callable[[UUID, str, str], Awaitable[None]]
+    ) -> Skill2EnvGcpRunner:
+        """Bind the final SQL image fence without changing the shared factory."""
+        candidate = copy(self)
+        candidate._admit_image = admit
+        return candidate
+
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
+        """Freshly inspect an exact pin or adopt a matching signed publication."""
+        configured = self.runner_image_reference
+        selected = reference or self._prepared_runner_image or configured
+        images = (await self._clients()).images
+        fresh = getattr(images, "fresh_digest_for", None)
+        if images is None or fresh is None:
+            return ["skill2env_probe_failed: fresh image inspection unavailable"], None
+        try:
+            digest = await fresh(selected)
+            contract = await asyncio.to_thread(worker_runner_contract_digest)
+            if not contract:
+                raise ImageResolveError("worker runner contract unavailable")
+            reason = await provider_reason(
+                images, digest, PLUGIN.plugin_id, refresh=True
+            )
+            if (
+                reason is None
+                and image_contract_digest(await images.labels_for(digest)) != contract
+            ):
+                reason = (
+                    f"runner_image_behind_contract: {digest} differs from {contract}"
+                )
+            if (
+                reason is None
+                and digest != configured
+                and (
+                    self.publication_verifier is None
+                    or not await self.publication_verifier(
+                        PLUGIN.plugin_id, repository_of(configured), contract, digest
+                    )
+                )
+            ):
+                reason = (
+                    f"runner_image_unverified: {digest} "
+                    "has no trusted signed publication"
+                )
+            if reason is None:
+                return [], digest
+        except ImageMissingError:
+            reason = f"runner_image_missing: {selected}"
+        except (ImageResolveError, ValueError) as exc:
+            return [f"skill2env_probe_failed: {exc}"], None
+        if reference is None:
+            try:
+                replacement = await compatible_publication(
+                    images,
+                    configured,
+                    PLUGIN.plugin_id,
+                    publication_verifier=self.publication_verifier,
+                    refresh=True,
+                )
+            except (ImageResolveError, ValueError) as exc:
+                return [f"skill2env_probe_failed: {exc}"], None
+            if replacement is not None:
+                return [], replacement
+        return [reason], None
+
+    def for_phase_admission(
+        self, admit: Callable[[UUID], Awaitable[None]]
+    ) -> Skill2EnvGcpRunner:
+        """Bind job-local authority without changing the shared runner."""
+
+        async def admit_request(request: BatchJobRequest) -> None:
+            """Recheck the named job before creating its phase VM."""
+            await admit(UUID(request.labels["ge-job-id"]))
+            if self._admit_phase is not None:
+                await self._admit_phase(request)
+
+        runner = copy(self)
+        runner._admit_phase = admit_request
+        runner._admit_job = admit
+        return runner
 
     async def ensure_ready(self) -> None:
         """Refuse unconfigured images or isolation before consuming capacity."""
@@ -130,17 +315,15 @@ class Skill2EnvGcpRunner:
         self._egress_sidecar_image = sidecar
         # Trusted operator images may intentionally use another Codex release;
         # the upstream version pin applies to the default generated child image.
+        if self._admit_image is not None:
+            return
         for image in {
             self.settings.skill2env.generator_image,
             self.settings.skill2env.validation_image,
         }:
             assert image is not None
             entrypoint = await c.images.entrypoint_for(image)
-            if entrypoint != [
-                "python",
-                "/opt/ge/runner_bootstrap.py",
-                "ge_core.plugins.skill2env.runtime",
-            ]:
+            if entrypoint != expected_entrypoint(PLUGIN.plugin_id):
                 raise ValueError("Skill2Env image has the wrong runner entrypoint")
             expected = worker_runner_contract_digest()
             if (
@@ -256,6 +439,8 @@ class Skill2EnvGcpRunner:
         request = GenerationInput.model_validate(spec.harbor_job_config["skill2env"])
         if request.job_id != spec.job_id or request.owner_id != spec.submitted_by:
             raise ValueError("Skill2Env request ownership mismatch")
+        if self._admit_job is not None:
+            await self._admit_job(spec.job_id)
         auth = spec.credential.env.get("CODEX_AUTH_JSON") if spec.credential else None
         if request.revalidate_task_id is None:
             if not auth or spec.judge_credential or spec.gateway_runtime:
@@ -351,6 +536,8 @@ class Skill2EnvGcpRunner:
         await self._apply_auth_completion(state)
         if state.cancel_requested:
             return
+        if self._admit_job is not None:
+            await self._admit_job(state.job_id)
         remaining = self.settings.skill2env.max_run_seconds - int(
             (datetime.now(UTC) - state.created_at).total_seconds()
         )
@@ -362,11 +549,36 @@ class Skill2EnvGcpRunner:
         # Rewriting the journal could hide a VM created by an earlier worker.
         if self._batch_name(state.job_id, state.phase) != state.batch_name:
             raise ValueError("Skill2Env launch location differs from persisted intent")
+        await checkpoint_runner_preparation(state.model_dump_json(), preparing=True)
+        await prepare_before_launch()
         await self.ensure_ready()
         c = await self._clients()
         s, g = self.settings.skill2env, self.settings.gcpbatch
         generation = state.phase == "generation"
-        image = s.generator_image if generation else s.validation_image
+        phase = self.for_preparation(state.model_dump_json(), {})
+        captured = self._launch_runner_image.get()
+        image = (
+            captured[2]
+            if captured is not None and captured[:2] == (state.job_id, state.phase)
+            else self._prepared_runner_image
+            if self._phase == state.phase
+            else None
+        )
+        if self._admit_image is not None and image is None:
+            raise RunnerPreparationPending("conversion phase image is not prepared")
+        image = image or phase.runner_image_reference
+        if self._admit_image is not None or self._prepared_runner_image is not None:
+            reasons, verified = await phase.inspect_runner_image(image)
+            if probe_failed(reasons) or any(
+                reason.startswith("runner_image_missing:") for reason in reasons
+            ):
+                raise RunnerPreparationPending(
+                    "phase image unavailable: " + "; ".join(reasons)
+                )
+            if reasons or verified != image:
+                raise RunnerPreparationFailed(
+                    "phase image refused: " + "; ".join(reasons)
+                )
         account = (
             s.generation_service_account if generation else s.validation_service_account
         )
@@ -427,6 +639,7 @@ class Skill2EnvGcpRunner:
             subnetwork=_subnetwork_path(g.subnetwork, g.region),
         )
         assert self._admit_phase is not None
+        await checkpoint_runner_preparation(state.model_dump_json(), preparing=False)
         await self._admit_phase(request)
         await self._apply_auth_completion(state)
         if state.cancel_requested:
@@ -442,6 +655,8 @@ class Skill2EnvGcpRunner:
         if self._batch_name(state.job_id, state.phase) != state.batch_name:
             raise ValueError("Skill2Env launch location differs from persisted intent")
         created_name = state.batch_name
+        if self._admit_image is not None:
+            await self._admit_image(state.job_id, phase.runner_image_policy_key, image)
         try:
             created_name = (await c.batch.create_job(request)).name
         except BatchJobExists as exc:
@@ -640,9 +855,20 @@ class Skill2EnvGcpRunner:
     async def cancel(self, handle: RunHandle) -> RunHandle:
         """Journal cancellation before sending it, and wait for proof the VM stopped."""
         state = await self._state(handle)
+        c = await self._clients()
+        if (
+            state.phase == "validation"
+            and not state.cancel_requested
+            and await self._phase_done(state.job_id, "validation")
+        ):
+            try:
+                view = await c.batch.get_job(state.batch_name)
+            except BatchJobMissing:
+                return await self.status(handle)
+            if view.state == "SUCCEEDED":
+                return await self.status(handle)
         state.cancel_requested = True
         await self._save(state)
-        c = await self._clients()
         with contextlib.suppress(BatchJobMissing):
             await c.batch.cancel_job(state.batch_name)
         return await self.status(self._handle(state))

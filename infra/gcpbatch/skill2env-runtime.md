@@ -1,6 +1,6 @@
 # Skill2Env isolated conversion runtime
 
-Hosted launches are unavailable until the estate wires shared Batch phase admission and completes the acceptance checks below.
+The worker binds hosted conversions to shared Batch admission and phase image preparation. Live acceptance through the app remains pending.
 `GE_SKILL2ENV__ENABLED=true` and `GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1` alone cannot enable them; the runner refuses an absent trusted admission callback before writing code, credentials or jobs.
 This adapter runs NVIDIA Research's [Skill2Env](https://github.com/NVlabs/Skill2Env) generation pipeline and GE's Harbor fork, with its upstream license and notices retained in `ge_core/plugins/skill2env/_upstream`.
 
@@ -30,7 +30,7 @@ A missing generation job alone does not permit login reconciliation or deletion:
 ## Isolation and resource policy
 
 The Batch adapter specifies a fresh private VM for each phase, normalising bare network and subnetwork names to Batch resource paths.
-Each launch requires a trusted admission callback; the production construction remains unbound pending shared capacity integration, so this delivery cannot launch hosted conversions.
+Each launch requires a trusted admission callback; the worker supplies it from the owned SQL job reservation and shared VM ceiling. Direct factory calls remain unbound and cannot launch hosted conversions.
 Only the trusted host adapter mounts the VM's Docker socket and host network; generated creator and Harbor workload containers have no socket, host namespace, or cloud credentials.
 The creator uses a Codex permission profile that extends workspace access and denies reads and writes to its native login directory; approval escalation is disabled.
 A startup probe uses fake login bytes and refuses conversion when the host cannot enforce that profile; the network root is created with mode 0700 before its public policy files.
@@ -54,8 +54,7 @@ Revalidation of an edited private version uses only the credential-free validati
 
 Confirm both phase identities can read shared CAS objects in a real conversion. Compare the Batch bucket's newest `sha256/` object before and after that run; no new wheel may appear there. Local tests check separate CAS stores and actual wheel bytes, but live read permissions and the no-new-object check remain pending.
 
-Wire the trusted phase-admission callback into the estate's shared capacity accounting and verify both phases against concurrent ordinary Batch jobs.
-Mock callbacks exercise launch ordering here; they do not establish quota pacing or hosted capacity admission.
+Verify both phases against concurrent ordinary Batch jobs. Database-backed tests exercise the production factory, owned reservation and phase image policy; they do not establish live quota pacing or hosted acceptance.
 
 Run a controlled GCP conversion using an owner Codex credential and verify standalone task execution and custom-benchmark membership with the same validated digest.
 Exercise generation cancellation, validation cancellation, uncertain create recovery, worker restart, partial failure, and private edited-version revalidation.
@@ -64,4 +63,4 @@ Verify that rotated login state updates only the unchanged owner credential and 
 Verify creator IAM cannot write a validation receipt and validator IAM cannot access the conversion secret, then confirm terminal and orphan cleanup.
 Local Docker and Harbor validation needs no cloud resources; do not apply feature-branch Terraform to the shared backend for development testing.
 On 2026-10-02, a branch apply created phase identities and IAM bindings before merge; the user took over GCP cleanup and further validation was restricted to local execution.
-Published phase and child images do not establish cloud acceptance; no Skill2Env Batch job was launched, and hosted enablement remains off.
+Published phase and child images do not establish cloud acceptance. The recorded local controls below do not prove a hosted Skill2Env conversion or attest the current operator enablement setting.

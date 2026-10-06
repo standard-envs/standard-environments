@@ -431,7 +431,9 @@ async def test_finished_image_job_does_not_read_current_policy_or_runner(
     row.status = RunStatus.SUCCEEDED
     await session.commit()
     monkeypatch.setattr(
-        service, "_runner_for", lambda *_: pytest.fail("finished runner lookup")
+        service,
+        "_runner_for",
+        lambda *_, **kwargs: pytest.fail("finished runner lookup"),
     )
 
     async def forbidden(*args):
