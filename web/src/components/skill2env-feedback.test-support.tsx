@@ -50,6 +50,11 @@ export const generation: skillApi.SkillGeneration = {
   error: null,
 };
 
+/** Matches the bounded owner-history response emitted by the API. */
+export function generationPage(items: skillApi.SkillGeneration[]): skillApi.SkillGenerationPage {
+  return { items, total: items.length, limit: 50, offset: 0 };
+}
+
 /** Gives each render an isolated owner query cache without automatic retries. */
 export function renderSection(userId = "owner", canWrite = true) {
   const client = new QueryClient({
@@ -77,7 +82,7 @@ export function defaultMocks() {
     items: [{ path: source.skill_path, name: source.name, description: source.description, license: source.license, source_url: source.source_url, source_revision: source.source_revision! }],
     total: 1,
   });
-  vi.spyOn(skillApi, "fetchSkillGenerations").mockResolvedValue([]);
+  vi.spyOn(skillApi, "fetchSkillGenerations").mockResolvedValue(generationPage([]));
   vi.spyOn(skillApi, "fetchSkillSharingRequests").mockResolvedValue([]);
   vi.spyOn(skillApi, "previewSkillSource").mockResolvedValue([source]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([credential]);

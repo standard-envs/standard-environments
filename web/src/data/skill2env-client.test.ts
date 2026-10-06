@@ -25,9 +25,12 @@ describe("Skill2Env API boundary", () => {
         options: { model: "gpt-5.6-sol", reasoning_effort: "high", max_tasks_per_skill: 1 },
         candidates: [], created_at: "2026-10-01T12:00:00Z", updated_at: "2026-10-01T12:00:00Z", error: null,
       }],
+      total: 51, limit: 50, offset: 50,
     }))));
-    const rows = await fetchSkillGenerations();
-    expect(rows[0].source.source_id).toBe("owned-source");
+    const rows = await fetchSkillGenerations(50);
+    expect(rows.items[0].source.source_id).toBe("owned-source");
+    expect(rows).toMatchObject({ total: 51, limit: 50, offset: 50 });
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("offset=50&limit=50"), expect.objectContaining({ cache: "no-store" }));
   });
   it("posts ZIP bytes without wrapping archives in JSON or leaking a filename", async () => {
     const fetch = vi

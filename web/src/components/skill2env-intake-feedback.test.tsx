@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as skillApi from "@/data/skill2env-client";
-import { credential, defaultMocks, generation, renderSection, source } from "./skill2env-feedback.test-support";
+import { credential, defaultMocks, generation, generationPage, renderSection, source } from "./skill2env-feedback.test-support";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -140,7 +140,7 @@ it.each(["success", "refusal"])("does not mask a confirmed %s or strand inputs w
 
 it("retains entered inputs and keeps active-generation polling through close and reopen", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([generation]);
+  vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([generation]));
   const cancel = vi.spyOn(skillApi, "cancelSkillGeneration").mockResolvedValue();
   const user = userEvent.setup();
   const { client } = renderSection();
@@ -152,10 +152,10 @@ it("retains entered inputs and keeps active-generation polling through close and
   await user.click(screen.getByRole("button", { name: "Close Skill2Env" }));
   expect(search).not.toBeVisible();
   const completed = { ...generation, status: "succeeded", stage: "completed" };
-  vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([completed]);
+  vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([completed]));
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(skillApi.fetchSkillGenerations).toHaveBeenCalledTimes(2);
-  expect(client.getQueryData(["skill2env", "generations", "owner"])).toEqual([completed]);
+  expect(client.getQueryData(["skill2env", "generations", "owner"])).toEqual({ pages: [generationPage([completed])], pageParams: [0] });
   await user.click(screen.getByRole("button", { name: "Open Skill2Env" }));
   expect(search).toBeVisible();
   expect(search).toHaveValue("code-review");

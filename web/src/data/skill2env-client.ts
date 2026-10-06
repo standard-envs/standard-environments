@@ -43,6 +43,12 @@ const generationSchema = z.object({
   updated_at: z.string(),
   error: z.string().nullable(),
 });
+const generationPageSchema = z.object({
+  items: z.array(generationSchema),
+  total: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
 const hubPageSchema = z.object({
   items: z.array(
     z.object({
@@ -58,6 +64,7 @@ const hubPageSchema = z.object({
 });
 export type SkillSource = z.infer<typeof sourceSchema>;
 export type SkillGeneration = z.infer<typeof generationSchema>;
+export type SkillGenerationPage = z.infer<typeof generationPageSchema>;
 export type SkillCandidate = z.infer<typeof candidateSchema>;
 export type SkillHubPage = z.infer<typeof hubPageSchema>;
 export interface GenerationSubmission {
@@ -151,13 +158,14 @@ export async function previewSkillSource(
   return z.object({ items: z.array(sourceSchema) }).parse(payload).items;
 }
 
-/** Reads the owner's durable generations, including partial results after navigation. */
+/** Reads one owner-scoped history page without discarding its pagination metadata. */
 export async function fetchSkillGenerations(
+  offset = 0,
   signal?: AbortSignal,
-): Promise<SkillGeneration[]> {
-  return z
-    .object({ items: z.array(generationSchema) })
-    .parse(await skillJson("/skill2env/generations", { signal })).items;
+): Promise<SkillGenerationPage> {
+  return generationPageSchema.parse(
+    await skillJson(`/skill2env/generations?offset=${offset}&limit=50`, { signal }),
+  );
 }
 
 /** Reads one owned generation so exact-version validation can report durable progress. */

@@ -16,6 +16,7 @@ import * as benchmarkApi from "@/data/custom-benchmarks-client";
 import * as skillApi from "@/data/skill2env-client";
 import { LISTING_POLL_MS } from "@/lib/harness-versions";
 import { Skill2EnvSection } from "./skill2env-section";
+import { generationPage } from "./skill2env-feedback.test-support";
 
 const source: skillApi.SkillSource = {
   source_id: "source-1",
@@ -98,7 +99,7 @@ function defaultMocks() {
     ],
     total: 1,
   });
-  vi.spyOn(skillApi, "fetchSkillGenerations").mockResolvedValue([]);
+  vi.spyOn(skillApi, "fetchSkillGenerations").mockResolvedValue(generationPage([]));
   vi.spyOn(skillApi, "fetchSkillSharingRequests").mockResolvedValue([]);
   vi.spyOn(skillApi, "previewSkillSource").mockResolvedValue([source]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([credential]);
@@ -173,9 +174,9 @@ describe("Skill2Env portfolio conversion", () => {
   });
 
   it("cannot reuse history while a source preview is pending", async () => {
-    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([
+    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([
       { ...generation, status: "succeeded", stage: "complete" },
-    ]);
+    ]));
     let resolvePreview!: (sources: skillApi.SkillSource[]) => void;
     vi.mocked(skillApi.previewSkillSource).mockImplementation(() => new Promise((resolve) => { resolvePreview = resolve; }));
     renderSection();
@@ -190,9 +191,9 @@ describe("Skill2Env portfolio conversion", () => {
   });
 
   it("reuses a retained source snapshot without uploading it again", async () => {
-    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([
+    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([
       { ...generation, status: "succeeded", stage: "complete" },
-    ]);
+    ]));
     vi.spyOn(skillApi, "generateSkill").mockResolvedValue(generation);
     renderSection();
     await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
@@ -225,7 +226,7 @@ describe("Skill2Env portfolio conversion", () => {
   });
 
   it("opens from a tile and preserves inputs and active conversions when closed", async () => {
-    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([generation]);
+    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([generation]));
     const cancel = vi
       .spyOn(skillApi, "cancelSkillGeneration")
       .mockResolvedValue();
@@ -422,7 +423,7 @@ describe("Skill2Env portfolio conversion", () => {
   });
 
   it("keeps retained candidates actionable beside skips and failures and shares no trials by default", async () => {
-    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue([
+    vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([
       {
         ...generation,
         status: "succeeded",
@@ -449,7 +450,7 @@ describe("Skill2Env portfolio conversion", () => {
           },
         ],
       },
-    ]);
+    ]));
     const share = vi.spyOn(skillApi, "requestSkillSharing").mockResolvedValue({
       request_id: "request-1",
       task_id: "task-1",

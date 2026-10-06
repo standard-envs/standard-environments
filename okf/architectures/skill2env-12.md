@@ -8,8 +8,8 @@ sources:
   - resource: "web/src/components/skill2env-section.tsx"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T09:00:00Z"
-  method: "Read the complete task-tool component and API/native model contracts; 34 UI tests passed across four files, with corrected causal reds retained. Full TypeScript and touched ESLint passed. Fresh browser conversion, exact-version benchmark append and real local Harbor solver/control were inspected; partial traceability and rejected first candidate are retained in the README. Hosted and browser ZIP acceptance remain unverified."
+  at: "2026-10-06T18:04:27Z"
+  method: "Read the task-tool and paginated history contract against current main. Two pagination regressions failed before the fix and passed after; six web files passed 51 tests. TypeScript and touched ESLint passed. A local browser loaded all 53 owner conversions in an isolated database copy: 50 labelled failed fixtures plus three retained conversions. Collapse/reopen preserved history and the selected seven-file source. No fresh conversion or solver ran; earlier dated README evidence and hosted/ZIP limitations remain."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -22,9 +22,14 @@ covers:
   - "web/src/components/skill2env-feedback.test-support.tsx"
   - "web/src/components/skill2env-intake-feedback.test.tsx"
   - "web/src/components/skill2env-model-feedback.test.tsx"
+  - "web/src/components/skill2env-generation-pagination.test.tsx"
+  - "web/src/data/skill2env-client.ts"
+  - "web/src/data/skill2env-client.test.ts"
 ---
 
 The My Tasks tile opens Skill2Env on demand. Closing it keeps entered values and the mounted workflow's active-generation polling. A terminal response stops polling; closing never requests cancellation. NVIDIA Research attribution remains visible on the tile.
+
+History starts with the newest 50 conversions. Load more conversions fetches the next owner-scoped page; a failed fetch retains earlier pages for retry. Polling checks every loaded page, including while collapsed, and stops when all loaded conversions are terminal.
 
 Editing a GitHub URL removes the previous preview and selected source ID. Generation waits for a fresh preview of the current URL. Switching source kinds clears any retained ZIP file, so returning to Upload requires a new file selection. A pending preview still prevents history reuse from racing its response.
 

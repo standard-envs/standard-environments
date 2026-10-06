@@ -287,6 +287,9 @@ oversized upload and preview completion before reuse.
 After a saved login is replaced, the form polls while its model catalog reports
 `listing` and keeps the selected skill. Polling stops when the catalog settles;
 the owner can continue without reloading the page.
+History loads 50 conversions per page and offers Load more conversions for older
+records. Failed page loads retain the loaded history for retry. Polling includes
+active conversions on every loaded page, even when the tile is collapsed.
 
 Post-review browser revalidation ran the retained exact task locally with one
 attempt and no credential binding. Oracle passed all five dimensions, NOP scored

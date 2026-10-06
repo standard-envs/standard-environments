@@ -582,3 +582,24 @@ Evidence stays outside Git in
 and `fresh-owned-harbor-cleanup.json`. These runs used local Docker and local test
 storage. They establish neither hosted execution, sharing approval nor an A/B
 comparison of skill benefit.
+
+### Task-tool pagination validation: 2026-10-06
+
+The tool was rebased onto main after #688 merged. History now retains the API's
+page metadata and offers Load more conversions after the newest 50 records.
+Polling includes active conversions on every loaded page while the tile is closed.
+A failed next-page request keeps the earlier records visible for retry.
+
+Two rendered pagination regressions failed before the fix and passed afterward.
+The six affected web test files passed 51 tests; TypeScript and touched ESLint
+passed. A browser at port 3007 used an isolated copy of the local test database.
+Its first page held 50 explicitly labelled synthetic failed records; Load more
+exposed three older retained conversions, including the two real private tasks.
+Reusing the retained seven-file code-review source and closing/reopening the tile
+preserved both the source selection and loaded history. No conversion, model call
+or solver trial ran during this UI check. Earlier execution evidence above remains
+dated; hosted execution and browser ZIP upload remain unverified.
+
+Receipts are in `~/.cache/skill2env/`: `689-pagination-red.log`,
+`689-pagination-green.log`, `689-web-validation.log`, `689-types.log`,
+`689-eslint.log`, and `689-browser-validation.json`.

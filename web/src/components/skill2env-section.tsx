@@ -3,7 +3,7 @@
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { LISTING_POLL_MS } from "@/lib/harness-versions";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
@@ -130,21 +130,30 @@ function Skill2EnvWorkflow({
     queryFn: ({ signal }) => fetchSkill2EnvConfig(signal),
   });
   const enabled = config.data?.enabled === true;
-  const generations = useQuery({
+  const generations = useInfiniteQuery({
     queryKey: ["skill2env", "generations", userId],
-    queryFn: ({ signal }) => fetchSkillGenerations(signal),
+    queryFn: ({ pageParam, signal }) => fetchSkillGenerations(pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (page) =>
+      page.items.length && page.offset + page.items.length < page.total
+        ? page.offset + page.items.length
+        : undefined,
     enabled,
     refetchInterval: (query) =>
-      query.state.data?.some((item) => !TERMINAL_JOB_STATUSES.has(item.status))
+      query.state.data?.pages.some((page) =>
+        page.items.some((item) => !TERMINAL_JOB_STATUSES.has(item.status)),
+      )
         ? 3000
         : false,
   });
   const importedTaskIds = useRef(new Set<string>());
   useEffect(() => {
     const ids =
-      generations.data?.flatMap((generation) =>
-        generation.candidates.flatMap((candidate) =>
-          candidate.task_id ? [candidate.task_id] : [],
+      generations.data?.pages.flatMap((page) =>
+        page.items.flatMap((generation) =>
+          generation.candidates.flatMap((candidate) =>
+            candidate.task_id ? [candidate.task_id] : [],
+          ),
         ),
       ) ?? [];
     if (ids.some((id) => !importedTaskIds.current.has(id))) {
@@ -229,7 +238,9 @@ function Skill2EnvWorkflow({
   );
   const [error, setError] = useState<string | null>(null);
   const active =
-    generations.data?.some((generation) => !TERMINAL_JOB_STATUSES.has(generation.status)) ??
+    generations.data?.pages.some((page) =>
+      page.items.some((generation) => !TERMINAL_JOB_STATUSES.has(generation.status)),
+    ) ??
     false;
   const locked = submitting || pending !== null;
 
@@ -724,7 +735,7 @@ function Skill2EnvWorkflow({
             </button>
           </p>
         ) : null}
-        {generations.data?.map((generation) => (
+        {generations.data?.pages.flatMap((page) => page.items).map((generation) => (
           <GenerationCard
             key={generation.generation_id}
             generation={generation}
@@ -740,6 +751,16 @@ function Skill2EnvWorkflow({
             } : undefined}
           />
         ))}
+        {generations.hasNextPage ? (
+          <button
+            type="button"
+            className="button-secondary justify-self-start"
+            disabled={generations.isFetching}
+            onClick={() => void generations.fetchNextPage()}
+          >
+            {generations.isFetchingNextPage ? "Loading conversions…" : "Load more conversions"}
+          </button>
+        ) : null}
       </div>
   );
 }
