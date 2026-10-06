@@ -844,7 +844,7 @@ class Skill2EnvSettings(BaseModel):
 
     build_allowed_hosts: list[str] = Field(default_factory=_default_build_allowed_hosts)
 
-    def missing(self) -> list[str]:
+    def missing(self, *, egress_sidecar_image: str | None = None) -> list[str]:
         """Explain incomplete deployment authority before admitting any conversion."""
         from ge_core.harbor.image_sources import ImageSourceError
         from ge_core.harbor.source_network import build_network_policy
@@ -858,7 +858,19 @@ class Skill2EnvSettings(BaseModel):
         missing = []
         if not self.enabled:
             missing.append("enabled")
+        for name in ("generation_allowed_hosts", "build_allowed_hosts"):
+            hosts = getattr(self, name)
+            try:
+                build_network_policy(
+                    {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
+                )
+            except ImageSourceError:
+                missing.append(name)
         if self.backend == "docker":
+            if not egress_sidecar_image or not re.fullmatch(
+                r"[^\s]+@sha256:[a-f0-9]{64}", egress_sidecar_image
+            ):
+                missing.append("egress_sidecar_image")
             if not self.codex_image or not re.fullmatch(
                 r"(?:[^\s]+@)?sha256:[a-f0-9]{64}", self.codex_image
             ):
@@ -879,14 +891,6 @@ class Skill2EnvSettings(BaseModel):
                 > memory_mb
             ):
                 missing.append("memory_mb")
-        for name in ("generation_allowed_hosts", "build_allowed_hosts"):
-            hosts = getattr(self, name)
-            try:
-                build_network_policy(
-                    {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
-                )
-            except ImageSourceError:
-                missing.append(name)
         try:
             creator_memory_limit_mb(self.memory_mb, self.max_parallel_workers)
         except ValueError:

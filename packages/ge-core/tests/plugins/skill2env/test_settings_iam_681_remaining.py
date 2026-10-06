@@ -141,13 +141,18 @@ async def test_valid_build_hosts_reach_frozen_runtime_policy(harness, hosts):
     assert parsed.allowed_hosts == tuple(hosts)
 
 
-def test_docker_readiness_keeps_unused_host_settings_optional():
-    """The Docker backend does not consume the hosted build allowlist."""
+def test_docker_readiness_accepts_exact_build_hosts():
+    """The Docker backend accepts the exact-host grammar it consumes locally."""
     settings = Skill2EnvSettings(
         enabled=True,
         backend="docker",
         codex_image="sha256:" + "a" * 64,
         isolation_policy_version="1",
-        build_allowed_hosts=["HOSTED-ONLY.INVALID"],
+        build_allowed_hosts=["example.com"],
     )
-    assert settings.missing() == []
+    assert (
+        settings.missing(
+            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
+        )
+        == []
+    )

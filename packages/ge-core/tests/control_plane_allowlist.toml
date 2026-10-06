@@ -337,6 +337,19 @@ names = ["materialise_bundle"]
 host = "EH"
 reason = "the conversion phase executor materialises its admitted source or task archive inside owned execution state"
 
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
+names = ["runner_work_dir", "storage_root"]
+host = "EH"
+reason = "the explicit local Docker executor owns durable run folders and passes its local CAS root to phase processes"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
+function = "run_phase"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "the local phase process materialises its admitted source or task archive inside owned execution state"
+
 # == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
 # Tools, scripts and doc commands that use the OS temp folder. Each row says where the
 # file runs and how many uses it covers; one more use in that file fails the guard.

@@ -104,4 +104,9 @@ def test_docker_readiness_does_not_bind_limits_to_hosted_machine():
         cpus=32,
         memory_mb=131072,
     )
-    assert settings.missing() == []
+    assert (
+        settings.missing(
+            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
+        )
+        == []
+    )

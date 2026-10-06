@@ -158,6 +158,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
+    job_deployment_alias,
 )
 from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
@@ -704,7 +705,7 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(
             f"{name} model requires a fresh credential-scoped price"
         )
-    alias = f"ge-ci-{job_id.hex}"
+    alias = job_deployment_alias(job_id)
     channel = proof.delivery()
     plan = GatewayRoutePlan(
         gateway_model=alias,
@@ -894,7 +895,7 @@ async def _retry_gateway_route(
         provider=source.provider,
         upstream_model=source.upstream_model,
         deployment_alias=(
-            f"ge-ci-{replacement_job_id.hex}"
+            job_deployment_alias(replacement_job_id)
             if source.funding_route == "byo_api_key"
             else None
         ),
