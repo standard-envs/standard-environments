@@ -8,14 +8,17 @@ sources:
   - resource: "services/api/src/ge_api/main.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-06T03:35:46Z"
-  method: "Read owner API, retained regrade eligibility, imported output readers and CAS root tracing against current main; 137 targeted and migration cases pass. Six retention cases fail before their fixes, the private-original case fails without its tombstone guard, and both head checks fail before migration repair. Historical offline checks below remain scoped; no new hosted or model acceptance was run."
+  at: "2026-10-06T04:20:12Z"
+  method: "Source quota follow-up: read all three admission calls, advisory transaction lock and owner usage aggregate against the bounded parser; 37 regressions fail before the fix and pass afterward, and 361 affected API, source and host-boundary checks pass. No migration, cloud change or fresh hosted acceptance. Earlier: Read owner API, retained regrade eligibility, imported output readers and CAS root tracing against current main; 137 targeted and migration cases pass. Six retention cases fail before their fixes, the private-original case fails without its tombstone guard, and both head checks fail before migration repair. Historical offline checks below remain scoped; no new hosted or model acceptance was run."
   status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
 depends_on: []
 covers:
+  - "services/api/src/ge_api/services/skill2env.py"
+  - "services/api/tests/test_skill2env_intake_quota.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/contracts.py"
   - "services/api/tests/test_api_second_wave.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
   - "services/api/src/ge_api/services/trial_policy.py"
@@ -37,6 +40,10 @@ covers:
 Owner-scoped routes expose bounded intake, conversion, cancellation, revalidation, task history and sharing intent. Sharing records one exact version and explicit selected trials; it grants no publication authority. Selected terminal-run deletion uses an owner-bound preview and confirmation.
 
 The upload route streams at most 32 MiB into a private intake spool beneath the configured bundle root. The host-boundary registry classifies the upload as temporary scratch beneath `GE_DATA_DIR`, which is a capped tmpfs on the hosted control plane. Its private directory is removed on exit, separately from owner-confirmed execution-folder cleanup. No whole-object read is admitted by either entry.
+
+Source POST admission takes a fail-fast owner transaction advisory lock before downloads, CAS writes or upload streaming and spool creation. It reserves the parser's shared maximum of 128 MiB and 32 source records against 1 GiB and 256 retained records per owner; successful source rows meter actual snapshot bytes, and malformed historical sizes charge the full per-source bound. The lock remains until request commit or rollback. Capacity and overlap refusals return HTTP 429 with an operator-review or retry message. Independent PostgreSQL sessions verify overlap refusal, different-owner admission and capacity rechecks after commit; every intake route refuses before I/O when its row or byte allowance is exhausted. Infrastructure failures can leave unrooted CAS objects for the existing sweep; this admission bounds successful retained source roots and does not replace orphan cleanup or provide a billing ledger.
+
+All 37 owner-admission regressions fail against the unguarded source routes and pass with admission restored, using actual PostgreSQL and production-shaped source snapshots for both configured local and hosted settings. Hosted storage uses the test CAS port; no cloud execution or GCS acceptance is claimed by these checks.
 
 All three source POST routes require enabled Skill2Env and either configured GCP Batch execution with GCS or the existing local Docker diagnostic configuration. GCP intake requires immutable phase and creator images, distinct phase identities, isolation policy version 1, the Batch estate and its trusted egress sidecar. Incomplete configurations still refuse downloads and snapshot writes; ZIP refusal precedes reading the upload stream or creating its spool. Read-only SkillHub search remains available while conversion is disabled. Source intake grants no execution authority; the worker still reserves and verifies each disposable VM phase.
 

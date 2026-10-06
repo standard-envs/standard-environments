@@ -27,6 +27,7 @@ from ge_core.config import get_settings
 from ge_core.plugins.skill2env.contracts import (
     MAX_SOURCE_BYTES,
     MAX_SOURCE_FILES,
+    MAX_SOURCE_SKILLS,
     MAX_UPLOAD_BYTES,
     UPSTREAM_URL,
     SkillSource,
@@ -37,7 +38,6 @@ _UPSTREAM_REPOSITORY = UPSTREAM_URL.removeprefix("https://github.com/")
 _CATALOG_TTL_SECONDS = 600
 _catalog_cache: tuple[float, list[dict]] | None = None
 _catalog_lock = asyncio.Lock()
-_MAX_SKILLS = 32
 _MAX_YAML_DEPTH = 64
 _MAX_PATH_BYTES = 512
 _MAX_PATH_COMPONENT_BYTES = 255
@@ -639,7 +639,7 @@ def _snapshot_roots(
     )
     if not roots:
         raise ValueError("source contains no SKILL.md")
-    if len(roots) > _MAX_SKILLS:
+    if len(roots) > MAX_SOURCE_SKILLS:
         raise ValueError("source exceeds the skill count limit")
     return roots
 

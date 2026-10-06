@@ -41,6 +41,8 @@ from ge_core.models.credential import (
 from ge_core.models.review import ReviewState
 from ge_core.plugins.skill2env.contracts import (
     GENERATION_KIND,
+    MAX_SOURCE_BYTES,
+    MAX_SOURCE_SKILLS,
     PASSING_VALIDATION_SUMMARY,
     UPSTREAM_REVISION,
     CandidateResult,
@@ -54,9 +56,54 @@ from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import read_entry
 
+_MAX_OWNER_SOURCE_BYTES = 1024**3
+_MAX_OWNER_SOURCE_ROWS = 256
+
 
 class Skill2EnvRefused(ValueError):
     """A source, conversion, or trusted import cannot satisfy its contract."""
+
+
+async def admit_source_intake(session: AsyncSession, owner_id: str) -> None:
+    """Reserve one maximum-sized intake against retained roots until transaction end."""
+    key = int.from_bytes(
+        sha256(f"skill2env-intake:{owner_id}".encode()).digest()[:8], signed=True
+    )
+    if not await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key))):
+        raise Skill2EnvRefused(
+            "Another source intake is in progress for this owner; "
+            "retry after it finishes"
+        )
+    size = Skill2EnvSource.snapshot["size_bytes"].astext
+    valid_size = sa.case(
+        (
+            sa.and_(
+                sa.func.jsonb_typeof(Skill2EnvSource.snapshot["size_bytes"])
+                == "number",
+                size.op("~")(r"^[0-9]{1,10}$"),
+            ),
+            sa.cast(size, sa.BigInteger),
+        ),
+        else_=MAX_SOURCE_BYTES,
+    )
+    charged_size = sa.case(
+        (valid_size <= MAX_SOURCE_BYTES, valid_size), else_=MAX_SOURCE_BYTES
+    )
+    count, used_bytes = (
+        await session.execute(
+            sa.select(
+                sa.func.count(), sa.func.coalesce(sa.func.sum(charged_size), 0)
+            ).where(Skill2EnvSource.owner_id == owner_id)
+        )
+    ).one()
+    if (
+        count + MAX_SOURCE_SKILLS > _MAX_OWNER_SOURCE_ROWS
+        or used_bytes + MAX_SOURCE_BYTES > _MAX_OWNER_SOURCE_BYTES
+    ):
+        raise Skill2EnvRefused(
+            "Source intake quota reached (256 source records / 1 GiB); "
+            "an operator must review retained sources before retrying"
+        )
 
 
 async def store_sources(
