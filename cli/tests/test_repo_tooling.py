@@ -2491,3 +2491,111 @@ def test_install_hooks_points_every_worktree_at_this_checkout() -> None:
     makefile = (Path(__file__).parents[2] / "Makefile").read_text()
 
     assert 'git config core.hooksPath "$(CURDIR)/.githooks"' in makefile
+
+
+def _load_web_dev():
+    path = Path(__file__).parents[2] / "scripts" / "web_dev.py"
+    spec = importlib.util.spec_from_file_location("ge_test_web_dev", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _dev_server(tmp_path: Path, *, exit_on_start: int) -> tuple[list[str], Path]:
+    """A stand-in for `pnpm dev`: a parent with a child, as pnpm runs next-server.
+    Each start logs both pids; start number *exit_on_start* exits on its own."""
+    log = tmp_path / "starts.log"
+    script = tmp_path / "server.py"
+    script.write_text(
+        "import os, subprocess, sys\n"
+        f"log = {str(log)!r}\n"
+        "child = subprocess.Popen(['sleep', '60'])\n"
+        "with open(log, 'a') as out:\n"
+        "    out.write(f'{os.getpid()} {child.pid}\\n')\n"
+        "starts = len(open(log).read().splitlines())\n"
+        f"if starts == {exit_on_start}:\n"
+        "    child.kill()\n"
+        "    sys.exit(0)\n"
+        "child.wait()\n"
+    )
+    return [sys.executable, str(script)], log
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _started(log: Path, count: int) -> list[list[int]]:
+    """The pids of each start, once *count* starts are logged."""
+    for _ in range(100):
+        lines = log.read_text().splitlines() if log.exists() else []
+        if len(lines) >= count:
+            return [[int(pid) for pid in line.split()] for line in lines]
+        time.sleep(0.05)
+    raise AssertionError(f"the server did not start {count} time(s)")
+
+
+def test_the_web_dev_server_restarts_when_head_moves(tmp_path: Path) -> None:
+    """2026-10-06: the root dev server served day-old code after fast-forwards because
+    its file watcher had stopped; a HEAD move now replaces the whole server."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=2)
+    heads = iter(["aaa", "aaa", "bbb"])
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        head=lambda _cwd: next(heads, "bbb"),
+        sleep=lambda _s: _started(log, 1),
+    )
+
+    first, second = _started(log, 2)
+    assert code == 0
+    assert not any(_alive(pid) for pid in first)
+    assert first[0] != second[0]
+
+
+def test_the_web_dev_server_keeps_running_when_git_cannot_name_head(
+    tmp_path: Path,
+) -> None:
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=1)
+    heads = iter(["aaa", "", ""])
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        head=lambda _cwd: next(heads, ""),
+        sleep=lambda _s: time.sleep(0.05),
+    )
+
+    assert code == 0
+    assert len(_started(log, 1)) == 1
+
+
+def test_an_interrupted_web_dev_server_takes_its_whole_process_group_with_it(
+    tmp_path: Path,
+) -> None:
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=0)
+
+    def interrupt(_seconds: float) -> None:
+        _started(log, 1)
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        web_dev.serve(command, tmp_path, head=lambda _cwd: "aaa", sleep=interrupt)
+
+    (pids,) = _started(log, 1)
+    assert not any(_alive(pid) for pid in pids)
+
+
+def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> None:
+    mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
+
+    assert "../scripts/web_dev.py pnpm dev" in mise["tasks"]["web"]["run"]
