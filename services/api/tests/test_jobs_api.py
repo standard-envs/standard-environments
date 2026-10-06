@@ -2279,6 +2279,63 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source.last_error == "runner connection reset"
 
 
+@pytest.mark.parametrize("deletion", ["owner-confirmation", "stale-tombstone"])
+async def test_agent_retry_refuses_an_owner_deleted_source(
+    client, api_app, session, users, task, tmp_path, deletion
+) -> None:
+    """Deleted failures cannot create retry work, including a stale ORM source."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    if deletion == "owner-confirmation":
+        preview = await client.post(
+            "/runs/delete/preview",
+            json={"job_ids": [str(source.job_id)]},
+            headers=as_user("dev-contributor"),
+        )
+        assert preview.status_code == 200, preview.text
+        confirmed = await client.post(
+            "/runs/delete",
+            json={"preview_token": preview.json()["preview_token"]},
+            headers=as_user("dev-contributor"),
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["deleted_job_ids"] == [str(source.job_id)]
+    else:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == source.job_id)
+            .values(purged_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        assert source.purged_at is None
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == f"no job {source.job_id}"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
+
+
 async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     client, api_app, session, users, task, tmp_path
 ) -> None:

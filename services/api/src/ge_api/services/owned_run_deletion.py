@@ -1,0 +1,286 @@
+"""Owner-selected terminal-run deletion with preview, durable audit, and
+CAS protection."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    JobProviderPhase,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunPurge,
+    Task,
+    Trial,
+    TrialAnalysis,
+    TrialCriterionResult,
+    TrialReward,
+    TrialTranscriptProjection,
+)
+from ge_api.db.tables.skill2env import Skill2EnvShareRequest
+from ge_api.services.bundles import lock_task_identity
+from ge_api.services.run_group_retries import _recoverable_result_clause
+from ge_api.services.run_outputs import LiveRelayStore
+from ge_api.services.run_purge import (
+    PreviewExpired,
+    PurgeJobOutcome,
+    RunPurgeFilterValues,
+    _BucketStepFailed,
+    _consume_preview,
+    _feeds_an_active_regrade_clause,
+    _LocalStepFailed,
+    _purge_bucket,
+    _purge_local,
+    _record_outcome,
+    _store_preview,
+)
+from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.visibility import public_task_trial_clause
+from ge_core.ports.runner import RunStatus
+
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+async def _eligible(
+    session: AsyncSession, owner_id: str, ids: list[UUID], *, lock: bool = False
+) -> list[JobSubmission]:
+    """Only owned terminal runs without live evidence consumers qualify."""
+    analysis_job = aliased(JobSubmission)
+    active_analysis = (
+        sa.select(TrialAnalysis.job_id)
+        .join(Trial, Trial.trial_id == TrialAnalysis.source_trial_id)
+        .join(analysis_job, analysis_job.job_id == TrialAnalysis.job_id)
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            analysis_job.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .correlate(JobSubmission)
+        .exists()
+    )
+    shared_trial = (
+        sa.exists()
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            sa.exists().where(
+                Skill2EnvShareRequest.status == "pending",
+                Trial.trial_id == sa.any_(Skill2EnvShareRequest.selected_trial_ids),
+            ),
+        )
+        .correlate(JobSubmission)
+    )
+    recoverable_child = sa.and_(
+        _recoverable_result_clause(),
+        sa.exists()
+        .where(RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission),
+    )
+    regrade = aliased(JobSubmission)
+    retained_regrade = (
+        sa.exists()
+        .where(
+            regrade.purged_at.is_(None),
+            sa.or_(
+                regrade.source_agent_job_id == JobSubmission.job_id,
+                sa.exists()
+                .where(
+                    Trial.trial_id == regrade.retry_of_trial_id,
+                    Trial.job_id == JobSubmission.job_id,
+                )
+                .correlate(regrade, JobSubmission),
+            ),
+            sa.exists().where(Trial.job_id == regrade.job_id).correlate(regrade),
+        )
+        .correlate(JobSubmission)
+    )
+    public_score = sa.and_(
+        completed_graded_run(),
+        sa.exists()
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            authoritative_trial(Trial),
+            public_task_trial_clause().correlate(Trial),
+            sa.exists()
+            .where(
+                CanonicalDatasetTask.task_id == Trial.task_id,
+                CanonicalDatasetTask.task_digest == Trial.task_digest,
+            )
+            .correlate(Trial),
+        )
+        .correlate(JobSubmission),
+    )
+    # Owner confirmation selects exact terminal IDs without an age cutoff.
+    # The admin bulk sweep applies its separate older_than_days retention filter.
+    query = (
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(ids),
+            JobSubmission.submitted_by == owner_id,
+            JobSubmission.kind == "harbor_run",
+            JobSubmission.status.in_(_TERMINAL),
+            JobSubmission.purged_at.is_(None),
+            ~_feeds_an_active_regrade_clause(),
+            ~active_analysis,
+            ~shared_trial,
+            ~recoverable_child,
+            ~retained_regrade,
+            ~public_score,
+        )
+        .order_by(JobSubmission.job_id)
+    )
+    if lock:
+        identities = await session.execute(
+            sa.select(Task.org, Task.name)
+            .join(Trial, Trial.task_id == Task.task_id)
+            .where(Trial.job_id.in_(ids))
+            .distinct()
+        )
+        for org, name in sorted(identities, key=lambda row: f"{row.org}/{row.name}"):
+            await lock_task_identity(session, org, name)
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return list(await session.scalars(query))
+
+
+async def preview_owned_deletion(
+    session: AsyncSession, owner_id: str, ids: list[UUID]
+) -> dict:
+    """Freeze and preview exactly the selected eligible runs for ten minutes."""
+    ids = list(dict.fromkeys(ids))
+    jobs = await _eligible(session, owner_id, ids)
+    if {job.job_id for job in jobs} != set(ids):
+        raise ValueError(
+            "select only your terminal runs without active regrades, analyses, "
+            "sharing requests, retained regrades, recoverable group results, "
+            "or public canonical scores"
+        )
+    token, expires = await _store_preview(
+        session,
+        ids,
+        RunPurgeFilterValues(
+            statuses=frozenset(job.status for job in jobs),
+            lanes=tuple(sorted({job.environment for job in jobs})),
+            older_than_days=0,
+        ),
+        owner_id=owner_id,
+    )
+    return {"preview_token": token, "job_ids": ids, "expires_at": expires}
+
+
+async def delete_owned_runs(
+    session: AsyncSession,
+    owner_id: str,
+    token: str,
+    *,
+    live_relay_store: LiveRelayStore,
+    data_root: Path,
+) -> dict:
+    """Delete run-specific outputs, preserving task CAS and auditable job tombstones."""
+    try:
+        entry = await _consume_preview(session, token, owner_id=owner_id)
+    except PreviewExpired as exc:
+        raise ValueError("deletion preview expired") from exc
+    ids = list(entry.job_ids)
+    jobs = await _eligible(session, owner_id, ids, lock=True)
+    fresh_jobs = await _eligible(session, owner_id, ids)
+    if {job.job_id for job in fresh_jobs} != set(ids):
+        raise ValueError("selected runs changed; preview again")
+    purge = RunPurge(
+        requested_by=owner_id,
+        statuses=sorted({job.status.value for job in jobs}),
+        lanes=sorted({job.environment for job in jobs}),
+        older_than_days=0,
+        job_ids=ids,
+    )
+    session.add(purge)
+    await session.flush()
+    purge_id = purge.purge_id
+    await session.commit()
+    deleted, failed = [], []
+    for job_id in ids:
+        bucket = local = 0
+        lane = "unknown"
+        step = "eligibility"
+        try:
+            current = await _eligible(session, owner_id, [job_id], lock=True)
+            fresh = await _eligible(session, owner_id, [job_id])
+            if not current or not fresh:
+                raise ValueError("selected run changed before deletion")
+            job = current[0]
+            lane = job.environment
+            phases = list(
+                await session.scalars(
+                    sa.select(JobProviderPhase.phase)
+                    .where(JobProviderPhase.job_id == job_id)
+                    .distinct()
+                )
+            )
+            step = "bucket"
+            bucket = await _purge_bucket(job, phases, live_relay_store)
+            step = "local"
+            local = await _purge_local(job, data_root)
+            step = "database"
+            trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            await session.execute(
+                sa.delete(TrialTranscriptProjection).where(
+                    TrialTranscriptProjection.trial_id.in_(trial_ids)
+                )
+            )
+            await session.execute(
+                sa.delete(TrialReward).where(TrialReward.trial_id.in_(trial_ids))
+            )
+            await session.execute(
+                sa.delete(TrialCriterionResult).where(
+                    TrialCriterionResult.trial_id.in_(trial_ids)
+                )
+            )
+            await session.execute(
+                sa.update(Trial)
+                .where(Trial.job_id == job_id)
+                .values(artifacts_digest=None)
+            )
+            job.purged_at = datetime.now(UTC)
+            await _record_outcome(
+                session,
+                purge_id,
+                PurgeJobOutcome(
+                    job_id,
+                    lane,
+                    True,
+                    bucket,
+                    local,
+                    None,
+                    None,
+                ),
+            )
+            deleted.append(job_id)
+        except Exception as exc:  # noqa: BLE001 -- irreversible work retains its own durable failure audit
+            if isinstance(exc, _BucketStepFailed):
+                bucket = exc.deleted
+            if isinstance(exc, _LocalStepFailed):
+                local = exc.freed
+            await session.rollback()
+            await _record_outcome(
+                session,
+                purge_id,
+                PurgeJobOutcome(
+                    job_id,
+                    lane,
+                    False,
+                    bucket,
+                    local,
+                    step,
+                    "selected run deletion did not complete",
+                ),
+            )
+            failed.append(job_id)
+    return {
+        "purge_id": str(purge_id),
+        "deleted_job_ids": deleted,
+        "failed_job_ids": failed,
+    }

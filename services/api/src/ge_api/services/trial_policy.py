@@ -35,6 +35,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .where(
             replacement_job.retry_of_trial_id == trial.trial_id,
             replacement_job.status == RunStatus.SUCCEEDED,
+            replacement_job.purged_at.is_(None),
         )
         .correlate(trial)
     )
@@ -50,6 +51,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
                 later_job.retry_of_trial_id == own_job.retry_of_trial_id,
                 later_job.job_id != own_job.job_id,
                 later_job.status == RunStatus.SUCCEEDED,
+                later_job.purged_at.is_(None),
                 # Total order: a submitted_at tie breaks on job_id (Codex PR 397 r2).
                 sa.or_(
                     later_job.submitted_at > own_job.submitted_at,

@@ -12,7 +12,7 @@ import stat
 import tempfile
 import zipfile
 import zlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -24,9 +24,11 @@ import httpx
 import yaml
 
 from ge_core.config import get_settings
+from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
 from ge_core.plugins.skill2env.contracts import (
     MAX_SOURCE_BYTES,
     MAX_SOURCE_FILES,
+    MAX_SOURCE_SKILLS,
     MAX_UPLOAD_BYTES,
     UPSTREAM_URL,
     SkillSource,
@@ -37,13 +39,16 @@ _UPSTREAM_REPOSITORY = UPSTREAM_URL.removeprefix("https://github.com/")
 _CATALOG_TTL_SECONDS = 600
 _catalog_cache: tuple[float, list[dict]] | None = None
 _catalog_lock = asyncio.Lock()
-_MAX_SKILLS = 32
 _MAX_YAML_DEPTH = 64
 _MAX_PATH_BYTES = 512
 _MAX_PATH_COMPONENT_BYTES = 255
 _MAX_PATH_DEPTH = 32
 _GITHUB_COMPONENT = re.compile(r"[A-Za-z0-9_.-]+")
 _LICENSE_NAMES = ("LICENSE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES")
+
+
+class SkillSourceUnavailable(ValueError):
+    """An upstream failure retryable without changing the supplied skill input."""
 
 
 class _GitHubNotFound(ValueError):
@@ -168,9 +173,11 @@ async def _read_url(
             message = "GitHub rate limit reached; upload the skill ZIP instead"
         else:
             message = "GitHub source download failed; upload the skill ZIP instead"
+        if status in {403, 429} or status >= 500:
+            raise SkillSourceUnavailable(message) from None
         raise ValueError(message) from None
     except httpx.HTTPError:
-        raise ValueError(
+        raise SkillSourceUnavailable(
             "GitHub did not respond; upload the skill ZIP instead"
         ) from None
     return count
@@ -347,6 +354,7 @@ async def preview_github(
     url: str,
     skill_path: str | None = None,
     *,
+    before_store: Callable[[list[SkillSource]], Awaitable[None]] | None = None,
     _license_prefixes: tuple[str, ...] = (),
     _single_skill: bool = False,
 ) -> list[SkillSource]:
@@ -427,6 +435,9 @@ async def preview_github(
                     for entry in entries:
                         tasks.create_task(download(entry))
             except* ValueError as errors:
+                unavailable = errors.subgroup(SkillSourceUnavailable)
+                if unavailable is not None:
+                    raise unavailable.exceptions[0] from None
                 raise ValueError(str(errors.exceptions[0])) from None
             except* OSError:
                 raise ValueError("GitHub source could not be spooled") from None
@@ -467,7 +478,14 @@ async def preview_github(
         if budget < 0 or len(files) > MAX_SOURCE_FILES:
             raise ValueError("skill folder exceeds its source limits")
         return await _snapshots(
-            storage, files, "github", url, revision, folder, single_skill=_single_skill
+            storage,
+            files,
+            "github",
+            url,
+            revision,
+            folder,
+            single_skill=_single_skill,
+            before_store=before_store,
         )
 
 
@@ -535,14 +553,24 @@ def _extract_upload(
 
 
 async def preview_upload(
-    storage: ObjectStorage, data: bytes | Path
+    storage: ObjectStorage,
+    data: bytes | Path,
+    *,
+    before_store: Callable[[list[SkillSource]], Awaitable[None]] | None = None,
 ) -> list[SkillSource]:
     """Extract a bounded disk-spooled ZIP into separate immutable skill snapshots."""
     # Bytes support local callers; HTTP intake passes its bounded disk spool.
     async with _intake_directory() as root:
         files, directories = await _spool_io(partial(_extract_upload, data, root))
         return await _snapshots(
-            storage, files, "upload", None, None, "", source_directories=directories
+            storage,
+            files,
+            "upload",
+            None,
+            None,
+            "",
+            source_directories=directories,
+            before_store=before_store,
         )
 
 
@@ -630,7 +658,7 @@ def _snapshot_roots(
     )
     if not roots:
         raise ValueError("source contains no SKILL.md")
-    if len(roots) > _MAX_SKILLS:
+    if len(roots) > MAX_SOURCE_SKILLS:
         raise ValueError("source exceeds the skill count limit")
     return roots
 
@@ -644,7 +672,7 @@ def _prepare_snapshot(
     remaining_staging_entries: int,
     folder: str,
     source_directories: frozenset[PurePosixPath] = frozenset(),
-) -> tuple[dict[str, str], str, int, int, int]:
+) -> tuple[dict[str, str], str, int, int, int, str]:
     """Copy one skill within the remaining staging budget away from the event loop."""
     from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
 
@@ -708,6 +736,15 @@ def _prepare_snapshot(
         len(selected),
         size_bytes,
         staged_entries,
+        digest_bytes(
+            encode_layer_manifest(
+                tree_entries(
+                    directory,
+                    max_bytes=MAX_SOURCE_BYTES,
+                    max_entries=MAX_SOURCE_FILES,
+                )
+            )
+        ),
     )
 
 
@@ -721,6 +758,7 @@ async def _snapshots(
     *,
     source_directories: frozenset[PurePosixPath] = frozenset(),
     single_skill: bool = False,
+    before_store: Callable[[list[SkillSource]], Awaitable[None]] | None = None,
 ) -> list[SkillSource]:
     """Validate every discovered skill before beginning immutable persistence."""
     roots = await _spool_io(
@@ -741,6 +779,7 @@ async def _snapshots(
                     file_count,
                     size_bytes,
                     entry_count,
+                    manifest_digest,
                 ) = await _spool_io(
                     partial(
                         _prepare_snapshot,
@@ -757,11 +796,7 @@ async def _snapshots(
                 raise ValueError("skill snapshot could not be prepared") from None
             staged_bytes += size_bytes
             staged_entries += entry_count
-            prepared.append((root, directory, metadata, digest, file_count, size_bytes))
-        for root, directory, metadata, digest, file_count, size_bytes in prepared:
-            stored = await _joined_io(
-                asyncio.create_task(storage.put_dir_layered(directory))
-            )
+            prepared.append(directory)
             relative = "/".join(
                 part for part in (folder, root.as_posix()) if part and part != "."
             )
@@ -774,12 +809,25 @@ async def _snapshots(
                     name=metadata.get("name") or root.name or "skill",
                     description=metadata.get("description", ""),
                     license=metadata.get("license", "unknown"),
-                    manifest_digest=stored.digest,
+                    manifest_digest=manifest_digest,
                     bundle_digest=digest,
                     file_count=file_count,
                     size_bytes=size_bytes,
                 )
             )
+        if before_store is not None:
+            await before_store(sources)
+
+        async def write_batch() -> None:
+            """Finish every accounted snapshot before cancellation removes its spool."""
+            for directory, source in zip(prepared, sources, strict=True):
+                stored = await storage.put_dir_layered(directory)
+                if stored.digest != source.manifest_digest:
+                    raise ValueError(
+                        "skill snapshot differs from its accounted manifest"
+                    )
+
+        await _joined_io(asyncio.create_task(write_batch()))
     return sources
 
 
@@ -882,28 +930,42 @@ async def search_skillhub(
     return rows[offset : offset + limit], len(rows)
 
 
-async def preview_skillhub(storage: ObjectStorage, path: str) -> list[SkillSource]:
+async def preview_skillhub(
+    storage: ObjectStorage,
+    path: str,
+    *,
+    before_store: Callable[[list[SkillSource]], Awaitable[None]] | None = None,
+) -> list[SkillSource]:
     """Fetch just the selected skill and original licenses at the discovered commit."""
     row = next((item for item in await _catalog() if item["path"] == path), None)
     if row is None:
         raise ValueError("unknown skill in the current SkillHub inventory")
     owner, repository, _, _ = github_location(row["source_url"])
-    sources = await preview_github(
+    attributed: list[SkillSource] = []
+
+    async def account(planned: list[SkillSource]) -> None:
+        """Apply catalog attribution before durable accounting and snapshot writes."""
+        attributed.extend(
+            source.model_copy(
+                update={
+                    "source_kind": "skillhub",
+                    "license": row["license"],
+                    "original_source_url": row["source_url"],
+                }
+            )
+            for source in planned
+        )
+        if before_store is not None:
+            await before_store(attributed)
+
+    await preview_github(
         storage,
         f"{UPSTREAM_URL}/tree/{row['source_revision']}/{path}",
+        before_store=account,
         _single_skill=True,
         _license_prefixes=(
             f"SkillHub/licenses/{owner}/{repository}/",
             "SkillHub/licenses/supplemental/",
         ),
     )
-    return [
-        source.model_copy(
-            update={
-                "source_kind": "skillhub",
-                "license": row["license"],
-                "original_source_url": row["source_url"],
-            }
-        )
-        for source in sources
-    ]
+    return attributed
