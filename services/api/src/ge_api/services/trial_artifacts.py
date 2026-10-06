@@ -795,16 +795,20 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 continue
             seen.add(name)
             member = PurePosixPath(name)
-            entries.append(
-                _Entry(
-                    name=name,
-                    kind="output-archive" if _is_tar_archive(name) else "output-file",
-                    root=resolved.trial_dir,
-                    segments=tuple(member.parts[:-1]),
-                    filename=member.name,
-                    tree=resolved.tree,
-                )
+            entry = _Entry(
+                name=name,
+                kind="output-archive" if _is_tar_archive(name) else "output-file",
+                root=resolved.trial_dir,
+                segments=tuple(member.parts[:-1]),
+                filename=member.name,
+                tree=resolved.tree,
             )
+            found = _stat_entry(entry)
+            if found is None or (
+                entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
+            ):
+                continue
+            entries.append(entry)
             if len(entries) >= MAX_OUTPUT_MEMBERS:
                 return entries
     return entries
