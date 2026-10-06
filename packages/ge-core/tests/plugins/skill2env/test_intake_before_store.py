@@ -159,3 +159,62 @@ async def test_persistence_must_match_the_accounted_manifest(tmp_path, monkeypat
         )
     assert len(planned) == 1
     assert await storage.exists(planned[0].manifest_digest)
+
+
+async def test_cancelled_accounted_batch_finishes_every_planned_snapshot(
+    tmp_path, monkeypatch
+):
+    """Cancellation cannot leave accounted later snapshots missing from the CAS."""
+    import asyncio
+
+    from test_intake_feedback import archive_bytes
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    original = storage.put_dir_layered
+    entered, release = asyncio.Event(), asyncio.Event()
+    planned, written = [], []
+
+    async def account(items):
+        """Retain the complete source plan before persistence begins."""
+        planned.extend(items)
+
+    async def pause_first_receipt(directory):
+        """Store actual bytes and pause acknowledgement of only the first tree."""
+        stored = await original(directory)
+        written.append(stored.digest)
+        if len(written) == 1:
+            entered.set()
+            await release.wait()
+        return stored
+
+    monkeypatch.setattr(storage, "put_dir_layered", pause_first_receipt)
+    pending = asyncio.create_task(
+        sources.preview_upload(
+            storage,
+            archive_bytes(
+                {"alpha/SKILL.md": b"Review alpha.", "beta/SKILL.md": b"Review beta."}
+            ),
+            before_store=account,
+        )
+    )
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+        assert len(planned) == 2
+        assert await storage.exists(planned[0].manifest_digest)
+        assert not await storage.exists(planned[1].manifest_digest)
+        pending.cancel()
+        await asyncio.sleep(0)
+        pending.cancel()
+        await asyncio.sleep(0)
+        assert not pending.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert written == [source.manifest_digest for source in planned]
+        assert all([await storage.exists(source.manifest_digest) for source in planned])
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)

@@ -817,12 +817,17 @@ async def _snapshots(
             )
         if before_store is not None:
             await before_store(sources)
-        for directory, source in zip(prepared, sources, strict=True):
-            stored = await _joined_io(
-                asyncio.create_task(storage.put_dir_layered(directory))
-            )
-            if stored.digest != source.manifest_digest:
-                raise ValueError("skill snapshot differs from its accounted manifest")
+
+        async def write_batch() -> None:
+            """Finish every accounted snapshot before cancellation removes its spool."""
+            for directory, source in zip(prepared, sources, strict=True):
+                stored = await storage.put_dir_layered(directory)
+                if stored.digest != source.manifest_digest:
+                    raise ValueError(
+                        "skill snapshot differs from its accounted manifest"
+                    )
+
+        await _joined_io(asyncio.create_task(write_batch()))
     return sources
 
 

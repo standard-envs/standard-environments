@@ -336,6 +336,8 @@ async def job_output_reference(
             )
         )
     ).tuples()
+    # Remote tombstones have no phase digests, so retained CAS cannot be opened.
+    # Preserve the existing empty-tree response for a purged remote trial.
     digests = phase_output_digests(job, list(rows))
     phase = next((name for name in phases if digests.get(name)), None)
     if phase is None:

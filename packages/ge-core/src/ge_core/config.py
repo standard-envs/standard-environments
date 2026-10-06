@@ -1035,7 +1035,18 @@ class Settings(BaseSettings):
                 missing.append("trusted egress sidecar image")
             if not self.gcpbatch.network or not self.gcpbatch.subnetwork:
                 missing.append("private Batch network/subnetwork")
+            for label, image in (
+                ("egress sidecar", self.gcpbatch.egress_sidecar_image),
+                ("Codex image", self.skill2env.codex_image),
+            ):
+                host = (image or "").split("/", 1)[0]
+                if (
+                    host.endswith("-docker.pkg.dev")
+                    and self.gcpbatch.registry_host != host
+                ):
+                    missing.append(f"{label} matching registry host")
         elif self.skill2env.backend == "docker":
+            # Match the local runner's exact environment boundary, including intake.
             if self.environment_name != "local":
                 missing.append("local development environment")
             if self.storage.backend is not StorageBackend.LOCAL:

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Annotated, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import lazyload
 
 from ge_api.db.tables import JobSubmission, Task, Trial
@@ -58,6 +59,7 @@ from ge_core.plugins.skill2env.contracts import (
 )
 
 router = APIRouter(prefix="/skill2env", tags=["skill2env"])
+_MAX_OWNER_SHARING_REQUESTS = 256
 
 
 class GitHubPreview(BaseModel):
@@ -169,7 +171,7 @@ async def _require_source_intake(
 ) -> None:
     """Admit configured execution and owner capacity before source snapshot I/O."""
     local = (
-        settings.is_local_environment
+        settings.environment_name == "local"
         and settings.skill2env.backend == "docker"
         and settings.storage.backend is StorageBackend.LOCAL
     )
@@ -199,8 +201,14 @@ async def _snapshot_sources(
 
     async def record(sources: list[SkillSource]) -> None:
         """Keep immutable ownership across cancellation and later request rollback."""
-        rows.extend(await store_sources(session, owner_id, sources))
-        await session.commit()
+        factory = async_sessionmaker(
+            bind=session.bind,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        async with factory() as record_session:
+            rows.extend(await store_sources(record_session, owner_id, sources))
+            await record_session.commit()
 
     await preview(*args, before_store=record)
     return rows
@@ -420,6 +428,26 @@ async def request_sharing(
     )
     if task is None:
         raise HTTPException(404, "generated task not found")
+    key = int.from_bytes(
+        sha256(f"skill2env-sharing:{principal.user_id}".encode()).digest()[:8],
+        signed=True,
+    )
+    if not await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(key))):
+        raise HTTPException(429, "Another sharing request is in progress; retry later")
+    retained = (
+        await session.execute(
+            sa.select(sa.func.count())
+            .select_from(Skill2EnvShareRequest)
+            .where(Skill2EnvShareRequest.owner_id == principal.user_id)
+        )
+    ).scalar_one()
+    if retained >= _MAX_OWNER_SHARING_REQUESTS:
+        raise HTTPException(
+            429,
+            f"Sharing request quota reached ({_MAX_OWNER_SHARING_REQUESTS} "
+            "retained requests); "
+            "an operator must review retained requests before retrying",
+        )
     selected = list(dict.fromkeys(body.selected_trial_ids))
     if selected:
         await session.execute(
@@ -609,7 +637,11 @@ async def task_history(
     "/tasks/{task_id}/sharing-requests", response_model=SkillSharingRequestsRead
 )
 async def sharing_requests(
-    task_id: UUID, principal: CurrentUser, session: DbSession
+    task_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     """Recover this owner's pending and withdrawn requests for the exact version."""
     task = await session.scalar(
@@ -625,7 +657,12 @@ async def sharing_requests(
             Skill2EnvShareRequest.task_id == task_id,
             Skill2EnvShareRequest.owner_id == principal.user_id,
         )
-        .order_by(Skill2EnvShareRequest.created_at.desc())
+        .order_by(
+            Skill2EnvShareRequest.created_at.desc(),
+            Skill2EnvShareRequest.request_id.desc(),
+        )
+        .limit(limit)
+        .offset(offset)
     )
     return {
         "items": [

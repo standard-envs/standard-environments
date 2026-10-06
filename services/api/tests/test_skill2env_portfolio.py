@@ -524,6 +524,103 @@ async def test_generated_share_request_defaults_to_no_trials(client, session, us
     assert task.visibility is TaskVisibility.PRIVATE
 
 
+async def test_sharing_requests_are_bounded_and_task_scoped(client, session, users):
+    """Sharing history paginates pending and withdrawn requests deterministically."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables.skill2env import Skill2EnvShareRequest
+    from ge_api.testing import as_user
+
+    task = await generated_task(session, users)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    other = Task(
+        org=task.org,
+        name="another-generated",
+        digest="sha256:" + "c" * 64,
+        title="Another generated task",
+        contributor_id=task.contributor_id,
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=other.task_id,
+            digest=other.digest,
+            generation_id=origin.generation_id,
+            evidence_digest=origin.evidence_digest,
+            validated_at=origin.validated_at,
+        )
+    )
+    now = datetime(2026, 10, 6, tzinfo=UTC)
+    rows = [
+        Skill2EnvShareRequest(
+            owner_id=task.contributor_id,
+            task_id=task.task_id,
+            digest=task.digest,
+            selected_trial_ids=[],
+            status="withdrawn" if index % 2 else "pending",
+            created_at=now,
+            withdrawn_at=now if index % 2 else None,
+        )
+        for index in range(55)
+    ]
+    unrelated = Skill2EnvShareRequest(
+        owner_id=task.contributor_id,
+        task_id=other.task_id,
+        digest=other.digest,
+        selected_trial_ids=[],
+    )
+    session.add_all([*rows, unrelated])
+    await session.flush()
+    rows.sort(key=lambda row: row.request_id, reverse=True)
+    path = f"/skill2env/tasks/{task.task_id}/sharing-requests"
+    headers = as_user(task.contributor_id)
+    default = await client.get(path, headers=headers)
+    assert default.status_code == 200, default.text
+    assert [row["request_id"] for row in default.json()["items"]] == [
+        str(row.request_id) for row in rows[:50]
+    ]
+    page = await client.get(path, headers=headers, params={"limit": 2, "offset": 1})
+    assert page.status_code == 200, page.text
+    assert [row["request_id"] for row in page.json()["items"]] == [
+        str(row.request_id) for row in rows[1:3]
+    ]
+    tail = await client.get(path, headers=headers, params={"limit": 100, "offset": 50})
+    assert tail.status_code == 200, tail.text
+    assert [row["request_id"] for row in tail.json()["items"]] == [
+        str(row.request_id) for row in rows[50:]
+    ]
+    foreign = await client.get(path, headers=as_user("dev-reviewer"))
+    assert foreign.status_code == 404
+    second = await client.get(
+        f"/skill2env/tasks/{other.task_id}/sharing-requests", headers=headers
+    )
+    assert second.status_code == 200, second.text
+    assert [row["request_id"] for row in second.json()["items"]] == [
+        str(unrelated.request_id)
+    ]
+
+
+@pytest.mark.parametrize(
+    "parameter,value", [("limit", 0), ("limit", 101), ("offset", -1)]
+)
+async def test_sharing_pagination_rejects_invalid_bounds(
+    client, session, users, parameter, value
+):
+    """Sharing history rejects invalid limits and offsets before reading rows."""
+    from ge_api.testing import as_user
+
+    task = await generated_task(session, users)
+    response = await client.get(
+        f"/skill2env/tasks/{task.task_id}/sharing-requests",
+        headers=as_user(task.contributor_id),
+        params={parameter: value},
+    )
+    assert response.status_code == 422, response.text
+
+
 async def credential_rotation_fixture(session, users, tmp_path, changed):
     """Persist selected Codex launch and current vault material."""
     import json

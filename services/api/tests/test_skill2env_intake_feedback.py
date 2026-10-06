@@ -20,7 +20,7 @@ from ge_core.config import GcpBatchSettings, Skill2EnvSettings, StorageSettings
 from ge_core.plugins.skill2env import sources
 from ge_core.ports.identity import Principal, Role
 
-REFUSALS = ["disabled", "gcpbatch", "hosted", "gcs"]
+REFUSALS = ["disabled", "gcpbatch", "hosted", "gcs", "Local", "LOCAL"]
 
 
 def _configure(api_app, tmp_path, refusal=None):
@@ -29,7 +29,9 @@ def _configure(api_app, tmp_path, refusal=None):
     settings = services.settings.model_copy(
         update={
             "data_dir": tmp_path / "data",
-            "environment_name": "hosted" if refusal == "hosted" else "local",
+            "environment_name": refusal
+            if refusal in {"hosted", "Local", "LOCAL"}
+            else "local",
             "skill2env": Skill2EnvSettings(
                 enabled=refusal != "disabled",
                 backend="gcpbatch" if refusal == "gcpbatch" else "docker",
@@ -96,6 +98,31 @@ def _configure_gcp(api_app, tmp_path):
     return configured
 
 
+def _registry_config(settings, case):
+    """Use production Artifact Registry hosts with one matching boundary removed."""
+    field, _, state = case.partition("_")
+    image = "us-east1-docker.pkg.dev/test-project/ge/image@sha256:" + "a" * 64
+    changes = {"registry_host": "us-east1-docker.pkg.dev"}
+    if state == "missing":
+        changes["registry_host"] = None
+    elif state == "mismatch":
+        changes["registry_host"] = "us-west1-docker.pkg.dev"
+    if field == "sidecar":
+        changes["egress_sidecar_image"] = image
+    settings = settings.model_copy(
+        update={"gcpbatch": settings.gcpbatch.model_copy(update=changes)}
+    )
+    if field == "codex":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={"codex_image": image}
+                )
+            }
+        )
+    return settings
+
+
 def _observe_boundaries(monkeypatch, storage):
     """Observe all intake previews, row writes, and CAS writes without external I/O."""
     previews = [AsyncMock(return_value=[]) for _ in range(3)]
@@ -146,6 +173,10 @@ async def test_source_admission_refuses_every_write_path_before_preview(
         "network",
         "subnetwork",
         "gcs",
+        "sidecar_missing",
+        "sidecar_mismatch",
+        "codex_missing",
+        "codex_mismatch",
     ],
 )
 @pytest.mark.parametrize("route", ["github", "upload", "skillhub"])
@@ -155,7 +186,9 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
     """Refuse incomplete hosted estate, isolation or persistence before writes."""
     services = _configure_gcp(api_app, tmp_path)
     settings = services.settings
-    if missing in {
+    if missing.startswith(("sidecar_", "codex_")):
+        settings = _registry_config(settings, missing)
+    elif missing in {
         "enabled",
         "generator_image",
         "isolation_policy_version",
@@ -209,8 +242,16 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
         ("gcpbatch", "network"),
         ("gcpbatch", "subnetwork"),
         ("gcpbatch", None),
+        ("gcpbatch", "sidecar_missing"),
+        ("gcpbatch", "sidecar_mismatch"),
+        ("gcpbatch", "codex_missing"),
+        ("gcpbatch", "codex_mismatch"),
+        ("gcpbatch", "sidecar_matching"),
+        ("gcpbatch", "codex_matching"),
         ("docker", "hosted"),
         ("docker", "gcs"),
+        ("docker", "Local"),
+        ("docker", "LOCAL"),
         ("docker", None),
     ],
 )
@@ -233,12 +274,16 @@ async def test_conversion_readiness_matches_the_selected_runner(
                 "skill2env": settings.skill2env.model_copy(
                     update={"backend": "docker"}
                 ),
-                "environment_name": "hosted" if missing == "hosted" else "local",
+                "environment_name": missing
+                if missing in {"hosted", "Local", "LOCAL"}
+                else "local",
                 "storage": settings.storage
                 if missing == "gcs"
                 else StorageSettings(backend="local"),
             }
         )
+    elif missing and missing.startswith(("sidecar_", "codex_")):
+        settings = _registry_config(settings, missing)
     elif missing:
         settings = settings.model_copy(
             update={"gcpbatch": settings.gcpbatch.model_copy(update={missing: None})}
@@ -252,12 +297,17 @@ async def test_conversion_readiness_matches_the_selected_runner(
     generation = await session.get(Skill2EnvGeneration, origin.generation_id)
     response = await client.get("/skill2env/config", headers=as_user("dev-contributor"))
     assert response.status_code == 200, response.text
-    assert response.json()["enabled"] is (missing is None)
+    ready = missing is None or missing.endswith("_matching")
+    assert response.json()["enabled"] is ready
     with pytest.raises(
         Skill2EnvRefused,
         match=(
-            "local development environment"
-            if missing == "hosted"
+            "usable saved Codex"
+            if ready
+            else "matching registry host"
+            if missing and missing.startswith(("sidecar_", "codex_"))
+            else "local development environment"
+            if missing in {"hosted", "Local", "LOCAL"}
             else "local task storage"
             if missing == "gcs"
             else "private Batch network"
@@ -280,7 +330,7 @@ async def test_conversion_readiness_matches_the_selected_runner(
         f"/skill2env/tasks/{task.task_id}/revalidate",
         headers=as_user("dev-contributor"),
     )
-    assert response.status_code == (409 if missing else 201), response.text
+    assert response.status_code == (201 if ready else 409), response.text
 
 
 @pytest.mark.parametrize("refusal", REFUSALS)
