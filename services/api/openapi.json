@@ -3798,6 +3798,27 @@
             "title": "Model Name",
             "type": "string"
           },
+          "model_parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parameters"
+          },
           "model_provider": {
             "title": "Model Provider",
             "type": "string"
@@ -4002,6 +4023,27 @@
           "model_name": {
             "title": "Model Name",
             "type": "string"
+          },
+          "model_parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parameters"
           },
           "model_provider": {
             "title": "Model Provider",
@@ -6817,6 +6859,27 @@
           "model_name": {
             "title": "Model Name",
             "type": "string"
+          },
+          "model_parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parameters"
           },
           "model_provider": {
             "title": "Model Provider",
