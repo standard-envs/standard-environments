@@ -56,6 +56,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. Do not cheat the OKF checks: stamping a note as re-verified without reading it against the code is a false attestation.
 3. A rule that hides, refuses or relabels a result a user expects to see is stated in the note for the page or API that enforces it, naming the lanes it affects.
 
+## Plans
+
+1. A plan is written to `.notes/plans/` by absolute path, and a Claude Code session also publishes it as a private Claude doc the principal can comment on, gives the full URL, and applies each comment to the doc and the file together.
+
 ## Git and pull requests
 
 1. Never commit on `main`.
