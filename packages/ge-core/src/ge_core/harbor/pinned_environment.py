@@ -126,7 +126,8 @@ def pin_overlay(
         if mounts := _image_mounts(service, tags):
             pin["volumes"] = mounts
         used = {image} if isinstance(image, str) and image in refs else set()
-        used |= {ref for ref in ([pin["image"]] if "image" in pin else [])}
+        if "image" in pin:
+            used.add(pin["image"])
         for context in pin.get("build", {}).get("additional_contexts", {}).values():
             used.add(context.removeprefix(_IMAGE_CONTEXT))
         if platform := _service_platform(name, used, platforms):

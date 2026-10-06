@@ -362,7 +362,8 @@ class TaskImageBuilder:
         if len(chosen) > 1:
             raise TaskImageBuildError(
                 f"{self.role}: recipe {recipe.key} builds from images for different "
-                f"platforms ({', '.join(sorted(chosen))}); one host cannot build them together"
+                f"platforms ({', '.join(sorted(chosen))}); "
+                "one host cannot build them together"
             )
         return next(iter(chosen), None)
 

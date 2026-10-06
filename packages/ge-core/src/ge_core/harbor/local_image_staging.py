@@ -36,6 +36,7 @@ _ARCH = {"x86_64": "amd64", "aarch64": "arm64", "x86-64": "amd64"}
 
 
 def _os_arch(os_name: str, arch: str) -> str:
+    """`os/arch` with Docker's and uname's architecture spellings made one."""
     return f"{os_name.lower()}/{_ARCH.get(arch.lower(), arch.lower())}"
 
 
@@ -48,8 +49,12 @@ def host_platform() -> str:
 def manifest_platforms(raw: str) -> list[str] | None:
     """The `os/arch` of every image in an OCI index or manifest list, leaving out
     attestation entries (`unknown/unknown`); None when it is not an index."""
+    # `command` output merges stderr, so a warning can precede the JSON.
+    start = raw.find("{")
     try:
-        document = json.loads(raw)
+        document, _ = (
+            json.JSONDecoder().raw_decode(raw, start) if start >= 0 else (None, 0)
+        )
     except ValueError:
         return None
     manifests = document.get("manifests") if isinstance(document, dict) else None
@@ -103,14 +108,18 @@ def choose_platform(
 
 
 def emulation_notice(ref: str, platform: str, host: str) -> str:
-    return (
-        f"image {ref} is {platform} only; running under emulation on {host}"
-    )
+    """The one message every emulated step logs."""
+    return f"image {ref} is {platform} only; running under emulation on {host}"
 
 
 def _runnable(*, run: Runner) -> set[str]:
+    """Platforms the daemon's builder can run; a failed probe is its own error, not
+    "no emulation"."""
     out = _run(["docker", "buildx", "inspect"], run=run, timeout=60)
-    return emulated_platforms(out.stdout) if out.returncode == 0 else set()
+    if out.returncode != 0:
+        detail = (out.stderr or out.stdout).strip()
+        raise LocalImageUnavailable(f"reading the builder's platforms failed: {detail}")
+    return emulated_platforms(out.stdout)
 
 
 def _target_platform(
@@ -124,7 +133,9 @@ def _target_platform(
     inspected = _run([*client, "manifest", "inspect", remote], run=run, timeout=120)
     if inspected.returncode != 0:
         detail = (inspected.stderr or inspected.stdout).strip()
-        raise LocalImageUnavailable(f"reading the manifest of {remote} failed: {detail}")
+        raise LocalImageUnavailable(
+            f"reading the manifest of {remote} failed: {detail}"
+        )
     available = manifest_platforms(inspected.stdout)
     if available is None:
         return None
@@ -220,18 +231,15 @@ def _carries(
     ok_platform: Callable[[str], bool] = lambda p: p == CENTRAL_REGISTRY_PLATFORM,
 ) -> bool:
     """Whether an inspect result is `remote`'s exact repository@digest for a
-    platform `ok_platform` accepts; Docker may record docker.io under a familiar name."""
+    platform `ok_platform` accepts; Docker may record docker.io under a familiar
+    name."""
     platform, _, recorded = inspected.stdout.strip().partition(" ")
     try:
         carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
         wanted = normalized_image(remote)
     except (ValueError, TypeError, ImageSourceError):
         return False
-    return (
-        inspected.returncode == 0
-        and ok_platform(platform)
-        and wanted in carried
-    )
+    return inspected.returncode == 0 and ok_platform(platform) and wanted in carried
 
 
 def _present(local: str, remote: str, *, run: Runner, host: str) -> bool:

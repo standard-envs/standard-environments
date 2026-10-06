@@ -123,7 +123,9 @@ def test_multi_arch_image_keeps_the_native_platform() -> None:
 
 def test_an_image_with_no_usable_platform_fails_by_name() -> None:
     docker = _Docker(_index(("linux", "s390x")))
-    with pytest.raises(ImagePlatformUnavailable, match="s390x only; this host is linux/arm64"):
+    with pytest.raises(
+        ImagePlatformUnavailable, match="s390x only; this host is linux/arm64"
+    ):
         stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
     assert not any("pull" in c for c in docker.calls)
     assert issubclass(ImagePlatformUnavailable, LocalImageUnavailable)
@@ -151,7 +153,9 @@ SERVICES = {
 }
 
 
-def test_overlay_sets_platform_on_services_that_run_or_build_an_emulated_image() -> None:
+def test_overlay_sets_platform_on_services_that_run_or_build_an_emulated_image() -> (
+    None
+):
     aliases = {LOCAL: REMOTE}
     overlay = pin_overlay(aliases, SERVICES, {REMOTE: "linux/amd64"})["services"]
     assert overlay["main"] == {"image": REMOTE, "platform": "linux/amd64"}
@@ -165,8 +169,12 @@ def test_overlay_leaves_native_images_without_a_platform() -> None:
     assert "platform" not in overlay["main"] and "platform" not in overlay["grader"]
 
 
-def test_overlay_pins_the_platform_of_a_prebuilt_service_already_at_the_digest() -> None:
-    overlay = pin_overlay({LOCAL: REMOTE}, {"main": {"image": REMOTE}}, {REMOTE: "linux/amd64"})
+def test_overlay_pins_the_platform_of_a_prebuilt_service_already_at_the_digest() -> (
+    None
+):
+    overlay = pin_overlay(
+        {LOCAL: REMOTE}, {"main": {"image": REMOTE}}, {REMOTE: "linux/amd64"}
+    )
     assert overlay == {"services": {"main": {"platform": "linux/amd64"}}}
 
 
@@ -180,8 +188,10 @@ def test_a_service_needing_two_platforms_is_refused() -> None:
         )
 
 
-# ---- source builds (BuildKit) ----------------------------------------------------------
-async def _build(tmp_path, monkeypatch, host: str, manifest: str, buildx=BUILDX_WITH_AMD64):
+# ---- source builds (BuildKit) ----------------------------------------------
+async def _build(
+    tmp_path, monkeypatch, host: str, manifest: str, buildx=BUILDX_WITH_AMD64
+):
     root = source_task(tmp_path / "task", approved=False)
     (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
     approve(root, {"alpine:3.22": BASE})
@@ -240,6 +250,27 @@ async def test_amd64_host_makes_no_platform_lookup(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_base_with_no_usable_platform_fails_the_build_by_name(tmp_path, monkeypatch):
+async def test_base_with_no_usable_platform_fails_the_build_by_name(
+    tmp_path, monkeypatch
+):
     with pytest.raises(TaskImageBuildError, match="cannot run it"):
         await _build(tmp_path, monkeypatch, ARM, _index(("linux", "s390x")))
+
+
+def test_a_warning_before_the_manifest_json_does_not_hide_it() -> None:
+    assert manifest_platforms("WARNING: low disk\n" + AMD64_ONLY) == ["linux/amd64"]
+
+
+def test_a_failed_builder_probe_is_not_reported_as_missing_emulation() -> None:
+    def run(argv, **kwargs):
+        verb = argv[1]
+        if verb == "manifest":
+            return subprocess.CompletedProcess(argv, 0, AMD64_ONLY, "")
+        if verb == "buildx":
+            return subprocess.CompletedProcess(argv, 1, "", "daemon not running")
+        return subprocess.CompletedProcess(argv, 1, "", "No such image")
+
+    with pytest.raises(
+        LocalImageUnavailable, match="builder's platforms failed: daemon"
+    ):
+        stage_local_images({LOCAL: REMOTE}, run=run, host=ARM)
