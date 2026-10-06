@@ -26,6 +26,7 @@ from ge_api.services.trial_policy import authoritative_trial, completed_graded_r
 from ge_api.testing import as_user
 from ge_core.config import Skill2EnvSettings, StorageSettings
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.plugins.skill2env.contracts import CandidateResult
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -222,6 +223,15 @@ async def test_generation_cancel_waiter_refreshes_worker_terminal_receipt(
         job = await seed.get(JobSubmission, generation.job_id)
         job.status = RunStatus.RUNNING
         generation_id, job_id = generation.generation_id, job.job_id
+        candidate = CandidateResult(
+            variant=0,
+            task_name=f"{task.org}/{task.name}",
+            status="retained",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest="sha256:" + "c" * 64,
+            evidence_digest=origin.evidence_digest,
+        )
         await seed.commit()
     async with factory() as worker, factory() as cancelling, factory() as observer:
         stale = await cancelling.get(JobSubmission, job_id)
@@ -233,6 +243,11 @@ async def test_generation_cancel_waiter_refreshes_worker_terminal_receipt(
         )
         job = await worker.get(JobSubmission, job_id)
         job.status = RunStatus.SUCCEEDED
+        generation = await worker.get(Skill2EnvGeneration, generation_id)
+        generation.stage = "completed"
+        generation.candidates = [candidate.model_dump(mode="json")]
+        generation.updated_at = datetime.now(UTC)
+        completed_at = generation.updated_at
         await worker.flush()
         holder = await worker.scalar(sa.text("SELECT pg_backend_pid()"))
         waiter = await cancelling.scalar(sa.text("SELECT pg_backend_pid()"))
@@ -241,9 +256,15 @@ async def test_generation_cancel_waiter_refreshes_worker_terminal_receipt(
         )
         try:
             await blocked(observer, waiter, holder)
+            stale_generation = await cancelling.get(Skill2EnvGeneration, generation_id)
+            assert stale_generation.stage == "queued"
+            assert stale_generation.candidates == []
             await worker.commit()
             response = await asyncio.wait_for(pending, 5)
             assert response.status is RunStatus.SUCCEEDED
+            assert response.stage == "completed"
+            assert response.candidates == [candidate]
+            assert response.updated_at == completed_at
             await cancelling.commit()
         finally:
             pending.cancel()

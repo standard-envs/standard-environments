@@ -1200,11 +1200,20 @@ async def _create_run_group_attempt_replacement(
             selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
             selectinload(JobSubmission.gateway_route),
         )
+        .with_for_update(of=JobSubmission)
+        .execution_options(populate_existing=True)
     )
-    if source is None or not (
-        source.status is RunStatus.FAILED or source.terminal_status is RunStatus.FAILED
+    if (
+        source is None
+        or source.purged_at is not None
+        or not (
+            source.status is RunStatus.FAILED
+            or source.terminal_status is RunStatus.FAILED
+        )
     ):
-        raise RunGroupRefused("only a terminal failed execution can be replaced")
+        raise RunGroupRefused(
+            "only an unpurged terminal failed execution can be replaced"
+        )
     # A replacement copies its source's lane; one on a lane that left never starts.
     if retired := retired_lane_refusal(source.environment):
         raise RunGroupRefused(retired)

@@ -368,6 +368,7 @@ async def cancel_generation(
         .execution_options(populate_existing=True)
     )
     assert job is not None
+    await session.refresh(row)
     await request_job_cancellation(session, job)
     return await generation_read(session, row)
 

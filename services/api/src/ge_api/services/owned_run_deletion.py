@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptCurrentExecution,
     RunPurge,
+    Task,
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
@@ -24,6 +25,7 @@ from ge_api.db.tables import (
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
+from ge_api.services.bundles import lock_task_identity
 from ge_api.services.run_group_retries import _recoverable_result_clause
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import (
@@ -133,6 +135,14 @@ async def _eligible(
         .order_by(JobSubmission.job_id)
     )
     if lock:
+        identities = await session.execute(
+            sa.select(Task.org, Task.name)
+            .join(Trial, Trial.task_id == Task.task_id)
+            .where(Trial.job_id.in_(ids))
+            .distinct()
+        )
+        for org, name in sorted(identities, key=lambda row: f"{row.org}/{row.name}"):
+            await lock_task_identity(session, org, name)
         query = query.with_for_update().execution_options(populate_existing=True)
     return list(await session.scalars(query))
 

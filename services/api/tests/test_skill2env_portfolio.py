@@ -819,3 +819,38 @@ async def test_history_preserves_exact_versions_and_excludes_purged_runs(
             f"/skill2env/tasks/{task_id}/history", headers=as_user(user)
         )
         assert refused.status_code == 404
+
+
+@pytest.mark.parametrize("surface", ["generations", "history", "sharing"])
+async def test_skill2env_owner_responses_have_private_cache_boundary(
+    client, session, users, surface
+):
+    """Different principals' read and mutation responses cannot enter shared caches."""
+    from ge_api.testing import as_user
+
+    task = await generated_task(session, users)
+    path = (
+        "/skill2env/generations"
+        if surface == "generations"
+        else f"/skill2env/tasks/{task.task_id}/history"
+        if surface == "history"
+        else f"/skill2env/tasks/{task.task_id}/sharing-requests"
+    )
+    responses = []
+    for owner in ("dev-contributor", "dev-reviewer"):
+        response = (
+            await client.post(path, headers=as_user(owner), json={})
+            if surface == "sharing"
+            else await client.get(path, headers=as_user(owner))
+        )
+        responses.append(response)
+    assert responses[0].status_code == (201 if surface == "sharing" else 200)
+    assert responses[1].status_code == (200 if surface == "generations" else 404)
+    assert responses[0].json() != responses[1].json()
+    for response in responses:
+        assert response.headers.get("cache-control") == "private, no-store"
+        vary = {
+            value.strip().casefold()
+            for value in response.headers.get("vary", "").split(",")
+        }
+        assert "x-dev-user" in vary
