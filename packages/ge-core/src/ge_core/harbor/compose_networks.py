@@ -495,6 +495,8 @@ def validate_compose_networks(
     if not path.is_file():
         return None
     try:
+        # Aikido 45073696: _ComposeLoader inherits SafeLoader, refuses Python
+        # constructors, and adds only bounded parsing and two Compose value tags.
         tagged = yaml.load(path.read_text(), Loader=_ComposeLoader)
         document = _plain(tagged, apply_resets=False)
     except (yaml.YAMLError, RecursionError) as exc:

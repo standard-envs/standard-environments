@@ -266,3 +266,21 @@ def test_a_scalar_deploy_is_refused_not_a_crash(tmp_path):
     compose.write_text("services:\n  main:\n    image: x\n    deploy: 5\n")
     with pytest.raises(ValueError, match="deploy on service 'main'"):
         validate_compose_networks(compose)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '!!python/object/apply:os.system ["touch {marker}"]',
+        '!!python/object/new:subprocess.Popen [["touch", "{marker}"]]',
+        '!!python/name:os.system ""',
+    ],
+)
+def test_compose_loader_refuses_python_constructors(tmp_path, payload):
+    """Compose custom tags never enable Python object construction."""
+    marker = tmp_path / "executed"
+    compose = tmp_path / "docker-compose.yaml"
+    compose.write_text("services: " + payload.format(marker=marker) + "\n")
+    with pytest.raises(ValueError, match="invalid task Compose YAML"):
+        validate_compose_networks(compose)
+    assert not marker.exists()
