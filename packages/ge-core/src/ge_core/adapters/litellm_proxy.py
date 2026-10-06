@@ -102,6 +102,9 @@ class VirtualKeyRequest(BaseModel):
     max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     duration: str = Field(default="24h", min_length=1)
     extra_models: tuple[str, ...] = ()
+    #: Requested name -> gateway entry: the key asks for the real model and the
+    #: gateway serves it from the login's own entry (measured on 1.97.0).
+    aliases: Mapping[str, str] = Field(default_factory=dict)
 
 
 class ModelRegistration(BaseModel):
@@ -264,6 +267,7 @@ class LiteLlmProxyClient:
             max_budget_usd=request.max_budget_usd,
             duration=request.duration,
             metadata=metadata,
+            aliases=request.aliases,
         )
 
     async def mint_scoped_key(
@@ -274,6 +278,7 @@ class LiteLlmProxyClient:
         max_budget_usd: float | None,
         duration: str,
         metadata: Mapping[str, str],
+        aliases: Mapping[str, str] | None = None,
     ) -> VirtualKeyGrant:
         payload: dict[str, Any] = {
             "key_alias": alias,
@@ -282,6 +287,8 @@ class LiteLlmProxyClient:
             "metadata": dict(metadata),
             "key_type": "llm_api",
         }
+        if aliases:
+            payload["aliases"] = dict(aliases)
         if max_budget_usd is not None:
             payload["max_budget"] = max_budget_usd
         response = await self._request("POST", "/key/generate", json=payload)

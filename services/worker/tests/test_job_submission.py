@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from ge_api.db.tables import (
     CostAttribution,
     DraftRevision,
+    GatewayLoginModel,
     JobGatewayRoute,
     JobSubmission,
     Trial,
@@ -59,6 +60,7 @@ from ge_api.services.credentials import (
     revoke_credential,
 )
 from ge_api.services.gate import bundle_path
+from ge_api.services.gateway_login_models import sweep_revoked_login_models
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
     DraftRunSubject,
@@ -77,6 +79,7 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRoute, GatewayRuntime
 from ge_core.ports.identity import Principal, Role
@@ -255,6 +258,8 @@ def make_service(
 class RecordingGatewayRoutes:
     def __init__(self, *, failed_releases: int = 0) -> None:
         self.prepared = []
+        self.registered = []
+        self.forgotten: list[str] = []
         self.released: list[GatewayRoute] = []
         self.failed_releases = failed_releases
 
@@ -273,8 +278,13 @@ class RecordingGatewayRoutes:
             key_alias=f"ge-job-{request.job_id}",
             token_id="hashed-token-id",
             secret_ref=self.secret_ref(request.job_id),
-            deployment_alias=request.deployment_alias,
         )
+
+    async def register_login_model(self, registration) -> None:
+        self.registered.append(registration)
+
+    async def forget_login_model(self, alias: str) -> None:
+        self.forgotten.append(alias)
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         assert route.secret_ref == self.secret_ref(route.job_id)
@@ -1785,17 +1795,20 @@ async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
     )
     admitted_ref = credential.secret_ref
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential.credential_id, "openai/gpt-4.1-nano")
     job = JobSubmission(
         job_id=job_id,
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
-        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
         workflow_run_id=run_id_for(job_id),
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
-            model=alias,
+            model=model,
             max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
@@ -1853,18 +1866,21 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
         salt="ci-byok-test",
     )
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential.credential_id, "openai/gpt-4.1-nano")
     job = JobSubmission(
         job_id=job_id,
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
         # Owned by its workflow, as every launched row is.
         workflow_run_id="test-run-fixture",
-        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
-            model=alias,
+            model=model,
             max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
@@ -1897,12 +1913,17 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     runtime = await service._gateway_runtime(session, job)
 
     assert runtime is not None and runtime.key == "sk-runtime-only"
+    # The key travels in the login's one registration, never in the job's request.
     request = lifecycle.prepared[0]
-    assert request.upstream_api_key is not None
-    assert request.upstream_api_key.get_secret_value() == raw_key
-    assert request.cache_read_input_token_cost == 0.00000001
-    assert request.cache_creation_input_token_cost == 0.00000002
+    assert (request.model, request.deployment_alias) == (model, alias)
     assert raw_key not in repr(request)
+    registration = lifecycle.registered[0]
+    assert registration.alias == alias
+    assert registration.upstream_model == "openai/gpt-4.1-nano"
+    assert registration.api_key.get_secret_value() == raw_key
+    assert registration.cache_read_input_token_cost == 0.00000001
+    assert registration.cache_creation_input_token_cost == 0.00000002
+    assert raw_key not in repr(registration)
     assert raw_key not in repr(job.gateway_route)
     assert raw_key not in str(job.harbor_job_config)
     assert job.gateway_route.token_id == "hashed-token-id"
@@ -1939,7 +1960,7 @@ async def test_prepared_cheaperinference_route_rechecks_launch_policy(
             job_id=job_id,
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
-            model=f"ge-ci-{job_id.hex}",
+            model="cheaperinference/gpt-4.1-nano",
             max_budget_usd=1.0,
             protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
             token_id="retained-token-id",
@@ -1948,7 +1969,7 @@ async def test_prepared_cheaperinference_route_rechecks_launch_policy(
             credential_id=uuid4(),
             provider=CredentialProvider.CHEAPERINFERENCE,
             upstream_model="openai/gpt-4.1-nano",
-            deployment_alias=f"ge-ci-{job_id.hex}",
+            deployment_alias=login_deployment_alias(job_id, "openai/gpt-4.1-nano"),
             input_cost_per_token=0.000000085,
             output_cost_per_token=0.00000034,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
@@ -1996,18 +2017,21 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
         salt="ci-revoked-activation-test",
     )
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential.credential_id, "openai/gpt-4.1-nano")
     job = JobSubmission(
         job_id=job_id,
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
         # Owned by its workflow, as every launched row is.
         workflow_run_id="test-run-fixture",
-        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
         gateway_route=JobGatewayRoute(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
-            model=alias,
+            model=model,
             max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
@@ -2144,11 +2168,15 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     assert route.provider is CredentialProvider.CHEAPERINFERENCE
     assert route.upstream_model == "openai/gpt-4.1-nano"
     assert route.catalog_observed_at == observed
-    assert route.deployment_alias == f"ge-ci-{job.job_id.hex}"
+    # The job names the real model; the login's entry name stays on the route.
+    assert route.model == "cheaperinference/gpt-4.1-nano"
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, "openai/gpt-4.1-nano"
+    )
     assert raw_key not in repr(route)
     assert job.credentials == []
-    assert job.harbor_job_config["agents"][0]["model_name"].endswith(
-        route.deployment_alias
+    assert job.harbor_job_config["agents"][0]["model_name"] == (
+        "openai/cheaperinference/gpt-4.1-nano"
     )
     admitted_job_id = job.job_id
     deployment_alias = route.deployment_alias
@@ -2165,7 +2193,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
                     "name": "goose",
                     "version": "1.0",
                     "model_info": {
-                        "name": deployment_alias,
+                        "name": route.model,
                         "provider": "openai",
                     },
                 },
@@ -2301,7 +2329,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
                 agent_info={
                     "name": "goose",
                     "version": "1.0",
-                    "model_info": {"name": deployment_alias, "provider": "openai"},
+                    "model_info": {"name": route.model, "provider": "openai"},
                 },
                 agent_result={
                     "n_input_tokens": usage["prompt_tokens"],
@@ -2317,12 +2345,17 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
     await drive(service)
 
     request = lifecycle.prepared[0]
-    assert request.upstream_api_base == "https://api.deepseek.com"
-    assert request.upstream_model == "deepseek/deepseek-flash"
-    assert request.upstream_api_key is not None
-    assert request.upstream_api_key.get_secret_value() == raw_key
-    assert request.input_cost_per_token == pytest.approx(0.30e-6)
-    assert request.output_cost_per_token == pytest.approx(1.20e-6)
+    assert (request.model, request.deployment_alias) == (
+        "deepseek/deepseek-flash",
+        deployment_alias,
+    )
+    registration = lifecycle.registered[0]
+    assert registration.alias == deployment_alias
+    assert registration.api_base == "https://api.deepseek.com"
+    assert registration.upstream_model == "deepseek/deepseek-flash"
+    assert registration.api_key.get_secret_value() == raw_key
+    assert registration.input_cost_per_token == pytest.approx(0.30e-6)
+    assert registration.output_cost_per_token == pytest.approx(1.20e-6)
     spec = runner.submissions[0]
     assert spec.credential is None
     assert raw_key not in repr(spec)
@@ -6116,3 +6149,144 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     assert runner._launch_runner_image.get() == digest
     assert client.starts == 1
     assert client.looks == [(request.workflow_id, "exact-run")] * 3
+
+
+def _own_key_job(lifecycle, credential, *, input_cost: float = 0.000000085):
+    """A running own-key job as submit stores it: the real model on the job, the
+    login's entry on the route."""
+    job_id = uuid4()
+    model = "cheaperinference/gpt-4.1-nano"
+    return JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        workflow_run_id="test-run-fixture",
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=model,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=login_deployment_alias(
+                credential.credential_id, "openai/gpt-4.1-nano"
+            ),
+            input_cost_per_token=input_cost,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+
+
+class _PerJobTokenRoutes(RecordingGatewayRoutes):
+    """A recording gateway whose keys differ per job, as the real gateway's do."""
+
+    async def prepare(self, request):
+        """Record the request and answer with that job's own token id."""
+        route = await super().prepare(request)
+        return replace(route, token_id=f"token-{request.job_id}")
+
+
+async def _own_key_service(session, bundle_storage, tmp_path, name: str):
+    """A worker with a recording gateway and one registered CheaperInference key."""
+    lifecycle = _PerJobTokenRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / f"{name}-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret="ci-login-entry-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt=name,
+    )
+    return lifecycle, service, credential
+
+
+async def test_a_login_is_registered_on_the_gateway_once_for_many_runs(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The second run of one login and model mints only its key; the gateway
+    entry is written again when the admitted price changes."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-register-once"
+    )
+    first, second = (_own_key_job(lifecycle, credential) for _ in range(2))
+    repriced = _own_key_job(lifecycle, credential, input_cost=0.0000001)
+    session.add_all([first, second, repriced])
+    await session.flush()
+
+    await service._gateway_runtime(session, first)
+    await service._gateway_runtime(session, second)
+
+    assert len(lifecycle.prepared) == 2
+    assert len(lifecycle.registered) == 1
+    assert {request.deployment_alias for request in lifecycle.prepared} == {
+        lifecycle.registered[0].alias
+    }
+    row = await session.get(GatewayLoginModel, lifecycle.registered[0].alias)
+    assert row is not None and row.removed_at is None
+    assert row.credential_secret_ref == credential.secret_ref
+
+    await service._gateway_runtime(session, repriced)
+
+    assert len(lifecycle.registered) == 2
+    assert lifecycle.registered[1].input_cost_per_token == 0.0000001
+
+
+async def test_a_revoked_logins_entries_leave_the_gateway_on_the_sweep(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A failed delete keeps the row pending, so the next sweep tries again."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-revoked-entry"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+
+    assert await sweep_revoked_login_models(session, lifecycle) == 0
+    assert lifecycle.forgotten == []
+
+    job.status = RunStatus.SUCCEEDED
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    async def refuse(_alias: str) -> None:
+        """The gateway is down for this pass."""
+        raise OSError("proxy unavailable")
+
+    forget, lifecycle.forget_login_model = lifecycle.forget_login_model, refuse
+    assert await sweep_revoked_login_models(session, lifecycle) == 0
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.removed_at is None
+
+    lifecycle.forget_login_model = forget
+    assert await sweep_revoked_login_models(session, lifecycle) == 1
+    assert lifecycle.forgotten == [alias]
+    assert row.removed_at is not None
+    assert await sweep_revoked_login_models(session, lifecycle) == 0

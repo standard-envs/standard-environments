@@ -912,11 +912,8 @@ def _clone_gateway_route(
         credential_id=source.credential_id,
         provider=source.provider,
         upstream_model=source.upstream_model,
-        deployment_alias=(
-            f"ge-ci-{replacement_job_id.hex}"
-            if source.funding_route == "byo_api_key"
-            else None
-        ),
+        # The same login's entry serves the replacement; no entry is made per job.
+        deployment_alias=source.deployment_alias,
         input_cost_per_token=source.input_cost_per_token,
         output_cost_per_token=source.output_cost_per_token,
         catalog_endpoint=source.catalog_endpoint,

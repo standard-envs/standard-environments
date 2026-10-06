@@ -24,6 +24,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/models/model_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/credential.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
+  - resource: "packages/ge-core/src/ge_core/ports/gateway_route.py"
+  - resource: "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - resource: "services/api/src/ge_api/services/gateway_login_models.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/db/gateway_routes_sql.py"
   - resource: "services/api/migrations/versions/20260922_460_deepseek_provider.py"
@@ -32,10 +35,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/gateway-registration-race"
-  at: "2026-10-05T23:16:03Z"
-  details: "Management call failures (2026-10-05, PR 730 review): one _gateway_text helper drops the gateway's text whenever a sent value survives scrubbing, with no length cutoff, for both the error detail and the saved warning. Earlier: Management call failures (2026-10-05, PR 730 review): saved-not-live acceptance is limited to self-hosted refresh registrations; per-job BYOK routes still raise. Earlier: Management call failures (2026-10-05, review): the collateral reload-degraded variant is also accepted, and every saved-but-lagging answer is logged as a warning with the scrubbed gateway message. Earlier: Management call failures (2026-10-05): add_model accepts LiteLLM's reload-degraded 'saved to the database' 500 as registered. Earlier: Management call failures (2026-10-05, PR 729 review round 2): detail is dropped when a sent key too uniform for exact masking still appears. Earlier: Management call failures (2026-10-05, PR 729 review): detail now masks the master key and the request's credential-keyed strings by exact value before the shape rules, so an opaque self-hosted key the gateway echoes never reaches a log. Earlier: Management call failures (2026-10-05): new section; LiteLlmProxyError carries the gateway's response body as detail, scrubbed by ge_core.scrubber and capped at 300 characters, for logs only. Earlier: Self-hosted sampling (2026-10-04): new section on the sampling values a self-hosted deployment registration carries and how LiteLLM applies them."
-  method: "Read _gateway_text and its two callers in _request; test_a_saved_answer_never_logs_a_key_scrub_could_not_mask red then green; test_a_key_too_uniform_to_mask_drops_the_detail still green. Earlier: Read add_model's refresh = isinstance(registration, ModelRegistration) and LiteLlmRouteLifecycle.prepare; test_a_byok_route_saved_but_not_live_still_fails red then green. Earlier: Read against _request's saved branch and LiteLLM raise_if_reload_degraded_serving's collateral clause; test_a_reload_that_dropped_other_models_is_accepted_but_warned red then green. Earlier: Read against LiteLLM 1.97.0 model_management_endpoints.raise_if_reload_degraded_serving and clear_cache (deletes every DB deployment, then re-adds) and litellm_proxy._is_saved_not_live_response; test_an_update_saved_before_the_pod_reloads_counts_as_registered red then green. Earlier: Read against litellm_proxy._request; test_a_key_too_uniform_to_mask_drops_the_detail red then green. Earlier: Read against litellm_proxy._request and _secret_values; test_an_opaque_upstream_key_the_gateway_echoes_never_reaches_detail red then green; scrub leaves a short non-credential value such as 'none' untouched. Earlier: Read against litellm_proxy._request and LiteLlmProxyError; test_an_http_failure_carries_the_gateways_reason_scrubbed red then green (an echoed sk- key is redacted from detail and message). Earlier: Self-hosted sampling (2026-10-04): read against adapters/litellm_proxy.py ModelRegistration.payload and add_model, and the recorded gateway probes u8_gateway_results.json and u9_model_update_clears.json. Earlier: Docs folded into okf (2026-10-03): attestation only for the rest of the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). The validator resolves the new inline links. Earlier: Local Docker public digests (2026-10-02): attestation only: re-read the submit-refusal table row and source-build sections against sandbox.py; only Docker-lane image admission changed, no gateway code or runtime origin. Earlier: Runner trust layer: read runner publication settings and its separate Temporal queue against config.py; preserved the current gateway and keyless credential boundary. Source inspection only. Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the two-addresses, deployment and Terraform-root passages and the CheaperInference sync paragraph against infra/litellm/gcp/main.tf, variables.tf, outputs.tf, infra/litellm/sync_cheaperinference.py and ge_core/adapters/cheaperinference_sync.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; no gateway, provider registry or HTTP catalog claim moves."
+  by: "claude/own-key-real-model-name"
+  at: "2026-10-06T00:23:54Z"
+  details: "Own-key routes (2026-10-05): the user-funded section is rewritten. A job names the canonical model; the gateway keeps one entry per login and model; a run mints only a key whose aliases map sends the canonical model to that entry; release deletes no entry; revoked logins are swept. The per-job transient registration and the ingest alias mapping are gone. Earlier: Management call failures (2026-10-05, PR 730 review): one _gateway_text helper drops the gateway's text whenever a sent value survives scrubbing, with no length cutoff, for both the error detail and the saved warning. Earlier: Management call failures (2026-10-05, PR 730 review): saved-not-live acceptance is limited to self-hosted refresh registrations; per-job BYOK routes still raise. Earlier: Management call failures (2026-10-05, review): the collateral reload-degraded variant is also accepted, and every saved-but-lagging answer is logged as a warning with the scrubbed gateway message. Earlier: Management call failures (2026-10-05): add_model accepts LiteLLM's reload-degraded 'saved to the database' 500 as registered. Earlier: Management call failures (2026-10-05, PR 729 review round 2): detail is dropped when a sent key too uniform for exact masking still appears. Earlier: Management call failures (2026-10-05, PR 729 review): detail now masks the master key and the request's credential-keyed strings by exact value before the shape rules, so an opaque self-hosted key the gateway echoes never reaches a log. Earlier: Management call failures (2026-10-05): new section; LiteLlmProxyError carries the gateway's response body as detail, scrubbed by ge_core.scrubber and capped at 300 characters, for logs only. Earlier: Self-hosted sampling (2026-10-04): new section on the sampling values a self-hosted deployment registration carries and how LiteLLM applies them."
+  method: "Own-key routes (2026-10-05): read the rewritten section against _litellm_byok_intent, ensure_login_model, sweep_revoked_login_models, LiteLlmRouteLifecycle.prepare/release and JobService._gateway_runtime; the measured claims are the local LiteLLM 1.97.0 probe records under .notes/plans/probes/2026-10-05-litellm-credential-routing; test_a_two_task_launch_on_the_submitters_own_key_is_accepted and test_the_runner_accepts_the_model_an_own_key_launch_stores fail on main and pass here. Earlier: Read _gateway_text and its two callers in _request; test_a_saved_answer_never_logs_a_key_scrub_could_not_mask red then green; test_a_key_too_uniform_to_mask_drops_the_detail still green. Earlier: Read add_model's refresh = isinstance(registration, ModelRegistration) and LiteLlmRouteLifecycle.prepare; test_a_byok_route_saved_but_not_live_still_fails red then green. Earlier: Read against _request's saved branch and LiteLLM raise_if_reload_degraded_serving's collateral clause; test_a_reload_that_dropped_other_models_is_accepted_but_warned red then green. Earlier: Read against LiteLLM 1.97.0 model_management_endpoints.raise_if_reload_degraded_serving and clear_cache (deletes every DB deployment, then re-adds) and litellm_proxy._is_saved_not_live_response; test_an_update_saved_before_the_pod_reloads_counts_as_registered red then green. Earlier: Read against litellm_proxy._request; test_a_key_too_uniform_to_mask_drops_the_detail red then green. Earlier: Read against litellm_proxy._request and _secret_values; test_an_opaque_upstream_key_the_gateway_echoes_never_reaches_detail red then green; scrub leaves a short non-credential value such as 'none' untouched. Earlier: Read against litellm_proxy._request and LiteLlmProxyError; test_an_http_failure_carries_the_gateways_reason_scrubbed red then green (an echoed sk- key is redacted from detail and message). Earlier: Self-hosted sampling (2026-10-04): read against adapters/litellm_proxy.py ModelRegistration.payload and add_model, and the recorded gateway probes u8_gateway_results.json and u9_model_update_clears.json. Earlier: Docs folded into okf (2026-10-03): attestation only for the rest of the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). The validator resolves the new inline links. Earlier: Local Docker public digests (2026-10-02): attestation only: re-read the submit-refusal table row and source-build sections against sandbox.py; only Docker-lane image admission changed, no gateway code or runtime origin. Earlier: Runner trust layer: read runner publication settings and its separate Temporal queue against config.py; preserved the current gateway and keyless credential boundary. Source inspection only. Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the two-addresses, deployment and Terraform-root passages and the CheaperInference sync paragraph against infra/litellm/gcp/main.tf, variables.tf, outputs.tf, infra/litellm/sync_cheaperinference.py and ge_core/adapters/cheaperinference_sync.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; no gateway, provider registry or HTTP catalog claim moves."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -210,22 +213,38 @@ own account catalog for it. `judge_billed_by_platform_gateway`
 (`model_providers.py`) is the one predicate for "the platform pays for this
 judge", read by the picker and by job admission.
 
-CheaperInference also has a user-funded route. An authenticated user registers an
-API key in Stored Credentials; the credential-scoped `/v1/models` response is
-normalized by the same bounded parser as the platform sync. Admission freezes the
-selected canonical model, observed input/output/cache prices, credential UUID,
-and one deterministic opaque deployment alias on `job_gateway_routes`. The worker resolves the upstream
-key only while preparing the run, creates one transient LiteLLM model registration
-and one virtual key capped only by the submitter's own per-run spend limit (461; none
-by default), and gives Harbor only that virtual key, gateway
-URL, and opaque alias. Terminal ingest maps the alias back to
-`cheaperinference/<model>` and exact-scrubs both provider and virtual keys before
-retaining evidence. Cleanup revokes the key, deletes the transient model and GE
-secret, and remains sweepable after partial failure. Failed preparation attempts
-virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
-endpoint cannot suppress the other. Terminal release has the same independence:
-a key-revocation failure still attempts transient model deletion while preserving
-the original error for the durable cleanup retry loop.
+A `LITELLM_BYOK` provider (CheaperInference, DeepSeek) also has a user-funded route. An
+authenticated user registers an API key in Stored Credentials; the credential-scoped
+`/v1/models` response is normalized by the same bounded parser as the platform sync.
+Admission freezes the selected canonical model, observed input/output/cache prices and
+credential UUID on `job_gateway_routes`. The route's `model` is the canonical model
+(`<harbor prefix>/<model>`), which is also the name in the job's Harbor config.
+`deployment_alias` is the login's gateway entry, `login_deployment_alias(credential id,
+upstream model)` in `model_shapes.py`; every job of that login and model shares it.
+
+The gateway holds one lasting entry per login and model, named by that alias. It carries
+the provider model, the row's `api_base`, the user's key and the admitted prices.
+`ensure_login_model` (`services/api/src/ge_api/services/gateway_login_models.py`) writes
+it from the worker's `_gateway_runtime` only when `gateway_login_models` has no row for
+the alias, or the row's key reference, prices, base or gateway differ. The check runs
+under an advisory lock on the alias, so two runs starting together write once. Each run
+then mints one virtual key (`LiteLlmRouteLifecycle.prepare`), capped only by the
+submitter's own per-run spend limit (461; none by default). The key's `models` list is
+the canonical model and its `aliases` map sends that name to the login's entry. Harbor
+gets only the virtual key, the gateway URL and the canonical model.
+
+Measured on LiteLLM 1.97.0 with a local proxy on 2026-10-05: such a key reaches only its
+own login's entry; a request for any entry by its alias gets 403; a provider that refuses
+the login's key, or a deleted entry, ends in an error and never in another key; and an
+owner-key entry that carries the same canonical name still answers owner-key runs only.
+Letting logins share one `model_name` was measured too and rejected: a key granted the
+bare name is spread across every login's entry.
+
+Terminal release revokes the key and deletes its stored copy; it deletes no entry.
+`sweep_revoked_login_models` runs with the gateway-route sweep, deletes the entries of
+revoked logins and marks each row removed; a failed delete stays pending for the next
+pass. Terminal ingest exact-scrubs both provider and virtual keys before retaining
+evidence.
 **460: the user-funded route belongs to a `LITELLM_BYOK` provider row, not to
 CheaperInference.** `ModelProvider` (`model_providers.py`) carries `api_base`,
 `catalog_path`, `litellm_provider` and `static_prices`. DeepSeek is the second
@@ -274,9 +293,9 @@ registration probes the row's live catalog; `env_for` refuses the raw key for
 every provider whose keyed rows are all `LITELLM_BYOK`
 (`gateway_only_credential_providers`); admission (`_litellm_byok_intent` in
 `jobs.py`) takes the row's harbor prefix and catalog and freezes the listed
-model's price; the worker registers the transient deployment at the row's
-`api_base` with upstream `<litellm_provider or openai>/<model>`, and maps the
-alias back to `<harbor prefix>/<model>` at ingest. The funding-route CHECK on
+model's price; the worker registers the login's entry at the row's
+`api_base` with upstream `<litellm_provider or openai>/<model>`. The job names
+`<harbor prefix>/<model>` from submit, so ingest has no alias to map back. The funding-route CHECK on
 `job_gateway_routes` names every gateway-only provider; its text renders from
 the provider table (`db/gateway_routes_sql.py`) and migration `460a1b2c3d4e`
 pastes it, adding `deepseek` to `credential_provider`; its downgrade refuses

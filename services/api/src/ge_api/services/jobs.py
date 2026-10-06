@@ -158,6 +158,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
+    login_deployment_alias,
 )
 from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
@@ -633,6 +634,8 @@ async def _litellm_byok_intent(
         judge_selector=judge_selector,
         judge_credential_id=judge_credential_id,
     )
+    # The job carries the real model; the login's gateway entry is named apart.
+    alias = login_deployment_alias(credential.credential_id, upstream_model)
     if (
         replay_route is not None
         and replay_route.funding_route == "byo_api_key"
@@ -641,7 +644,8 @@ async def _litellm_byok_intent(
         and replay_route.credential_id == credential.credential_id
         and replay_route.credential_secret_ref == credential.secret_ref
         and replay_route.upstream_model == upstream_model
-        and replay_route.deployment_alias == replay_route.model
+        and replay_route.model == canonical_model
+        and replay_route.deployment_alias == alias
         and replay_route.protocol == proof.protocol.value
         and replay_route.input_cost_per_token is not None
         and replay_route.output_cost_per_token is not None
@@ -704,11 +708,10 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(
             f"{name} model requires a fresh credential-scoped price"
         )
-    alias = f"ge-ci-{job_id.hex}"
     channel = proof.delivery()
     plan = GatewayRoutePlan(
-        gateway_model=alias,
-        harbor_model=channel.harbor_model(alias),
+        gateway_model=canonical_model,
+        harbor_model=channel.harbor_model(canonical_model),
         protocol=proof.protocol,
         channel=channel,
     )
@@ -893,11 +896,8 @@ async def _retry_gateway_route(
         credential_id=source.credential_id,
         provider=source.provider,
         upstream_model=source.upstream_model,
-        deployment_alias=(
-            f"ge-ci-{replacement_job_id.hex}"
-            if source.funding_route == "byo_api_key"
-            else None
-        ),
+        # The same login's entry serves the replacement; no entry is made per job.
+        deployment_alias=source.deployment_alias,
         input_cost_per_token=source.input_cost_per_token,
         output_cost_per_token=source.output_cost_per_token,
         cache_read_input_token_cost=source.cache_read_input_token_cost,

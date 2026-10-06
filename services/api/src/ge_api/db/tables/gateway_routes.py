@@ -126,7 +126,8 @@ class JobGatewayRoute(Base):
         pg_enum(CredentialProvider, "credential_provider"),
     )
     upstream_model: Mapped[str | None] = mapped_column(sa.Text)
-    deployment_alias: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    #: The login's gateway entry this route's key is served from; jobs share it.
+    deployment_alias: Mapped[str | None] = mapped_column(sa.Text)
     input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
@@ -161,3 +162,32 @@ class JobGatewayRoute(Base):
     def judge_model_sampling(self, values: SamplingValues | None) -> None:
         """Freeze the whole of the judge model's sampling on this route."""
         write_sampling(self, "judge_model_sampling_", values)
+
+
+class GatewayLoginModel(Base):
+    """One login's lasting gateway entry for one provider model: what the gateway
+    was last told, so a run writes it again only when the key or price changed."""
+
+    __tablename__ = "gateway_login_models"
+    __table_args__ = (
+        sa.Index("ix_gateway_login_models_credential_id", "credential_id"),
+    )
+
+    deployment_alias: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    upstream_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    api_base: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The key version the entry holds; a rotated key makes the row stale.
+    credential_secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    input_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    registered_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    #: Set once the entry is deleted from the gateway after its login was revoked.
+    removed_at: Mapped[datetime | None] = mapped_column(Timestamp)
