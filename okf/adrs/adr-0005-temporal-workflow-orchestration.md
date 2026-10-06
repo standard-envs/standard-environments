@@ -89,3 +89,5 @@ of its own. The server is self-hosted on `ge-dev-pg`
 ## Implementation status — 2026-09-05
 
 The shipped orchestrator registers dataset publication and image workflows. Ordinary evaluation execution still uses the PostgreSQL worker queue. `RunWorkflow` exists but is not registered by that entrypoint. See the reconciled [orchestration architecture](../architectures/temporal-orchestration.md); the decision below is retained as history.
+
+Skill2Env generation and validation now register their host images with the existing runner-preparation service. Build destination authorization reads the registered operator image settings for that plugin. The job retains separate phase selections and uses the existing JobWorkflow reservation; no new workflow or infrastructure is introduced.

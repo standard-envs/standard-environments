@@ -327,3 +327,5 @@ launch. Kind-specific readiness is checked before claims, and each resource
 reconciler uses the environment declared by its plugin while preserving known
 jobs across deployments. Hosted Skill2Env launch remains unavailable until trusted
 estate phase admission and hosted acceptance are supplied.
+
+Skill2Env creation phases now use the existing JobWorkflow reservation and runner-preparation service. Generation and validation have separate selected image policies under `gcpbatch/skill2env/`; publication builds use the registered conversion bootstrap. Phase launches recheck the owned job and selected image before Batch creation. This binding adds no Temporal workflow or infrastructure resource.

@@ -37,8 +37,7 @@ def execution_environment(settings: Settings) -> str:
     return settings.skill2env.backend
 
 
-# Conversions default disabled; PR #686 binds lifecycle completion and native
-# rotation reconciliation before cleanup, and consumes owns_native_auth in refresh.
+# The worker binds job admission and phase-image preparation; conversions default off.
 PLUGIN = TaskCreationPlugin(
     plugin_id="skill2env",
     title="Skill2Env",
@@ -48,4 +47,9 @@ PLUGIN = TaskCreationPlugin(
     owns_native_auth=True,
     runner_factory=build_runner,
     environment_resolver=execution_environment,
+    runner_module="ge_core.plugins.skill2env.runtime",
+    runner_images=(
+        ("generation", "generator_image"),
+        ("validation", "validation_image"),
+    ),
 )

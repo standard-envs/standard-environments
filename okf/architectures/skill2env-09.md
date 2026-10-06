@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "services/api/src/ge_api/plugins/__init__.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-06T13:23:42Z"
-  method: "Readiness fault isolation (2026-10-06): read the changed readiness passage against admit and its production-shaped matrix. Four runtime/auth transport controls failed before the fix; 404 scoped worker, API lifecycle and migration checks now pass. Cancellation propagates, and warning tests verify credential redaction and 300-character details. No live cloud acceptance or whole-note verification is attested. Earlier: Borrowed-session, kind-only GCP lane and native-channel recovery paragraphs read against worker.service and API plugins.skill2env. Baseline failed 9 of 13 new controls; current scoped worker, API lifecycle and migration suite passed 379 tests. Ruff, scoped mypy and OKF validation passed. Fixtures use supported lanes, selected image policies and separate shared-CAS channels; no live cloud acceptance or whole-stack verification is attested."
+  by: "codex/skill2env-phase-admission"
+  at: "2026-10-06T21:16:22Z"
+  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,252 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -41,10 +41,12 @@ A terminal status poll reconciles rotation again before checkpointing, because t
 
 Before claiming a creation job, the worker probes its registered kind runner. An
 unavailable or missing kind runner leaves that kind pending without consuming a
-launch attempt; other ready kinds can still claim. Hosted Skill2Env remains
-unavailable because its production runner has no trusted estate phase-admission
-binding. This worker integration does not implement that shared admission or
-establish hosted acceptance.
+launch attempt; other ready kinds can still claim. The worker binds hosted Skill2Env to the same committed job reservation and
+shared VM ceiling used by other VM jobs. A readiness probe has no claimed job
+and cannot launch a phase. Each phase launch rechecks workflow ownership,
+cancellation, the lane allowlist and owner activity. Both phases reuse one
+reservation and one launch attempt. Hosted acceptance remains a separate real
+conversion through the app.
 
 Readiness faults include runtime and authentication transport errors; cancellation
 still propagates. Warnings retain exception types, redact credentials and limit
@@ -75,3 +77,5 @@ budget while the admitted conversion retains its single paid launch attempt.
 Failed plugin outcomes run the common failure-classification bookkeeping before
 cleanup. Each kind's resource reconciler reads the environment declared by its
 plugin and retains that kind's known jobs across deployments.
+
+Registered generation and validation images have separate selected-policy keys under `gcpbatch/skill2env/`. The control holder publishes those policies through the existing runner-preparation path. Queued jobs must match their current phase policy before admission. A phase transition checkpoints its handle before preparation; recovery prepares validation without rerunning generation. Launch checks the selected SQL proof immediately before Batch creation. Ordinary Harbor jobs keep their existing environment policy key.

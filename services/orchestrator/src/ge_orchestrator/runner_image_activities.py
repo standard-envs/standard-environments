@@ -192,8 +192,9 @@ class RunnerImageActivities:
         except ValueError as exc:
             raise ApplicationError(str(exc), non_retryable=True) from exc
         settings = get_settings()
-        provider_settings = getattr(settings, request.provider, None)
-        references = [getattr(provider_settings, "runner_image", None)]
+        from ge_core.runner_images import configured_references
+
+        references = configured_references(request.provider, settings)
         repositories = {
             repository_of(reference) for reference in references if reference
         }

@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Hashable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from uuid import UUID
 
 from ge_core.gcp_batch.registry import ImageResolver
-from ge_core.lanes import LANES
+from ge_core.lanes import LANES, RUNNER_IMAGE_LANES
+from ge_core.plugins.registry import task_creation_plugins
 from ge_core.runner_contract import (
     CheckoutSourceUnavailable,
     _requirements_ingredient,
@@ -57,10 +59,63 @@ class RunnerImagePreparation(Protocol):
         ...
 
 
+@runtime_checkable
+class RunnerImageProfiles(RunnerImagePreparation, Protocol):
+    """A phase runner keeps selected image authority separate within one VM lane."""
+
+    @property
+    def runner_image_policy_key(self) -> str:
+        """Return the current phase's selected-policy namespace."""
+        ...
+
+    @property
+    def runner_image_probe_key(self) -> Hashable:
+        """Share queued probes across copies of this configured phase adapter."""
+        ...
+
+    def runner_image_profiles(self) -> Mapping[str, RunnerImagePreparation]:
+        """Expose each configured phase to the deployment's control holder."""
+        ...
+
+    def for_preparation(
+        self, external_ref: str | None, config: dict[str, Any]
+    ) -> JobRunner:
+        """Select the durable phase or the frozen initial request."""
+        ...
+
+    def for_runner_image_admission(
+        self, admit: Callable[[UUID, str, str], Awaitable[None]]
+    ) -> JobRunner:
+        """Fence the actual phase image immediately before provider allocation."""
+        ...
+
+
+def runner_image_policy_keys() -> frozenset[str]:
+    """Read policy namespaces from the lane and creation registries."""
+    return RUNNER_IMAGE_LANES | frozenset(
+        plugin.image_policy_key(phase)
+        for plugin in task_creation_plugins()
+        for phase, _ in plugin.runner_images
+    )
+
+
+def runner_policy_key(runner: RunnerImagePreparation, environment: str) -> str:
+    """Ordinary lanes retain their key; phase adapters name their own selection."""
+    return (
+        runner.runner_image_policy_key
+        if isinstance(runner, RunnerImageProfiles)
+        else environment
+    )
+
+
 RUNNER_MODULES = {
     spec.environment.value: spec.runner_module
     for spec in LANES.values()
     if spec.runner_module is not None
+} | {
+    plugin.plugin_id: plugin.runner_module
+    for plugin in task_creation_plugins()
+    if plugin.runner_module is not None
 }
 RUNNER_PREPARATION_DEADLINE = timedelta(minutes=45)
 PublicationVerifier = Callable[[str, str, str, str], Awaitable[bool]]
@@ -162,6 +217,15 @@ def repository_of(reference: str) -> str:
     if ":" in repository.rsplit("/", 1)[-1]:
         repository = repository.rsplit(":", 1)[0]
     return repository
+
+
+def configured_references(provider: str, settings: Any) -> tuple[str, ...]:
+    """Authorize build destinations from the provider's registered operator settings."""
+    plugin = next((p for p in task_creation_plugins() if p.plugin_id == provider), None)
+    if plugin is not None:
+        return plugin.image_references(settings)
+    reference = getattr(getattr(settings, provider, None), "runner_image", None)
+    return (reference,) if reference else ()
 
 
 @dataclass(frozen=True)

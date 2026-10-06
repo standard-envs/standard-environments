@@ -1326,3 +1326,5 @@ same test database.
 ## Skill2Env integration (2026-10-01)
 
 Schema readiness now expects `2ea34cde8901`, which adds Skill2Env sources, conversions, exact-version origins, and sharing requests. The worker dispatches `skill2env_generate` through its registered creation backend and imports trusted receipts at terminalization. Owners also have a separate selected-terminal-run deletion preview/confirmation path; the admin failed/cancelled purge policy above remains scoped to admin purge. Deleted successful runs are excluded from completed-grade projections.
+
+Skill2Env creation now binds its phase launches to the existing worker job reservation and shared VM ceiling. Registered generation and validation host images use separate runner-preparation policies; generated Harbor tasks keep the ordinary task execution path. Each new phase checks the selected immutable image, workflow ownership and cancellation before creating its Batch job. This integration introduces no infrastructure resources or storage relocation. Database-backed factory and handoff controls pass; live hosted conversion acceptance remains pending.

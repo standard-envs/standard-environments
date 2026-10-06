@@ -877,3 +877,5 @@ Owner-confirmed terminal-run deletion removes stored transcript projection rows 
 ## Skill2Env integration (2026-10-01)
 
 Skill2Env is a private task-authoring path, separate from dataset publication. Its worker terminalization imports only exact trusted validator receipts. Generated trial and transcript visibility uses the common trial predicate, so promoting a task later cannot implicitly expose its historical trials. Dataset catalog publication and retained evidence projection keep their existing path.
+
+The runner port now includes optional `RunnerPhaseAdmission` for registered task-creation runners. The worker lends each phase its existing claimed job authority. Dataset trial execution and the admission receipts described above are unchanged; a generated Skill2Env task still enters the ordinary Harbor task path.

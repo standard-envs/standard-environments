@@ -1,4 +1,4 @@
-"""Verify the production factory keeps hosted creation admission unavailable."""
+"""Verify the factory cannot launch before the worker binds job admission."""
 
 from unittest.mock import AsyncMock
 
@@ -14,7 +14,7 @@ from ge_core.plugins.skill2env.plugin import build_runner
 async def test_configured_hosted_factory_refuses_before_cloud_channels(
     harness, tmp_path, entry
 ):
-    """Configured flags cannot bind unimplemented estate admission."""
+    """Configured flags cannot substitute for the worker job reservation."""
     bound, batch, secrets, named, _, spec = harness
     assert bound.settings.skill2env.missing() == []
     assert bound.settings.gcpbatch.missing() == []
