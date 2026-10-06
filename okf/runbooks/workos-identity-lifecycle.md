@@ -3,13 +3,13 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-10-02T15:00:00Z"
+timestamp: "2026-10-06T03:51:19Z"
 tags: [workos, identity, security, migrations]
 verified:
-  by: "codex/runner-preparation"
-  at: "2026-10-03T23:53:34Z"
-  details: "Runner policy schema (2026-10-03): readiness head advances to b95e8a0c7d21 after c81a9e20f601 for durable runner preparation and deployment/environment selection. Scope is this schema follow-up. Earlier: OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
-  method: "Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
+  by: "claude/merge-alembic-heads"
+  at: "2026-10-06T03:51:19Z"
+  details: "Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): no runbook text changes. Earlier: Runner policy schema (2026-10-03): readiness head advances to b95e8a0c7d21 after c81a9e20f601 for durable runner preparation and deployment/environment selection. Scope is this schema follow-up. Earlier: OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
+  method: "Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): schema_revision.ALEMBIC_HEAD moved from 2ea34cde8901 to b980fe205c1b, a merge of two heads with no schema operations; the 2026-10-03 section names an earlier head as history and no identity table or reconciliation claim moves. Earlier: Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
