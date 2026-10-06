@@ -117,6 +117,7 @@ from ge_core.harbor.batch_evidence import (
     read_batch_handle,
 )
 from ge_core.harbor.evidence import (
+    UNPROVEN_EVIDENCE_REASONS,
     EvidenceAuthority,
     EvidenceReason,
     inspect_completed_runs,
@@ -258,6 +259,12 @@ class IngestSummary:
     @property
     def n_quarantined(self) -> int:
         return len(self.quarantined)
+
+
+def _reads_verifier_files(readable: bool, reason: EvidenceReason | None) -> bool:
+    """Whether ingest reads a trial's verifier files: every readable authority, and
+    the unproven-isolation refusal each Docker-lane trial carries (2026-10-06)."""
+    return readable or reason in UNPROVEN_EVIDENCE_REASONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,7 +484,10 @@ def _read_trial_results(
         projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
-        if evidence.sidecars_allowed:
+        verifier_files = _reads_verifier_files(
+            evidence.sidecars_allowed, evidence.reason
+        )
+        if verifier_files:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
             except RecursionError:
@@ -530,7 +540,7 @@ def _read_trial_results(
                     authority=evidence.authority,
                     reason=evidence.reason,
                     reward_details=reward_details,
-                    reward_details_present=evidence.sidecars_allowed,
+                    reward_details_present=verifier_files,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
@@ -1896,16 +1906,16 @@ async def ingest_trial_result(
     # would replace a second colliding key with a synthetic field name and
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
-    # Every invalid state is aggregate-only, and both readable states carry
-    # their sidecars: the compatibility projection because it claims no
-    # provenance for them, and `host_attested` because the receipt is precisely
-    # what makes the END-hashed sidecars believable. Keep this guard at ingestion
-    # as well as the filesystem reader so a typed internal candidate cannot
-    # accidentally carry sidecars across the authority boundary.
-    sidecars_allowed = evidence.authority in (
-        "host_attested",
-        "batch_attested",
-        "legacy_unverified",
+    # A refused state is aggregate-only, and the readable states carry their
+    # sidecars: the compatibility projection because it claims no provenance for
+    # them, `host_attested` because the receipt is what makes the END-hashed
+    # sidecars believable, and the unproven-isolation refusal because a Docker-lane
+    # run is graded like any other. Keep this guard at ingestion as well as the
+    # filesystem reader so a typed internal candidate cannot carry sidecars
+    # across the authority boundary.
+    sidecars_allowed = _reads_verifier_files(
+        evidence.authority in ("host_attested", "batch_attested", "legacy_unverified"),
+        evidence.reason,
     )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
