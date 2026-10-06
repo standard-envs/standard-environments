@@ -48,7 +48,22 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the table and give each own-key route a per-job entry name again."""
+    """Give each own-key route a per-job entry name again and drop the table; refused
+    while the gateway still holds a login's entry or an own-key run is unreleased."""
+    op.execute(
+        """
+        DO $$ BEGIN
+          IF EXISTS (
+            SELECT 1 FROM gateway_login_models WHERE removed_at IS NULL
+          ) OR EXISTS (
+            SELECT 1 FROM job_gateway_routes
+            WHERE funding_route = 'byo_api_key' AND released_at IS NULL
+          ) THEN
+            RAISE EXCEPTION 'cannot downgrade: own-key gateway entries exist';
+          END IF;
+        END $$
+        """
+    )
     op.execute(
         "UPDATE job_gateway_routes SET deployment_alias = 'ge-ci-' || "
         "replace(job_id::text, '-', '') WHERE deployment_alias IS NOT NULL"

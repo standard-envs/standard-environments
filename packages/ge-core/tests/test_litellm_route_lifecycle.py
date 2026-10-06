@@ -588,6 +588,7 @@ async def test_own_key_activation_only_mints_a_key_that_maps_the_real_model(
     calls: list[tuple[str, bytes]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the gateway call and answer as the proxy would."""
         calls.append((request.url.path, request.read()))
         if request.url.path == "/key/generate":
             return httpx.Response(
@@ -625,6 +626,7 @@ async def test_a_shared_key_route_mints_a_key_with_no_mapping(tmp_path: Path) ->
     bodies: list[bytes] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the gateway call and answer as the proxy would."""
         if request.url.path == "/key/generate":
             bodies.append(request.read())
             return httpx.Response(
@@ -659,6 +661,7 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
     calls: list[tuple[str, bytes]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the gateway call and answer as the proxy would."""
         calls.append((request.url.path, request.read()))
         if request.url.path == "/model/update":
             return httpx.Response(
@@ -699,6 +702,7 @@ async def test_own_key_mint_failure_leaves_the_login_entry_alone(
     calls: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the gateway call and answer as the proxy would."""
         calls.append(request.url.path)
         if request.url.path == "/key/generate":
             return httpx.Response(503, json={"error": {"message": "unavailable"}})

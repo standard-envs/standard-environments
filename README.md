@@ -128,7 +128,7 @@ scripts/             repo tooling, including the pre-push classifier and
 ### Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.13.12 is pinned in `.python-version`)
-- Node 24.14.0 (`.nvmrc`) and pnpm
+- Node 24.21.0 (`.nvmrc`) and pnpm
 - [mise](https://mise.jdx.dev/) for the dev tasks and the pinned Temporal CLI,
   Terraform and Cloud SQL Auth Proxy (`mise install`); the API, worker and
   orchestrator open Cloud SQL themselves, while operator migrations and the hosted

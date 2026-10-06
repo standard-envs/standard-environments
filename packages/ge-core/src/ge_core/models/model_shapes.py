@@ -37,6 +37,7 @@ __all__ = [
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
     "is_self_hosted_judge_route",
+    "job_deployment_alias",
 ]
 
 # Claude accepts its account aliases (including ``sonnet[1m]``) and full IDs.
@@ -154,6 +155,12 @@ def is_self_hosted_alias(value: str) -> bool:
     """Shape only, equal to the exported pattern the DB CHECK and the TS mirror
     carry: a derived alias may legitimately contain ``sk-`` (``task-router-7b``)."""
     return bool(_SELF_HOSTED_ALIAS.fullmatch(value))
+
+
+def job_deployment_alias(job_id: UUID) -> str:
+    """The gateway name of the one-run deployment a key-funded job gets: slash-free
+    like a self-hosted alias, and made from the job's id so it fits that job alone."""
+    return f"ge-ci-{job_id.hex}"
 
 
 def is_self_hosted_judge_route(value: str) -> bool:

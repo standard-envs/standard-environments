@@ -20,6 +20,7 @@ DEPLOYABLE = (
     "uv.lock",
     "pyproject.toml",
     ".python-version",
+    ".nvmrc",
     "scripts/build_hosted_image.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",

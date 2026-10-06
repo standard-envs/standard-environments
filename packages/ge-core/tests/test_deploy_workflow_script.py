@@ -74,6 +74,8 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
         # The image build and beast's `uv sync` run from the root workspace.
         "pyproject.toml",
         ".python-version",
+        # The web image installs .nvmrc's Node release.
+        ".nvmrc",
     ],
 )
 def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:

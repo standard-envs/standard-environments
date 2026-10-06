@@ -421,6 +421,58 @@ async def _with_deepseek_byok(
     return credential
 
 
+@pytest.mark.parametrize(
+    ("provider", "provider_model_id"),
+    [
+        ("deepseek", "deepseek/deepseek-flash"),
+        ("cheaperinference", "cheaperinference/gpt-4.1-nano"),
+    ],
+)
+async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
+    client, api_app, session, task, tmp_path, provider: str, provider_model_id: str
+) -> None:
+    """The runner's channel check takes the model submit stores for an own-key
+    run; jobs 7cb0f728 and 4f6bacfe failed there on a per-job nickname."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.gateway_route import GatewayRuntime
+    from ge_core.ports.runner import JobSpec
+
+    setup = {
+        "deepseek": _with_deepseek_byok,
+        "cheaperinference": _with_cheaperinference_byok,
+    }[provider]
+    credential = await setup(api_app, session, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": provider_model_id}],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert job is not None and route is not None
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual", base_url="https://gw.test", protocol=route.protocol
+        ),
+    )
+    channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
+    assert channel is not None
+    assert gateway_model == route.model == provider_model_id
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, route.upstream_model
+    )
+
+
 async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -8697,36 +8749,3 @@ async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(
     assert {job.gateway_route.deployment_alias for job in jobs} == {
         login_deployment_alias(credential.credential_id, "deepseek/deepseek-flash")
     }
-
-
-async def test_the_runner_accepts_the_model_an_own_key_launch_stores(
-    client, api_app, session, users, tmp_path
-) -> None:
-    """What submit stores is what the runner checks before launch: jobs 7cb0f728
-    and 4f6bacfe failed there on a per-job nickname the runner did not know."""
-    from ge_core.adapters.local_runner import LocalHarborRunner
-    from ge_core.ports.gateway_route import GatewayRuntime
-    from ge_core.ports.runner import JobSpec
-
-    credential = await _with_deepseek_byok(api_app, session, tmp_path)
-    response, tasks = await _own_key_group(
-        client, session, credential, key="own-key-runner-check"
-    )
-    assert response.status_code == 202, response.text
-    job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
-    )
-    assert job is not None
-
-    channel, gateway_model = LocalHarborRunner._gateway_delivery(
-        JobSpec(
-            job_id=job.job_id,
-            harbor_job_config=job.harbor_job_config,
-            gateway_runtime=GatewayRuntime(
-                key="sk-runtime-only", base_url="https://gateway.test"
-            ),
-        )
-    )
-
-    assert channel is not None
-    assert gateway_model == "deepseek/deepseek-flash"

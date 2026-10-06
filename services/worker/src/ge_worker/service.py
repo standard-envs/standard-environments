@@ -85,7 +85,8 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
-    sweep_revoked_login_models,
+    entry_is_the_jobs_own,
+    sweep_stale_login_models,
 )
 from ge_api.services.harness_releases import sync_harness_releases
 from ge_api.services.job_log_redaction import (
@@ -730,7 +731,10 @@ class JobService:
                         if row.judge_model and row.judge_model != row.model
                         else ()
                     ),
-                    deployment_alias=row.deployment_alias,
+                    # A route admitted before entries were per login asks by its name.
+                    deployment_alias=(
+                        None if entry_is_the_jobs_own(row) else row.deployment_alias
+                    ),
                 )
             )
             if (
@@ -798,6 +802,9 @@ class JobService:
             return False
         try:
             await lifecycle.release(self._gateway_route(row))
+            if row.deployment_alias is not None and entry_is_the_jobs_own(row):
+                # Its entry was written for this one job and holds the user's key.
+                await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
             self._record_gateway_release_failure(
                 job.job_id,
@@ -4750,8 +4757,8 @@ class JobService:
             swept = await self._sweep_terminal_gateway_routes(session)
             lifecycle = self._services.gateway_route_lifecycle
             if lifecycle is not None:
-                # A revoked login's lasting entries leave the gateway here.
-                await sweep_revoked_login_models(session, lifecycle)
+                # Entries of revoked logins and replaced keys leave the gateway here.
+                await sweep_stale_login_models(session, lifecycle)
             await session.commit()
             return swept
 
