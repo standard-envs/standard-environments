@@ -84,6 +84,7 @@ from ge_core.harbor_runtime import (
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_core.models.model_providers import litellm_byok_provider_for_model
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_alias,
@@ -933,8 +934,17 @@ class LocalHarborRunner:
             gateway_model = (
                 model.removeprefix(f"{prefix}/") if prefix is not None else model
             )
-            reviewed = is_platform_gateway_model(gateway_model) or is_self_hosted_alias(
-                gateway_model
+            # An own-key model is held to its provider row's shape, as submit holds it.
+            own_key = litellm_byok_provider_for_model(gateway_model)
+            reviewed = (
+                is_platform_gateway_model(gateway_model)
+                or is_self_hosted_alias(gateway_model)
+                or (
+                    own_key is not None
+                    and own_key.admits_model(
+                        gateway_model.removeprefix(f"{own_key.harbor_model_prefix}/")
+                    )
+                )
             )
             if not reviewed or channel.harbor_model(gateway_model) != model:
                 raise UnsafeModelRoute(

@@ -86,7 +86,13 @@ async def ensure_login_model(
         and all(getattr(row, name) == value for name, value in wanted.items())
     ):
         return False
+    # Review (PR 737): this rewrites the entry under the login's runs still in flight,
+    # so they finish on the new key and price. Intended: the same login replaced its
+    # key, and a run pinned to the replaced key would fail if that key is dead.
     await lifecycle.register_login_model(registration)
+    # Review (PR 737): a worker killed between that call and the commit leaves an
+    # entry with no row. The alias is fixed per login and model, so the login's next
+    # run writes the row; a gateway failure in `prepare` keeps this session's row.
     now = datetime.now(UTC)
     if row is None:
         session.add(
@@ -131,6 +137,8 @@ async def sweep_stale_login_models(
                 ),
             ),
             GatewayLoginModel.removed_at.is_(None),
+            # Review (PR 737): entries on a retired gateway are not swept; a cutover
+            # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
             GatewayLoginModel.gateway_id == lifecycle.gateway_id,
         )
         .order_by(GatewayLoginModel.deployment_alias)

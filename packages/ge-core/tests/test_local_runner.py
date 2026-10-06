@@ -3691,6 +3691,25 @@ def test_an_own_key_job_reaches_the_gateway_under_its_real_model(
     }
 
 
+@pytest.mark.parametrize(
+    "model",
+    ["cheaperinference/Qwen/Qwen3-Coder", "cheaperinference/org/team/model:free"],
+)
+def test_an_own_key_model_the_provider_row_admits_passes_the_runner(
+    tmp_path: Path, model: str
+) -> None:
+    """Submit admits what the own-key provider's row admits (uppercase, more than
+    one slash), so the runner must not hold it to the platform catalog's shape."""
+    spec = _key_funded_spec(uuid4(), model)
+
+    channel, gateway_model = LocalHarborRunner(
+        tmp_path, harbor_bin="true"
+    )._gateway_delivery(spec)
+
+    assert channel is not None
+    assert gateway_model == model
+
+
 def test_a_job_cannot_name_a_gateway_entry_by_its_nickname(tmp_path: Path) -> None:
     """A gateway entry's own name never reaches a job, so the runner refuses one."""
     job_id = uuid4()
