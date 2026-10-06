@@ -164,13 +164,17 @@ def pin_overlay(
         if "build" in pin:
             used |= _consumed(build, pin["build"]["additional_contexts"])
         platform = _service_platform(name, used, platforms)
+        declared_platform = service.get("platform")
+        if (
+            platform
+            and isinstance(declared_platform, str)
+            and declared_platform != platform
+        ):
+            raise ImagePlatformUnavailable(
+                f"service {name} declares platform {declared_platform} but its "
+                f"image only runs as {platform}"
+            )
         if platform and platform != native:
-            declared_platform = service.get("platform")
-            if isinstance(declared_platform, str) and declared_platform != platform:
-                raise ImagePlatformUnavailable(
-                    f"service {name} declares platform {declared_platform} but its "
-                    f"image only runs as {platform}"
-                )
             pin["platform"] = platform
         if pin:
             pinned[name] = pin

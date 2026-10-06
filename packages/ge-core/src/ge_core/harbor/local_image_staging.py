@@ -43,9 +43,8 @@ def _os_arch(os_name: str, arch: str) -> str:
 
 @functools.lru_cache(maxsize=1)
 def host_platform() -> str:
-    """The platform of the Docker daemon (`linux/arm64` on Apple Silicon), from
-    `docker info`; this process's own machine type when the daemon is unreadable,
-    which a Rosetta-translated interpreter would misreport."""
+    """The Docker daemon's platform from `docker info`, else this process's machine
+    type (which a Rosetta-translated interpreter would misreport)."""
     try:
         out = subprocess.run(
             ["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
@@ -327,9 +326,8 @@ def stage_local_images(
     registry_token_path: str | None = None,
     host: str | None = None,
 ) -> list[str]:
-    """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
-    non-central pull is verified against its digest before Harbor sees it. Each
-    image is pulled for the host's platform or one it emulates, else refused."""
+    """Pull and tag each `local -> registry@digest` pair the daemon lacks, for the
+    host platform or one it emulates (else refused); non-central pulls are verified."""
     host = host or host_platform()
     central = {remote: _is_central(remote, repository) for remote in images.values()}
     wanted = [
@@ -378,7 +376,7 @@ def stage_local_images(
                     raise LocalImageUnavailable(
                         f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
                     )
-            if not central[remote]:
+            if not central[remote] or platform is None:
                 _verify_pulled(local, remote, platform, run=run, host=host)
             staged.append(local)
     return staged
