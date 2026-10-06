@@ -3658,43 +3658,43 @@ _GOOSE_FROZEN_CHANNEL = {
 }
 
 
-def _key_funded_spec(job_id: UUID, alias_job_id: UUID) -> JobSpec:
-    """A key-funded gateway job as `harbor_job_config` stores it, naming the
-    one-run deployment minted for *alias_job_id*."""
+def _key_funded_spec(job_id: UUID, model: str) -> JobSpec:
+    """An own-key gateway job as `harbor_job_config` stores it, naming *model*."""
     from ge_core.ports.gateway_route import GatewayRuntime
 
     return _spec(
         job_id=job_id,
         harbor_job_config={
-            "agents": [
-                {"name": "goose", "model_name": f"openai/ge-ci-{alias_job_id.hex}"}
-            ],
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}],
             "gateway_channel": _GOOSE_FROZEN_CHANNEL,
         },
         gateway_runtime=GatewayRuntime(key="sk-gw-runtime", base_url="https://gw.test"),
     )
 
 
-def test_a_key_funded_job_reaches_its_own_gateway_deployment(tmp_path: Path) -> None:
-    """Job 7cb0f728 failed here: the runner refused the name submit gave it."""
+def test_an_own_key_job_reaches_the_gateway_under_its_real_model(
+    tmp_path: Path,
+) -> None:
+    """Job 7cb0f728 failed here on a per-job nickname; it now names the real model."""
     job_id = UUID("7cb0f728-ddb6-43ac-a1c1-bf678158b1a6")
-    spec = _key_funded_spec(job_id, job_id)
+    spec = _key_funded_spec(job_id, "deepseek/deepseek-flash")
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     channel, gateway_model = runner._gateway_delivery(spec)
     agent, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
     assert channel is not None
-    assert gateway_model == "ge-ci-7cb0f728ddb643aca1c1bf678158b1a6"
+    assert gateway_model == "deepseek/deepseek-flash"
     assert agent.env == {
         "OPENAI_API_KEY": "sk-gw-runtime",
         "OPENAI_BASE_URL": "https://gw.test/v1",
     }
 
 
-def test_a_job_cannot_name_another_jobs_gateway_deployment(tmp_path: Path) -> None:
-    """A one-run deployment carries one submitter's key, so only its job may use it."""
-    spec = _key_funded_spec(uuid4(), uuid4())
+def test_a_job_cannot_name_a_gateway_entry_by_its_nickname(tmp_path: Path) -> None:
+    """A gateway entry's own name never reaches a job, so the runner refuses one."""
+    job_id = uuid4()
+    spec = _key_funded_spec(job_id, f"ge-ci-{job_id.hex}")
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     with pytest.raises(UnsafeModelRoute, match="does not fit its gateway channel"):

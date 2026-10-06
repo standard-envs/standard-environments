@@ -6338,37 +6338,3 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert len(lifecycle.registered) == 2
     assert row.removed_at is None
     assert row.credential_secret_ref == credential.secret_ref
-
-
-async def test_a_run_admitted_under_a_per_job_entry_still_launches_and_cleans_up(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """Routes admitted before entries were per login name `ge-ci-<job id>` as model
-    and entry: the worker writes that one entry, and release removes it."""
-    from ge_core.models.model_shapes import job_deployment_alias
-
-    lifecycle, service, credential = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-per-job-entry"
-    )
-    job = _own_key_job(lifecycle, credential)
-    alias = job_deployment_alias(job.job_id)
-    job.harbor_job_config = {
-        "agents": [{"name": "goose", "model_name": f"openai/{alias}"}]
-    }
-    job.gateway_route.model = alias
-    job.gateway_route.deployment_alias = alias
-    session.add(job)
-    await session.flush()
-
-    await service._gateway_runtime(session, job)
-
-    assert [entry.alias for entry in lifecycle.registered] == [alias]
-    assert lifecycle.prepared[0].model == alias
-    assert lifecycle.prepared[0].deployment_alias is None
-    assert await session.get(GatewayLoginModel, alias) is None
-
-    job.status = RunStatus.FAILED
-    assert await service._release_gateway_route(job) is True
-
-    assert lifecycle.forgotten == [alias]
-    assert job.gateway_route.released_at is not None

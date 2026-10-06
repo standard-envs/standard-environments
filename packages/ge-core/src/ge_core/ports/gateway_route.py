@@ -205,6 +205,9 @@ class GatewayRouteRequest:
             not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0
         ):
             raise ValueError("gateway route budget must be finite and positive")
+        # Review (own-key routing PR): a route admitted before 2026-10-05 names
+        # `ge-ci-<job id>` as both model and entry and is refused here. The principal
+        # chose not to carry such runs over: one existed, a throwaway, already released.
         if self.deployment_alias is not None and (
             not self.deployment_alias or self.deployment_alias == self.model
         ):

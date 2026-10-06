@@ -85,7 +85,6 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
-    entry_is_the_jobs_own,
     sweep_stale_login_models,
 )
 from ge_api.services.harness_releases import sync_harness_releases
@@ -731,10 +730,7 @@ class JobService:
                         if row.judge_model and row.judge_model != row.model
                         else ()
                     ),
-                    # A route admitted before entries were per login asks by its name.
-                    deployment_alias=(
-                        None if entry_is_the_jobs_own(row) else row.deployment_alias
-                    ),
+                    deployment_alias=row.deployment_alias,
                 )
             )
             if (
@@ -802,9 +798,6 @@ class JobService:
             return False
         try:
             await lifecycle.release(self._gateway_route(row))
-            if row.deployment_alias is not None and entry_is_the_jobs_own(row):
-                # Its entry was written for this one job and holds the user's key.
-                await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retained for orphan sweep
             self._record_gateway_release_failure(
                 job.job_id,

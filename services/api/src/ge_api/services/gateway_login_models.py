@@ -11,22 +11,15 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GatewayLoginModel, JobGatewayRoute, UserCredential
-from ge_core.models.model_shapes import job_deployment_alias
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
 
-__all__ = ["ensure_login_model", "entry_is_the_jobs_own", "sweep_stale_login_models"]
+__all__ = ["ensure_login_model", "sweep_stale_login_models"]
 
 logger = logging.getLogger(__name__)
 
 #: Entries one sweep removes; the rest wait for the next pass.
 _SWEEP_BATCH = 50
-
-
-def entry_is_the_jobs_own(route: JobGatewayRoute) -> bool:
-    """Whether the route was admitted before entries were per login: its entry is
-    named for its one job, is written without a row, and leaves when the job ends."""
-    return route.deployment_alias == job_deployment_alias(route.job_id)
 
 
 def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
@@ -73,9 +66,6 @@ async def ensure_login_model(
         cache_read_input_token_cost=route.cache_read_input_token_cost,
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
     )
-    if entry_is_the_jobs_own(route):
-        await lifecycle.register_login_model(registration)
-        return True
     # Two runs of one login starting together must not both create the entry.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
