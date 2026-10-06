@@ -29,9 +29,12 @@ To add another bundled creation tool, register its descriptor in
 The worker derives its kinds from those descriptors and dispatches the handlers;
 it does not load external plugin code at runtime.
 
-The phase image starts `ge_core.plugins.skill2env.runtime`. Rebuild an older
-image before using this namespace; entrypoint validation refuses the old module
-path. Each phase still receives the launching worker's wheels through `RunnerCode`.
+Hosted conversion defaults to GE's ordinary GCP Batch runner image. Its trusted
+launch command selects `ge_core.plugins.skill2env.runtime` through the common
+bootstrap. The creator authors task Dockerfiles; the execution VM builds those
+agent/world and grader images on demand. Optional phase image overrides must
+use the converter entrypoint. Each phase receives the worker's wheels through
+`RunnerCode`.
 
 Local Docker also requires the existing egress sidecar image setting. Set
 `SIDECAR_DIGEST_REFERENCE` to an operator-verified repository reference ending
@@ -66,8 +69,8 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
 The tile starts collapsed. Closing it preserves your inputs and continues polling
 active conversions; it does not cancel a job.
 
-Conversion is disabled by default. Hosted generation requires the configured generation
-and validation images, service accounts, and isolation controls. The local results
+Conversion is disabled by default. Hosted generation uses the configured Batch runner image and requires phase
+service accounts, the Codex child image, and isolation controls. The local results
 below do not prove the hosted worker or browser workflow works. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
 
@@ -608,3 +611,20 @@ dated; hosted execution and browser ZIP upload remain unverified.
 Receipts are in `~/.cache/skill2env/`: `689-pagination-red.log`,
 `689-pagination-green.log`, `689-web-validation.log`, `689-types.log`,
 `689-eslint.log`, and `689-browser-validation.json`.
+
+### Ordinary-runner source-build checks: 2026-10-06
+
+Conversion now defaults to the configured ordinary Batch runner image, with
+phase overrides optional. PostgreSQL worker tests exercise both phases through
+their separate image policies, without a cloud launch. Exact validated private
+source tasks now pass standalone and grouped GCP admission; missing runtime
+evidence still requires revalidation and sharing approval remains separate.
+
+Four real Docker checks built role images, started the built Harbor environment
+and exercised the offline-network controls. A copy of the retained local plugin
+python-dotenv task then ran through GE's source builder: Oracle scored one and
+NOP zero in all four dimensions, with no Harbor exception. Only GE build metadata
+was added to that copy; this was not a fresh automatic conversion or real solver
+trial. The original task was preserved. Receipts are retained under
+`~/.cache/skill2env/ordinary-runner-project-20261006/`. Hosted conversion and solver
+acceptance remain pending, as does the app's explicit target project/commit input.

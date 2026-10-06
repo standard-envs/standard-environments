@@ -127,8 +127,17 @@ class Skill2EnvGcpRunner:
     @property
     def runner_image_reference(self) -> str:
         """Return the configured image authority for this conversion phase."""
+        return PLUGIN.image_reference(self.settings, self._phase)
+
+    @property
+    def runner_image_provider(self) -> str:
+        """Verify overrides as converter images and the lane default as its runner."""
         setting = dict(PLUGIN.runner_images)[self._phase]
-        return str(getattr(self.settings.skill2env, setting) or "")
+        return (
+            PLUGIN.plugin_id
+            if getattr(self.settings.skill2env, setting)
+            else PLUGIN.environment
+        )
 
     @property
     def runner_image_policy_key(self) -> str:
@@ -146,8 +155,8 @@ class Skill2EnvGcpRunner:
         )
 
     def runner_image_request(self, provider: str) -> RunnerImageRequest:
-        """Request the conversion bootstrap within this phase's repository."""
-        return build_request(PLUGIN.plugin_id, self.runner_image_reference)
+        """Request a build under the selected image's publication authority."""
+        return build_request(self.runner_image_provider, self.runner_image_reference)
 
     def for_preparation(
         self, external_ref: str | None, config: dict[str, Any]
@@ -177,12 +186,14 @@ class Skill2EnvGcpRunner:
 
     def runner_image_profiles(self) -> dict[str, Skill2EnvGcpRunner]:
         """Expose each registered phase for control-holder policy selection."""
+        if not self.settings.skill2env.enabled:
+            return {}
         profiles = {}
-        for phase, setting in PLUGIN.runner_images:
-            if not getattr(self.settings.skill2env, setting):
-                continue
+        for phase, _ in PLUGIN.runner_images:
             candidate = copy(self)
             candidate._phase = phase
+            if not candidate.runner_image_reference:
+                continue
             profiles[candidate.runner_image_policy_key] = candidate
         return profiles
 
@@ -220,7 +231,7 @@ class Skill2EnvGcpRunner:
             if not contract:
                 raise ImageResolveError("worker runner contract unavailable")
             reason = await provider_reason(
-                images, digest, PLUGIN.plugin_id, refresh=True
+                images, digest, self.runner_image_provider, refresh=True
             )
             if (
                 reason is None
@@ -235,7 +246,10 @@ class Skill2EnvGcpRunner:
                 and (
                     self.publication_verifier is None
                     or not await self.publication_verifier(
-                        PLUGIN.plugin_id, repository_of(configured), contract, digest
+                        self.runner_image_provider,
+                        repository_of(configured),
+                        contract,
+                        digest,
                     )
                 )
             ):
@@ -254,7 +268,7 @@ class Skill2EnvGcpRunner:
                 replacement = await compatible_publication(
                     images,
                     configured,
-                    PLUGIN.plugin_id,
+                    self.runner_image_provider,
                     publication_verifier=self.publication_verifier,
                     refresh=True,
                 )
@@ -317,13 +331,10 @@ class Skill2EnvGcpRunner:
         # the upstream version pin applies to the default generated child image.
         if self._admit_image is not None:
             return
-        for image in {
-            self.settings.skill2env.generator_image,
-            self.settings.skill2env.validation_image,
-        }:
-            assert image is not None
+        for profile in self.runner_image_profiles().values():
+            image = profile.runner_image_reference
             entrypoint = await c.images.entrypoint_for(image)
-            if entrypoint != expected_entrypoint(PLUGIN.plugin_id):
+            if entrypoint != expected_entrypoint(profile.runner_image_provider):
                 raise ValueError("Skill2Env image has the wrong runner entrypoint")
             expected = worker_runner_contract_digest()
             if (
@@ -608,10 +619,14 @@ class Skill2EnvGcpRunner:
                 ),
             }
         )
+        bootstrap = expected_entrypoint(PLUGIN.plugin_id)
+        reuse_lane_image = phase.runner_image_provider == PLUGIN.environment
         request = BatchJobRequest(
             job_id=state.batch_name.rsplit("/", 1)[-1],
             image=image,
-            args=[
+            entrypoint=bootstrap[0] if reuse_lane_image else None,
+            args=(bootstrap[1:] if reuse_lane_image else [])
+            + [
                 "--job-id",
                 str(state.job_id),
                 "--phase",

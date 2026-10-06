@@ -844,7 +844,12 @@ class Skill2EnvSettings(BaseModel):
 
     build_allowed_hosts: list[str] = Field(default_factory=_default_build_allowed_hosts)
 
-    def missing(self, *, egress_sidecar_image: str | None = None) -> list[str]:
+    def missing(
+        self,
+        *,
+        egress_sidecar_image: str | None = None,
+        runner_image: str | None = None,
+    ) -> list[str]:
         """Explain incomplete deployment authority before admitting any conversion."""
         from ge_core.harbor.image_sources import ImageSourceError
         from ge_core.harbor.source_network import build_network_policy
@@ -897,6 +902,8 @@ class Skill2EnvSettings(BaseModel):
             missing.append("creator_memory")
         for name in ("generator_image", "validation_image", "codex_image"):
             value = getattr(self, name)
+            if name != "codex_image" and value is None and runner_image:
+                continue
             if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
                 missing.append(name)
         for name in ("generation_service_account", "validation_service_account"):
@@ -1025,7 +1032,8 @@ class Settings(BaseSettings):
     def skill2env_missing(self) -> list[str]:
         """Share conversion readiness between owner admission and execution hosts."""
         missing = self.skill2env.missing(
-            egress_sidecar_image=self.gcpbatch.egress_sidecar_image
+            egress_sidecar_image=self.gcpbatch.egress_sidecar_image,
+            runner_image=self.gcpbatch.runner_image,
         )
         if self.skill2env.backend == "gcpbatch":
             missing.extend(self.gcpbatch.missing())

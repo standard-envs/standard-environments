@@ -6,13 +6,17 @@ This adapter runs NVIDIA Research's [Skill2Env](https://github.com/NVlabs/Skill2
 
 ## Images and identities
 
-Build the trusted outer image using `scripts/build_batch_runner_image.py --provider skill2env`; its dedicated registry repository is `skill2env-runner`.
-The `skill2env` Dockerfile target contains GE's locked Harbor toolchain and bootstrap; the worker ships its own wheels through the existing content-addressed `RunnerCode` channel for every phase.
+Use the ordinary `GE_GCPBATCH__RUNNER_IMAGE` for both outer conversion phases.
+Batch overrides its entrypoint with the registered converter bootstrap command;
+the image keeps the ordinary runner's entrypoint and signed GCP Batch publication.
+The worker ships its own wheels through the existing `RunnerCode` CAS channel.
+No separately published conversion phase image is required.
 Both phases ship wheels through `GcpBatchClients.tree_cas` and read them from `CODE_STORE_ENV=gs://{settings.storage.bucket}`, the same shared CAS bucket used by `GE_SKILL2ENV_CAS_BUCKET`. Control records stay in the Batch bucket under `skill2env/control/<job>/`. Neither phase uploads wheels to the Batch bucket's `sha256/` prefix.
-Configure `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` with the returned immutable image reference, and configure `GE_SKILL2ENV__CODEX_IMAGE` with the separately built upstream generator image at an immutable digest.
-The outer image starts `ge_core.plugins.skill2env.runtime`; rebuild images that
-still name `ge_core.skill2env.runtime`. Its entrypoint and toolchain labels are
-checked before submission. The default generated Codex image uses the upstream version pin; trusted operator images may use another release.
+Optional `GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE`
+override the outer image for either phase; those pinned images must start
+`ge_core.plugins.skill2env.runtime`. Configure `GE_SKILL2ENV__CODEX_IMAGE` with
+the upstream creator image at an immutable digest. The selected outer image's
+provider entrypoint and toolchain labels are checked before submission. The default generated Codex image uses the upstream version pin; trusted operator images may use another release.
 Readiness resolves `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` to an immutable digest and each phase receives that verified reference.
 The production image resolver accepts Artifact Registry hosts and refuses other registries before writing credentials or jobs. Tests that inject a public-capable resolver verify that port's behavior; they do not establish production public-registry support.
 The phase host authenticates Docker to the configured Artifact Registry host before pulling the private sidecar and Codex images.

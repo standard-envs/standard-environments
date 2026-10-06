@@ -42,7 +42,11 @@ from ge_core.plugins.skill2env.plugin import build_runner
 from ge_core.ports.runner import JobSpec, RunStatus
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest
-from ge_core.runner_images import RunnerImageRequest, RunnerPreparationPending
+from ge_core.runner_images import (
+    RunnerImageRequest,
+    RunnerPreparationPending,
+    expected_entrypoint,
+)
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import JobService
@@ -185,18 +189,37 @@ async def test_durable_validation_phase_selects_its_own_registered_adapter(image
 
 
 @pytest.mark.parametrize("validation_only", [False, True])
+@pytest.mark.parametrize("ordinary_image", [False, True])
 async def test_queued_phase_prepares_against_its_selected_policy(
-    image_case, validation_only
+    image_case, validation_only, ordinary_image
 ):
     """Queued probes finish on job-local copies before spending a launch attempt."""
     case, root = image_case.case, image_case.root
     phase = "validation" if validation_only else "generation"
-    expected = (
-        root.settings.skill2env.validation_image
-        if validation_only
-        else root.settings.skill2env.generator_image
-    )
+    if ordinary_image:
+        root.settings.skill2env.generator_image = None
+        root.settings.skill2env.validation_image = None
+        image_case.images.entrypoint = expected_entrypoint("gcpbatch")
+    expected = root.runner_image_profiles()[
+        f"gcpbatch/skill2env/{phase}"
+    ].runner_image_reference
     async with case.factory() as session:
+        if ordinary_image:
+            for key, profile in root.runner_image_profiles().items():
+                facts = profile.runner_image_request("gcpbatch")
+                assert facts.provider == "gcpbatch"
+                policy = await session.scalar(
+                    sa.select(RunnerPreparationPolicy).where(
+                        RunnerPreparationPolicy.deployment == case.service.deployment,
+                        RunnerPreparationPolicy.environment == key,
+                    )
+                )
+                policy.request_workflow_id = facts.workflow_id
+                policy.configured_reference = profile.runner_image_reference
+                policy.preparation_identity = preparation_identity(
+                    facts.workflow_id, profile.runner_image_reference
+                )
+            await session.flush()
         job = await session.get(JobSubmission, case.job_id)
         job.status, job.external_ref, job.attempts = RunStatus.PENDING, None, 0
         job.wait_reason = "runner_image"

@@ -31,6 +31,10 @@ verified:
     at: "2026-10-06T19:24:06Z"
     method: "Attestation only (self-hosted names, 2026-10-06): no note text changes; local_runner.py accepts one more reviewed model-name shape (self-hosted/<model id>). Searched the body for self-hosted, alias, gateway and model name; nothing states which model names the runner accepts. The body was not otherwise re-read."
     status: pass
+  - by: "codex/skill2env"
+    at: "2026-10-06T23:52:12Z"
+    method: "Scoped source admission: read the changed private-execution paragraph against sandbox._approved_sources and runtime_validated_tasks. Direct/group GCP private-source regressions failed before the fix; 53 receipt, portfolio and runner checks pass after. Four real Docker source-builder checks passed separately; no hosted conversion or new model trial is claimed. Earlier evidence retains its original scope."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
@@ -62,7 +66,7 @@ covers:
   - "web/src/modules/verifier-panel/module.tsx"
 ---
 
-An exact trusted runtime receipt admits a private generated source task only to the local Docker bounded builder. Direct and grouped GCP source builds still require a published, accepted task version. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
+An exact trusted runtime receipt admits an owned private generated source task to Docker and GCP Batch. Direct and grouped submissions retain the same pinned-base and build-network checks; a missing or invalidated receipt requires revalidation. The task remains private and draft, without sharing approval. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
 
 The receipt service owns the exact task-and-digest validation predicate for both single checks and batched admission. A group reads generated origins once; ordinary tasks retain their existing admission rules. The Docker lane registry declares source pins as task-scoped, alongside its image and resource mappings.
 
@@ -80,7 +84,7 @@ Debian APT follows a DNS service record to `debian.map.fastlydns.net`; Codex set
 
 Harbor can retain a declared output directory rather than individual files. The output catalog validates declarations once and indexes files under accepted directory prefixes before applying its output-member quota. Undeclared files under the artifact subtree cannot spend that quota. Matching candidates remain within the local traversal bounds or the stored layer manifest's 32 MiB limit; the catalog applies the member quota in manifest order. Before counting a member, the catalog applies the existing safe stat and output-file size checks to direct declarations and directory members alike. Successful collection does not override those reader checks; archive contents retain their separate validation. The reader retains its separate traversal visit and depth bounds, then expands each declared directory once. Agent files that fill the 5,000-file run-folder cap do not displace directory outputs. Only the root `artifacts/manifest.json` metadata is excluded from the output-member budget; nested user files with that name still count, and the ordinary run folder still exposes the root manifest. Overlapping declarations preserve order and file deduplication. The shared bounded reader still enforces scrubbing and link refusal for local and stored trees. Deterministic list/read regressions cover 5,000 unrelated agent files and 12,000 unmatched or repeated directory declarations. Malformed manifest types are skipped without breaking valid output reads.
 
-EC2 was retired on main. Its removed settings fixture and two EC2-only source-refusal cases are superseded by the supported direct/group GCP Batch private-refusal and accepted-source controls; their assertions remain intact.
+EC2 was retired on main. Its removed settings fixture and two EC2-only source-refusal cases are superseded by the supported direct/group GCP Batch runtime-receipt and accepted-source controls. Invalid receipts are refused before external work.
 
 Earlier browser evidence: a Codex trial reviewed the archived python-dotenv PR 662, retained its probe and review, and scored 1.0 on all five verifier dimensions without a trial exception; GE's validity gate remained unfinished. The current review pass uses PostgreSQL/CAS admission regressions, local artifact fixtures and UI tests. A browser check of an existing retained trial showed its aggregate, three named reported dimensions and output controls; that payload had no `mean_score`, which the causal UI regression covers. No new model trial or cloud resource changes were made.
 

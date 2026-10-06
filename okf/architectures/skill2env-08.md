@@ -32,3 +32,10 @@ The receipt regression changes `quality_check_passed` to `true`, refusing an att
 On the merged API base, deliberate eager-body, global-quota and skipped-post-lock-recheck mutations each fail their strengthened regression. Distinct transactions give preview requests distinct database timestamps, matching production requests. The migration refusal assertion uses the current records-or-previews guard message; no migration or runtime code changes here.
 
 Successor insertion is checked before any version-link update; the separate linked-successor case retains that path. Withdrawal requires a non-null first timestamp before retry equality. Revalidation checks the archive digest in both its frozen request and companion pin. Disabling insertion lineage, omitting the timestamp, or corrupting either archive pin independently fails its regression.
+
+Exact runtime receipts now permit private generated source tasks on both Docker
+and GCP Batch, for standalone and grouped owner submissions. Admission still
+requires the stored task ID and digest, validation timestamp and evidence digest.
+Missing validation or evidence refuses before registry work. These execution
+checks do not set security approval, accepted state or public visibility. Hosted
+acceptance remains pending.

@@ -12,7 +12,7 @@ sources:
 verified:
   by: "codex/skill2env-phase-admission"
   at: "2026-10-06T21:39:11Z"
-  method: "Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  method: "Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. Hosted conversion, a fresh real solver on this path and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -53,8 +53,9 @@ Local Docker conversions and real solver trials have been exercised; the
 [README's dated evidence](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
-The generated draft receipt currently permits local Docker execution; GCP
-submission does not receive that unreviewed-task exception.
+An exact generated-task validation receipt permits owner execution on Docker
+and GCP Batch. The task remains private and draft; execution does not approve
+sharing. Edited versions require revalidation.
 
 ## Inputs and the project-commit gap
 
@@ -195,8 +196,12 @@ The shared worker dispatches those handlers by job kind without importing the
 conversion implementation. Default worker kinds and active native-auth exclusions
 come from the core registrations. Missing platform handlers refuse a registered
 creation job rather than falling through to ordinary Harbor ingestion.
-The phase image now starts `ge_core.plugins.skill2env.runtime`; old images must
-be rebuilt because readiness checks require this exact entrypoint.
+Conversion defaults to the configured ordinary GCP Batch runner image. Batch
+overrides its entrypoint to start `ge_core.plugins.skill2env.runtime` through the
+common bootstrap; each phase still receives the launching worker's wheels from
+shared CAS. Optional phase image overrides retain their own converter entrypoint
+and signed publication checks. The runner image hosts the build tools; task
+agent/world and grader images are built on demand from the retained Dockerfiles.
 
 The existing durable worker workflow handles admission, cancellation, restart,
 and terminalization. A generation Batch VM runs creator containers without a
@@ -224,8 +229,9 @@ Source snapshots, validated request/options documents, and result manifests are
 retained contracts. The source manifest has a promoted digest column for CAS GC.
 
 Imported tasks start as owned private drafts. A runtime receipt permits the
-exact owned version's local Docker trial; it never constitutes security approval.
-Direct and grouped GCP admission refuse this unreviewed-task exception.
+exact owned version's Docker or GCP Batch trial; it never constitutes security
+approval. Direct and grouped admission retain the task's pinned base images and
+explicit build-network policy.
 Admission batches lineage lookup once and checks each task ID and digest against
 both trusted receipt references; a receipt for an older version is refused. Owners
 can run the task, edit it, or append it to an owned custom benchmark. Edits and
@@ -314,9 +320,9 @@ still lacks a saved Codex credential. Normal browser conversion and standalone
 portfolio execution remain unvalidated. The README links the local evidence and
 distinguishes these checks from hosted enablement.
 
-Hosted generation is disabled by default. Dedicated pinned outer images, a pinned
+Hosted generation is disabled by default. The ordinary Batch runner image, a pinned
 Codex child image, distinct service accounts, and explicit egress policies are
-required configuration. Unit and database tests are implementation evidence;
+required configuration. Separate outer phase images are optional overrides. Unit and database tests are implementation evidence;
 they do not certify VM isolation or deployed IAM. Enablement requires actual GCP
 proof of metadata/private-network refusal, creator socket isolation, credential
 cleanup and rotation, credential-free validation, cancellation, crash recovery,
