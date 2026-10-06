@@ -12,10 +12,18 @@ from run_groups_api_support import (
     _children,
     _listed_codex,
     _oauth_credential,
+    _RetryGatewayLifecycle,
     _versioned_codex_launch,
 )
 
-from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, UserCredential
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    RunGroup,
+    Trial,
+    TrialReward,
+    UserCredential,
+)
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
@@ -49,7 +57,13 @@ ROUND_DIGEST = "sha256:" + "5" * 64
 
 
 async def _round_source(
-    client, session, fake_catalogs, *, count: int = 2, credential_id: str | None = None
+    client,
+    session,
+    fake_catalogs,
+    *,
+    count: int = 2,
+    credential_id: str | None = None,
+    spend_limit: float | None = None,
 ) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
@@ -64,6 +78,7 @@ async def _round_source(
                 "harness_versions": {"codex": "0.155.0"},
                 "agent_options": {"reasoning_effort": "high"},
                 **({"credential_id": credential_id} if credential_id else {}),
+                **({"max_spend_per_run_usd": spend_limit} if spend_limit else {}),
             },
         ),
         headers=as_user(USER),
@@ -75,7 +90,13 @@ async def _round_source(
     return UUID(request("unused")["dataset_id"]), children, request
 
 
-async def _score(session, job: JobSubmission, *, harness_version: str) -> None:
+async def _score(
+    session,
+    job: JobSubmission,
+    *,
+    harness_version: str,
+    credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
+) -> None:
     """Score `job` as the production ingest does, under ROUND_DIGEST."""
     job.status = RunStatus.SUCCEEDED
     session.add(
@@ -104,7 +125,7 @@ async def _score(session, job: JobSubmission, *, harness_version: str) -> None:
             "harness_version": harness_version,
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
-            "credential_source": CredentialSource.BYO_API_KEY.value,
+            "credential_source": credential_source.value,
             "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "task_default",
@@ -114,7 +135,7 @@ async def _score(session, job: JobSubmission, *, harness_version: str) -> None:
         },
         evaluation_config_digest=ROUND_DIGEST,
         submitted_by=job.submitted_by,
-        credential_source=CredentialSource.BYO_API_KEY,
+        credential_source=credential_source,
         harbor_payload={"_ge_evidence_authority": "batch_attested"},
     )
     session.add(trial)
@@ -664,3 +685,154 @@ async def test_completion_leaves_an_api_key_round_uncapped(
 
     assert plan.status_code == 200, plan.text
     assert plan.json()["requests"][0]["run"]["max_concurrency"] is None
+
+
+async def test_completion_carries_the_limit_the_callers_own_launch_stated(
+    client, session, users, fake_catalogs
+) -> None:
+    """Completing a round you launched with a spend limit launches the missing
+    tasks under the same limit: a completion is a launch like any other."""
+    dataset_id, _, _ = await _round_source(
+        client, session, fake_catalogs, spend_limit=25
+    )
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    [request] = plan.json()["requests"]
+    assert request["run"]["max_spend_per_run_usd"] == 25.0
+    launched = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    stored = await session.scalar(
+        sa.select(RunGroup.max_spend_per_run_usd).where(
+            RunGroup.group_id == UUID(launched.json()["group_id"])
+        )
+    )
+    assert stored == 25.0
+
+
+async def test_completion_does_not_take_another_contributors_limit(
+    client, session, users, fake_catalogs
+) -> None:
+    """The limit is the launcher's own money choice, so another contributor's
+    completion states none and takes their own Settings number."""
+    dataset_id, _, _ = await _round_source(
+        client, session, fake_catalogs, spend_limit=25
+    )
+    await _own_api_key(client, session, OTHER)
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] is None
+
+
+async def test_completion_of_a_launch_without_a_limit_states_none(
+    client, session, users, fake_catalogs
+) -> None:
+    """A source launch that stated no limit replays with none."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] is None
+
+
+def _gateway_proven_codex(api_app) -> None:
+    """Give the app a platform gateway and a registry whose codex row is proven on
+    it for `openai/gpt-5.4-mini`, as a deployment with the gateway configured has."""
+    from dataclasses import replace
+
+    from ge_api.deps import get_harness_registry
+    from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+    from ge_core.harbor.provider_support import (
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        installed_source_sha256,
+    )
+
+    rows = tuple(
+        HarnessRegistryRow(
+            name=support.harness,
+            classification=support.routing_class,
+            routing_mechanism=support.routing_mechanism,
+            accepted_providers=tuple(sorted(support.accepted_providers)),
+            model_name_separator=support.model_name_separator,
+            credential_channel=support.key_resolution,
+            source_sha256=installed_source_sha256(support.harness),
+            gateway_protocol=support.gateway_protocol,
+            gateway_blocker=support.gateway_blocker,
+            gateway_smoke_proven=support.harness == "codex",
+            gateway_smoke_model=(
+                "openrouter/openai/gpt-5.4-mini" if support.harness == "codex" else None
+            ),
+        )
+        for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
+    )
+    view = HarnessRegistryView(
+        rows=rows, freshness="fresh", generated_at=datetime.now(UTC)
+    )
+
+    async def registry() -> HarnessRegistryView:
+        return view
+
+    api_app.dependency_overrides[get_harness_registry] = registry
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=_RetryGatewayLifecycle()
+    )
+
+
+async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
+    client, api_app, session, users, fake_catalogs
+) -> None:
+    """A platform-gateway round's plan names the model as the launch form does, so
+    the server accepts its own plan, and it carries the launch's spend limit."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    _gateway_proven_codex(api_app)
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "gateway-round-source",
+            run={
+                "agents": [],
+                "models": None,
+                "targets": [
+                    {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
+                ],
+                "gateway": "litellm",
+                "harness_versions": {"codex": "0.155.0"},
+                "max_spend_per_run_usd": 25,
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    assert children[0].gateway_route.model == "openrouter/openai/gpt-5.4-mini"
+    await _score(
+        session,
+        children[0],
+        harness_version="0.155.0",
+        credential_source=CredentialSource.PLATFORM,
+    )
+    dataset_id = UUID(request("unused")["dataset_id"])
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    [replay] = plan.json()["requests"]
+    assert replay["run"]["targets"] == [
+        {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
+    ]
+    assert replay["run"]["agents"] == []
+    assert replay["run"]["models"] is None
+    assert replay["run"]["gateway"] == "litellm"
+    assert replay["run"]["max_spend_per_run_usd"] == 25.0
+    launched = await client.post("/run-groups", json=replay, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    [child] = await _children(session, launched)
+    assert child.gateway_route.model == children[0].gateway_route.model
+    assert child.gateway_route.max_budget_usd == 25.0
+    assert execution_snapshot(child).targets == execution_snapshot(children[0]).targets
