@@ -539,3 +539,7 @@ handling pod's reload lagged, so the deployment is registered. The variant whose
 other deployments ("Previously served model id(s) … are also no longer being served") is accepted
 the same way and logged as a warning with the gateway's text under the same rule, so a degraded pod stays visible. A per-job BYOK route (`ByokModelRegistration`) stays strict: Harbor launches against it at once and
 no earlier live copy exists, so its saved-not-live answer still raises.
+
+## Skill2Env integration (2026-10-01)
+
+The new Skill2Env worker branch dispatches a dedicated GCP conversion purpose with an owner-selected native credential. It does not allocate a gateway route or virtual key. Ordinary benchmark gateway admission, runtime origins, and cleanup retain their existing paths.

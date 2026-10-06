@@ -66,3 +66,7 @@ Kept for the next VM lane: `ge_core.task_resources` (freeze a task's CPU, memory
 and the rotating source-token channel (`ge_core.source_token_channel`). AWS capacity
 returned as a Harbor `ec2` host lane on 2026-10-02, which was retired on 2026-10-05
 ([tombstone](aws-ec2-lane.md)).
+
+## Skill2Env integration (2026-10-01)
+
+The runner factory registers Skill2Env as a purpose-specific runner for its configured backend; another lane cannot run that job. The shared image builder adds a dedicated `skill2env` target and repository while preserving the AWS target and toolchain contract. Hosted Skill2Env remains disabled pending separate GCP acceptance.

@@ -142,3 +142,7 @@ reviewed; only the current one offers Edit.
 ## Gates on a lane-restricted deployment (2026-09-27)
 
 On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM allows only gcpbatch), `POST /tasks/{id}/gate` and `POST /drafts/{id}/gate` answer 409 with the allowlist reason (`lane_refused` for drafts), and a draft app selection that needs a new image build answers 409 `lane_refused`, instead of queuing docker jobs no worker there claims.
+
+## Skill2Env in My Tasks
+
+My Tasks includes source intake, searchable SkillHub selection, credential-scoped model choices, durable conversion polling and explicit cancellation. Retained candidates offer task, benchmark, edit, and sharing-request actions; NVIDIA Research attribution is visible. Generated task workbenches show version history, revalidation, optional trial disclosure, sharing withdrawal, and selected terminal-run deletion with preview and confirmation. The server reports hosted conversion disabled until its rollout criteria pass. See [Skill2Env](skill2env.md).

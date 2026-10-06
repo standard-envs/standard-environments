@@ -48,6 +48,9 @@ GE_METER__DEFAULT_BALANCE_USD=25
 
 ## Tests
 
+The [Skill2Env guide](src/ge_core/plugins/skill2env/README.md) documents external skill
+intake, real-project task construction, grading controls, and model trials.
+
 ```sh
 uv run --package ge-core pytest packages/ge-core/tests
 ```

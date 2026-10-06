@@ -578,3 +578,7 @@ New handles use schema 5 so older workers refuse both preparation holds and the 
 ## Skill2Env client sharing
 
 `GcpBatchRunner.client_channels()` delegates to the existing `_c()` method so purpose-specific Skill2Env phase runners can use the estate's client bundle. The registered owner still controls lazy acquisition, transport recovery and closure. This accessor supplies neither phase admission nor hosted acceptance; ordinary agent/grader placement and credential scoping retain their existing paths.
+
+## Skill2Env authoring jobs
+
+Local `skill2env_generate` jobs use Docker and separate generation and validation processes through the existing worker lifecycle. Only generation receives native Codex auth. The optional GCP adapter supports distinct phase identities and fresh instances, but this plugin provisions no cloud resources and hosted acceptance is deferred. See [Skill2Env](skill2env.md).

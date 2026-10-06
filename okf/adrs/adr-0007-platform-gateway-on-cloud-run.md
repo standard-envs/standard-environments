@@ -199,3 +199,7 @@ for the exact registry authorized by the GCP runner, intersected with approved
 platform dependency hosts. The fixed metadata request bypasses environment proxies
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
 not depend on metadata. Local authentication behavior remains unchanged.
+
+## Skill2Env integration (2026-10-01)
+
+Skill2Env generation uses only the owner-selected native Codex subscription credential, and validation uses none. The worker dispatches this purpose through its configured creation runner without allocating a platform gateway route. The Cloud Run gateway decision and its virtual-key lifecycle remain unchanged.

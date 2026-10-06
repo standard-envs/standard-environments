@@ -1315,3 +1315,7 @@ Refused mappings raise `IntegrityError` at transaction exit and roll back their 
 and environment rows; the same final delete then matches no row. Later admission
 and worker-capacity tests therefore see only their own jobs when files run on the
 same test database.
+
+## Skill2Env integration (2026-10-01)
+
+Schema readiness now expects `2ea34cde8901`, which adds Skill2Env sources, conversions, exact-version origins, and sharing requests. The worker dispatches `skill2env_generate` through its registered creation backend and imports trusted receipts at terminalization. Owners also have a separate selected-terminal-run deletion preview/confirmation path; the admin failed/cancelled purge policy above remains scoped to admin purge. Deleted successful runs are excluded from completed-grade projections.

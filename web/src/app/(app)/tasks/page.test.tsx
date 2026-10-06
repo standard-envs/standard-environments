@@ -8,6 +8,7 @@ import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
@@ -75,6 +76,13 @@ function mockTaskLists(
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
+    enabled: false,
+    default_model: "gpt-5.6-sol",
+    default_effort: "xhigh",
+    max_upload_bytes: 32 * 1024 * 1024,
+    reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
+  });
   // Every render mounts the drafts strip's query; default it to empty so
   // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);

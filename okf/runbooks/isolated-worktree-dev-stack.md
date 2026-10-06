@@ -45,6 +45,12 @@ With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endp
 startup (`Settings.local_temporal_is_loopback`), so a local stack can never start
 workflows in production's namespace.
 
+Unit checks of default settings must also avoid checkout configuration. For example,
+`test_config_factory.py` constructs `Settings(_env_file=None)` for its file-vault
+check; otherwise a live checkout `.env` can select KMS and write synthetic test
+credentials outside the temporary data directory. Keep the test's temporary
+`GE_DATA_DIR` fixture and its assertions that files stay outside the checkout.
+
 ## Authentication mode
 
 The dev-header instructions below apply only to local development. With
