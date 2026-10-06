@@ -67,7 +67,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
-6. Before a branch's first push, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Sonnet 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses a first push that contains no reviewed commit, and a Codex session produces its receipt with the same command:
+6. Before the first push of a branch that changes anything but Markdown, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Sonnet 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch, and a Codex session produces its receipt with the same command:
    ```
    test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:$(git merge-base HEAD origin/main)" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
@@ -80,6 +80,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
 2. Codex sessions choose their own model and are not bound by rule 1, but need to choose a codex model, preferably GPT 6.1 Sol high for moderate to high complexity and GPT-6 Luna High for Lower complexity workhorse type tasks.
+3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
 
 
 ## Behavior guidelines to operate with maximum efficiency
