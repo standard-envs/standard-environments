@@ -540,3 +540,7 @@ The web task wire now reads the `domains` and `capabilities` assignments, and
 The Benchmarks index shows the caller's own in a separate "Mine" section from
 `GET /custom-benchmarks`, never from the filtered query, and the benchmark count
 excludes them.
+
+Owners can add [exact owned versions](custom-benchmarks.md#owned-generated-tasks) to these private benchmarks through the generated append route.
+
+Scored run counts exclude purged jobs explicitly; grade completeness alone does not establish retention. Owner audit history can include purged graded rows when requested.

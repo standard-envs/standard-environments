@@ -393,11 +393,10 @@ def test_a_deployed_stack_reaches_the_hosted_temporal(hermetic: Path) -> None:
 
 
 async def test_a_default_settings_vault_file_lands_under_tmp_not_the_checkout() -> None:
-    """Run alone this suite never loads the root conftest, and `data_dir`
-    defaults to `cwd/.ge-data`: a test's vault file must still land in its tmp."""
+    """Ignore checkout overrides so the file vault uses the isolated data dir."""
     from ge_core.adapters.factory import build_secret_store
 
-    settings = Settings()
+    settings = Settings(_env_file=None)
     ref = await build_secret_store(settings).put("sk-test-hermetic-data-dir-0123456789")
     written = settings.secrets_root / ref.split(":", 1)[1]
 

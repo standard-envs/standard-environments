@@ -46,7 +46,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import yaml
@@ -84,6 +84,7 @@ from ge_core.harbor_runtime import (
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_core.models.model_providers import litellm_byok_provider_for_model
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_alias,
@@ -130,7 +131,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "1a9c08d9da9b49c995db2576265b5b13617ef6dd71a8759704a683450e4819c7"
+    "d669dc6d61b985e8d779f8d7663fcf7926bd33bdb03564eb8e5d4ab4c046bf09"
 )
 _PLUGIN_STATE_FILE = "hmac.key"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -325,16 +326,6 @@ def _flat_scalar_mapping(value: Any) -> bool:
     )
 
 
-class EnvironmentBinding(Protocol):
-    """A Harbor environment class plus the per-job kwargs it is launched with."""
-
-    import_path: str
-
-    def environment_kwargs(self, spec: JobSpec, secrets_dir: Path) -> dict[str, Any]:
-        """Kwargs for one job; credential files go under `secrets_dir` only."""
-        ...
-
-
 def _has_home() -> bool:
     """Whether Harbor can expand `~` without HOME, which it never inherits: only this
     uid's passwd entry counts (the hosted worker has HOME=/ and no entry)."""
@@ -362,13 +353,14 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
-        environment_binding: EnvironmentBinding | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
         # relative to the child cwd or a later worker restart cwd.
         self._work_dir = Path(work_dir).resolve()
-        self._work_dir.mkdir(parents=True, exist_ok=True)
+        # No mkdir here: the first job makes it. Hosted processes build this runner,
+        # never run a local job, and keep no folder of their own.
+
         # Harbor is optional in the API/control-plane process. Resolve it on
         # the first submission, then freeze both its real path and the
         # platform-owned bootstrap PATH for every later job. The lock makes
@@ -391,7 +383,6 @@ class LocalHarborRunner:
         self._submission_gate = threading.Lock()
         self._rolled_back_submissions: set[UUID] = set()
         self._environment = environment
-        self._environment_binding = environment_binding
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
 
@@ -607,14 +598,7 @@ class LocalHarborRunner:
             if self._source_image_builds
             else None
         )
-        bound = self._environment_binding
-        if bound is not None:
-            # Exactly the binding's kwargs: nothing stored on the job widens the launch.
-            environment["import_path"] = bound.import_path
-            environment["kwargs"] = bound.environment_kwargs(
-                spec, self.job_dir(spec.job_id) / _SECRETS_SUBDIR
-            )
-        elif self._source_image_builds:
+        if self._source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
@@ -950,8 +934,17 @@ class LocalHarborRunner:
             gateway_model = (
                 model.removeprefix(f"{prefix}/") if prefix is not None else model
             )
-            reviewed = is_platform_gateway_model(gateway_model) or is_self_hosted_alias(
-                gateway_model
+            # An own-key model is held to its provider row's shape, as submit holds it.
+            own_key = litellm_byok_provider_for_model(gateway_model)
+            reviewed = (
+                is_platform_gateway_model(gateway_model)
+                or is_self_hosted_alias(gateway_model)
+                or (
+                    own_key is not None
+                    and own_key.admits_model(
+                        gateway_model.removeprefix(f"{own_key.harbor_model_prefix}/")
+                    )
+                )
             )
             if not reviewed or channel.harbor_model(gateway_model) != model:
                 raise UnsafeModelRoute(
@@ -1189,8 +1182,7 @@ class LocalHarborRunner:
         """Docker lane: the daemon must hold every image the job froze at
         submit, staged by its pinned digest, never by a bare tag."""
         images = frozen_images(spec.environment_kwargs)
-        # A bound environment runs on its own host and stages them there.
-        if not images or self._environment_binding is not None:
+        if not images:
             return
         staged = stage_local_images(
             images,

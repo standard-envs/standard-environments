@@ -4,13 +4,13 @@ title: "Runbook: Main VM"
 description: "Mint the VM's Temporal certificates, fill its secrets, apply it, release through its bucket, and cut production over from the laptop."
 resource: "infra/control-plane/dev/main_vm.tf"
 status: draft
-timestamp: "2026-10-04T17:32:54Z"
+timestamp: "2026-10-05T23:59:31Z"
 tags: [hosting, operations, gcp, temporal, cloudflare]
 verified:
-  by: "codex/existing-host-runner-signer"
-  at: "2026-10-04T20:12:49Z"
-  details: "Runner trust provisioning (2026-10-04): read the boot table and trust sections against startup.sh, runner_trust secret resources and runner-publications.md; the VM fetches only its two halves before Compose changes. Earlier: Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
-  method: "Production signer activation (2026-10-04): existing ge-dev-temporal serves both ge-runner-images poller types as 35777@ge-dev-temporal. Matching Secret Manager signer trust, VM metadata controller credential renewal, private registry inspection, Cloud Build list access and enabled signer/release timer passed live. Main API readiness and worker state/restart count passed. Three real-Git Linux release checks passed after failing on prior scripts; systemd rejected the old SSH assignment and accepted the corrected unit. Mac signer remains disabled. No new trial, reboot or whole-note verification is attested. Earlier: Existing-host signer (2026-10-04): read only the added signer placement and Mac-independence passages against controller_credentials, fetch_trust and the systemd/provision/release assets. Optional impersonation failed on prior code; 210 focused runner controller, executor, admission, registry, trust-fetch and role checks passed. This entry does not attest production startup, release automation or the whole note. Earlier: Optional daily build limits (2026-10-04): read only the added signer-limit paragraph against RunnerCloudBuildSettings, claim_build_budget and env.example. Three regressions failed before the change; all 188 focused publisher checks passed afterward. No VM config, live build, trial or whole-note verification is attested by this update. Earlier: Rename rollback review fix (2026-10-04): 40 focused Python checks and 7 Terraform plan tests passed. Real Linux execution of the exact boot function with synthetic old/new PEMs and a failing private rename restored existing trust or removed first-boot public trust; staging was cleaned in both cases without using production keys. Applied only the inspected startup metadata update and reran startup. Live startup SHA256 d5812ed14fb90517857b0465d00cb47254864a97657306ed64702c6684938158 matched the checked source; readiness, worker admission signatures, ownership, secret permissions and watcher conditions passed again. Earlier: Boot-order review fix (2026-10-04): 38 focused Python checks and 7 Terraform plan tests passed. Real systemd diagnostic units using the rendered release unit verified ordering, nonblocking restart and the failed-provisioning gate, without rebooting production. Applied a guarded startup-metadata-only plan and executed startup; live startup SHA256 986d00b385163adfe6c0b817d688b777f3ae428f8a4c9bf43b8b0a0327e4d30b matched the checked source. Live readiness, worker UID65532 admission signatures, secret permissions and active watcher conditions passed; OpenSSL remained at the base security version. Missing-CLI installation resolved the June pin in an isolated apt simulation. Earlier: Executed the boot function with real Ed25519 PEMs: success, missing either secret and malformed either PEM; 34 focused tests passed. Terraform validation and all 7 main-VM plan tests passed; the exact IAM set excludes signer halves. Four live secret versions were uploaded and byte-matched to protected local files. Applied only VM metadata and its two read grants, reran metadata startup: health/ready reported database/object storage ok; actual worker UID65532 loaded its mode-0600 mounted key and signed a request verified against the public counterpart, with no jobs submitted. Directory-bind and secret-retention review fixes are checked separately before their rollout. Earlier: Scoped admission-key check (2026-10-03): read the new distribution paragraph against runner_publication_keys.py --purpose admission, infra/runner-builder/env.example and runner_build_admission.py; Beast receives public verification only. Admission-signature and key regressions passed in the 450-test focused run; key installation is not attested. Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: U9 (2026-10-02): read the switch section against deployment_switches.py (new OFF row with reason) and test_deployment_switches.py (both templates still pass with the row absent). Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
+  by: "claude/tooling-tmp-guard"
+  at: "2026-10-06T00:36:56Z"
+  details: "No OS temp folder in tooling (2026-10-05): the release paragraph says where set-release.sh keeps its response and token files. Earlier: Node 24 (2026-10-05): the web image installs .nvmrc's Node release from nodejs.org on the registry's python bookworm-slim base, checked against images/web/node-releases.json; .nvmrc is deployable. Earlier: Serves in compose (2026-10-05, PR 727 review): GE_WORKER_SERVES is set in the compose file's worker service, and the host-state section says what a purge does for rows whose folder is on the detached disk. Earlier: Read-only root (2026-10-05, PR 727 review): the host-state section adds the read-only root filesystem and TMPDIR. Earlier: No host state (2026-10-05): the scratch-disk section is replaced by the tmpfs scratch folder, the worker's queues and what the disk still holds; the CLI-home sentence names /run/ge. Earlier: EC2 lane retired (2026-10-05): the secret-rewrite command sets gcpbatch alone and also drops GE_EC2__ lines; the EC2 bullet is replaced by what left and what stayed; the registry-puller bullet is folded into it. Earlier: Landing deps (2026-10-05): wrangler 4.132.0 -> 4.135.0 in landing/package.json and its lockfile; the merge redeploys ge-coming-soon through deploy-landing.yml with that wrangler. The deploy paragraph names no wrangler version, so its text is unchanged. Earlier: Runner trust provisioning (2026-10-04): read the boot table and trust sections against startup.sh, runner_trust secret resources and runner-publications.md; the VM fetches only its two halves before Compose changes. Earlier: Restacked on main onto main after store-nothing (2026-10-03): both sides kept; Jev decides (2026-10-03): the beast paragraph says the template sets GE_API_TAXONOMY_FALLBACK_TRANSPORT=none and no fallback model runs; read against infra/beast/env.example, settings.taxonomy_fallback_transport and DatasetActivities._taxonomy_fallback_route; test_beast_template_selects_no_taxonomy_fallback passed. Earlier: OKF sweep (2026-10-02): the Cloud SQL sentence names the API, worker and identity sync (web uses no database); main_vm_enabled is described as already set; the failed:<service> list drops metadata for config and compose; the switches snippet is scoped to the four rows it adds. Review fix (2026-10-03): the verified entry had duplicate details, method and status keys, so the parser read the older entry; they are merged into one."
+  method: "No OS temp folder in tooling (2026-10-05): read against infra/main-vm/set-release.sh (mktemp under ~/.cache/ge-ops, removed by its trap; the loop that clears a file whose owner pid, kept in its name, is no longer running, and the find that clears any a day old) and infra/temporal/tls.sh. Earlier: Read against images/web/Dockerfile, images/web/fetch_node.py, scripts/build_hosted_image._stage_web and deploy_decide.DEPLOYABLE after rebasing onto #733; built on beast without pushing and ran beside the production image: same HTTP statuses, node v24.21.0, uid 1000. Earlier: Serves in compose (2026-10-05): read against compose.yaml (worker environment), env.example (no such line), run_purge._local_target (None outside data_root, so zero local bytes and purged_at set) and a read-only count of rows by output_dir root at 22:10 UTC. Earlier: Read-only root (2026-10-05): read against compose.yaml (read_only, TMPDIR) and LocalHarborRunner.__init__ (no mkdir); on the VM's engine a throwaway offline container with a read-only root refused writes to /home/ge, /tmp and /app, rolled a spooled temp file into /run/ge and left it empty, and without TMPDIR Python found no temp folder; docker diff on the three live containers after 56 minutes showed no file written outside their mounts. Earlier: No host state (2026-10-05): read against infra/main-vm/compose.yaml (tmpfs on the shared anchor, no /mnt bind), env.example (GE_DATA_DIR, GE_WORKER_SERVES), control_plane_allowlist.toml (three SCRATCH rows) and ge_worker/main.py; the tmpfs options were run on the VM's engine (29.8.0) in a throwaway offline container as uid 65532 (write and exec passed); the disk contents and memory figure are a read-only look on the VM the same day. Earlier: EC2 lane retired (2026-10-05): read against images/control-plane/Dockerfile (no openssh-client; uid 65532 keeps its passwd entry), infra/main-vm/env.example and infra/control-plane/dev/main_vm.tf; the command's grep expression was run against a sample env file holding GE_EC2__ROLE_ARN, GE_AWSBATCH and GE_RUNNER__ALLOWED_LANES lines and kept only the unrelated line. Earlier: Read the coming-soon Worker paragraph against deploy-landing.yml and landing/package.json; wrangler 4.135.0 dry-run deploy from landing/ read 5 asset files, 0.34 KiB upload, no bindings, exited before upload. Earlier: Production signer activation (2026-10-04): existing ge-dev-temporal serves both ge-runner-images poller types as 35777@ge-dev-temporal. Matching Secret Manager signer trust, VM metadata controller credential renewal, private registry inspection, Cloud Build list access and enabled signer/release timer passed live. Main API readiness and worker state/restart count passed. Three real-Git Linux release checks passed after failing on prior scripts; systemd rejected the old SSH assignment and accepted the corrected unit. Mac signer remains disabled. No new trial, reboot or whole-note verification is attested. Earlier: Existing-host signer (2026-10-04): read only the added signer placement and Mac-independence passages against controller_credentials, fetch_trust and the systemd/provision/release assets. Optional impersonation failed on prior code; 210 focused runner controller, executor, admission, registry, trust-fetch and role checks passed. This entry does not attest production startup, release automation or the whole note. Earlier: Optional daily build limits (2026-10-04): read only the added signer-limit paragraph against RunnerCloudBuildSettings, claim_build_budget and env.example. Three regressions failed before the change; all 188 focused publisher checks passed afterward. No VM config, live build, trial or whole-note verification is attested by this update. Earlier: Rename rollback review fix (2026-10-04): 40 focused Python checks and 7 Terraform plan tests passed. Real Linux execution of the exact boot function with synthetic old/new PEMs and a failing private rename restored existing trust or removed first-boot public trust; staging was cleaned in both cases without using production keys. Applied only the inspected startup metadata update and reran startup. Live startup SHA256 d5812ed14fb90517857b0465d00cb47254864a97657306ed64702c6684938158 matched the checked source; readiness, worker admission signatures, ownership, secret permissions and watcher conditions passed again. Earlier: Boot-order review fix (2026-10-04): 38 focused Python checks and 7 Terraform plan tests passed. Real systemd diagnostic units using the rendered release unit verified ordering, nonblocking restart and the failed-provisioning gate, without rebooting production. Applied a guarded startup-metadata-only plan and executed startup; live startup SHA256 986d00b385163adfe6c0b817d688b777f3ae428f8a4c9bf43b8b0a0327e4d30b matched the checked source. Live readiness, worker UID65532 admission signatures, secret permissions and active watcher conditions passed; OpenSSL remained at the base security version. Missing-CLI installation resolved the June pin in an isolated apt simulation. Earlier: Executed the boot function with real Ed25519 PEMs: success, missing either secret and malformed either PEM; 34 focused tests passed. Terraform validation and all 7 main-VM plan tests passed; the exact IAM set excludes signer halves. Four live secret versions were uploaded and byte-matched to protected local files. Applied only VM metadata and its two read grants, reran metadata startup: health/ready reported database/object storage ok; actual worker UID65532 loaded its mode-0600 mounted key and signed a request verified against the public counterpart, with no jobs submitted. Directory-bind and secret-retention review fixes are checked separately before their rollout. Earlier: Scoped admission-key check (2026-10-03): read the new distribution paragraph against runner_publication_keys.py --purpose admission, infra/runner-builder/env.example and runner_build_admission.py; Beast receives public verification only. Admission-signature and key regressions passed in the 450-test focused run; key installation is not attested. Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: U9 (2026-10-02): read the switch section against deployment_switches.py (new OFF row with reason) and test_deployment_switches.py (both templates still pass with the row absent). Earlier: OKF sweep (2026-10-02): read the overview, step 1, switches and release-result passages against infra/main-vm/compose.yaml, ge-release.sh, env.example and infra/control-plane/dev/dev.auto.tfvars and variables.tf. Review fix (2026-10-03): parsed the frontmatter with a YAML loader and confirmed the sweep entry is the one read. Earlier: Read the EC2 lane item against images/control-plane/Dockerfile (groupadd/useradd before USER 65532:65532) and compose.yaml (worker has no user: override); test_the_control_plane_user_has_a_passwd_entry_and_home red then green. Earlier: Stored CLI lists, cleanup (2026-10-02): the image paragraph says codex and agy are baked at their newest release from baked_clis.toml, picked up at the next image build after a release; read against baked_clis.py, build_hosted_image.py _stage_clis, the control-plane Dockerfile CLI layer, pinned_clis.py (member rule), adapters/model_catalogs.py, capabilities.py and mise.toml; baked rows resolved live (codex 0.160.0, agy 1.2.14) and installed and version-checked in the linux/amd64 control-plane image."
   status: pass
 sources:
   - resource: "scripts/build_hosted_image.py"
@@ -132,27 +132,27 @@ re-mints every client.
 
   ```
   old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)"
-  new="$(printf '%s\n' "$old" | grep -vE '^(GE_HARNESS_VERSIONS_ENABLED|GE_CLI_MODEL_LISTING_ENABLED|GE_AWSBATCH|GE_RUNNER__ALLOWED_LANES|GE_WORKER_MAX_LAUNCHES_PER_TICK)='
-         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_CLI_MODEL_LISTING_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch","ec2"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50')"
+  new="$(printf '%s\n' "$old" | grep -vE '^(GE_HARNESS_VERSIONS_ENABLED|GE_CLI_MODEL_LISTING_ENABLED|GE_AWSBATCH|GE_EC2__[A-Z_]+|GE_RUNNER__ALLOWED_LANES|GE_WORKER_MAX_LAUNCHES_PER_TICK)='
+         printf '%s\n' 'GE_HARNESS_VERSIONS_ENABLED=true' 'GE_CLI_MODEL_LISTING_ENABLED=true' 'GE_RUNNER__ALLOWED_LANES=["gcpbatch"]' 'GE_WORKER_MAX_LAUNCHES_PER_TICK=50')"
   old_names="$(printf '%s\n' "$old" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   new_names="$(printf '%s\n' "$new" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort)"
   printf '%s\n' "$new_names" | grep -vxF "$old_names"   # names added
-  printf '%s\n' "$old_names" | grep -vxF "$new_names"   # names removed: expect none
+  printf '%s\n' "$old_names" | grep -vxF "$new_names"   # names removed: only retired GE_EC2__* or GE_AWSBATCH names, else stop
   printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=-
   unset old new
   ```
-- The EC2 lane (2026-10-02): the worker on this VM runs one Harbor process per `ec2` job and
-  drives that trial's AWS VM over SSH, so the control-plane image installs `openssh-client`
-  and gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`): OpenSSH refuses a
-  uid with none ("No user exists for uid 65532"), and Harbor expands `~` on import.
-  The four `GE_EC2__*` names come from `terraform output` in `infra/aws-ec2` (the puller from
-  `infra/gcpbatch`); the lane needs no AWS key, because the role trusts this VM's service
-  account. Readiness refuses the lane until the trial security group admits this VM's
-  reserved egress address.
-- The runtime account is a token creator on `ge-registry-puller` (`main_vm.tf`), so the
-  worker can mint a short-lived registry pull token for a VM outside GCP without a key.
-  The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its
-  `/etc/ge/aws` mount are gone (2026-10-02); the grep above drops a stale `GE_AWSBATCH` line.
+- The VM runs no trial. The EC2 lane (2026-10-02 to 2026-10-05) ran Harbor in this VM's
+  worker and drove each trial's AWS VM over SSH. It is retired
+  ([tombstone](../architectures/aws-ec2-lane.md)). Three things left with it:
+  `openssh-client` in the image, the four `GE_EC2__*` values, and the token-creator grant
+  on `ge-registry-puller`. The grep above drops a stale `GE_EC2__` or `GE_AWSBATCH` line.
+  When a lane leaves `RunnerEnvironment`, write the secret without it and rerun the boot
+  script before the merge deploys: the new image refuses a lane value it does not know and
+  will not start.
+- The image still gives its runtime uid 65532 a passwd entry (`ge`, home `/home/ge`),
+  because Harbor expands `~` on import.
+- The retired AWS Batch lane's `ge-main-awsbatch-credentials` secret and its `/etc/ge/aws`
+  mount went on 2026-10-02.
 - `ge-main-cloudflared-token`: the token of the remotely managed tunnel `ge-main`
   (`13a52107-ddab-4ba1-9558-5614f6f7e2e5`), from Zero Trust → Networks → Tunnels. Its
   only route, `dev.general-environments.ai` → `http://127.0.0.1:3000`, lives in Cloudflare,
@@ -187,6 +187,14 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py control-plan
 DOCKER_HOST=ssh://beast uv run python scripts/build_hosted_image.py web
 ```
 
+The web image has no Docker Hub base. Its `node` stage starts from this registry's
+`ge/python` bookworm-slim image and installs `.nvmrc`'s Node release from nodejs.org;
+`images/web/fetch_node.py` refuses the tarball unless its SHA256 matches the row in
+`images/web/node-releases.json`. A Node bump edits `.nvmrc` and `web/.npmrc` and adds
+that release's `x64` and `arm64` checksums; `test_build_hosted_image_script` fails until
+all three agree. The runtime stage copies only the `node` binary and creates the `node`
+user as uid 1000, which compose's `user:` and `ge-web-egress` key on.
+
 The control-plane image carries `okf/research/gateway-smokes.json` in its working
 directory `/app`, where the API's registry finds it: without it no harness counts as
 gateway-proven and the roster shows most harnesses unavailable. Editing that ledger on
@@ -201,7 +209,7 @@ reused until a CLI releases; nothing triggers a build, so a release is baked at 
 next image build ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)). The
 worker's `cli-model-listing` sweep, on while `GE_CLI_MODEL_LISTING_ENABLED=true`
 (a production-only switch), lists users' models with these baked CLIs in a fresh
-home per call; it installs nothing and keeps no binary on the data disk.
+home per call under `/run/ge`, removed when the call returns; it installs nothing.
 
 Then set it by hand (the Deploy workflow calls the same script):
 
@@ -210,7 +218,8 @@ GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>
   mise run main-vm:release
 ```
 
-`set-release.sh` writes `release.json` only if its generation is still the one it read,
+`set-release.sh` keeps its response and token files in a private folder under
+`~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
 "another release was written"). It waits until the guest attribute
 `ge/release-generation` names the generation it wrote, then prints `ge/release`:
@@ -291,8 +300,8 @@ When `main` moves mid-chain:
 
 Deploy reuses the merge's `sha-<commit>` digest when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
-the tag. The root `pyproject.toml` and `.python-version` count as deployable, since the
-image build and beast's `uv sync` read them.
+the tag. The root `pyproject.toml`, `.python-version` and `.nvmrc` count as deployable, since the
+image builds and beast's `uv sync` read them.
 
 Set up once:
 
@@ -412,14 +421,35 @@ Only one orchestrator may point at the hosted namespace, because the dataset que
 shared, not per deployment. With no poller on it, catalog sync answers 503 and liveness
 fails open.
 
-## Scratch disk use (2026-09-29)
+## Host state: none (2026-10-05)
 
-The API on this VM no longer writes task bundles to `/mnt/ge-data/bundles` on
-submit, on the trial page or for drafts and forks: it reads task files through
-their manifests, and since SN-U7 it serves trial artifacts from their stored manifests
-with no cache, so nothing of a run is written there. A worker preparing local-lane jobs
-would write bundles, bounded by `bundle_cache_max_bytes` (16 GiB), but this VM runs none
-(below).
+No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`
+and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+`GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
+process writes is in memory and is gone with the container. The secret does not carry
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the three
+runs with a read-only root filesystem, so a write anywhere else fails instead of landing
+in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
+files (an upload's spool, for one) to the same folder. The static guard
+(`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
+a vendor CLI home per model-listing call, and the skill2env authoring intake's temporary
+folder (128 MiB of sources at most, not yet called by any service). Each is removed by
+its writer before the call returns. The cap is a ceiling, not a reservation: the VM had
+6.1 GiB of memory available on 2026-10-05.
+
+The worker serves the shared and control queues only (`GE_WORKER_SERVES`, set in the
+compose file's worker service, not the secret), so it makes no host-queue marker and no
+lock file; the database lease refuses a second control worker. Both arrive with the
+compose file: after an apply puts it in the VM's metadata, the boot
+script rerun recreates the containers with the folder and the setting at once.
+
+`startup.sh` still mounts the 50 GiB disk at `/mnt/ge-data` until it is removed. Nothing
+reads it: on 2026-10-05 it held an 11 GiB bundle cache last changed on 2026-10-03, old
+run folders (the three retired `ec2` runs among them), a stale harness registry file and
+operator probe scripts. Rows that record a run folder under `/data` (3 `ec2` and 40
+`gcpbatch` on 2026-10-05) keep that folder on the disk until it is removed: no container
+can reach it, so a purge of those rows deletes their bucket side only, as it does for
+every row whose folder is on another machine.
 
 ## Generate runner publication trust (2026-10-02)
 

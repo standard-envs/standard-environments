@@ -107,10 +107,12 @@ async def _source_job(session: AsyncSession, trial: Trial) -> JobSubmission | No
 
 
 def _artifact_available(trial: Trial, source_job: JobSubmission | None) -> bool:
+    """Require retained source outputs before advertising analysis availability."""
     return (
         trial.finished_at is not None
         and source_job is not None
         and source_job.output_dir is not None
+        and source_job.purged_at is None
     )
 
 
@@ -176,10 +178,30 @@ async def enqueue_trial_analysis(
     environment: str,
 ) -> TrialAnalysis:
     """Queue an analysis job for *trial* on *agent* and *model*."""
+    trial_id = trial.trial_id
+    refreshed = await session.get(Trial, trial_id, populate_existing=True)
+    if refreshed is None:
+        raise TrialAnalysisRefused("source trial is no longer recorded")
+    trial = refreshed
+    if trial.job_id is not None:
+        await session.execute(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == trial.job_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        refreshed = await session.get(Trial, trial_id, populate_existing=True)
+        if refreshed is None:
+            raise TrialAnalysisRefused("source trial is no longer recorded")
+        trial = refreshed
     if trial.finished_at is None:
         raise TrialAnalysisRefused("only completed trials can be analyzed")
     source_job = await _source_job(session, trial)
-    if source_job is None or source_job.output_dir is None:
+    if (
+        source_job is None
+        or source_job.purged_at is not None
+        or source_job.output_dir is None
+    ):
         raise TrialAnalysisRefused(
             "source trial artifacts are not retained", code=BLOCKED_ARTIFACT_UNAVAILABLE
         )

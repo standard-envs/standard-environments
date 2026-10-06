@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-04T15:44:30Z"
+timestamp: "2026-10-06T04:30:17Z"
 status: stable
 verified:
-  by: "claude/self-hosted-sampling"
-  at: "2026-10-04T21:20:00Z"
-  details: "Self-hosted sampling (2026-10-04): a submission freezes the model's sampling on its gateway route beside the reasoning facts, and task_job_config hands it to agents that send their own."
-  method: "Self-hosted sampling (2026-10-04): read against jobs.py _platform_gateway_intent, PlatformGatewayIntent.route_row, _retry_gateway_route and task_job_config, run_group_retries.py _clone_gateway_route, routers/jobs.py _read, schemas.py JobRead and RunRead, and migration 20261004_self_hosted_sampling.py (head d3f4a7b9c015). Earlier: Local Docker probe timeout (2026-10-03): new paragraph read against run_group_lanes.require_local_docker and require_docker_lane; Resource Saver behaviour measured on this machine on 2026-10-04 by calling require_local_docker with the engine stopped and again while a docker network create woke it (0.1 seconds each, wake 14 seconds; log in .notes/scratch/2026-10-03-docker-check/real-engine-wake.log), which corrects an earlier inference from the backend log that the probe waits on a wake; test_slow_docker_daemon_refuses_as_not_responding_and_kills_the_probe red then green. Review of #693 (2026-10-04): the paragraph re-read line by line against require_local_docker, adding the nonzero-exit or empty-answer refusal it had left out; test_cancelled_docker_probe_is_killed red then green. Second round: the I/O-failure refusal read against the handler; test_docker_cli_lost_mid_probe_is_not_reported_as_unstartable red then green. Third round: the success condition corrected to zero exit with nonempty output, read against the returncode and stdout check; test_probe_that_exits_at_the_deadline_is_still_a_refusal red then green. Fourth round: the one cleanup path read against _stop_probe and the finally in require_local_docker; test_timeout_refusal_is_bounded_after_the_kill red then green for held-open pipes and for a probe that ignores the kill. The held-pipes case also run with real processes (a script whose child keeps the pipes open): refused after 1.31 seconds, no stall. Earlier: Read runs-client, client, run-groups-client and stage-tone against the type review; pnpm type-check and all 21 shared stage-compatibility tests passed on full stack 0c625e0d. This is a documentation/comment clarification with no runtime change. Earlier: Preserved recipe review: Read both production contract formulas and signed-receipt revert regression against source; parent formulas reproduced three failures and the production-formula/contract suite passed 19 tests. Earlier: Preserved main CAS attestation: Read against job_logs.phase_storage (batch probe skipped when legacy_trees_migrated); test_a_migrated_estate_opens_legacy_trees_only_in_the_cas red then green. Earlier: Read only the new paragraph against JobSubmission preparation fields, RunnerPreparationPolicy registration, ALEMBIC_HEAD b95e8a0c7d21 and JobService policy/prepare/admit/launch paths. The September readiness paragraph remains historical; API preflight now queues image-only repairable GCP reasons through remote_lane_reasons; mixed and host-driven refusals remain blocking. No whole-note or deployment verification is attested. Earlier: Docs folded into okf (2026-10-03): attestation only for the rest of the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). The validator resolves the new inline links. Earlier: Local Docker public digests (2026-10-02): new section read against sandbox._docker_images_from (approved sources returned as approved, pinned refs checked with source_approval.image_digest) and local_image_staging.stage_local_images (pull by digest, RepoDigest verification, no self-tag). Earlier: Read the sweep paragraph against content_store_sweep.configured_content_stores (no legacy_trees_migrated check) and test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: Bridge-safe task Compose (PR 659, 2026-10-03): the Compose clause, including the fields the egress sidecar refuses, read against compose_networks.validate_compose_networks and _check_egress_sidecar. Re-read after merging the PR 662 sweep. Earlier: U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the regrade, recover-results and log-preview passages against services/api/src/ge_api/services/jobs.py, run_group_retries.py, job_logs.py, services/worker/src/ge_worker/phases.py and service.py, and the custom-benchmarks migration revision chain. Earlier: Read the ec2 row paragraph against sandbox._ec2_sandbox and task_runtime.compose_built_services; test_sandbox_ec2 97 passed. Earlier: agy review fixes (2026-10-02): a job of several tiered agy bases is refused with the tier-in-slug way out, the launcher holds only a required option to a tier, and the judge effort shows for agy and codex only; read against jobs._refuse_a_tiered_model_without_effort, launch_options.LaunchOption.required, web launch-options.launchOptionRequired and run-setup.judgeTakesEffort."
+  by: "codex/skill2env-portfolio-api"
+  at: "2026-10-06T06:42:48Z"
+  details: "Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
+  method: "Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -550,7 +550,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   remote lane keeps no folder on any host, so a batch job has no local step.
 - **A purged run is hidden, not gone from the database; its tree is meant to be
   gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
-  unless `include_purged=true`, and `RunRead.purged_at` tells them apart. Run
+  unless `include_purged=true`, including when `graded_only=true`; grade completeness
+  does not imply retention. Public projections and benchmark counts still exclude
+  purged jobs, and `RunRead.purged_at` tells audit rows apart. Run
   groups still count the job, so a group's attempt history and totals do not
   change. `run_outputs.phase_output_digests` returns nothing for a job whose
   `purged_at` is set (459) -- the one rule both `job_output_reference` (trial
@@ -560,8 +562,8 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaf blob) may still physically exist until the sweep runs.
 - **`ge-ingest content-store-sweep`** (459, `content_store_sweep.py`) reclaims
   a purged run's content-store tree, which the purge step leaves in place, in every
-  store a tree can land in (`configured_content_stores`: the CAS bucket, and the
-  gcpbatch bucket, which keeps its pre-U9 originals after the `cp -n` copy): it walks
+  store a tree can land in (`configured_content_stores`: the CAS bucket, any configured
+  protected evidence store, and the gcpbatch bucket, which keeps its pre-U9 originals after the `cp -n` copy): it walks
   `default_storage.iter_digests()` against every digest the schema's own
   `digest_check` columns declare as a possible CAS reference (read off
   `Base.metadata`, so a new digest column needs no edit here), plus
@@ -573,7 +575,8 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   whose `purged_at` is set (a subquery, never an expanded id list). A still-live
   root's manifest is decoded to protect its leaves too, only when it is under
   `MAX_MANIFEST_BYTES`; a purged job's roots come from its phase rows or, for a
-  job that failed before ingest, the runner handle it kept, and every unpurged
+  job that failed before ingest, the runner handle it kept. Imported snapshots
+  are traced from output references and private/public projection roots. A private root must match its recorded storage scope; old unscoped originals belong only to the default store. Protected-store passes claim only private roots. Storage repair excludes those protected namespaces from its public CAS replicas, while retaining readable lane stores. Every unpurged
   job's handle digests are in the live set too (471: `run_outputs` serves the
   tree a handle names even when no phase row was ever written). Dry run by default; `--delete` removes only a digest this pass can
   trace to a purged job's own manifest (that job's `output_digest`, decoded now):
@@ -596,6 +599,26 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   migration `455f6a7b8c9d`, which also adds `job_submissions.purged_at`): who,
   when, the filter, the job id set, and one outcome row per job. Normalized, not
   jsonb, per `test_category_b_tables_have_no_jsonb`.
+
+## Owner-selected run deletion
+
+`POST /runs/delete/preview` and `POST /runs/delete` operate on an owner's exact
+selected terminal Harbor runs, including successful runs. The durable preview is
+owner-bound and consumed once. Pending sharing requests, active regrades, retained replacement trials and
+pending or running trial analyses keep their source runs ineligible. Public
+canonical graded runs and recoverable group results are also excluded. Owner
+confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
+
+Regrade, analysis and run-group replacement admission hold and refresh the source job before accepting work that
+reads its outputs; replacement admission refuses purged executions. Deletion holds the same job through cleanup and the outcome
+commit; an admission that waits must recheck the source's purged state. Confirmation also takes the publisher's existing Harbor task-identity locks before job locks and reacquires them for each cleanup transaction. A publication that wins the lock makes canonical membership visible before deletion rechecks eligibility; deletion that wins commits its tombstone before publication proceeds.
+Successful deletion removes the selected run's cached transcript projections, rewards and criterion results and
+releases its trials' `artifacts_digest` roots. Trial identities, job tombstones,
+spend and the purge audit remain. Ordinary readers cannot open purged trials; admin audit responses suppress the Harbor result and disable analysis in both list and detail views. Failed cleanup keeps those roots, and the
+operation never deletes shared CAS objects or task bundles directly. A purged
+CLI import cannot resolve its public snapshot or retained private original; the
+projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
+[Skill2Env portfolio API](skill2env-07.md).
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 
@@ -654,14 +677,32 @@ as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
 token, tags it under the task's name
 unless the name is the digest itself, and before Harbor starts requires the
-local image to carry that repository@digest for `linux/amd64`; a mismatch or a
-missing RepoDigest is `LocalImageUnavailable`. Central refs keep their old
-path, and bare tags still need a central binding. The ec2 lane shares
-`_docker_images_from` but keeps central-only pins (`_require_stageable`), and
-its refusal names the lane and the mirror. terminal-bench-4
+local image to carry that repository@digest for the platform it was pulled for;
+a mismatch or a missing RepoDigest is `LocalImageUnavailable`. Central refs keep
+their old path, and bare tags still need a central binding. terminal-bench-4
 `bun-sourcemap-leak` (`docker.io/oven/bun@sha256:fdc3d9dd...`) was refused at
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
+
+### Platform on a non-amd64 host (2026-10-05)
+
+Images published to the central registry are linux/amd64 only. On a host whose
+platform is `linux/amd64` staging is unchanged (no manifest lookup, pull
+`--platform linux/amd64`). On any other host (Apple Silicon: `linux/arm64`),
+staging reads the image's manifest (`docker manifest inspect`; the host platform is the daemon's, from `docker info`), skips
+attestation entries, and pulls the host's own platform when the index has it,
+else a manifest platform the local `default` builder lists as runnable
+(`docker buildx inspect default`)
+with the warning "image is linux/amd64 only; running under emulation on
+linux/arm64". An index with no platform the host can run raises
+`ImagePlatformUnavailable` (a `LocalImageUnavailable`) naming the platforms and
+how to enable emulation. `PinnedDockerEnvironment` then reads each staged
+alias's platform from the daemon and writes `platform:` on every service that
+runs the image or builds from a Dockerfile or build arg naming it; a service
+needing two platforms, or declaring a different one itself, is refused. A cached
+non-native variant is pulled again at staging so a native one replaces it. A
+digest the task names itself (no alias) is not given a platform. GCP lanes run on amd64 and take none of these paths.
+Tests: `packages/ge-core/tests/test_local_image_platform.py`.
 
 ## Related contracts and evidence
 
@@ -716,17 +757,20 @@ after 5 idle minutes, and that alone does not fail the probe: measured on 2026-1
 Docker Desktop answered `docker info` from its cache in 0.1 seconds while the engine
 was stopped and during a 14 second wake. The wake is paid by the first Docker write.
 
-The `ec2` row (2026-10-02, [AWS EC2 lane](aws-ec2-lane.md)) is a host lane: admission
-(`sandbox._ec2_sandbox`) freezes images exactly as Docker does (`_docker_images_from`,
-whose refusals now name the lane), plus `resources` (`task_resources`, disk sized by the
-recorded image bytes) and `instance_type`, the smallest `GE_EC2__INSTANCE_TYPES` row that
-holds them; nothing fitting, or a disk above `GE_EC2__MAX_DISK_GIB` (500), is refused at
-submit. A role Dockerfile with no `docker_image` is built on the VM from its frozen base;
-a Compose `build:` service is refused (`task_runtime.compose_built_services`), since no
-freeze reads its context. Shared-verifier tasks are admitted (OQ2), unlike `gcpbatch`. Readiness names unset `GE_EC2__*` settings, a missing worker,
-or a trial security group that does not admit this host's /32. An EC2 launch failure
-(`InsufficientInstanceCapacity`, `VcpuLimitExceeded`) reaches the trial as Harbor's
-`RuntimeError`, which the agent-failure path already retries.
+The `ec2` row (2026-10-02) was retired on 2026-10-05 ([tombstone](aws-ec2-lane.md)): its
+admission, sizing and SSH readiness are gone, and `_docker_images_from` serves the Docker
+lane alone again. A stored row that still names `ec2` or `awsbatch` lists and opens as
+before; a retry, a regrade or a round completion that would launch on it is refused with
+the message `config.retired_lane_refusal` builds from the stored lane's name (for `ec2`,
+"the ec2 lane is retired: no worker runs it"), which `RunnerSettings.lane_refusal` and
+`jobs.grading_source_refusal` both return.
+The worker's automatic run-group retry asks the same rule in
+`run_group_retries._create_run_group_attempt_replacement`, the path every replacement
+shares: a failed source on a retired lane is recorded `replacement_refused` with that
+message, because its replacement would copy the lane and wait on a queue nobody serves.
+`round_completion._source_job` reads only sources on a live lane (`config.LIVE_LANES`) when it
+picks the launch to replay, so retired ones never use up its limit of 20, and it names the
+retired lane only when the round has no source on a live lane.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 
@@ -754,6 +798,17 @@ beside `model_quantization`: `_platform_gateway_intent` copies
 them. `owned_alias_facts` finds a row by either alias column and keys the facts
 by the name the frozen route asked for, so a retry frozen on a pre-quant alias
 still resolves.
+
+A run on the submitter's own key (a `LITELLM_BYOK` provider) stores the canonical
+model as `job_gateway_routes.model` and in the job's Harbor config, and the login's
+gateway entry as `deployment_alias` (2026-10-05). The entry is one per login and model,
+so the column is no longer unique and both retry paths copy it. `gateway_login_models`
+(migration `e6a1c4d8b702`) records what the gateway was last told for each entry;
+[the platform gateway note](platform-gateway.md) describes when it is written. Because
+every child of a run group names the same model, `execution_snapshot` no longer sees
+one name per child, which had refused every own-key launch of two or more tasks.
+The migration's downgrade refuses while `gateway_login_models` holds a live row or an
+own-key route is unreleased, because the table is the only record of those entries.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
@@ -915,6 +970,51 @@ saved in its own transaction because the worker holds the job row `FOR UPDATE`; 
 the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
+## Where run files live (2026-10-05, #710)
+
+The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
+Skill2Env source intake commits owner-scoped rows with exact planned CAS digests in a separate transaction before snapshot writes. The request keeps its owner admission lock through CAS persistence, and cancellation joins the whole bounded batch before staging cleanup. Aborted or incomplete writes retain that quota charge for operator review; the shared sweep reports unknown objects and does not delete them.
+CLI imports may retain private originals in a separately configured protected evidence store.
+The import records that store's scope beside its private snapshot digest; the content sweep visits it and preserves live or shared roots.
+
+- **Shared CAS (`<project>-cas`):** every hash-named file. That covers task bundles,
+  phase trees, the runner wheels a Batch job ships (`_code_env` through
+  `clients.tree_cas`, since U9 in #620), and the run folders local lanes ship
+  (`run_outputs.ship_run_folder`, into the app's storage). New code writes these through the CAS client,
+  never through `batch_cas`.
+- **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
+  `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
+  (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
+  `job_submissions.artifact_ref` and every GCP Batch handle point there. It is the only
+  cloud copy of that run data. The operator's nightly backup mirrors it
+  (`okf/runbooks/nightly-database-dumps.md`). The app's admin-confirmed per-run purge
+  (`run_purge._purge_bucket`) deletes one run's `jobs/<job_id>/` and never `sha256/`;
+  outside that path the prefix is never deleted, moved or put under a lifecycle rule
+  without the principal's yes. The experimental Skill2Env plugin retains its
+  request, handle and auth markers in `skill2env/control/<job>/`, and its phase
+  archives, results, progress and receipts in `skill2env/<phase>/<job>/`.
+  The Harbor run purge selects `harbor_run` jobs; conversion jobs are excluded.
+  A conversion purge needs an explicit lifecycle and eligibility decision;
+  changing its object prefix alone does not make these records purgeable.
+- **The batch bucket's `sha256/`:** only pre-U9 originals, all of them also in the
+  CAS. Issue #710 removes them, so nothing new writes there. Skill2Env PR #681
+  ships wheels through the shared CAS client; a real conversion's before/after
+  Batch-prefix check remains pending before #710 can proceed. One legacy path
+  remains in code: `gcp_batch.runner.run_phase`
+  falls back to `batch_cas` for a manifest without `tree_cas`, which only a pre-U9 job's
+  agent and grader manifests lack (`_advance_to_grader` reuses the grader one). Every
+  pre-U9 GCP Batch job was terminal on 2026-10-05, and #710's code-removal step deletes
+  the fallback.
+
+**Nothing on the control-plane VM (2026-10-05, #733).** The hosted containers bind no
+data path, so no run file is written to or read from the VM's disk. A GCP Batch job's
+handle is read from its `runner_handles` row and nowhere else: the one-time read of a
+`handle.json` a worker from before that row left on disk is removed. Rows whose
+`output_dir` names a folder under `/data` (3 `ec2` and 40 `gcpbatch` on 2026-10-05) keep
+that value as history. No control-plane process can reach those folders, a purge of
+those rows deletes their bucket side only, and the folders stay on the detached disk
+until its removal, which needs the principal's yes.
+
 ## Retained job logs (2026-09-10)
 
 `GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
@@ -1045,14 +1145,14 @@ funding routes, credentials, providers, or canonical models within one physical
 job.
 
 BYOK admission requires a fresh credential-scoped catalog price and retained
-LiteLLM proof for every selected harness. It persists an opaque per-job alias but
-never the upstream key. Input/output and available cache prices are frozen with
+LiteLLM proof for every selected harness. It persists the canonical model and the
+name of the login's gateway entry (shared by that login's jobs on the model, see the
+own-key paragraph above) but never the upstream key. Input/output and available cache prices are frozen with
 the route, and the spend ceiling uses the sum of input and output token rates.
-The worker creates the transient LiteLLM deployment and
-virtual key immediately before launch. Harbor sees neither the CheaperInference
-key nor a provider-specific environment variable; retained job aggregates and
-trials replace the opaque alias with the canonical model identity before replay
-authentication and persistence.
+Immediately before launch the worker makes sure the login's entry holds the admitted
+key and price (`ensure_login_model`) and mints the virtual key. Harbor sees neither the
+provider key nor a provider-specific environment variable, and the job names the
+canonical model throughout, so ingest replaces no alias.
 If a queued job reaches activation after its retained price timestamp expires,
 the worker refuses it before resolving the provider key or registering the route.
 
@@ -1101,7 +1201,7 @@ The runs table labels a pinned target `harness@version` in both the row and its 
 
 Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is a self-hosted alias. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter.
 
-`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch","ec2"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
+`RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses, and refuses any lane that is no longer a `RunnerEnvironment` on every deployment. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
 Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
 
@@ -1143,6 +1243,8 @@ On the web, the launcher, runs view and group table take a `BenchmarkSource`
 and a dataset keeps its bare id as the key, so existing cached and pending entries
 still match.
 
+Owners can populate the selected benchmark through [exact owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks).
+
 ## Continue until budget (2026-10-02)
 
 A launch may carry `continue_until_budget` (true, false or absent) on `POST /jobs`
@@ -1176,7 +1278,7 @@ The benchmark launcher offers Task default, On for every task, or Off.
 
 Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 
-Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host-driven EC2; the readiness response keeps the original reasons for the preparation UI.
+Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host lanes; the readiness response keeps the original reasons for the preparation UI.
 
 ## Declared GPUs (2026-10-02)
 

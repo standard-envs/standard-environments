@@ -49,12 +49,13 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
-  by: "claude/cli-model-lists"
-  at: "2026-10-02T13:00:00Z"
+  by: "claude/retire-ec2-lane"
+  at: "2026-10-05T17:41:55Z"
 verified:
-  by: "claude/license-readme-pin"
-  at: "2026-10-05T03:00:00Z"
-  method: "README pin relaxed (2026-10-05): rewrote the license_evidence paragraph, read against dataset_admission._validate_license_evidence and harbor_dataset_curate._check_license_evidence. Earlier: Per-dataset failure containment (2026-10-04): added one sentence to the cli-runs attribution paragraph, read against cli._run_cli_runs apply_one and the plan loop. Earlier: Attach-by-name (2026-10-03): rewrote the attribution paragraph in the CLI run import section, read against cli_run_import.resolve_canonical_target, _published_task_by_name and _plan and the cli_job_imports columns. Earlier: Legacy analyzer proofs (2026-10-03, review fixes): rewrote the legacy-analyzer paragraph after the selected-trials rules, read against cli_run_artifacts._embedded_analysis_cores, _heredoc_analysis_content and _viewed_analysis_content and their tests (a heredoc proof needs a successful execution result, a read-back must match Total Bytes, and every recognized write replaces earlier proofs). Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves. Earlier (claude/okf-sweep): OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier (claude/gcp-batch-into-cas): U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
+  by: "codex/skill2env-portfolio-api"
+  at: "2026-10-06T04:45:46Z"
+  method: "Transcript retention follow-up (2026-10-06): read only the new owner-deletion paragraph against owned_run_deletion.delete_owned_runs and trials._stored_trial_projection. Owner and public-reader HTTP regressions fail before the fix and pass afterward, including a stale cached row; 48 projection and deletion cases and the combined 592-test batch pass. No whole-note or deployment verification. Earlier: Analysis lane check (2026-10-05): read against routers/trials.py (_analysis_lane, analyze_trial, get_trial_analysis_readiness); test_analysis_is_refused_on_a_deployment_without_its_lane failed before (readiness said runnable, the launch stored a docker job) and passes after. Earlier: EC2 lane retired (2026-10-05): read against adapters/factory.py build_services (docker default plus the gcpbatch runner) and schemas.SandboxSelection.provider_is_a_registered_lane (docker, gcpbatch). Earlier: README pin relaxed (2026-10-05): rewrote the license_evidence paragraph, read against dataset_admission._validate_license_evidence and harbor_dataset_curate._check_license_evidence. Earlier: Per-dataset failure containment (2026-10-04): added one sentence to the cli-runs attribution paragraph, read against cli._run_cli_runs apply_one and the plan loop. Earlier: Attach-by-name (2026-10-03): rewrote the attribution paragraph in the CLI run import section, read against cli_run_import.resolve_canonical_target, _published_task_by_name and _plan and the cli_job_imports columns. Earlier: Legacy analyzer proofs (2026-10-03, review fixes): rewrote the legacy-analyzer paragraph after the selected-trials rules, read against cli_run_artifacts._embedded_analysis_cores, _heredoc_analysis_content and _viewed_analysis_content and their tests (a heredoc proof needs a successful execution result, a read-back must match Total Bytes, and every recognized write replaces earlier proofs). Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no claim here names. Earlier (task-byte-limit-setting): Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves. Earlier (claude/okf-sweep): OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier (claude/gcp-batch-into-cas): U9 (2026-10-02): read against handle.tree_location and GcpBatchHandle.trees, manifest.tree_cas, gcp_batch/runner.run_phase (tree_cas writes, legacy source fallback), GcpBatchRunner._tree_store/_code_env/_materialise_digest, factory tree_cas, job_logs.phase_storage, content_store_sweep.configured_content_stores, infra/gcpbatch runner_cas_trees/worker_cas_trees/worker_cas_read; -cas versioning and lifecycle read live; test_gcp_batch_trees.py, the two run_phase tree tests, test_phase_trees_open_where_the_handle_says, test_the_batch_bucket_leaves_the_sweep_once_its_trees_are_migrated and cas_trees.tftest.hcl red then green. Earlier: OKF sweep (2026-10-02): read the long-horizon paragraph, runner bullet, publish row and job-submit command against packages/ge-core/src/ge_core/harbor/continuation.py, services/api/src/ge_api/services/dataset_admission.py, adapters/ec2_lane.py, run_group_lanes.py, cli.py, ports/identity.py and services/orchestrator/src/ge_orchestrator/dataset_activities.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py and deps.py only stop passing cli_home_root to the catalog service; no loading claim moves."
+  details: "Transcript retention follow-up (2026-10-06): read only the new owner-deletion paragraph against owned_run_deletion.delete_owned_runs and trials._stored_trial_projection. Owner and public-reader HTTP regressions fail before the fix and pass afterward, including a stale cached row; 48 projection and deletion cases and the combined 592-test batch pass. No whole-note or deployment verification. Earlier: Analysis lane check (2026-10-05): the bundle-cache section says the analyze route and its readiness refuse where the deployment allows no local lane. Earlier: EC2 lane retired (2026-10-05): the runner diagram, the Runners bullet and the job-submit example drop Ec2HarborRunner and ec2."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -71,7 +72,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-10-03T09:31:01Z"
+timestamp: "2026-10-05T19:13:43Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -107,7 +108,7 @@ Loading is everything that happens *after* a bundle has been converted and gated
                                           │
                                           v
    ge_worker: submit -> queue -> run via JobRunner -> poll -> ingest -> ack        [Stage 6: trials]
-        LocalHarborRunner (docker) | Ec2HarborRunner (ec2) | GcpBatchRunner (general-envs-poc-20260824)
+        LocalHarborRunner (docker) | GcpBatchRunner (general-envs-poc-20260824)
    ============================================================================
 ```
 
@@ -326,7 +327,7 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 
 - **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before serving any task queue, then runs a Temporal worker whose `JobWorkflow` drives each job row.
 - **Admit and launch**: the dispatcher's admission pass reserves a job matching the worker's `kinds` and served environments, and the job workflow's launch activity starts it; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
-- **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `Ec2HarborRunner` (a `LocalHarborRunner` subclass in `adapters/ec2_lane.py`) runs Harbor on the worker against a fresh EC2 VM per trial environment; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
+- **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
 - **Gateway provenance**: `JobSpec.gateway_credential_source` records whether a
   gateway job is platform- or user-funded without carrying provider secret
   material. Remote runners still receive only the private, job-scoped gateway
@@ -650,7 +651,7 @@ uv run ge-ingest dataset-pipeline-start <definition_id>
 
 # 6. Trials
 # <task_id> is the stored task's UUID (job-submit loads Task by UUID), not a slug or path
-uv run ge-ingest job-submit <task_id> --agent <agent> --model <model> --sandbox docker|gcpbatch|ec2 [--project P --region R]
+uv run ge-ingest job-submit <task_id> --agent <agent> --model <model> --sandbox docker|gcpbatch [--project P --region R]
 ```
 
 Rules that fall out of the code:
@@ -842,7 +843,10 @@ bounded: `bundle_cache_max_bytes` (16 GiB) and `bundle_cache_max_files` (500,000
 `ApiSettings`. A remote lane's draft gate checks the revision's Harbor digest and task
 identity from the stored manifest (`gate._check_draft_identity` over `parse_view`) and
 writes nothing; draft quality checks and trial analysis are local-lane work and are
-refused on a remote lane (SN-U6, Q-SN5). After preparing a local job
+refused on a remote lane (SN-U6, Q-SN5). Where the deployment allows no local lane (the
+hosted VM), `POST /trials/{id}/analyze` answers 409 with `RunnerSettings.lane_refusal`'s
+reason and `analysis-readiness` reports it as `blocked_reason`, so no analysis job is
+stored for a queue no worker polls (2026-10-05). After preparing a local job
 the worker evicts the least recently used bundle directories under `bundle_root`
 (`evict_bundles`; a cache hit touches the directory's mtime) and never one that a
 pending or running job's config names.
@@ -867,3 +871,5 @@ The 8 h `[agent].timeout_sec` threshold that admits a long-horizon dataset on on
 real-agent run is `LONG_HORIZON_AGENT_TIMEOUT_SEC` in `ge_core.harbor.continuation`.
 The launch reads the same constant to turn continue-until-budget on by default, so
 the two rules cannot drift.
+
+Owner-confirmed terminal-run deletion removes stored transcript projection rows with the selected trials' rewards and criterion results. The projected-transcript route checks the owning job's purge tombstone before reading a cached document; a stale cache row cannot reopen the transcript to either its owner or public-task readers. Trial identity and audit history remain retained.

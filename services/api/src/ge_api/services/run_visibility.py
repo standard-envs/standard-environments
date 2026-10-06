@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from ge_api.db.tables import JobSubmission, Task
+from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.trial_policy import completed_graded_run
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -21,6 +22,14 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Jobs submitted by the caller, or jobs attached to a public task.
 
     A visitor (None) sees only completed, graded runs of benchmark tasks."""
+    generated = (
+        sa.exists()
+        .where(
+            Skill2EnvTaskOrigin.task_id == JobSubmission.task_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+        .correlate(JobSubmission)
+    )
     if principal is None:
         return sa.and_(
             sa.exists()
@@ -30,6 +39,8 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             )
             .correlate(JobSubmission),
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            ~generated,
         )
     if principal.is_admin:
         return sa.true()
@@ -52,7 +63,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
-    return sa.or_(own, public_task)
+    return sa.or_(own, sa.and_(public_task, ~generated))
 
 
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
@@ -63,6 +74,7 @@ def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.task_id == Task.task_id,
             completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
         )
         .correlate(Task)

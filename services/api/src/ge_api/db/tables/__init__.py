@@ -73,7 +73,7 @@ from ge_api.db.tables.diagnostics import (
     HintCurveSummary,
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
-from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -240,6 +240,7 @@ __all__ = [
     "JobEnv",
     "JobLogRedactionContext",
     "JobLogRedactionCredential",
+    "GatewayLoginModel",
     "JobGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",
@@ -283,6 +284,10 @@ __all__ = [
     "RfqRequiredCriterionKind",
     "RfqSubmission",
     "Submission",
+    "Skill2EnvGeneration",
+    "Skill2EnvShareRequest",
+    "Skill2EnvSource",
+    "Skill2EnvTaskOrigin",
     "Task",
     "TaskDraft",
     "TaskEnvironmentImage",
@@ -306,3 +311,10 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
 ]
+
+from ge_api.db.tables.skill2env import (
+    Skill2EnvGeneration,
+    Skill2EnvShareRequest,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+)

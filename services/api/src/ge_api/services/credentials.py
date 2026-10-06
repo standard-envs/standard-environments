@@ -42,6 +42,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.db.tables import (
+    GatewayLoginModel,
     JobGatewayRoute,
     JobLogRedactionContext,
     JobSubmission,
@@ -257,7 +258,10 @@ _SECRET_REFERENCE_COLUMNS = (
     ModelEndpoint.upstream_key_secret_ref,
 )
 #: Columns that copy a reference another column owns; a migration moves them too.
-_SECRET_REFERENCE_COPIES = (JobGatewayRoute.credential_secret_ref,)
+_SECRET_REFERENCE_COPIES = (
+    JobGatewayRoute.credential_secret_ref,
+    GatewayLoginModel.credential_secret_ref,
+)
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
     UserCredential.__tablename__: UserCredential.revoked_at,

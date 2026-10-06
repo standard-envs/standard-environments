@@ -31,6 +31,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import (
     DraftRevisionRun,
@@ -85,6 +86,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -419,6 +421,58 @@ async def _with_deepseek_byok(
     return credential
 
 
+@pytest.mark.parametrize(
+    ("provider", "provider_model_id"),
+    [
+        ("deepseek", "deepseek/deepseek-flash"),
+        ("cheaperinference", "cheaperinference/gpt-4.1-nano"),
+    ],
+)
+async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
+    client, api_app, session, task, tmp_path, provider: str, provider_model_id: str
+) -> None:
+    """The runner's channel check takes the model submit stores for an own-key
+    run; jobs 7cb0f728 and 4f6bacfe failed there on a per-job nickname."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.gateway_route import GatewayRuntime
+    from ge_core.ports.runner import JobSpec
+
+    setup = {
+        "deepseek": _with_deepseek_byok,
+        "cheaperinference": _with_cheaperinference_byok,
+    }[provider]
+    credential = await setup(api_app, session, tmp_path)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": provider_model_id}],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert job is not None and route is not None
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        gateway_runtime=GatewayRuntime(
+            key="sk-virtual", base_url="https://gw.test", protocol=route.protocol
+        ),
+    )
+    channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
+    assert channel is not None
+    assert gateway_model == route.model == provider_model_id
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, route.upstream_model
+    )
+
+
 async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -448,7 +502,11 @@ async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     assert route.provider is CredentialProvider.DEEPSEEK
     assert route.credential_id == credential.credential_id
     assert route.upstream_model == "deepseek/deepseek-flash"
-    assert route.deployment_alias == route.model == f"ge-ci-{route.job_id.hex}"
+    # The job carries the real model; the login's gateway entry is named apart.
+    assert route.model == "deepseek/deepseek-flash"
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, "deepseek/deepseek-flash"
+    )
     assert route.input_cost_per_token == pytest.approx(0.30e-6)
     assert route.output_cost_per_token == pytest.approx(1.20e-6)
     assert route.cache_read_input_token_cost is None
@@ -2219,6 +2277,63 @@ async def test_retryable_agent_failure_creates_one_linked_replacement(
     assert source_read.json()["replaced_by_job_status"] == "pending"
     assert source.status is RunStatus.FAILED
     assert source.last_error == "runner connection reset"
+
+
+@pytest.mark.parametrize("deletion", ["owner-confirmation", "stale-tombstone"])
+async def test_agent_retry_refuses_an_owner_deleted_source(
+    client, api_app, session, users, task, tmp_path, deletion
+) -> None:
+    """Deleted failures cannot create retry work, including a stale ORM source."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+    if deletion == "owner-confirmation":
+        preview = await client.post(
+            "/runs/delete/preview",
+            json={"job_ids": [str(source.job_id)]},
+            headers=as_user("dev-contributor"),
+        )
+        assert preview.status_code == 200, preview.text
+        confirmed = await client.post(
+            "/runs/delete",
+            json={"preview_token": preview.json()["preview_token"]},
+            headers=as_user("dev-contributor"),
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["deleted_job_ids"] == [str(source.job_id)]
+    else:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == source.job_id)
+            .values(purged_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        assert source.purged_at is None
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == f"no job {source.job_id}"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_job_id == source.job_id)
+        )
+        == 0
+    )
 
 
 async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
@@ -4046,11 +4161,87 @@ async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the awsbatch lane has no grader-only regrade"
+    expected = "the awsbatch lane is retired: no worker runs it"
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
     assert response.json()["detail"] == expected
+
+
+def _as_the_ec2_lane_wrote_it(source: JobSubmission) -> None:
+    """Shape *source* like prod's three ec2 rows (2026-10-03): no GCP estate, a sized
+    instance, and an output folder path on the hosted VM's disk, absent here."""
+    source.environment = "ec2"
+    source.sandbox_project_id = None
+    source.sandbox_region = None
+    source.sandbox_machine_type = "m7i-flex.xlarge"
+    source.sandbox_vcpus = 4
+    source.sandbox_memory_mib = 10240
+    source.sandbox_disk_gib = 100
+    source.output_dir = f"/data/runs/ec2/{source.job_id}/jobs/{source.job_id}"
+    source.retained_output_ref = None
+
+
+async def test_a_historical_ec2_source_is_refused_as_a_retired_lane(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """The EC2 lane is retired: a retained ec2 row still reads, shows its lane, and
+    its regrade is refused by name, never a 500."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ec2"
+    )
+    _as_the_ec2_lane_wrote_it(source)
+    await session.flush()
+    headers = as_user("dev-contributor")
+
+    listed = await client.get("/runs", headers=headers)
+    job = await client.get(f"/jobs/{source.job_id}", headers=headers)
+    logs = await client.get(f"/jobs/{source.job_id}/logs", headers=headers)
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=headers)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=headers
+    )
+
+    expected = "the ec2 lane is retired: no worker runs it"
+    assert listed.status_code == 200, listed.text
+    assert job.status_code == 200, job.text
+    assert job.json()["environment"] == "ec2"
+    # Its output folder lived only on the hosted VM's disk; the page reads without it.
+    assert logs.status_code == 200, logs.text
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
+
+
+async def test_an_agent_retry_of_a_historical_ec2_job_is_refused_by_name(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A retry would launch on the retired lane, so it is refused naming `ec2`."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    _as_the_ec2_lane_wrote_it(source)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "agent_environment_error"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"] == "the ec2 lane is retired: no worker runs it"
 
 
 async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
@@ -4099,7 +4290,7 @@ async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
         headers=as_user("dev-contributor"),
     )
 
-    expected = "the modal lane has no grader-only regrade"
+    expected = "the modal lane is retired: no worker runs it"
     assert detail.status_code == 200, detail.text
     assert detail.json()["grading_retryable"] is False
     assert detail.json()["grading_retry_reason"] == expected
@@ -5773,7 +5964,10 @@ async def test_cheaperinference_replay_rehydrates_after_the_active_job_terminali
     assert rerun_id != first_id
     rerun_route = await session.get(JobGatewayRoute, rerun_id)
     assert rerun_route is not None
-    assert rerun_route.deployment_alias != first_route.deployment_alias
+    # Both runs are served from the login's one entry and name the real model.
+    assert rerun_route.deployment_alias == first_route.deployment_alias
+    assert rerun_route.model == first_route.model
+    assert not rerun_route.model.startswith("ge-")
     assert rerun_route.catalog_observed_at is not None
     assert len(catalog_calls) == 2
 
@@ -7782,6 +7976,15 @@ async def test_an_active_job_replays_its_frozen_default_after_a_newer_release(
     assert changed.status_code == 409, changed.text
 
 
+#: The estate a GCP Batch admission names, as `resolve_sandbox` returns it.
+_BATCH_KWARGS = {
+    "project_id": "general-envs-poc-20260824",
+    "region": "us-east1",
+    "machine_type": "e2-standard-4",
+    "disk_gb": 100,
+}
+
+
 async def _lane_ready(*_args, **_kwargs) -> list[str]:
     """A lane whose readiness has no refusal: for tests about other refusals."""
     return []
@@ -8370,17 +8573,23 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     ]
 
 
-async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
+async def test_a_single_remote_job_is_refused_while_the_lane_is_not_ready(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
     """Codex PR 618: run groups check a lane's live readiness before writing jobs;
-    a single job must too, or an unready EC2 lane queues jobs that fail at launch."""
+    a single job must too, or an unready lane queues jobs that fail at launch."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
 
     async def resolved(*_a, **_k):
-        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+        """A GCP Batch admission, as `resolve_sandbox` returns it."""
+        return "gcpbatch", dict(_BATCH_KWARGS)
+
+    async def unready(*_a, **_k) -> list[str]:
+        """The lane's readiness refusal, as `remote_lane_reasons` returns it."""
+        return ["GE_GCPBATCH__PROJECT is not set"]
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
+    monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", unready)
     before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
 
     response = await client.post(
@@ -8390,27 +8599,22 @@ async def test_a_single_ec2_job_is_refused_while_the_lane_is_not_ready(
     )
 
     assert response.status_code == 409, response.text
-    assert "EC2 lane is not configured" in response.json()["detail"]
+    assert "GE_GCPBATCH__PROJECT is not set" in response.json()["detail"]
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
 
 
-async def test_an_active_ec2_replay_returns_the_same_job(
+async def test_an_active_remote_replay_returns_the_same_job(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
-    """Codex PR 618: a fresh EC2 resolution carries `resources`, which the row stores
-    only as columns; comparing raw kwargs refused every replay as a sandbox change."""
+    """Codex PR 618: a fresh resolution carries an empty `images` map the row stores
+    as no rows; comparing raw kwargs refused every replay as a sandbox change."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    kwargs = {
-        "images": {},
-        "resources": {"vcpus": 2, "memory_mib": 4096, "disk_gib": 100},
-        "machine_type": "m7i-flex.large",
-        "disk_gb": 100,
-    }
+    kwargs = {**_BATCH_KWARGS, "images": {}}
 
     async def resolved(*_a, **_k):
-        """The EC2 admission's frozen shape, as `_ec2_sandbox` returns it."""
-        return "ec2", dict(kwargs)
+        """A GCP Batch admission whose task froze no image."""
+        return "gcpbatch", dict(kwargs)
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
     monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
@@ -8455,8 +8659,8 @@ async def test_a_zero_cost_agent_cannot_fan_out_attempts(
     _with_meter(api_app, tmp_path, max_job_usd=None)
 
     async def resolved(*_a, **_k):
-        """An EC2 admission: each attempt would start a trial VM."""
-        return "ec2", {"machine_type": "m7i-flex.large", "disk_gb": 100}
+        """A GCP Batch admission: each attempt would start a trial VM."""
+        return "gcpbatch", dict(_BATCH_KWARGS)
 
     monkeypatch.setattr("ge_api.routers.jobs.resolve_sandbox", resolved)
     monkeypatch.setattr("ge_api.routers.jobs.remote_lane_reasons", _lane_ready)
@@ -8545,3 +8749,60 @@ async def test_a_claude_oauth_launch_is_admitted_from_its_unversioned_list(
     )
 
     assert response.status_code == 202, response.text
+
+
+async def _own_key_group(client, session, credential, *, key: str):
+    """Submit a two-task Local Docker group on the submitter's DeepSeek key."""
+    from run_groups_api_support import _benchmark
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    response = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(task.task_id) for task in tasks],
+            },
+            "idempotency_key": key,
+            "run": {
+                "targets": [
+                    {"harness": "goose", "provider_model_id": "deepseek/deepseek-flash"}
+                ],
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+                "sandbox": {"provider": "docker"},
+            },
+        },
+        headers=as_user("dev-contributor"),
+    )
+    return response, tasks
+
+
+async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Every child names the real model and shares the login's one gateway
+    entry; one nickname per job made the group's children disagree (PR 733)."""
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+
+    response, tasks = await _own_key_group(
+        client, session, credential, key="own-key-two-tasks"
+    )
+
+    assert response.status_code == 202, response.text
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
+            .options(selectinload(JobSubmission.gateway_route))
+        )
+    )
+    assert len(jobs) == 2
+    assert {job.harbor_job_config["agents"][0]["model_name"] for job in jobs} == {
+        "openai/deepseek/deepseek-flash"
+    }
+    assert {job.gateway_route.model for job in jobs} == {"deepseek/deepseek-flash"}
+    assert {job.gateway_route.deployment_alias for job in jobs} == {
+        login_deployment_alias(credential.credential_id, "deepseek/deepseek-flash")
+    }

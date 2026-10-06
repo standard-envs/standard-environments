@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CustomBenchmark,
     EnvironmentImage,
+    Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
     TaskEnvironmentImage,
@@ -388,7 +389,7 @@ async def fork_for_user(
     new_benchmark: BenchmarkFields | None = None,
 ) -> ForkBatch:
     """Fork visible tasks under the caller's org, optionally into a benchmark.
-    Each fork keeps its parent's review state and lanes; one call is one savepoint."""
+    Ordinary forks keep accepted state and lanes; generated forks start draft."""
     # Share-locked in id order before visibility is read: a revocation locks the
     # task FOR UPDATE, so it lands wholly before this check or waits for the fork.
     parents = {
@@ -447,11 +448,12 @@ async def fork_for_user(
                 ).task
             except (CorruptBundleObject, LegacyTarballBundle) as exc:
                 raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
-            # Only `accepted` carries over, since it opens source
-            # builds; a mid-review state has no submission or gate row behind it.
+            origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
+            # Accepted state opens source builds; generated forks need their own
+            # security approval, and mid-review forks have no gate row behind them.
             fork.state = (
                 ReviewState.ACCEPTED
-                if parent.state is ReviewState.ACCEPTED
+                if parent.state is ReviewState.ACCEPTED and origin is None
                 else ReviewState.DRAFT
             )
             made[task_id] = fork

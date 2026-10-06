@@ -13,12 +13,24 @@ x-control-plane: &control-plane
   restart: unless-stopped
   logging: *logging
   env_file: /etc/ge/control-plane.env
-  volumes:
-    - /mnt/ge-data:/data
+  # A write anywhere but the tmpfs fails, instead of landing on the VM's boot disk.
+  read_only: true
+  # The one folder a control-plane process may write (GE_DATA_DIR): memory, capped,
+  # private to the image's user, gone with the container. No host data path is bound.
+  # No /data mount (Codex, #727): run folders recorded under /data (3 ec2 and 40
+  # gcpbatch rows on 2026-10-05) stay on the detached disk until its removal, which
+  # needs the principal's yes. Until then a purge of those rows deletes their bucket
+  # side only, as it already does for every row whose folder is on another machine.
+  tmpfs:
+    - /run/ge:rw,exec,nosuid,nodev,size=512m,mode=0700,uid=65532,gid=65532
 
 # Each client opens Cloud SQL in-process with IAM login (#583); no proxy or socket.
 x-database: &database
   GE_API_CLOUD_SQL_INSTANCE: ${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}
+  # Set here, beside the tmpfs they name, so they cannot drift; wins over env_file.
+  # TMPDIR too: the read-only root has no writable /tmp for a library's temp files.
+  GE_DATA_DIR: /run/ge
+  TMPDIR: /run/ge
 
 # Each process presents its own certificate (KTD3); startup.sh places the pairs.
 x-temporal: &temporal
@@ -36,7 +48,6 @@ services:
     <<: *control-plane
     environment: *temporal
     volumes:
-      - /mnt/ge-data:/data
       - /etc/ge/temporal/main-api:/etc/ge/temporal:ro
       - type: bind
         source: /etc/ge/runner-publications
@@ -51,8 +62,10 @@ services:
     environment:
       <<: *temporal
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
+      # No host queue: its marker, lock and run trees would sit on this worker's disk.
+      # Set here so it arrives with the tmpfs, not at the next secret write.
+      GE_WORKER_SERVES: '["shared","control"]'
     volumes:
-      - /mnt/ge-data:/data
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
         source: /etc/ge/runner-publications

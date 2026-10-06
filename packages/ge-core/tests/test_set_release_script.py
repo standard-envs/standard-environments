@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -146,6 +147,7 @@ def vm(tmp_path: Path) -> Iterator[VM]:
     (bin_dir / "gcloud").chmod(0o755)
     env = {
         **os.environ,
+        "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_VM": str(root),
         "FAKE_TOKEN": TOKEN,
@@ -165,6 +167,36 @@ def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
         text=True,
         timeout=30,
     )
+
+
+def test_a_token_file_an_interrupted_run_left_is_removed_by_the_next(vm: VM) -> None:
+    """A run killed before its exit trap leaves its token file. The next run clears a
+    file whose owner is gone, however new, and leaves one whose owner is still running,
+    however old."""
+    work_root = Path(vm.env["HOME"]) / ".cache" / "ge-ops"
+    work_root.mkdir(parents=True)
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    live, recycled = f"auth.{os.getpid()}.live", f"auth.{os.getpid()}.recycled"
+    names = (
+        f"auth.{finished.pid}.stale",
+        f"release.{finished.pid}.stale",
+        live,
+        recycled,
+    )
+    for name in names:
+        (work_root / name).write_text("Authorization: Bearer old\n")
+    two_hours_ago, two_days_ago = time.time() - 7200, time.time() - 172800
+    os.utime(work_root / live, (two_hours_ago, two_hours_ago))
+    # A pid can be reused by an unrelated process: no run lasts a day, so age decides.
+    os.utime(work_root / recycled, (two_days_ago, two_days_ago))
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    assert [path.name for path in work_root.iterdir()] == [live]
 
 
 def test_a_new_release_is_written_and_its_healthy_report_succeeds(vm: VM) -> None:

@@ -1,5 +1,5 @@
 """Custom benchmarks, owner-only: another user's answers like a missing one.
-Members arrive only through `POST /forks`; these routes reorder and drop them."""
+Members arrive through forks or exact owned-version append; reorder adds none."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field
 
 from ge_api.db.tables import CustomBenchmark
 from ge_api.deps import ApiConfig, Contributor, CurrentUser, DbSession
@@ -25,6 +26,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
+    append_owned_tasks,
     archive_custom_benchmark,
     create_custom_benchmark,
     list_members,
@@ -260,7 +262,7 @@ async def list_benchmark_tasks(
     "/{benchmark_id}/tasks",
     response_model=CustomBenchmarkRead,
     responses=_ERRORS,
-    summary="Reorder or remove members; forking is the only way to add one",
+    summary="Reorder or remove existing members",
 )
 async def order_benchmark_tasks(
     benchmark_id: UUID,
@@ -282,4 +284,46 @@ async def order_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
+    return benchmark_read(row.benchmark, row.task_count)
+
+
+class OwnedTaskReference(BaseModel):
+    """An exact portfolio version selected for benchmark membership."""
+
+    task_id: UUID
+    digest: str
+
+
+class AppendOwnedTasks(BaseModel):
+    """Ordered owned task versions to append to a benchmark."""
+
+    tasks: list[OwnedTaskReference] = Field(min_length=1, max_length=1000)
+
+
+@router.post(
+    "/{benchmark_id}/tasks/append",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+)
+async def append_benchmark_tasks(
+    benchmark_id: UUID,
+    body: AppendOwnedTasks,
+    principal: Contributor,
+    session: DbSession,
+) -> CustomBenchmarkRead:
+    """Append owned task versions, keeping reorder and duplicate retries independent."""
+    try:
+        await append_owned_tasks(
+            session,
+            principal,
+            benchmark_id,
+            [(item.task_id, item.digest) for item in body.tasks],
+        )
+        row = await owned_detail(session, principal, benchmark_id)
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkInvalid,
+        CustomBenchmarkConflict,
+    ) as exc:
+        raise http_error(exc) from exc
     return benchmark_read(row.benchmark, row.task_count)

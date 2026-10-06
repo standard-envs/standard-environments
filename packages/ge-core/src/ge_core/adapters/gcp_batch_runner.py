@@ -137,7 +137,6 @@ from ge_core.task_tree import ManifestPath
 logger = logging.getLogger(__name__)
 
 _MODEL_ROUTE = TypeAdapter(ModelRoute)
-_HANDLE_FILE = "handle.json"
 #: The `runner_handles.provider` this runner writes.
 PROVIDER = RunnerEnvironment.GCPBATCH.value
 #: 233c: a module attribute, not `time.monotonic` inline, so tests can
@@ -344,7 +343,8 @@ class GcpBatchRunner:
         ),
         code: RunnerCode | None = None,
     ) -> None:
-        """A runner keeping per-job handles in *handles*, outputs under *work_dir*."""
+        """A runner keeping per-job handles in *handles*; *work_dir* only prefixes the
+        output path a job row records, and nothing is opened under it."""
         self._work_dir = Path(work_dir).resolve()
         self._settings = settings
         self._handles = handles
@@ -440,6 +440,10 @@ class GcpBatchRunner:
         self._contract_reason_cache = None
 
     # -- plumbing --------------------------------------------------------
+
+    async def client_channels(self) -> GcpBatchClients:
+        """Share trusted estate clients with purpose-specific VM runners."""
+        return await self._c()
 
     async def _c(self) -> GcpBatchClients:
         """Job-local copies lazily acquire the registered owner's client bundle."""
@@ -1059,10 +1063,6 @@ class GcpBatchRunner:
     def job_dir(self, job_id: UUID) -> Path:
         return self._work_dir / str(job_id)
 
-    def _legacy_handle_path(self, job_id: UUID) -> Path:
-        """Where a handle lived on the VM before SN-U10; read once, then a row."""
-        return self.job_dir(job_id) / _HANDLE_FILE
-
     def _output_dir(self, job_id: UUID) -> Path:
         return self.job_dir(job_id) / "grader" / LOCAL_JOBS_SUBDIR / str(job_id)
 
@@ -1076,21 +1076,11 @@ class GcpBatchRunner:
         """None when no handle was kept; `GcpBatchRefused` for a newer schema or an
         unreadable one."""
         raw = await self._handles.load(job_id)
-        source = "runner_handles row"
         if raw is None:
-            raw = await asyncio.to_thread(self._read_legacy_handle, job_id)
-            if raw is None:
-                return None
-            source = "legacy handle.json"
-            await self._handles.save(job_id, PROVIDER, raw)
-        return await self._adopt_fallback_pending(_parse_handle(raw, source))
-
-    def _read_legacy_handle(self, job_id: UUID) -> str | None:
-        """A handle a pre-SN-U10 worker left on this VM, or None."""
-        try:
-            return self._legacy_handle_path(job_id).read_text()
-        except FileNotFoundError:
             return None
+        return await self._adopt_fallback_pending(
+            _parse_handle(raw, "runner_handles row")
+        )
 
     async def _adopt_fallback_pending(self, typed: GcpBatchHandle) -> GcpBatchHandle:
         """v1's `fallback_pending` needs settings to name a target; finish it here."""

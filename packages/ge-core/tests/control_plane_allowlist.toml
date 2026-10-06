@@ -2,8 +2,9 @@
 # module, optionally one function (dotted qualname, covering what it nests), the
 # guarded names it uses, the host it runs on and why. Hosts: EH execution host
 # (Batch VM, Harbor task container, the local Docker lane), BH build host (beast),
-# DT developer or operator tooling, CONFIG the setting's own definition, OPEN a
-# control-plane writer still on the VM's data disk and reported to the principal.
+# DT developer or operator tooling, CONFIG the setting's own definition, SCRATCH a
+# control-plane writer whose files sit under GE_DATA_DIR (a capped tmpfs on the VM)
+# and are deleted by that writer before its call returns.
 # An entry nothing uses fails the test; `get_bytes` is never allowed outside the
 # test fixtures.
 
@@ -40,13 +41,6 @@ function = "build_job_runner"
 names = ["runner_work_dir"]
 host = "EH"
 reason = "the local Docker runner's run folders"
-
-[[allow]]
-module = "packages/ge-core/src/ge_core/adapters/factory.py"
-function = "build_ec2_runner"
-names = ["runner_work_dir"]
-host = "EH"
-reason = "the ec2 lane's Harbor process and run folders live on the worker, like the local Docker runner's (#618); the guard is #651's SN-U14"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/adapters/factory.py"
@@ -283,27 +277,27 @@ names = ["data_dir"]
 host = "CONFIG"
 reason = "each data-dir setting's own default"
 
-# -- still on the VM's data disk, reported (SN-U12) ----------------------------
+# -- control-plane scratch: written and removed within one call ------------------
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/pinned_clis.py"
 names = ["tempfile"]
-host = "OPEN"
-reason = "vendor CLI homes for model catalogs; Q-SN3 left them to the model-listing lane"
+host = "SCRATCH"
+reason = "make_home: one private vendor CLI home per listing call, removed by its caller"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
 function = "JobService.list_cli_models"
 names = ["cli_home_root"]
-host = "OPEN"
-reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit (Q-SN3)"
+host = "SCRATCH"
+reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit"
 
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "run"
 names = ["runner_work_dir"]
-host = "OPEN"
-reason = "the worker's Temporal host-queue marker and per-queue instance locks"
+host = "EH"
+reason = "host scope only: the host queue's marker and lock, made by a worker that serves `host`"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
@@ -322,3 +316,174 @@ module = "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/submit.py"
 names = ["tempfile"]
 host = "DT"
 reason = "the explicit Harbor publication CLI rewrites private temporary copies, leaving accepted task bytes unchanged"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
+names = ["tempfile", "bundle_root", "put_dir_layered"]
+host = "SCRATCH"
+reason = "bounded authoring intake: a TemporaryDirectory under bundle_root, removed on exit once the files are in the CAS"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
+function = "validate_candidates"
+names = ["put_dir_layered"]
+host = "EH"
+reason = "credential-free validation stores exact task bytes only after secured Harbor acceptance"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
+function = "run_phase"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "the conversion phase executor materialises its admitted source or task archive inside owned execution state"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
+names = ["runner_work_dir", "storage_root"]
+host = "EH"
+reason = "the explicit local Docker executor owns durable run folders and passes its local CAS root to phase processes"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
+function = "_run_phase"
+names = ["materialise_bundle"]
+host = "EH"
+reason = "the local phase process materialises its admitted source or task archive inside owned execution state"
+
+[[allow]]
+module = "services/api/src/ge_api/routers/skill2env.py"
+function = "uploaded_source"
+names = ["tempfile", "bundle_root"]
+host = "SCRATCH"
+reason = "bounded authoring upload: a TemporaryDirectory under GE_DATA_DIR, capped by the hosted tmpfs and removed on exit"
+
+[[allow]]
+module = "services/api/src/ge_api/routers/owned_run_deletion.py"
+function = "confirm"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "the owner-bound terminal-run deletion path removes only selected local execution folders"
+
+# == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
+# Tools, scripts and doc commands that use the OS temp folder. Each row says where the
+# file runs and how many uses it covers; one more use in that file fails the guard.
+
+[[outside]]
+path = "images/batch-runner/Dockerfile"
+names = ["/tmp"]
+uses = 11
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/egress-sidecar/Dockerfile"
+names = ["/tmp"]
+uses = 7
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/minimal/Dockerfile"
+names = ["/tmp"]
+uses = 3
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/verifier/Dockerfile"
+names = ["/tmp"]
+uses = 6
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "cli/example/demo-computer/environment/Dockerfile"
+names = ["/tmp"]
+uses = 4
+reason = "an example task's image build: a path inside the task container"
+
+[[outside]]
+path = "cli/example/composed-two-mcp/tests/test.sh"
+names = ["/tmp"]
+uses = 1
+reason = "an example task's verifier: it reads the artifact path inside its task container"
+
+[[outside]]
+path = "cli/example/composed-two-mcp/task.toml"
+names = ["/tmp"]
+uses = 1
+reason = "an example task's artifact path inside its task container"
+
+[[outside]]
+path = "infra/main-vm/startup.sh"
+names = ["mktemp"]
+uses = 1
+reason = "the main VM's boot script: the cloudflared package download, removed after install"
+
+[[outside]]
+path = "infra/main-vm/ge-release.sh"
+names = ["mktemp"]
+uses = 3
+reason = "the main VM's release watcher: one poll's response, headers and token file, removed before the poll returns"
+
+[[outside]]
+path = "infra/temporal/provision.sh"
+names = ["mktemp"]
+uses = 4
+reason = "the Temporal server VM's provisioning script: each download, render and log is removed by the step that made it"
+
+[[outside]]
+path = "infra/runner-builder/toolchain.Dockerfile"
+names = ["/tmp"]
+uses = 7
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/minimal/runtime/ge-collect"
+names = ["/tmp"]
+uses = 1
+reason = "runs inside a task container: the default path of the archive it hands back"
+
+[[outside]]
+path = "scripts/build_egress_sidecar_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_gateway_runtime_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_hosted_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_batch_runner_image.py"
+names = ["tempfile"]
+uses = 2
+reason = "an image build on the build box: the Harbor checkout and the build context, each removed when its step returns"
+
+[[outside]]
+path = "scripts/build_verifier_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: the rewardkit checkout, removed when the build returns"
+
+[[outside]]
+path = "scripts/validate_beast_wheel.py"
+names = ["tempfile"]
+uses = 1
+reason = "a wheel check on the build box: the folder the wheel is installed into, removed when the check returns"
+
+[[outside]]
+path = "cli/src/ge_cli/_gate.py"
+names = ["tempfile"]
+uses = 1
+reason = "the ge CLI on a task author's machine: one gate rung's Harbor jobs folder, in the caller's TMPDIR, removed when the rung returns"
+
+[[outside]]
+path = "cli/src/ge_cli/main.py"
+names = ["tempfile"]
+uses = 1
+reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"

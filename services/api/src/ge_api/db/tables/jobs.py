@@ -540,7 +540,7 @@ class JobSubmission(Base):
                     row.reference: row.registry_reference for row in self.sandbox_images
                 }
             }
-        # A GCP row names its estate; an EC2 row has none, only the shape it froze.
+        # A GCP row names its estate; a row without one keeps only the shape it froze.
         kwargs: dict[str, Any] = {}
         if self.sandbox_project_id is not None or self.sandbox_region is not None:
             kwargs["project_id"] = self.sandbox_project_id

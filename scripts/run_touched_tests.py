@@ -14,6 +14,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+# Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
+try:
+    from suite_lock import make_gate_temp_dir
+except ModuleNotFoundError:
+    from scripts.suite_lock import make_gate_temp_dir
+
 PYTHON_TEST_ROOTS = (
     "packages/",
     "services/",
@@ -144,12 +150,9 @@ def _is_okf_note(path: str) -> bool:
 
 
 def _is_metadata(path: str) -> bool:
-    """Whether a changed path has no test surface; docs/ is retired, so never."""
-    if path.startswith("docs/"):
-        return False
-    return not _is_okf_note(path) and (
-        path in {".gitignore", ".gitattributes"} or path.endswith(".md")
-    )
+    """Whether a changed path has no test surface: a doc's code blocks are read by the
+    temp-folder guard, so only git's own files qualify."""
+    return path in {".gitignore", ".gitattributes"}
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
@@ -199,6 +202,9 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     ]
     if not production:
         return ("contracts", "OKF checks") if notes else ("", "touched tests")
+    if all(path.endswith(".md") for path in production):
+        # A doc outside okf/ has no static check; the guard in cli/tests reads it.
+        return ("contracts", "OKF checks") if notes else ("", "doc guard")
     if all(path.startswith("web/") for path in production):
         # The OKF coverage policy governs web files too.
         return "contracts lint-web", "web static checks"
@@ -264,11 +270,21 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
     for path in paths:
         if test_kind(path) is not None or _is_okf_note(path):
             continue
+        if path.endswith(".md"):
+            # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
+            # a folder also runs the suites that name its path.
+            python_roots.append("cli/tests")
+            if "/" in path:
+                python_roots.extend(_suites_naming(path))
+            continue
         if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
             python_roots.extend(("packages", "services", "cli"))
         elif path.startswith("web/"):
             web = True
-        elif path == "Makefile" or path.startswith(
+            if not path.startswith("web/src/"):
+                # Web tooling outside the app's source is read by the temp-folder guard.
+                python_roots.append("cli/tests")
+        elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
             python_roots.append("cli/tests")
@@ -297,6 +313,14 @@ def test_label(paths: list[str]) -> str:
     return " + ".join(labels)
 
 
+def use_gate_temp_dir() -> Path:
+    """Point this run and everything it starts (suites, contracts, linters) at the
+    gate's own temp folder, never the OS one, and return it."""
+    scratch = Path(make_gate_temp_dir())
+    os.environ["TMPDIR"] = str(scratch)
+    return scratch
+
+
 def ensure_web_dependencies() -> None:
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
@@ -317,7 +341,8 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
-    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-") as parent:
+    scratch = use_gate_temp_dir()
+    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-", dir=scratch) as parent:
         tree = Path(parent) / "tree"
         run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
         try:
@@ -502,11 +527,13 @@ def main() -> int:
         return 0
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
+        use_gate_temp_dir()
         execute_groups(paths, groups, gate=True, full=args.full)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):
         return 1
     if not args.classify:
+        use_gate_temp_dir()
         execute_groups(paths, groups)
     return 0
 

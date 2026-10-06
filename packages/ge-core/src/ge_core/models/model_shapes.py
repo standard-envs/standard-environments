@@ -5,9 +5,12 @@ Lives below the provider table so a row can reference a shape without a cycle.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from uuid import UUID
 
 __all__ = [
+    "login_deployment_alias",
     "AGY_EFFORT_BASE_PATTERN",
     "AGY_EFFORT_SUFFIX_PATTERN",
     "AGY_EFFORT_VALUES",
@@ -138,6 +141,13 @@ def is_openrouter_judge_route(value: str) -> bool:
     """OpenRouter LLM-judge route by reviewed shape. ``fullmatch`` for DB
     CHECK parity on trailing newlines (see ``is_codex_judge_model``)."""
     return bool(_OPENROUTER_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
+
+
+def login_deployment_alias(credential_id: UUID, upstream_model: str) -> str:
+    """The gateway's housekeeping name for one login's entry for one model; it
+    never leaves the gateway and its registration row (jobs carry the real model)."""
+    digest = hashlib.sha256(upstream_model.encode()).hexdigest()[:12]
+    return f"ge-own-{credential_id.hex}-{digest}"
 
 
 def is_self_hosted_alias(value: str) -> bool:

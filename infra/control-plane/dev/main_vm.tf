@@ -95,15 +95,6 @@ resource "google_service_account_iam_member" "main_vm_signs_urls" {
   member             = local.runtime_sa_member
 }
 
-# The worker mints a short-lived central-registry pull token for VMs outside GCP from
-# keyless ambient credentials; on the VM that is the runtime account.
-resource "google_service_account_iam_member" "main_vm_mints_registry_pulls" {
-  for_each           = local.main_vm
-  service_account_id = "projects/${var.project_id}/serviceAccounts/ge-registry-puller@${var.project_id}.iam.gserviceaccount.com"
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.runtime_sa_member
-}
-
 # OQ4 (2026-10-02): the worker submits Batch jobs as ge-batch-worker by impersonating
 # it from the runtime account, so the worker's key is gone.
 resource "google_service_account_iam_member" "main_vm_acts_as_batch_worker" {
@@ -152,8 +143,8 @@ resource "google_compute_disk" "main_vm_scratch" {
   size     = var.main_vm_scratch_disk_gb
 }
 
-# One fixed egress address (ADR-0011, 2026-10-02): the EC2 lane's security group admits
-# SSH from this /32 alone. A static address costs about what the Cloud NAT IP did.
+# One fixed egress address (ADR-0011, 2026-10-02): it replaced Cloud NAT and is the VM's
+# only way out. A static address costs about what the Cloud NAT IP did.
 resource "google_compute_address" "main_vm_egress" {
   for_each     = local.main_vm
   name         = "${each.key}-egress"

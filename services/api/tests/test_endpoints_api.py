@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -625,11 +626,63 @@ async def test_a_gateway_refusal_mid_refresh_keeps_registered_rows(
         refused = await client.post(
             f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
         )
-        assert refused.status_code == 409 and "alpha" in refused.text
+        assert refused.status_code == 409
+        # The owner reads the model's own name, never the internal gateway alias.
+        assert "Alpha" in refused.json()["detail"]
+        assert "sh-" not in refused.json()["detail"]
         listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
         # The deployment that did register has its row; the refused one does not.
         assert [m["gateway_alias"] for m in listed.json()["models"]] == registered
         assert registered and registered[0].endswith("-qwen-qwen3.8-27b")
+    finally:
+        api_app.state.services = services
+
+
+async def test_a_refused_registration_logs_the_gateways_reason(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A model the gateway refuses is named in the log with the gateway's own reason."""
+    headers = as_user(users["contributor"])
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        """Fail every registration with the gateway's own error text."""
+        if request.url.path in ("/model/update", "/model/new"):
+            return httpx.Response(
+                500, json={"error": {"message": "database is locked"}}
+            )
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(broken)),
+        ),
+    )
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+            refused = await client.post(
+                f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+            )
+        assert refused.status_code == 409
+        lines = [r.getMessage() for r in caplog.records if "refused" in r.getMessage()]
+        assert any(
+            "qwen3.8-27b" in line
+            and "database is locked" in line
+            and "HTTP 500" in line
+            for line in lines
+        ), lines
     finally:
         api_app.state.services = services
 
@@ -2745,7 +2798,11 @@ def _advertising(*extra_ids: str) -> FakeServer:
 
 
 async def test_a_hanging_gateway_cannot_stall_the_run_surface(
-    client: httpx.AsyncClient, users: dict[str, str], session, api_app
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """CodeRabbit, PR 419: the read's deadline bounds the gateway stage too."""
     import dataclasses
@@ -2762,12 +2819,18 @@ async def test_a_hanging_gateway_cannot_stall_the_run_surface(
     api_app.state.services = dataclasses.replace(services, litellm_proxy=hanging)
     started = time.monotonic()
     try:
-        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+            roster = await client.get("/agents", headers=as_user(users["contributor"]))
     finally:
         api_app.state.services = services
 
     assert roster.status_code == 200, roster.text
     assert time.monotonic() - started < endpoints_service.REPROBE_WAIT + 3
+    # PR 729 review: a timed-out registration is named in the log, with no gateway text.
+    assert any(
+        "did not answer" in r.getMessage() and "second-model" in r.getMessage()
+        for r in caplog.records
+    )
     session.expire_all()
     held = await read_endpoint(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
@@ -4100,3 +4163,139 @@ async def test_changed_sampling_voids_judge_certification(
 
     assert changed.json()["judge_certified"] is False
     assert "certify again" in changed.json()["judge_certification_reason"]
+
+
+async def test_a_refused_legacy_deployment_is_logged_under_its_own_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """PR 729 review: the log names the deployment that failed, not the row's alias."""
+    import uuid
+
+    from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint
+    from ge_api.services.endpoints import _register_models
+    from ge_core.adapters.self_hosted_probe import ProbeTarget
+
+    def gateway(request: httpx.Request) -> httpx.Response:
+        """Accept the current alias and refuse the legacy one."""
+        name = json.loads(request.content)["model_name"]
+        if name == "sh-0000-old":
+            return httpx.Response(500, json={"error": {"message": "legacy broke"}})
+        return httpx.Response(200, json={})
+
+    endpoint_id = uuid.uuid4()
+    endpoint = ModelEndpoint(endpoint_id=endpoint_id, user_id="owner")
+    row = EndpointModel(
+        endpoint_id=endpoint_id,
+        model_id="m",
+        gateway_alias="sh-0000-new",
+        legacy_gateway_alias="sh-0000-old",
+    )
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+    )
+    with caplog.at_level(logging.WARNING, logger="ge_api.services.endpoints"):
+        refused, unconfirmed = await _register_models(
+            proxy,
+            endpoint,
+            ProbeTarget("https://box.example", "203.0.113.9"),
+            None,
+            [row],
+        )
+
+    assert refused == [row] and unconfirmed == []
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("sh-0000-old" in line and "legacy broke" in line for line in lines), (
+        lines
+    )
+    assert not any("refused sh-0000-new" in line for line in lines), lines
+
+
+async def test_a_refresh_registers_one_model_at_a_time(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Each gateway write reloads the pod's whole router; overlapping writes race."""
+    import asyncio
+
+    headers = as_user(users["contributor"])
+    three = json.loads(json.dumps(LMSTUDIO_V1))
+    three["models"] += [
+        {"type": "llm", "key": "alpha", "display_name": "Alpha"},
+        {"type": "llm", "key": "beta", "display_name": "Beta"},
+    ]
+    api_app.state.endpoint_transport.routes[("GET", "/api/v1/models")] = (200, three)
+    in_flight = peak = 0
+
+    async def gateway(request: httpx.Request) -> httpx.Response:
+        """Record how many registrations overlap."""
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return httpx.Response(200, json={})
+
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+        ),
+    )
+    try:
+        created = await client.post(
+            "/settings/endpoints",
+            json={"access": "relay", "local_port": 1234},
+            headers=headers,
+        )
+        endpoint_id = created.json()["endpoint"]["endpoint_id"]
+        done = await client.post(
+            f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+        )
+        assert done.status_code == 200, done.text
+        assert peak == 1
+    finally:
+        api_app.state.services = services
+
+
+async def test_a_deadline_bound_reprobe_registers_a_full_catalog_in_budget() -> None:
+    """PR 730 review: one-at-a-time cannot fit the on-read reprobe's short budget."""
+    import asyncio
+    import time
+    import uuid
+
+    from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint
+    from ge_api.services.endpoints import _register_models
+    from ge_core.adapters.self_hosted_probe import ProbeTarget
+
+    async def gateway(_request: httpx.Request) -> httpx.Response:
+        """Take 0.2 s per registration, as the live gateway roughly does."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json={})
+
+    endpoint_id = uuid.uuid4()
+    endpoint = ModelEndpoint(endpoint_id=endpoint_id, user_id="owner")
+    rows = [
+        EndpointModel(
+            endpoint_id=endpoint_id, model_id=f"m{i}", gateway_alias=f"sh-x-{i}"
+        )
+        for i in range(10)
+    ]
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(gateway)),
+    )
+    refused, unconfirmed = await _register_models(
+        proxy,
+        endpoint,
+        ProbeTarget("https://box.example", "203.0.113.9"),
+        None,
+        rows,
+        deadline=time.monotonic() + 1.0,
+    )
+
+    assert refused == [] and unconfirmed == []

@@ -22,10 +22,10 @@ sources:
   - "scripts/build_hosted_image.py"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "claude/worker-passwd-entry"
-  at: "2026-10-03T03:59:25Z"
-  method: "Read decision 4 against images/control-plane/Dockerfile: the useradd layer sits before the CLI layer and changes neither the baked releases nor the per-call homes. Earlier: agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
-  details: "Control-plane uid (2026-10-03): the image now creates uid 65532 (ge, /home/ge); decision 4's baked-CLI layer is unchanged and each listing still runs in its own fresh home."
+  by: "claude/node-24"
+  at: "2026-10-05T23:59:40Z"
+  method: "Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: Read decision 4 against images/control-plane/Dockerfile: the useradd layer sits before the CLI layer and changes neither the baked releases nor the per-call homes. Earlier: agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
+  details: "Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: Control-plane uid (2026-10-03): the image now creates uid 65532 (ge, /home/ge); decision 4's baked-CLI layer is unchanged and each listing still runs in its own fresh home."
   status: pass
 stale_after: "2027-04-01"
 related:

@@ -9,9 +9,10 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/contracts.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-04T23:14:00Z"
-  method: "Reviewed standalone creator egress, admitted source/mode identity, anonymous base resolution, linked writes, bounded control metadata, public assets and offline role builds. Final assertions fail 68 original-module cases with 11 controls passing; all 82 seventh-wave cases pass and combined package, image-source and task-build checks pass 546. A native Codex conversion was retained after Oracle 1 and NOP 0; a real solver scored 1 on all five checks without changing its accepted digest. All 37 new review-regression cases yield 28 failures and 9 passing controls on the published original; all pass on the fixes. Real Docker helper bootstrap, anonymous pinned-config inspection and bounded sandbox probing passed. Ruff and mypy now cover the converter."
+  by: "claude/skill2env-allowlist-row"
+  at: "2026-10-06T00:24:05Z"
+  method: "Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the network allowlist, Compose overrides, the builder and the storage registry's audit and publication rows; no sentence names the row's function. Earlier: No host state (2026-10-05): attestation only; the allow-list's OPEN class is renamed SCRATCH and the guard refuses OPEN. The body's one control-plane sentence names the audit and publication rows (EH and DT), which keep their class and reason. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for allow-list, control-plane, lane and ec2: the one control-plane sentence names the skill2env audit and publication rows, which this change does not touch. Earlier: PR 681: read the shared creator-memory helper and fixed validation CPU/RAM constants against settings and runtime. The default validation overrides remain 2 CPUs and 4096 MiB. The combined 1464 affected checks pass with one Docker case excluded; the real local fake-login filesystem and private-network controls pass separately. These controls invoke no model or cloud API."
+  details: "Attestation only (allow-list row name, 2026-10-06): one function name in one allow-list row; no claim in this note moves. Earlier: No host state (2026-10-05): attestation only; no skill2env audit or publication row moves. Earlier: EC2 lane retired (2026-10-05): attestation only; control_plane_allowlist.toml loses its build_ec2_runner row and no skill2env row moves."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -82,6 +83,8 @@ The pinned NVIDIA snapshot retains its Apache-2.0 license and upstream revision 
 The image auditor pins continued FROM instructions with the parser used to inventory bases; heredoc bodies remain unchanged. Successful registry responses with different manifest bytes are refused immediately. Creator retries use native CLI error events and stderr, excluding agent messages. Boundary tests cover regular-tree limits, partial revalidation authority and model-default parity.
 
 The contracts define the passing validation summary once; the trusted writer and importer use that same immutable mapping.
+
+The contracts also hold the creator memory reserve, per-worker minimum and fixed Harbor validation CPU/RAM limits. Hosted readiness and the phase runtime use the same calculation, so a budget the creator cannot run is refused before credentials or capacity are allocated.
 
 Retained resume markers now require task structure and accepted digests. Staging rechecks admitted source bytes, source reads reject special files, and authoritative task writes refuse linked or special trees. CLI exits release private state, and cancellation prevents publication even during the task copy.
 
@@ -170,3 +173,9 @@ The final combined scoped run passed 679 checks with 19 Docker cases deselected.
 The next review round exposed an incorrect explicit-Docker-Hub-port assumption in the first transport regression. BuildKit maps only the unqualified docker.io authority to registry-1.docker.io; GE now refuses port-qualified docker.io references before allocation. Other registries retain the supported 80/443 authority behavior. The stronger admission tests fail on the previous head and pass without changing their final assertions after this refusal. The reported continued-FROM failure is refuted by the existing exact-output regressions: pinning already rewrites the joined logical instruction before clearing its physical continuation lines. A two-line code note records that distinction.
 
 The follow-up passes 680 scoped checks with 19 Docker cases excluded, both real offline role-build/control cases, scoped Ruff/mypy and strict OKF checks. The two explicit-port admission assertions fail on the previous head and pass unchanged after the refusal.
+
+SkillSource now has an optional original_source_url field for author attribution. SkillHub intake keeps this separate from the mirror URL and commit that identify downloaded bytes; existing requests without the field remain valid. The intake regression verifies both provenance values on a stored source preview.
+
+The image auditor preserves an existing, validated source-image approval table when recording base pins and refuses approvals with a different content digest. Equal-digest mirror selection therefore remains the same during Oracle/NOP and in the retained task; an unavailable selected mirror fails the audit.
+
+The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.

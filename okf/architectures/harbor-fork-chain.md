@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-03T03:59:25Z"
+timestamp: "2026-10-06T04:48:15Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -20,10 +20,10 @@ sources:
   - "images/control-plane/Dockerfile"
   - "images/egress-sidecar/Dockerfile"
 verified:
-  by: "claude/worker-passwd-entry"
-  at: "2026-10-03T03:59:25Z"
-  method: "Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
-  details: "Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
+  by: "claude/harbor-pin-b7a9016d"
+  at: "2026-10-06T04:48:15Z"
+  method: "Pin move b7a9016d (2026-10-06): re-read The pin, Wheels and Changing the pin against the diff (the three pyproject pin lines and the five uv.lock entries; uv lock --check passes). git diff 2b214569..b7a9016d in harbor-patches touches only the antigravity agent, agents/base.py and their tests, so the sidecar context is unchanged and step 3 needs no new COPY. Earlier: Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for boto, AWS, pyproject and uv lock: every hit is about the harbor and harbor-rewardkit pin lines, which git diff origin/main shows unchanged. Earlier: Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
+  details: "Pin move b7a9016d (2026-10-06): the pin moved from 2b214569 to b7a9016d (harbor-patches#24 agy MCP config file, #25 antigravity web-tools block); Changing the pin now names that move beside the 2026-10-02 ones. Earlier: Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: EC2 lane retired (2026-10-05): attestation only; packages/ge-core/pyproject.toml loses its boto3 line and uv.lock the four AWS SDK packages, and the two Harbor pin lines do not move. Earlier: Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -111,12 +111,16 @@ To change the pin:
    `uv lock`; `uv lock --check` must pass. (The 2026-10-02 moves to `b881e89d`
    and to `2b214569`, harbor-patches#20/#21 egress sidecar for services with
    explicit networks plus #23 Docker GPU support, changed those three lines and
-   the five lock entries.)
+   the five lock entries; so did the 2026-10-06 move to `b7a9016d`,
+   harbor-patches#24 (the antigravity agent writes a task's MCP servers to
+   `~/.gemini/config/mcp_config.json` for agy 1.2.x) and #25 (that agent denies web
+   search, URL reading and browser tools by default, and an agent given
+   `deny_web_*` that cannot enforce it raises).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
-   `images/egress-sidecar/Dockerfile`; `2b214569` carries `bin/dns-snoop` (added by #21), and
+   `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
 4. Nothing else: retained proofs stay admitted, and discovery re-derives each
    harness's facts from the new Harbor, failing only on real provider drift.

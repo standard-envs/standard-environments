@@ -1317,6 +1317,7 @@ async def test_copied_adapters_discard_the_shared_bundle_once(
 async def test_factory_bundle_close_invokes_every_gcp_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Closing the factory bundle closes every GCP client it built."""
     from ge_core.adapters import factory as factory_module
     from ge_core.gcp_batch import client as client_module
     from ge_core.gcp_batch import objects as objects_module
@@ -5421,30 +5422,27 @@ async def test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committe
     handle = await replica.status(RunHandle(job_id=spec.job_id))
     assert handle.status is RunStatus.RUNNING
     assert len(h.batch.requests) == 1  # adopted, never created twice
+    # Read and polled from the row alone: the replica's work dir was never made.
+    assert not (tmp_path / "another-host-runs").exists()
 
 
-async def test_a_handle_a_previous_worker_left_on_disk_moves_into_its_row(
+async def test_a_handle_file_on_the_worker_disk_is_never_read(
     tmp_path: Path,
 ) -> None:
-    """SN-U10: a job submitted before the row existed is read from its old
-    `handle.json` once, then served from the row."""
+    """The row is the only handle: a `handle.json` a worker from before the row
+    existed left on disk reads as no handle, the same answer as an empty work dir."""
     h = Harness(tmp_path)
     spec = h.spec()
-    handle = await h.launch(spec)
+    await h.launch(spec)
     raw = h.handles.rows.pop(spec.job_id)
-    legacy = h.runner.job_dir(spec.job_id) / "handle.json"
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    legacy.write_text(raw)
+    left_on_disk = h.runner.job_dir(spec.job_id) / "handle.json"
+    left_on_disk.parent.mkdir(parents=True, exist_ok=True)
+    left_on_disk.write_text(raw)
 
-    typed = await h.runner.read_typed_handle(spec.job_id)
-
-    assert (
-        typed is not None
-        and typed.model_dump_json() == _typed(handle).model_dump_json()
-    )
-    assert spec.job_id in h.handles.rows
-    legacy.unlink()
-    assert await h.runner.read_typed_handle(spec.job_id) == typed
+    assert await h.runner.read_typed_handle(spec.job_id) is None
+    assert await h.runner.read_handle(spec.job_id) is None
+    assert spec.job_id not in h.handles.rows
+    assert left_on_disk.read_text() == raw
 
 
 async def test_collect_on_another_worker_recovers_from_the_durable_handle(

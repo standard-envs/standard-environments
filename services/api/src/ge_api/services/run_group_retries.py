@@ -65,6 +65,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -132,6 +133,7 @@ def _recoverable_result_clause() -> sa.ColumnElement[bool]:
     return sa.and_(
         JobSubmission.status == RunStatus.FAILED,
         JobSubmission.terminal_status == RunStatus.SUCCEEDED,
+        JobSubmission.purged_at.is_(None),
         JobSubmission.cancel_requested_at.is_(None),
         sa.not_(sa.exists().where(Job.job_id == JobSubmission.job_id)),
     )
@@ -615,6 +617,7 @@ async def recover_run_group_results(
             )
             .order_by(JobSubmission.job_id)
             .with_for_update(of=JobSubmission)
+            .execution_options(populate_existing=True)
         )
     )
     recovered: list[UUID] = []
@@ -911,11 +914,8 @@ def _clone_gateway_route(
         credential_id=source.credential_id,
         provider=source.provider,
         upstream_model=source.upstream_model,
-        deployment_alias=(
-            f"ge-ci-{replacement_job_id.hex}"
-            if source.funding_route == "byo_api_key"
-            else None
-        ),
+        # The same login's entry serves the replacement; no entry is made per job.
+        deployment_alias=source.deployment_alias,
         input_cost_per_token=source.input_cost_per_token,
         output_cost_per_token=source.output_cost_per_token,
         catalog_endpoint=source.catalog_endpoint,
@@ -1200,11 +1200,23 @@ async def _create_run_group_attempt_replacement(
             selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
             selectinload(JobSubmission.gateway_route),
         )
+        .with_for_update(of=JobSubmission)
+        .execution_options(populate_existing=True)
     )
-    if source is None or not (
-        source.status is RunStatus.FAILED or source.terminal_status is RunStatus.FAILED
+    if (
+        source is None
+        or source.purged_at is not None
+        or not (
+            source.status is RunStatus.FAILED
+            or source.terminal_status is RunStatus.FAILED
+        )
     ):
-        raise RunGroupRefused("only a terminal failed execution can be replaced")
+        raise RunGroupRefused(
+            "only an unpurged terminal failed execution can be replaced"
+        )
+    # A replacement copies its source's lane; one on a lane that left never starts.
+    if retired := retired_lane_refusal(source.environment):
+        raise RunGroupRefused(retired)
     classification = (
         _retained_retry_classification(source)
         if operator_request_id is None

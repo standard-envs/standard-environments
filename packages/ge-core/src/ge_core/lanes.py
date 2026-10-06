@@ -46,11 +46,6 @@ LANES: dict[RunnerEnvironment, LaneSpec] = {
             True,
             "ge_core.gcp_batch.runner",
         ),
-        # Harbor runs on this worker and drives each trial's VM over SSH (KTD4). Review
-        # finding: the VM ceiling counts this job once though its trials run several
-        # VMs; gcpbatch counts the same way, so changing the unit is a ceiling-wide
-        # decision, not this lane's.
-        LaneSpec(RunnerEnvironment.EC2, QueueScope.HOST, True, False),
     )
 }
 if _unregistered := set(RunnerEnvironment) - set(LANES):
@@ -78,11 +73,16 @@ def lane(environment: str) -> LaneSpec:
 
 
 def task_queue_for(
-    environment: str, temporal: TemporalSettings, host_queue: str
+    environment: str, temporal: TemporalSettings, host_queue: str | None
 ) -> str:
-    """Where a job's workflow and activities run: its host's queue or the shared one."""
+    """Where a job's workflow and activities run: its host's queue or the shared one.
+    `host_queue` is None in a process that serves no host scope."""
     if lane(environment).queue_scope is QueueScope.SHARED:
         return temporal.run_task_queue
+    if host_queue is None:
+        raise KeyError(
+            f"the {environment} lane runs on a host queue and this process serves none"
+        )
     return host_queue
 
 

@@ -1063,6 +1063,77 @@ def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
         engine.dispose()
 
 
+def test_login_entry_downgrade_is_refused_while_the_gateway_holds_an_entry(
+    downgrade_refusal_database: str,
+) -> None:
+    """Dropping the table would strand a user's key on the gateway with no record."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    user_id = f"login-entry-{uuid4()}"
+    credential_id = uuid4()
+    alias = f"ge-own-{credential_id.hex}-0123456789ab"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:id,:user,'deepseek','api_key','migration guard',"
+                    "'opaque','fingerprint','sk-...test')"
+                ),
+                {"id": credential_id, "user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO gateway_login_models "
+                    "(deployment_alias,gateway_id,credential_id,upstream_model,"
+                    "api_base,credential_secret_ref,input_cost_per_token,"
+                    "output_cost_per_token,registered_at) "
+                    "VALUES (:alias,'https://gateway.test',:id,"
+                    "'deepseek/deepseek-flash','https://api.deepseek.com','opaque',"
+                    "0.0000003,0.0000012,now())"
+                ),
+                {"alias": alias, "id": credential_id},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="own-key gateway entries exist"):
+            command.downgrade(config, "d3f4a7b9c015")
+
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "UPDATE gateway_login_models SET removed_at = now() "
+                    "WHERE deployment_alias = :alias"
+                ),
+                {"alias": alias},
+            )
+        command.downgrade(config, "d3f4a7b9c015")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM gateway_login_models WHERE credential_id=:id"),
+                {"id": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:id"),
+                {"id": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_dev_role_downgrade_is_refused_while_a_dev_exists(
     downgrade_refusal_database: str,
 ) -> None:
@@ -2666,6 +2737,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       actually told. Normalizing it would invent a schema for free-form
       report text and still not be queried into; the `diagnostics_array`
       CHECK is what keeps it an array rather than a god-object.
+    * Skill2Env stores validated source, options, and result contracts whole;
+      no database query reads inside those immutable documents.
     * `trial_analyses.report` is Harbor's validated `AnalyzeResult`, retained
       whole just like the source `TrialResult` rather than reinterpreted here.
     * `harness_releases.artifact` is one release's linux build as its source
@@ -2689,6 +2762,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        ("skill2env_generations", "candidates"),
+        ("skill2env_generations", "options"),
+        ("skill2env_sources", "snapshot"),
         ("user_cli_models", "requested"),
         ("user_cli_models", "versions"),
     ], f"unexpected jsonb in category B: {offenders}"

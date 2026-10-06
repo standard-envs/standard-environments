@@ -995,11 +995,11 @@ async def test_automatic_retry_replaces_a_capacity_unavailable_agent_slot(
     assert "agents" in replacement.harbor_job_config
 
 
+@pytest.mark.parametrize("purged", [False, True])
 async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
-    client, session, users
+    client, session, users, purged
 ) -> None:
-    """182 scope item 2: a grader-stage capacity failure regrades the
-    retained agent output instead of re-running the agent (launch 14e197cc)."""
+    """A grader retry requires retained output from an unpurged source."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="capacity-unavailable-grader")
     run = request["run"]
@@ -1017,11 +1017,35 @@ async def test_automatic_retry_regrades_a_grader_stage_capacity_failure(
     source.failure_reason = "capacity_unavailable"
     source.failure_retryable = True
     source.retained_output_ref = "cas:" + "a" * 64
+    if purged:
+        await session.flush()
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == source_id)
+            .values(purged_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+        assert source.purged_at is None
 
     result = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     )
 
+    if purged:
+        assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
+        current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+        assert current is not None and current.job_id == source_id
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(RunGroupAttemptRetryRequest)
+            )
+            == 0
+        )
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+            == 1
+        )
+        return
     assert (result.evaluated, result.created, result.exhausted) == (1, 1, 0)
     current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
     assert current is not None

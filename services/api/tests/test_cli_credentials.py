@@ -113,6 +113,10 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
     captured: dict[str, object] = {}
 
     class Session:
+        async def scalars(self, statement):
+            """The submitted task has no generated-origin row."""
+            return []
+
         async def get(self, model, identity):
             assert identity == task_id
             return SimpleNamespace(
@@ -167,6 +171,10 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
     frozen_calls: list[dict[str, object]] = []
 
     class Session:
+        async def scalars(self, statement):
+            """The submitted task has no generated-origin row."""
+            return []
+
         async def get(self, model, identity):
             return SimpleNamespace(
                 task_id=task_id,

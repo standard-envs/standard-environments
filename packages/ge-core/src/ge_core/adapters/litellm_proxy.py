@@ -29,7 +29,11 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
-from ge_core.scrubber import CredentialTooShort, require_credential_shape
+from ge_core.scrubber import (
+    CredentialTooShort,
+    is_sensitive_key,
+    require_credential_shape,
+)
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
@@ -56,12 +60,33 @@ _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
 
 
+def _secret_values(value: Any, key: str = "") -> list[str]:
+    """Every string under a credential-named key, so an echo of it is masked exactly."""
+    if isinstance(value, Mapping):
+        return [s for k, v in value.items() for s in _secret_values(v, str(k))]
+    if isinstance(value, list | tuple):
+        return [s for item in value for s in _secret_values(item, key)]
+    return [value] if isinstance(value, str) and value and is_sensitive_key(key) else []
+
+
+def _gateway_text(body: str, sent: list[str]) -> str:
+    """The gateway's text with sent secrets masked; empty when scrub could not mask one
+    (too short or uniform), so no log or error ever carries a sent value."""
+    said = shape_scrub(body, sent)
+    return "" if any(s in said for s in sent) else said
+
+
 class LiteLlmProxyError(RuntimeError):
     """A sanitized proxy transport or HTTP failure."""
 
-    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status_code: int | None = None, detail: str | None = None
+    ) -> None:
+        """Keep the HTTP status and the gateway's scrubbed error text for logs."""
         super().__init__(message)
         self.status_code = status_code
+        #: The gateway's own error text, scrubbed and capped, for logs only.
+        self.detail = detail
 
 
 class LiteLlmProxyContractError(LiteLlmProxyError):
@@ -77,6 +102,9 @@ class VirtualKeyRequest(BaseModel):
     max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     duration: str = Field(default="24h", min_length=1)
     extra_models: tuple[str, ...] = ()
+    #: Requested name -> gateway entry: the key asks for the real model and the
+    #: gateway serves it from the login's own entry (measured on 1.97.0).
+    aliases: Mapping[str, str] = Field(default_factory=dict)
 
 
 class ModelRegistration(BaseModel):
@@ -239,6 +267,7 @@ class LiteLlmProxyClient:
             max_budget_usd=request.max_budget_usd,
             duration=request.duration,
             metadata=metadata,
+            aliases=request.aliases,
         )
 
     async def mint_scoped_key(
@@ -249,6 +278,7 @@ class LiteLlmProxyClient:
         max_budget_usd: float | None,
         duration: str,
         metadata: Mapping[str, str],
+        aliases: Mapping[str, str] | None = None,
     ) -> VirtualKeyGrant:
         payload: dict[str, Any] = {
             "key_alias": alias,
@@ -257,6 +287,8 @@ class LiteLlmProxyClient:
             "metadata": dict(metadata),
             "key_type": "llm_api",
         }
+        if aliases:
+            payload["aliases"] = dict(aliases)
         if max_budget_usd is not None:
             payload["max_budget"] = max_budget_usd
         response = await self._request("POST", "/key/generate", json=payload)
@@ -296,11 +328,23 @@ class LiteLlmProxyClient:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()
+        # Only a self-hosted refresh row has a live copy to fall back on; a per-job
+        # BYOK route launches right after, so its saved-not-live answer stays an error.
+        refresh = isinstance(registration, ModelRegistration)
+        # Review (2026-10-05): for a refresh row a "saved to the database" 500 counts
+        # as registered by design; the write is durable and each pod serves it after
+        # its own reload interval, so the model stays visible ("dont hide models").
         response = await self._request(
-            "POST", "/model/update", json=payload, accept_missing_model=True
+            "POST",
+            "/model/update",
+            json=payload,
+            accept_missing_model=True,
+            accept_saved_not_live=refresh,
         )
         if self._is_missing_model_response(response):
-            await self._request("POST", "/model/new", json=payload)
+            await self._request(
+                "POST", "/model/new", json=payload, accept_saved_not_live=refresh
+            )
 
     async def delete_model(self, alias: str) -> None:
         await self._request(
@@ -594,6 +638,7 @@ class LiteLlmProxyClient:
         json: Mapping[str, Any] | None = None,
         accept_missing_key: bool = False,
         accept_missing_model: bool = False,
+        accept_saved_not_live: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         if self._identity_token_provider is not None:
@@ -627,7 +672,16 @@ class LiteLlmProxyClient:
             missing_model = accept_missing_model and self._is_missing_model_response(
                 response
             )
-            if not (missing_key or missing_model):
+            saved = accept_saved_not_live and self._is_saved_not_live_response(response)
+            if saved:
+                # The write is durable; a degraded pod is still worth seeing.
+                said = _gateway_text(
+                    response.text, [self._master_key, *_secret_values(json)]
+                )
+                logger.warning(
+                    "gateway saved %s but its pod lagged: %s", endpoint, said[:600]
+                )
+            if not (missing_key or missing_model or saved):
                 response.raise_for_status()
         except httpx.HTTPError as exc:
             status = (
@@ -638,8 +692,12 @@ class LiteLlmProxyClient:
             suffix = (
                 f" returned HTTP {status}" if status is not None else " was unreachable"
             )
+            body = exc.response.text if isinstance(exc, httpx.HTTPStatusError) else ""
+            detail = _gateway_text(body, [self._master_key, *_secret_values(json)])
             raise LiteLlmProxyError(
-                f"LiteLLM {endpoint}{suffix}", status_code=status
+                f"LiteLLM {endpoint}{suffix}",
+                status_code=status,
+                detail=detail[:300] or None,
             ) from None
         return response
 
@@ -656,6 +714,21 @@ class LiteLlmProxyClient:
             isinstance(error, dict)
             and error.get("code") == "404"
             and "No keys found" in str(error.get("message", ""))
+        )
+
+    @staticmethod
+    def _is_saved_not_live_response(response: httpx.Response) -> bool:
+        """LiteLLM 1.97.0's reload-degraded 500: the DB write is durable, and only the
+        handling pod's reload lagged (model_management_endpoints.py:1993)."""
+        if response.status_code != 500:
+            return False
+        try:
+            error = response.json().get("error")
+        except (AttributeError, ValueError):
+            return False
+        message = error.get("message") if isinstance(error, dict) else None
+        return isinstance(message, str) and bool(
+            re.match(r"Model \w+ was saved to the database, but ", message)
         )
 
     @staticmethod

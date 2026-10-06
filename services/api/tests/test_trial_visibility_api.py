@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -41,7 +42,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.trial_analysis import prepare_trial_analysis, record_trial_analysis
-from ge_api.testing import as_user
+from ge_api.testing import allow_only_lanes, as_user
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
@@ -439,6 +440,52 @@ async def test_analyze_refusal_carries_a_structured_reason_code(
     detail = response.json()["detail"]
     assert detail["code"] == "no_credential"
     assert detail["message"] == ("analysis requires one exact runnable credential")
+
+
+async def test_analysis_is_refused_on_a_deployment_without_its_lane(
+    client, api_app, session, corpus, tmp_path
+) -> None:
+    """Analysis runs Harbor on the worker's own host, as a gate does. The hosted VM
+    allows no host lane, so it says so up front and stores no job nobody would run."""
+    trial = corpus["private_trial"]
+    trial.agent_name = "oracle"
+    await session.flush()
+    await _retain(session, trial, tmp_path)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "openrouter direct key",
+            "secret": "sk-or-v1-" + "A9x_Kd3Qw8Ex2m" * 2,
+        },
+        headers=as_user(RUNNER),
+    )
+    assert credential.status_code == 201, credential.text
+    allow_only_lanes(api_app, "gcpbatch")
+    refusal = "this deployment launches trials only on gcpbatch, not docker"
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+
+    readiness = await client.get(
+        f"/trials/{trial.trial_id}/analysis-readiness", headers=as_user(RUNNER)
+    )
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={
+            "agent": "oracle",
+            "model": "openrouter/anthropic/claude-3-haiku",
+            "credential_id": credential.json()["credential_id"],
+        },
+        headers=as_user(RUNNER),
+    )
+
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["runnable"] is False
+    assert readiness.json()["blocked_reason"] == refusal
+    assert launched.status_code == 409, launched.text
+    assert launched.json()["detail"] == refusal
+    after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    assert after == before
 
 
 async def test_analyze_with_a_different_credential_does_not_overwrite_active(
@@ -1400,3 +1447,95 @@ async def test_failed_only_surfaces_a_classified_attempt_failure(
     ).json()
     assert after["total"] == 1
     assert _ids(after) == {str(trial.trial_id)}
+
+
+@pytest.mark.parametrize("owner", [RUNNER, ADMIN])
+@pytest.mark.parametrize("surface", ["payload", "analysis"])
+async def test_owner_deleted_trial_keeps_audit_without_result_or_analysis(
+    client, session, corpus, monkeypatch, tmp_path, surface, owner
+):
+    """Deletion withholds the Harbor result and disables analysis in both views."""
+    from harbor.models.trial.result import TrialResult
+
+    from ge_api.services import owned_run_deletion
+
+    trial = corpus["private_trial"]
+    source = JobSubmission(
+        submitted_by=owner,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        output_dir=str(tmp_path / "retained"),
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    trial.job_id = source.job_id
+    trial.submitted_by = owner
+    trial.finished_at = datetime.now(UTC)
+    payload = TrialResult.model_validate(
+        {
+            "id": str(trial.trial_id),
+            "task_name": trial.task_name,
+            "trial_name": trial.trial_name,
+            "trial_uri": LOCAL_URI,
+            "task_id": {"path": "/tasks/private"},
+            "task_checksum": trial.task_digest,
+            "config": {"task": {"path": "/tasks/private"}, "agent": {"name": "nop"}},
+            "agent_info": {"name": "nop", "version": "1"},
+            "verifier_result": {"rewards": {"reward": 0.75}},
+        }
+    ).model_dump(mode="json")
+    trial.harbor_payload = payload
+    await session.flush()
+
+    async def no_files(*args):
+        """Exercise deletion transactions without external cleanup."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", no_files)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", no_files)
+    path = f"/trials/{trial.trial_id}"
+    before = await client.get(path, headers=as_user(owner))
+    assert before.status_code == 200
+    assert before.json()["harbor_payload"]["verifier_result"]["rewards"] == {
+        "reward": 0.75
+    }
+    assert before.json()["can_analyze"] is True
+    preview = await client.post(
+        "/runs/delete/preview",
+        json={"job_ids": [str(source.job_id)]},
+        headers=as_user(owner),
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        "/runs/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(owner),
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted_job_ids"] == [str(source.job_id)]
+    after = await client.get(path, headers=as_user(owner))
+    if owner == RUNNER:
+        assert after.status_code == 404
+        listed = await client.get("/trials", headers=as_user(owner))
+        assert str(trial.trial_id) not in _ids(listed.json())
+        return
+    assert after.status_code == 200
+    assert after.json()["trial_id"] == str(trial.trial_id)
+    assert after.json()["cost_usd"] == before.json()["cost_usd"]
+    if surface == "payload":
+        assert after.json()["harbor_payload"] == {}
+        assert after.json()["rewards"] == []
+        await session.refresh(trial)
+        assert trial.harbor_payload == payload
+    else:
+        assert after.json()["can_analyze"] is False
+        listed = await client.get("/trials", headers=as_user(owner))
+        row = next(
+            item
+            for item in listed.json()["items"]
+            if item["trial_id"] == str(trial.trial_id)
+        )
+        assert row["can_analyze"] is False

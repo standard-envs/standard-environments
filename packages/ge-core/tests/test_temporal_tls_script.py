@@ -7,6 +7,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,7 @@ def run(tmp_path: Path):
     (bin_dir / "gcloud").chmod(0o755)
     env = {
         **os.environ,
+        "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_SECRETS": str(store),
         "PROJECT": "p",
@@ -51,6 +53,7 @@ def run(tmp_path: Path):
         return done.stdout
 
     _run.store = store  # type: ignore[attr-defined]
+    _run.work_root = tmp_path / "home" / ".cache" / "ge-ops"  # type: ignore[attr-defined]
     return _run
 
 
@@ -86,6 +89,33 @@ def _handshake(server_dir: Path, client: ssl.SSLContext) -> None:
         listener.close()
     if errors:
         raise errors[0]
+
+
+def _dead_pid() -> int:
+    """The pid of a process that has already exited."""
+    finished = subprocess.Popen(["true"])
+    finished.wait()
+    return finished.pid
+
+
+def test_key_material_an_interrupted_run_left_is_removed_by_the_next(run) -> None:
+    """A run killed before its exit trap leaves the CA key in its work folder. The next
+    run clears a folder whose owner is gone, however new, and leaves one whose owner
+    is still running, however old."""
+    stale = run.work_root / f"tls.{_dead_pid()}.stale"
+    live = run.work_root / f"tls.{os.getpid()}.live"
+    recycled = run.work_root / f"tls.{os.getpid()}.recycled"
+    for folder in (stale, live, recycled):
+        folder.mkdir(parents=True)
+        (folder / "ca-key.pem").write_text("key")
+    two_hours_ago, two_days_ago = time.time() - 7200, time.time() - 172800
+    os.utime(live, (two_hours_ago, two_hours_ago))
+    # A pid can be reused by an unrelated process: no run lasts a day, so age decides.
+    os.utime(recycled, (two_days_ago, two_days_ago))
+
+    run("init")
+
+    assert [path.name for path in run.work_root.iterdir()] == [live.name]
 
 
 def test_init_makes_the_ca_and_server_certificate_once(run) -> None:

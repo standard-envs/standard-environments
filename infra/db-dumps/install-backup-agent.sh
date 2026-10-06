@@ -7,6 +7,16 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 label="com.general-environments.ge-backup"
 agents="${HOME}/Library/LaunchAgents"
 plist="${agents}/${label}.plist"
+# Every tool is found first: the settings checks below already run python3.
+search=""
+for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
+  found="$(command -v "${tool}")" || {
+    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
+    exit 2
+  }
+  search="${search}$(dirname "${found}"):"
+done
+
 # A reinstall keeps what the installed agent uses unless the caller sets it again.
 if [[ -f "${plist}" ]]; then
   saved="$(python3 - "${plist}" <<'PY'
@@ -14,7 +24,8 @@ import plistlib, sys
 
 agent = plistlib.load(open(sys.argv[1], "rb"))
 env = agent.get("EnvironmentVariables", {})
-for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB"):
+for key in ("GE_DB_DUMP_DEST", "GE_BACKUP_CAS_DEST", "GE_BACKUP_MIN_FREE_GB",
+            "GE_BACKUP_MIRROR_DEST", "GE_BACKUP_MIRRORS"):
     if env.get(key):
         print(f"{key}={env[key]}")
 if "Hour" in agent.get("StartCalendarInterval", {}):
@@ -41,6 +52,44 @@ cas_bucket="${GE_BACKUP_CAS_BUCKET:-${instance%%:*}-cas}"
 backups="${HOME}/Backups"
 db_dest="${GE_DB_DUMP_DEST:-${backups}/ge-db}"
 cas_dest="${GE_BACKUP_CAS_DEST:-${backups}/ge-cas}"
+# A drive-based setup from before mirrors must name its mirror folder, or jobs/ lands on the boot
+# disk beside a drive backup.
+if [[ -z "${GE_BACKUP_MIRROR_DEST:-}" &&
+  ("${db_dest}" != "${backups}/ge-db" || "${cas_dest}" != "${backups}/ge-cas") ]]; then
+  echo "set GE_BACKUP_MIRROR_DEST beside ${db_dest} and ${cas_dest}" >&2
+  exit 2
+fi
+mirror_dest="${GE_BACKUP_MIRROR_DEST:-${backups}/ge-mirror}"
+# Each folder takes its own lock, and one run cannot hold the same folder's lock twice;
+# compared where they lead, so a symlink or a trailing `/.` is still the same folder.
+# Review (2026-10-05): case-variant spellings (ge-cas vs GE-CAS) are not compared; the installer
+# writes both folder names itself, and a hand-typed variant only makes the mirror report the lock.
+real_path() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+if [[ "$(real_path "${mirror_dest}")" == "$(real_path "${cas_dest}")" ]]; then
+  echo "GE_BACKUP_MIRROR_DEST must be its own folder, not the CAS folder ${cas_dest}" >&2
+  exit 2
+fi
+# jobs/ is the batch bucket's run data (manifests, transcripts) and exists nowhere else.
+mirrors="${GE_BACKUP_MIRRORS:-${instance%%:*}-batch/jobs ${instance%%:*}-batch/skill2env}"
+[[ "${mirrors}" =~ [^[:space:]] ]] || {
+  echo "GE_BACKUP_MIRRORS is blank; unset it for the default, or name bucket/prefix entries" >&2
+  exit 2
+}
+# Split with filename expansion off, so `b/*` is checked as written, not as a folder it matches.
+set -f
+mirror_list=(${mirrors})
+set +f
+for spec in "${mirror_list[@]}"; do
+  # Review (2026-10-05): the bucket part is not checked against every GCS naming rule; the
+  # default list is derived from the instance, and a mistyped custom bucket fails loudly in gcloud.
+  segment='[A-Za-z0-9._-]+'
+  [[ "${spec}" =~ ^[a-z0-9][a-z0-9._-]*/${segment}(/${segment})*$ && "${spec}" != *..* ]] || {
+    echo "GE_BACKUP_MIRRORS entries must be bucket/prefix, not ${spec}" >&2
+    exit 2
+  }
+done
+# Saved settings are read back one per line, so the list is saved on a single line.
+mirrors="${mirror_list[*]}"
 hour="${GE_BACKUP_HOUR:-4}"
 [[ "${hour}" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || {
   echo "GE_BACKUP_HOUR must be an hour from 0 to 23, not ${hour}" >&2
@@ -53,21 +102,13 @@ min_free_gb="${GE_BACKUP_MIN_FREE_GB:-50}"
   exit 2
 }
 
-search=""
-for tool in gcloud cloud-sql-proxy pg_dump pg_restore psql python3; do
-  found="$(command -v "${tool}")" || {
-    echo "${tool} is not on PATH (cloud-sql-proxy comes from mise)" >&2
-    exit 2
-  }
-  search="${search}$(dirname "${found}"):"
-done
-
 support="${HOME}/Library/Application Support/ge-backup"
 mkdir -p "${support}" "${agents}" "${HOME}/Library/Logs"
 install -m 0755 "${here}/dump.sh" "${support}/dump.sh"
 install -m 0755 "${here}/nightly.sh" "${support}/nightly.sh"
 # The default folders are created here; a custom one (an external drive) never is.
-for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}"; do
+for pair in "GE_DB_DUMP_DEST:${db_dest}" "GE_BACKUP_CAS_DEST:${cas_dest}" \
+  "GE_BACKUP_MIRROR_DEST:${mirror_dest}"; do
   name="${pair%%:*}" folder="${pair#*:}"
   if [[ -z "${!name:-}" ]]; then
     (umask 077 && mkdir -p "${folder}")
@@ -82,7 +123,8 @@ python3 - "${plist}" "${label}" "${support}/nightly.sh" "${hour}" \
   "GE_DB_DUMP_INSTANCE=${instance}" "GE_DB_DUMP_USER=${dump_user}" \
   "GE_DB_DUMP_IMPERSONATE=${dump_account}" "GE_DB_DUMP_DEST=${db_dest}" \
   "GE_BACKUP_CAS_BUCKET=${cas_bucket}" "GE_BACKUP_CAS_DEST=${cas_dest}" \
-  "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" <<'PY'
+  "GE_BACKUP_MIN_FREE_GB=${min_free_gb}" "GE_BACKUP_MIRROR_DEST=${mirror_dest}" \
+  "GE_BACKUP_MIRRORS=${mirrors}" <<'PY'
 import os, plistlib, sys
 
 path, label, script, hour, search, log, *pairs = sys.argv[1:]
@@ -103,4 +145,5 @@ PY
 domain="gui/$(id -u)"
 launchctl bootout "${domain}/${label}" 2>/dev/null || true
 launchctl bootstrap "${domain}" "${plist}"
-echo "installed ${label}: daily at ${hour}:00 into ${db_dest} and ${cas_dest}; log ~/Library/Logs/ge-backup.log"
+echo "installed ${label}: daily at ${hour}:00 into ${db_dest}, ${cas_dest} and ${mirror_dest}"
+echo "log: ~/Library/Logs/ge-backup.log"

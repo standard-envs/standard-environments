@@ -6,7 +6,9 @@ cutover="${repo_root}/infra/control-plane/scripts/migrate_ge_database.sh"
 verify="${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
 rollback="${repo_root}/infra/control-plane/scripts/restore_database_snapshot.sh"
 prepare="${repo_root}/infra/control-plane/scripts/prepare_database_target.sh"
-test_dir="$(mktemp -d "${TMPDIR:-/tmp}/ge-cloud-sql-cutover-test.XXXXXX")"
+scratch_root="${GE_DB_TEST_SCRATCH_ROOT:-${HOME}/.cache/ge-db-test}"
+mkdir -p "${scratch_root}"
+test_dir="$(mktemp -d "${scratch_root}/cutover-test.XXXXXX")"
 trap 'find "${test_dir}" -depth -delete' EXIT
 
 run_script_failure() {
@@ -106,7 +108,9 @@ terraform() {
   return 99
 }
 export -f terraform
-proxy_socket_root="$(mktemp -d /tmp/ge-proxy-test.XXXXXX)"
+# Its own short folder: libpq refuses socket paths over 103 bytes.
+mkdir -p "${HOME}/.cache"
+proxy_socket_root="$(mktemp -d "${HOME}/.cache/ge-pt.XXXXXX")"
 proxy_socket_dir="${proxy_socket_root}/general-envs-poc-20260824:us-east1:ge-dev-pg"
 mkdir -m 700 -p "${proxy_socket_dir}"
 python3 - "${proxy_socket_dir}/.s.PGSQL.5432" <<'PY' &

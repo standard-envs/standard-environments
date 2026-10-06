@@ -22,26 +22,31 @@ Nested settings use a double underscore:
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
 from enum import StrEnum
 from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     field_validator,
     model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.gcp_batch.placement import DEFAULT_US_ZONES, PlacementCandidate
+from ge_core.gcp_batch.placement import (
+    DEFAULT_US_ZONES,
+    PlacementCandidate,
+    machine_memory_mb,
+    machine_vcpus,
+)
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
+
+SERVICE_ACCOUNT_EMAIL_PATTERN = r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
 
 
 def _default_data_dir() -> Path:
@@ -81,8 +86,18 @@ class RunnerEnvironment(StrEnum):
     #: Not a Harbor provider: the GE lane that runs the whole trial inside a
     #: GCP Batch VM (ticket 121). Selected per job, never the worker default.
     GCPBATCH = "gcpbatch"
-    #: Harbor's EC2 environment: a fresh AWS VM per trial environment, driven over SSH.
-    EC2 = "ec2"
+
+
+#: Every lane a worker can run; a stored row may name one that has since left.
+LIVE_LANES = frozenset(member.value for member in RunnerEnvironment)
+
+
+def retired_lane_refusal(provider: str) -> str | None:
+    """Why no worker runs `provider`, or None for a current lane; a stored row can
+    name a lane that has since left (awsbatch, ec2)."""
+    if provider in LIVE_LANES:
+        return None
+    return f"the {provider} lane is retired: no worker runs it"
 
 
 class QueueBackend(StrEnum):
@@ -222,6 +237,8 @@ class RunnerSettings(BaseModel):
 
     def lane_refusal(self, provider: str) -> str | None:
         """Why this deployment will not launch on `provider`, or None."""
+        if retired := retired_lane_refusal(provider):
+            return retired
         if self.allowed_lanes is None or provider in self.allowed_lanes:
             return None
         allowed = ", ".join(sorted(self.allowed_lanes))
@@ -714,88 +731,6 @@ class SecretsSettings(BaseModel):
 DEFAULT_MAX_CREDENTIALS_PER_USER = 20
 
 
-class Ec2InstanceType(BaseModel):
-    """One size the EC2 lane may launch: the next size is a row, never a code edit."""
-
-    model_config = ConfigDict(frozen=True)
-    name: str = Field(pattern=r"^[a-z0-9-]+\.[a-z0-9]+$")
-    vcpus: int = Field(ge=1)
-    memory_mib: int = Field(ge=512)
-
-
-#: The lane's sizes and disk cap; `infra/aws-ec2` bounds its IAM policy by this file.
-EC2_LANE = json.loads(files("ge_core").joinpath("ec2_lane.json").read_text())
-
-
-class Ec2Settings(BaseModel):
-    """The EC2 lane's estate, from `infra/aws-ec2` outputs (`GE_EC2__*`)."""
-
-    region: str = "us-east-2"
-    security_group_id: str | None = None
-    #: The keyless worker role, assumed with this host's Google identity token.
-    role_arn: str | None = None
-    web_identity_audience: str | None = None
-    #: Impersonated for a reader-only registry token each trial VM logs in with.
-    registry_puller: str | None = None
-    ami_parameter: str = (
-        "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3"
-        "/ami-id"
-    )
-    #: A VM's own shutdown timer, so a dead worker never leaves it billing.
-    max_lifetime_minutes: int = Field(default=360, ge=10, le=2880)
-    #: A task author's `storage_mb` sizes the root volume; this bounds what it can buy.
-    max_disk_gib: int = Field(default=EC2_LANE["max_disk_gib"], ge=100, le=16384)
-    #: Cap on one artifact download from a trial VM; it streams to the worker's disk.
-    max_artifact_mib: int = Field(default=4096, ge=1, le=65536)
-    instance_types: tuple[Ec2InstanceType, ...] = tuple(
-        Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]
-    )
-
-    @model_validator(mode="after")
-    def _within_the_role_policy(self) -> Ec2Settings:
-        """Overrides may narrow the lane, never widen it: the role's IAM policy allows
-        only `ec2_lane.json`'s sizes and disk cap, and denies anything else."""
-        allowed = {Ec2InstanceType(**row) for row in EC2_LANE["instance_types"]}
-        if self.max_disk_gib > EC2_LANE["max_disk_gib"]:
-            raise ValueError(
-                f"max_disk_gib {self.max_disk_gib} exceeds ec2_lane.json's "
-                f"{EC2_LANE['max_disk_gib']}, the role policy's volume cap"
-            )
-        # Whole rows, so a known name cannot claim more vCPUs or memory than it has.
-        if unknown := sorted(
-            row.name for row in self.instance_types if row not in allowed
-        ):
-            raise ValueError(
-                f"instance types {unknown} do not match ec2_lane.json's rows, which "
-                "the role policy allows and admission sizes by"
-            )
-        return self
-
-    _REQUIRED = (
-        "security_group_id",
-        "role_arn",
-        "web_identity_audience",
-        "registry_puller",
-    )
-
-    def missing(self) -> list[str]:
-        """Setting names still unset, spelled as their environment variables."""
-        return [
-            f"GE_EC2__{name.upper()}"
-            for name in self._REQUIRED
-            if not (getattr(self, name) or "").strip()
-        ]
-
-    def size_for(self, vcpus: int, memory_mib: int) -> Ec2InstanceType | None:
-        """The smallest configured size that holds the frozen task, or None."""
-        fitting = [
-            row
-            for row in self.instance_types
-            if row.vcpus >= vcpus and row.memory_mib >= memory_mib
-        ]
-        return min(fitting, key=lambda row: (row.vcpus, row.memory_mib), default=None)
-
-
 def _is_loopback(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -814,12 +749,9 @@ class RunnerCloudBuildSettings(BaseModel):
     toolchain_image: str = Field(
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}$"
     )
-    service_account: str = Field(
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
-    )
+    service_account: str = Field(pattern=SERVICE_ACCOUNT_EMAIL_PATTERN)
     controller_service_account: str | None = Field(
-        default=None,
-        pattern=r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$",
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
     )
     timeout_seconds: int = Field(default=1500, ge=60, le=1500)
     queue_seconds: int = Field(default=120, ge=1, le=120)
@@ -862,6 +794,121 @@ class RunnerPublicationSettings(BaseModel):
     build_work_dir: Path | None = None
 
 
+def _default_generation_allowed_hosts() -> list[str]:
+    """Copy the shared creator egress registry for each settings instance."""
+    from ge_core.plugins.skill2env.contracts import DEFAULT_GENERATION_HOSTS
+
+    return list(DEFAULT_GENERATION_HOSTS)
+
+
+def _default_build_allowed_hosts() -> list[str]:
+    """Combine shared Docker Hub transport hosts with package-manager egress."""
+    from ge_core.harbor.source_network import registry_fetch_policy
+
+    docker_hub = registry_fetch_policy({"docker_hub": "docker.io/library/python"})
+    return [
+        *docker_hub.allowed_hosts,
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+    ]
+
+
+class Skill2EnvSettings(BaseModel):
+    """Operator-controlled isolation and resource limits for private conversion VMs."""
+
+    enabled: bool = False
+    backend: Literal["gcpbatch", "docker"] = "gcpbatch"
+    generator_image: str | None = None
+    validation_image: str | None = None
+    codex_image: str | None = None
+    generation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
+    validation_service_account: str | None = Field(
+        default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
+    )
+    isolation_policy_version: str | None = None
+    machine_type: str = "n2-custom-8-16384"
+    cpus: int = Field(default=8, ge=1, le=32)
+    memory_mb: int = Field(default=16384, ge=1024, le=131072)
+    max_run_seconds: int = Field(default=86400, ge=60, le=86400)
+    max_parallel_workers: int = Field(default=4, ge=1, le=4)
+    generation_allowed_hosts: list[str] = Field(
+        default_factory=_default_generation_allowed_hosts
+    )
+
+    build_allowed_hosts: list[str] = Field(default_factory=_default_build_allowed_hosts)
+
+    def missing(self, *, egress_sidecar_image: str | None = None) -> list[str]:
+        """Explain incomplete deployment authority before admitting any conversion."""
+        from ge_core.harbor.image_sources import ImageSourceError
+        from ge_core.harbor.source_network import build_network_policy
+        from ge_core.plugins.skill2env.contracts import (
+            CREATOR_MEMORY_RESERVE_MB,
+            VALIDATION_CPUS,
+            VALIDATION_MEMORY_MB,
+            creator_memory_limit_mb,
+        )
+
+        missing = []
+        if not self.enabled:
+            missing.append("enabled")
+        for name in ("generation_allowed_hosts", "build_allowed_hosts"):
+            hosts = getattr(self, name)
+            try:
+                build_network_policy(
+                    {"mode": "allowlist" if hosts else "none", "allowed_hosts": hosts}
+                )
+            except ImageSourceError:
+                missing.append(name)
+        if self.backend == "docker":
+            if not egress_sidecar_image or not re.fullmatch(
+                r"[^\s]+@sha256:[a-f0-9]{64}", egress_sidecar_image
+            ):
+                missing.append("egress_sidecar_image")
+            if not self.codex_image or not re.fullmatch(
+                r"(?:[^\s]+@)?sha256:[a-f0-9]{64}", self.codex_image
+            ):
+                missing.append("codex_image")
+            if self.isolation_policy_version != "1":
+                missing.append("isolation_policy_version")
+            return missing
+        try:
+            vcpus = machine_vcpus(self.machine_type)
+            memory_mb = machine_memory_mb(self.machine_type)
+        except ValueError:
+            missing.append("machine_type")
+        else:
+            if max(self.cpus, VALIDATION_CPUS) > vcpus:
+                missing.append("cpus")
+            if (
+                max(self.memory_mb, VALIDATION_MEMORY_MB + CREATOR_MEMORY_RESERVE_MB)
+                > memory_mb
+            ):
+                missing.append("memory_mb")
+        try:
+            creator_memory_limit_mb(self.memory_mb, self.max_parallel_workers)
+        except ValueError:
+            missing.append("creator_memory")
+        for name in ("generator_image", "validation_image", "codex_image"):
+            value = getattr(self, name)
+            if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
+                missing.append(name)
+        for name in ("generation_service_account", "validation_service_account"):
+            if not getattr(self, name):
+                missing.append(name)
+        if self.generation_service_account == self.validation_service_account:
+            missing.append("distinct_service_accounts")
+        if self.isolation_policy_version != "1":
+            missing.append("isolation_policy_version")
+        return missing
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -895,7 +942,7 @@ class Settings(BaseSettings):
     registry: RegistrySettings = Field(default_factory=RegistrySettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
-    ec2: Ec2Settings = Field(default_factory=Ec2Settings)
+    skill2env: Skill2EnvSettings = Field(default_factory=Skill2EnvSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
@@ -974,6 +1021,37 @@ class Settings(BaseSettings):
     def is_local_environment(self) -> bool:
         """The laptop stack, where every identity is a dev fixture of the owner's."""
         return self.environment_name.casefold() == "local"
+
+    def skill2env_missing(self) -> list[str]:
+        """Share conversion readiness between owner admission and execution hosts."""
+        missing = self.skill2env.missing(
+            egress_sidecar_image=self.gcpbatch.egress_sidecar_image
+        )
+        if self.skill2env.backend == "gcpbatch":
+            missing.extend(self.gcpbatch.missing())
+            if self.storage.backend is not StorageBackend.GCS:
+                missing.append("GCS task storage")
+            if not self.gcpbatch.egress_sidecar_image:
+                missing.append("trusted egress sidecar image")
+            if not self.gcpbatch.network or not self.gcpbatch.subnetwork:
+                missing.append("private Batch network/subnetwork")
+            for label, image in (
+                ("egress sidecar", self.gcpbatch.egress_sidecar_image),
+                ("Codex image", self.skill2env.codex_image),
+            ):
+                host = (image or "").split("/", 1)[0]
+                if (
+                    host.endswith("-docker.pkg.dev")
+                    and self.gcpbatch.registry_host != host
+                ):
+                    missing.append(f"{label} matching registry host")
+        elif self.skill2env.backend == "docker":
+            # Match the local runner's exact environment boundary, including intake.
+            if self.environment_name != "local":
+                missing.append("local development environment")
+            if self.storage.backend is not StorageBackend.LOCAL:
+                missing.append("local task storage")
+        return missing
 
     @property
     def deployment(self) -> str:

@@ -13,6 +13,14 @@ from urllib.parse import urlparse
 from ge_okf.parser import OKFParser, ParserError
 
 
+def snapshot_scratch() -> Path:
+    """Where a base revision's notes are unpacked for a comparison: `~/.cache/ge-okf`,
+    never the OS temp folder. Each snapshot is removed when its check returns."""
+    root = Path.home() / ".cache" / "ge-okf"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 class ImpactConfigurationError(ValueError):
     """Raised when deterministic coverage metadata is unsafe or invalid."""
 
@@ -334,7 +342,9 @@ def _coverage_rules_at_revision(
     markdown_paths = tuple(
         path for path in _decode_git_paths(listed.stdout) if path.endswith(".md")
     )
-    with tempfile.TemporaryDirectory(prefix="ge-okf-impact-") as temp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix="ge-okf-impact-", dir=snapshot_scratch()
+    ) as temp_dir:
         snapshot_root = Path(temp_dir)
         for repo_path in markdown_paths:
             content = subprocess.run(

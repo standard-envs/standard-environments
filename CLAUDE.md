@@ -39,9 +39,16 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 2. The local Postgres on `5432` is for `ge_test*` databases only: test databases and each developer's isolated `ge_test_dev_<user>`.
 3. Everything the app needs to start lives in this repo: settings in `.env` (no value names `/tmp`), connections made inside the app (Cloud SQL through `GE_API_CLOUD_SQL_INSTANCE`, never a side proxy), and nothing it needs under `/tmp` or `~/.cache`; throwaway test temp (the gate's TMPDIR, pytest trees, downloads) goes to `~/.cache/<slug>/`, never the repo.
 
+## Storage
+
+1. Hash-named files (task bundles, phase trees, runner wheels) go to the shared CAS bucket; nothing new writes to the GCP Batch bucket's `sha256/`.
+2. The GCP Batch bucket's `jobs/` is the only cloud copy of each run's manifests, done markers and live transcripts: outside the app's admin-confirmed per-run purge (`run_purge`), never delete, move or lifecycle it without the principal's yes.
+3. A change to where run files are written or read updates "Where run files live" in `okf/architectures/run-submission.md` in the same PR.
+
 ## Production
 
 1. Macs are for local development and recovery files only; no production process, service, credential refresh or deployment automation may depend on a Mac staying online.
+2. The control plane only launches and polls a lane: Harbor runs on a machine the lane starts, that machine ships each phase's files to GCS, and no lane runs or stores a trial on the control-plane host (`okf/architectures/lane-contract.md`).
 
 ## OKF
 

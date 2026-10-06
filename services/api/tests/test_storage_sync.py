@@ -4,14 +4,21 @@ row reaches, is copied into the configured store and verified by digest."""
 from __future__ import annotations
 
 import argparse
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 import ge_api.cli as api_cli
 from ge_api.db.tables import JobSubmission
+from ge_api.services.content_store_sweep import configured_content_stores
 from ge_api.services.storage_sync import sync_storage
+from ge_api.settings import ApiSettings
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.config import Settings, StorageSettings
+from ge_core.layer_manifest import decode_layer_manifest
 from ge_core.ports.runner import RunStatus
 
 
@@ -188,3 +195,98 @@ async def test_a_truncated_target_object_is_mismatched_not_present(
     report = await sync_storage(session, source, target)
 
     assert (report.mismatched, report.present) == ([digest], 0)
+
+
+@pytest.mark.parametrize(
+    ("replica", "source_present", "expected_status"),
+    [("protected", False, 1), ("protected", True, 0), ("lane", False, 0)],
+)
+async def test_cli_repairs_public_tree_without_counting_protected_copies(
+    session,
+    users,
+    tmp_path,
+    monkeypatch,
+    capsys,
+    replica,
+    source_present,
+    expected_status,
+) -> None:
+    """Private originals cannot satisfy a public manifest's missing leaf; lanes can."""
+    source = LocalFileStorage(tmp_path / "legacy")
+    target = LocalFileStorage(tmp_path / "default")
+    protected = LocalFileStorage(tmp_path / "protected")
+    lane = LocalFileStorage(tmp_path / "lane")
+    tree = tmp_path / "trial-output"
+    agent = tree / "review__trial" / "agent"
+    agent.mkdir(parents=True)
+    (agent / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.2",
+                "agent": {"name": "codex"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "review"}],
+            }
+        )
+    )
+    root = await source.put_dir_layered(tree)
+    manifest = await source.get_bytes(root.digest)
+    leaf = next(
+        entry.digest
+        for entry in decode_layer_manifest(manifest)
+        if entry.path == "review__trial/agent/trajectory.json"
+    )
+    assert leaf is not None
+    await target.put_bytes(manifest)
+    replica_store = protected if replica == "protected" else lane
+    assert (await replica_store.put_dir_layered(tree)).digest == root.digest
+    if not source_present:
+        assert await source.delete(leaf)
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+            source_evidence_digest=root.digest,
+        )
+    )
+    await session.flush()
+    settings = Settings(
+        _env_file=None,
+        storage=StorageSettings(backend="local", root=tmp_path / "default"),
+    )
+    api_settings = ApiSettings(
+        _env_file=None,
+        protected_evidence_storage=StorageSettings(
+            backend="local", root=tmp_path / "protected"
+        ),
+    )
+
+    @asynccontextmanager
+    async def scope(settings=None):
+        """Use the isolated test transaction for the actual CLI repair."""
+        yield session
+
+    async def stores(settings, default_storage):
+        """Visit configured real private storage and a retained lane replica."""
+        async for name, store in configured_content_stores(settings, default_storage):
+            yield name, store
+        yield "gcpbatch:retained-test-lane", lane
+
+    monkeypatch.setattr(api_cli, "get_settings", lambda: settings)
+    monkeypatch.setattr("ge_api.settings.get_api_settings", lambda: api_settings)
+    monkeypatch.setattr(api_cli, "session_scope", scope)
+    monkeypatch.setattr(api_cli, "configured_content_stores", stores)
+    args = argparse.Namespace(
+        from_root=tmp_path / "legacy", referenced_only=True, dry_run=False
+    )
+
+    assert await api_cli._run_storage_sync(args) == expected_status
+    output = capsys.readouterr().out
+    assert f"lost={int(expected_status != 0)}" in output
+    assert f"copied={int(source_present)}" in output
+    assert await target.exists(leaf) is source_present
+    if expected_status:
+        assert f"lost {leaf}" in output
+    if source_present:
+        assert await target.get_bytes(leaf) == await protected.get_bytes(leaf)

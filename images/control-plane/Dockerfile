@@ -5,11 +5,10 @@ FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa4
 ARG GE_SOURCE_COMMIT
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates curl openssh-client \
+    && apt-get install --no-install-recommends -y ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-# The runtime uid needs a passwd entry: OpenSSH refuses a uid without one and Harbor
-# expands `~` on import, so the EC2 lane's ssh and Harbor both need /home/ge.
+# The runtime uid needs a passwd entry and a home: Harbor expands `~` on import.
 RUN groupadd --gid 65532 ge \
     && useradd --uid 65532 --gid 65532 --home-dir /home/ge --create-home \
         --shell /usr/sbin/nologin ge

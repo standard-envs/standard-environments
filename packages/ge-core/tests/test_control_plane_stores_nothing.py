@@ -18,7 +18,7 @@ ROOTS = (
     "services/worker/src/ge_worker",
     "packages/ge-core/src/ge_core",
 )
-HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "OPEN"})
+HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH"})
 GUARDED_ATTRIBUTES = frozenset(
     {
         "bundle_root",
@@ -110,6 +110,19 @@ def unallowed(found: list[Site], entries: list[dict]) -> list[Site]:
     return [site for site in found if not any(_allowed(site, e) for e in entries)]
 
 
+def entry_problems(entry: dict, found: list[Site]) -> list[str]:
+    """What is wrong with one allowlist row: an unknown host, no reason, or a name
+    no site in *found* uses."""
+    problems = []
+    if entry.get("host") not in HOSTS or not entry.get("reason"):
+        problems.append(f"{entry['module']}: host or reason missing")
+    for name in entry["names"]:
+        narrowed = {**entry, "names": [name]}
+        if not any(_allowed(site, narrowed) for site in found):
+            problems.append(f"{entry['module']} {entry.get('function', '')} {name}")
+    return problems
+
+
 def _entries() -> list[dict]:
     """The allowlist rows."""
     return tomllib.loads(ALLOWLIST.read_text())["allow"]
@@ -138,16 +151,28 @@ def test_every_allowlist_entry_is_still_used_and_names_its_host() -> None:
     """A stale entry would quietly admit the next use; every entry must also say
     where it runs and why."""
     found = _control_plane_sites()
-    problems = []
-    for entry in _entries():
-        if entry.get("host") not in HOSTS or not entry.get("reason"):
-            problems.append(f"{entry['module']}: host or reason missing")
-        for name in entry["names"]:
-            narrowed = {**entry, "names": [name]}
-            if not any(_allowed(site, narrowed) for site in found):
-                problems.append(f"{entry['module']} {entry.get('function', '')} {name}")
+    problems = [
+        problem for entry in _entries() for problem in entry_problems(entry, found)
+    ]
 
     assert not problems, "stale or incomplete entries:\n" + "\n".join(problems)
+
+
+def test_no_entry_is_an_open_writer_on_the_host_disk() -> None:
+    """`OPEN` marked a control-plane writer still on the VM's data disk; none is left,
+    and a new one cannot be parked under that name again."""
+    assert "OPEN" not in HOSTS
+    assert [e["module"] for e in _entries() if e.get("host") == "OPEN"] == []
+    parked = {
+        "module": "services/api/src/ge_api/services/new_feature.py",
+        "names": ["tempfile"],
+        "host": "OPEN",
+        "reason": "kept on the data disk for now",
+    }
+    site = Site(parked["module"], "", "tempfile", 1)
+    assert entry_problems(parked, [site]) == [
+        f"{parked['module']}: host or reason missing"
+    ]
 
 
 def test_get_bytes_is_allowed_only_in_test_fixtures() -> None:

@@ -250,7 +250,8 @@ PY
 # shellcheck disable=SC1090
 source "${target_file}"
 instance_connection_name="${GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME:?missing prepared instance}"
-proxy_socket_root="${GE_CLOUD_SQL_PROXY_SOCKET_ROOT:-/tmp/ge-cloud-sql-${UID}}"
+# Short and outside the OS temp folder: libpq refuses socket paths over 103 bytes.
+proxy_socket_root="${GE_CLOUD_SQL_PROXY_SOCKET_ROOT:-${HOME}/.cache/ge-cloud-sql-${UID}}"
 identity_file=".terraform/ge-cloud-sql-proxy.identity"
 umask 077
 install -d -m 700 "${proxy_socket_root}"
@@ -263,6 +264,13 @@ details = os.stat(sys.argv[1])
 if details.st_uid != os.getuid() or stat.S_IMODE(details.st_mode) != 0o700:
     raise SystemExit("proxy socket root must be owned by the current user with mode 0700")
 PY
+# The default root follows HOME; a path libpq cannot use would fail every connection.
+socket_path="$(cd "${proxy_socket_root}" && pwd -P)/${instance_connection_name}/.s.PGSQL.5432"
+socket_bytes="$(printf %s "${socket_path}" | wc -c)"
+if (( socket_bytes > 103 )); then
+  echo "refusing proxy start: the socket path is $((socket_bytes)) bytes and libpq allows 103; set GE_CLOUD_SQL_PROXY_SOCKET_ROOT to a shorter private folder" >&2
+  exit 2
+fi
 printf 'GE_CLOUD_SQL_PROXY_PID=%q\nGE_CLOUD_SQL_PROXY_INSTANCE=%q\nGE_CLOUD_SQL_PROXY_SOCKET_ROOT=%q\n' \
   "$$" "${instance_connection_name}" "$(cd "${proxy_socket_root}" && pwd -P)" >"${identity_file}"
 exec cloud-sql-proxy --unix-socket "$(cd "${proxy_socket_root}" && pwd -P)" --auto-iam-authn "${instance_connection_name}"

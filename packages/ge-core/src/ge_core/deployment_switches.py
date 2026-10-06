@@ -76,6 +76,13 @@ _R = SwitchIntent.REQUIRED
 DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     DeploymentSwitch(
         "core",
+        "skill2env.enabled",
+        "hosted Skill2Env conversion",
+        SwitchIntent.OFF,
+        reason="dedicated images, IAM, and live GCP isolation acceptance are pending",
+    ),
+    DeploymentSwitch(
+        "core",
         "harness_versions_enabled",
         "the harness Version picker and launch-time version freeze",
         _R,
@@ -115,9 +122,19 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "runner.allowed_lanes",
         "the lanes this deployment launches trials on",
         SwitchIntent.PROD_ONLY,
-        reason="dev leaves it unset so every lane runs, docker included; the VM "
-        "runs no trial itself, only Harbor driving EC2 VMs over SSH",
-        prod_value='["gcpbatch","ec2"]',
+        reason="dev leaves it unset so every lane runs, docker included; "
+        "the VM runs no trial itself",
+        prod_value='["gcpbatch"]',
+        on=None,
+    ),
+    DeploymentSwitch(
+        "worker",
+        "serves",
+        "the task queues this worker polls",
+        SwitchIntent.PROD_ONLY,
+        reason="dev leaves it unset so one process serves all three; the VM serves "
+        "no host queue, whose marker, locks and run trees sit on the worker's disk",
+        prod_value='["shared","control"]',
         on=None,
     ),
     DeploymentSwitch(

@@ -315,6 +315,8 @@ async def job_output_reference(
         return None
     snapshot = task_reference_digest(job.output_dir)
     if snapshot is not None:
+        if job.purged_at is not None:
+            return None
         # A CLI import's snapshot exists only in the store; its path names the digest.
         return JobOutputReference(None, default_storage, snapshot)
     local = JobOutputReference(Path(job.output_dir), default_storage)
@@ -334,6 +336,8 @@ async def job_output_reference(
             )
         )
     ).tuples()
+    # Remote tombstones have no phase digests, so retained CAS cannot be opened.
+    # Preserve the existing empty-tree response for a purged remote trial.
     digests = phase_output_digests(job, list(rows))
     phase = next((name for name in phases if digests.get(name)), None)
     if phase is None:

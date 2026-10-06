@@ -3831,7 +3831,7 @@ async def _run_storage_sync(args: argparse.Namespace) -> int:
         [
             store
             async for name, store in configured_content_stores(settings, target)
-            if name != "default"
+            if name != "default" and not name.startswith("protected:")
         ]
         if args.referenced_only
         else []

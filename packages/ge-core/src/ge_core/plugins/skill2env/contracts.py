@@ -26,12 +26,18 @@ GENERATION_KIND = "skill2env_generate"
 DEFAULT_MODEL = "gpt-5.6-sol"
 DEFAULT_EFFORT: Literal["xhigh"] = "xhigh"
 MAX_SOURCE_BYTES = 128 * 1024**2
+MAX_SOURCE_SKILLS = 32
 MAX_UPLOAD_BYTES = 32 * 1024**2
 MAX_SOURCE_FILES = 10_000
 MAX_VARIANTS = 8
 PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
 MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
+# Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
+CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
+MIN_CREATOR_MEMORY_MB = 6
+VALIDATION_CPUS = 2
+VALIDATION_MEMORY_MB = 4096
 DEFAULT_GENERATION_HOSTS = (
     "chatgpt.com",
     "auth.openai.com",
@@ -53,22 +59,34 @@ PASSING_VALIDATION_SUMMARY = MappingProxyType(
         "oracle_exceptions": 0,
         "nop_exceptions": 0,
         "schema_valid": True,
-        "quality_check_passed": True,
+        "quality_check_passed": False,
     }
 )
 
 
-def iter_regular_tree(root: Path) -> Iterator[Path]:
+def creator_memory_limit_mb(memory_mb: int, max_parallel_workers: int) -> int:
+    """Bound each creator while reserving host and network-helper memory."""
+    limit = (memory_mb - CREATOR_MEMORY_RESERVE_MB) // max_parallel_workers
+    if limit < MIN_CREATOR_MEMORY_MB:
+        raise ValueError("insufficient creator memory after host/network reserve")
+    return limit
+
+
+def iter_regular_tree(
+    root: Path, *, max_files: int | None = None, max_bytes: int | None = None
+) -> Iterator[Path]:
     """Yield regular candidate entries while enforcing shared count and byte limits."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError("invalid candidate tree")
+    max_files = MAX_CANDIDATE_FILES if max_files is None else max_files
+    max_bytes = MAX_CANDIDATE_BYTES if max_bytes is None else max_bytes
     count, total = 0, 0
     pending = [root]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
                 count += 1
-                if count > MAX_CANDIDATE_FILES:
+                if count > max_files:
                     raise ValueError("candidate exceeds file count limit")
                 path = Path(entry.path)
                 if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
@@ -80,14 +98,16 @@ def iter_regular_tree(root: Path) -> Iterator[Path]:
                     total += info.st_size
                 else:
                     pending.append(path)
-                if total > MAX_CANDIDATE_BYTES:
+                if total > max_bytes:
                     raise ValueError("candidate exceeds byte limit")
                 yield path
 
 
-def validate_regular_tree(root: Path) -> None:
+def validate_regular_tree(
+    root: Path, *, max_files: int | None = None, max_bytes: int | None = None
+) -> None:
     """Check a candidate tree without accumulating all entries in memory."""
-    for _path in iter_regular_tree(root):
+    for _path in iter_regular_tree(root, max_files=max_files, max_bytes=max_bytes):
         pass
 
 
@@ -97,6 +117,7 @@ class SkillSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     source_kind: Literal["github", "upload", "skillhub"]
     source_url: str | None = None
+    original_source_url: str | None = None
     source_revision: str | None = None
     skill_path: str
     name: str

@@ -1226,13 +1226,19 @@ async def refresh_endpoint(
             )
     await session.flush()
     if refused or unconfirmed:
-        names = ", ".join(sorted(row.gateway_alias for row in refused + unconfirmed))
+        names = ", ".join(sorted(row.display_name for row in refused + unconfirmed))
         raise EndpointRefused(f"the gateway did not confirm {names}; refresh again")
     return endpoint, result
 
 
-#: Gateway registrations in flight per refresh; each targets a distinct alias.
-_GATEWAY_CONCURRENCY = 8
+#: One gateway write at a time: each reloads the pod's whole router, and overlapping
+#: reloads made LiteLLM report saved models as not live (2026-10-05).
+_GATEWAY_CONCURRENCY = 1
+#: A deadline-bound on-read reprobe cannot fit a full catalog one at a time, so it keeps
+#: up to 8 in flight; overlaps there, and across separate refreshes or catalog syncs,
+#: are safe because add_model counts LiteLLM's "saved to the database" 500 as registered
+#: (review, PR 730: a cross-process lock would be new infrastructure).
+_BOUNDED_GATEWAY_CONCURRENCY = 8
 
 
 async def _register_models(
@@ -1245,36 +1251,51 @@ async def _register_models(
 ) -> tuple[list[EndpointModel], list[EndpointModel]]:
     """Register every row, a few at a time; returns the rows the gateway
     refused and the rows whose registration the `deadline` cut short."""
-    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+    gate = asyncio.Semaphore(
+        _GATEWAY_CONCURRENCY if deadline is None else _BOUNDED_GATEWAY_CONCURRENCY
+    )
 
-    async def one(row: EndpointModel) -> None:
+    async def one(row: EndpointModel) -> tuple[str, Exception] | None:
+        """Register each of the row's names; the first that fails, with its error."""
         async with gate:
             for name in _deployment_names(row):
-                await _within(
-                    deadline,
-                    proxy.add_model(
-                        ModelRegistration(
-                            alias=name,
-                            upstream_model=f"openai/{row.model_id}",
-                            api_base=f"{target.base_url}/v1",
-                            api_key=SecretStr(upstream_key) if upstream_key else None,
-                            user_id=endpoint.user_id,
-                            endpoint_id=endpoint.endpoint_id,
-                            sampling=row.sampling or {},
-                        )
-                    ),
-                )
+                try:
+                    await _within(
+                        deadline,
+                        proxy.add_model(
+                            ModelRegistration(
+                                alias=name,
+                                upstream_model=f"openai/{row.model_id}",
+                                api_base=f"{target.base_url}/v1",
+                                api_key=SecretStr(upstream_key)
+                                if upstream_key
+                                else None,
+                                user_id=endpoint.user_id,
+                                endpoint_id=endpoint.endpoint_id,
+                                sampling=row.sampling or {},
+                            )
+                        ),
+                    )
+                except (LiteLlmProxyError, TimeoutError) as exc:
+                    return name, exc
+        return None
 
     outcomes = await asyncio.gather(*(one(row) for row in rows), return_exceptions=True)
     refused: list[EndpointModel] = []
     unconfirmed: list[EndpointModel] = []
     for row, outcome in zip(rows, outcomes, strict=True):
-        if isinstance(outcome, LiteLlmProxyError):
-            refused.append(row)
-        elif isinstance(outcome, TimeoutError):
-            unconfirmed.append(row)
-        elif isinstance(outcome, BaseException):
+        if isinstance(outcome, BaseException):
             raise outcome
+        if outcome is None:
+            continue
+        name, error = outcome
+        if isinstance(error, LiteLlmProxyError):
+            reason = f": {error.detail}" if error.detail else ""
+            logger.warning("gateway refused %s: %s%s", name, error, reason)
+            refused.append(row)
+        else:
+            logger.warning("gateway did not answer for %s in time", name)
+            unconfirmed.append(row)
     return refused, unconfirmed
 
 
@@ -1542,7 +1563,7 @@ async def _register_sampling(
         # refresh, so no run records the stored ones until a refresh re-registers.
         row.disappeared_at = datetime.now(UTC)
         raise EndpointRefused(
-            f"the gateway did not confirm sampling for {row.gateway_alias}; "
+            f"the gateway did not confirm sampling for {row.display_name}; "
             "refresh the endpoint to restore the model"
         )
 

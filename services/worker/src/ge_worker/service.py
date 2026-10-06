@@ -83,6 +83,10 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.gateway_login_models import (
+    ensure_login_model,
+    sweep_stale_login_models,
+)
 from ge_api.services.harness_releases import sync_harness_releases
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
@@ -371,8 +375,7 @@ async def _job_grading_failure_is_retryable(
 
 
 def _byok_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | None:
-    """A user-funded route's canonical (model name, provider) from its row (460),
-    never the job's transient deployment alias."""
+    """A user-funded route's canonical (model name, provider) from its row (460)."""
     if route is None or route.provider is None or route.upstream_model is None:
         return None
     row = litellm_byok_provider(route.provider)
@@ -642,7 +645,6 @@ class JobService:
             key_alias=row.key_alias,
             token_id=row.token_id,
             secret_ref=row.secret_ref,
-            deployment_alias=row.deployment_alias,
         )
 
     async def _gateway_runtime(
@@ -699,14 +701,22 @@ class JobService:
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
-            upstream_api_key = None
             if row.credential_id is not None:
-                upstream_api_key = await resolve_gateway_api_key(
+                if byok_row is None or byok_row.api_base is None:
+                    raise RuntimeError("own-key gateway route names no provider")
+                # The login's entry is written only when its key or price changed.
+                await ensure_login_model(
                     session,
-                    self._services.secrets,
-                    credential_id=row.credential_id,
-                    user_id=job.submitted_by,
-                    admitted_secret_ref=row.credential_secret_ref,
+                    lifecycle,
+                    route=row,
+                    api_base=byok_row.api_base,
+                    api_key=await resolve_gateway_api_key(
+                        session,
+                        self._services.secrets,
+                        credential_id=row.credential_id,
+                        user_id=job.submitted_by,
+                        admitted_secret_ref=row.credential_secret_ref,
+                    ),
                 )
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(
@@ -721,20 +731,6 @@ class JobService:
                         else ()
                     ),
                     deployment_alias=row.deployment_alias,
-                    upstream_model=row.upstream_model,
-                    upstream_api_base=(
-                        byok_row.api_base
-                        if row.credential_id is not None and byok_row is not None
-                        else None
-                    ),
-                    upstream_api_key=upstream_api_key,
-                    credential_id=row.credential_id,
-                    input_cost_per_token=row.input_cost_per_token,
-                    output_cost_per_token=row.output_cost_per_token,
-                    cache_read_input_token_cost=row.cache_read_input_token_cost,
-                    cache_creation_input_token_cost=(
-                        row.cache_creation_input_token_cost
-                    ),
                 )
             )
             if (
@@ -742,7 +738,6 @@ class JobService:
                 or activated.key_alias != row.key_alias
                 or activated.token_id is None
                 or activated.secret_ref != row.secret_ref
-                or activated.deployment_alias != row.deployment_alias
             ):
                 try:
                     await lifecycle.release(activated)
@@ -3269,11 +3264,6 @@ class JobService:
                 gateway_usage=await self._gateway_usage(job),
                 canonical_model_name=byok_identity[0] if byok_identity else None,
                 canonical_model_provider=(byok_identity[1] if byok_identity else None),
-                transient_model_alias=(
-                    job.gateway_route.deployment_alias
-                    if byok_identity and job.gateway_route is not None
-                    else None
-                ),
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
@@ -4758,6 +4748,10 @@ class JobService:
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
+            lifecycle = self._services.gateway_route_lifecycle
+            if lifecycle is not None:
+                # Entries of revoked logins and replaced keys leave the gateway here.
+                await sweep_stale_login_models(session, lifecycle)
             await session.commit()
             return swept
 
@@ -4921,14 +4915,10 @@ class JobService:
                 # holds its slot for the VM's lifetime and never uses docker.
                 # Host lanes are this stack's own machine; the VM ceiling below
                 # is one GCP quota, so it counts every deployment's rows.
-                # A registered lane whose Harbor runs here (ec2 beside a docker
-                # default) draws on the host cap too; only shared lanes skip it.
-                host_remote = [e for e in remote if e in WORKER_LOCAL_ENVIRONMENTS]
-                shared_remote = [e for e in remote if e not in host_remote]
                 running_local = await store.running_count(
                     session,
                     kinds=self._settings.kinds,
-                    environments=[local, *host_remote],
+                    environments=[local],
                     deployment=self.deployment,
                 )
                 cap_local = max(0, self._settings.max_running_jobs - running_local)
@@ -4947,8 +4937,12 @@ class JobService:
                     session, environments=vm_lanes, include_runner_preparation=True
                 )
                 cap_vms = max(0, self._settings.max_concurrent_vms - running_vms)
-                cap_remote = cap_vms if shared_remote else 0
-                # A default lane that starts a VM per job (ec2) is bounded by both caps.
+                # Every registered remote holds a VM: `build_services` registers only
+                # gcpbatch, and `lanes.py` has no shared row with `uses_vm` False. A
+                # lane that holds no VM gets its own cap with its row, not this one.
+                cap_remote = cap_vms if remote else 0
+                # A default lane whose job holds a VM (gcpbatch as the default) claims
+                # through the local branch and is bounded by both caps.
                 local_holds_vm = local in VM_LANES
                 if local_holds_vm:
                     cap_local = min(cap_local, cap_vms)
@@ -4956,7 +4950,7 @@ class JobService:
                     session,
                     running_count=running_local,
                     capacity=cap_local,
-                    environments=[local, *host_remote],
+                    environments=[local],
                 )
                 candidate_job_ids = set(
                     await session.scalars(
@@ -5009,28 +5003,11 @@ class JobService:
                             if local_holds_vm:
                                 cap_vms -= 1
                                 cap_remote = min(cap_remote, cap_vms)
-                    host_lanes = [
-                        e for e in host_remote if e not in VM_LANES or cap_vms > 0
-                    ]
-                    if claimed is None and cap_local > 0 and host_lanes:
-                        claimed = await store.claim(
-                            session,
-                            kinds=claim_kinds,
-                            environments=host_lanes,
-                            job_ids=candidate_job_list,
-                            exclude_job_ids=blocked_job_ids,
-                            deployment=self.deployment,
-                        )
-                        if claimed is not None:
-                            cap_local -= 1
-                            if claimed.environment in VM_LANES:
-                                cap_vms -= 1
-                                cap_remote = min(cap_remote, cap_vms)
                     if claimed is None and cap_remote > 0:
                         claimed = await store.claim(
                             session,
                             kinds=claim_kinds,
-                            environments=shared_remote,
+                            environments=remote,
                             job_ids=candidate_job_list,
                             exclude_job_ids=blocked_job_ids,
                             deployment=self.deployment,

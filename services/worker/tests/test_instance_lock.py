@@ -220,7 +220,9 @@ async def test_an_empty_kind_list_is_refused_before_any_lock(
     assert not (tmp_path / ".worker-locks").exists()
 
 
-def test_only_the_host_and_control_queues_are_locked(tmp_path: Path) -> None:
+def test_only_the_host_queue_is_locked(tmp_path: Path) -> None:
+    """The control queue's one-per-deployment rule is the database lease alone, so
+    only the host queue, whose output trees live on this disk, takes a file lock."""
     from ge_worker.settings import WorkerSettings
 
     temporal = TemporalSettings(local_task_queue="ge-runs-local-beast")
@@ -230,9 +232,86 @@ def test_only_the_host_and_control_queues_are_locked(tmp_path: Path) -> None:
         "host": "ge-runs-local-beast",
         "control": "ge-runs-control",
     }
+    assert worker_main.locked_queues(queues) == ["ge-runs-local-beast"]
     assert worker_main.served_queues(
         WorkerSettings(serves=["shared"]), temporal, tmp_path
     ) == {"shared": "ge-runs"}
+
+
+def test_a_worker_that_serves_no_host_scope_writes_nothing(tmp_path: Path) -> None:
+    """The hosted control plane serves shared and control only: it makes no host
+    queue marker and no lock folder, so it needs no work dir at all."""
+    from ge_worker.settings import WorkerSettings
+
+    work_dir = tmp_path / "never-created"
+    settings = WorkerSettings(serves=["shared", "control"])
+    temporal = TemporalSettings()
+
+    queues = worker_main.served_queues(settings, temporal, work_dir)
+    locks = acquire_instance_locks(work_dir, worker_main.locked_queues(queues))
+
+    assert queues == {"shared": "ge-runs", "control": "ge-runs-control"}
+    assert worker_main.host_queue_for(settings, temporal, work_dir) is None
+    assert locks.paths == {}
+    assert not work_dir.exists()
+
+
+async def test_the_hosted_worker_starts_without_touching_its_work_dir(
+    monkeypatch, tmp_path
+) -> None:
+    """`run` with production's `serves` reaches the database without making the work
+    dir, a queue marker or a lock folder: the control lease is its only exclusion."""
+    from ge_worker.settings import WorkerSettings
+
+    class Stop(Exception):
+        """Raised where the worker first reaches the database, to end the run there."""
+
+    def sessionmaker(_settings):
+        """Stand in for the database connection and stop the worker at that point."""
+        raise Stop
+
+    work_dir = tmp_path / "never-created"
+    monkeypatch.setattr(
+        worker_main,
+        "get_worker_settings",
+        lambda: WorkerSettings(serves=["shared", "control"]),
+    )
+    monkeypatch.setattr(
+        worker_main,
+        "get_settings",
+        lambda: SimpleNamespace(
+            runner_work_dir=work_dir,
+            temporal=TemporalSettings(),
+            job_temporal=TemporalSettings().for_deployment("prod"),
+        ),
+    )
+    monkeypatch.setattr(worker_main, "get_sessionmaker", sessionmaker)
+
+    with pytest.raises(Stop):
+        await worker_main.run()
+
+    assert not work_dir.exists()
+
+
+def test_a_worker_that_serves_the_host_scope_keeps_its_marker_and_lock(
+    tmp_path: Path,
+) -> None:
+    """A laptop or build-box worker still names its host queue from the work dir and
+    refuses a second process on it."""
+    from ge_worker.settings import WorkerSettings
+
+    settings = WorkerSettings(serves=["host"])
+    temporal = TemporalSettings()
+
+    host_queue = worker_main.host_queue_for(settings, temporal, tmp_path)
+    queues = worker_main.served_queues(settings, temporal, tmp_path)
+    held = acquire_instance_locks(tmp_path, worker_main.locked_queues(queues))
+
+    assert host_queue is not None and queues == {"host": host_queue}
+    assert (tmp_path / ".host-queue-id").is_file()
+    with pytest.raises(WorkerAlreadyRunning):
+        acquire_instance_locks(tmp_path, worker_main.locked_queues(queues))
+    held.release()
 
 
 @pytest.mark.parametrize("scope", ["control", "host"])
