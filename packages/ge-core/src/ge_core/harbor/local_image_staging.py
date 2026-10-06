@@ -4,6 +4,8 @@ before Harbor starts, so a bare `docker_image` tag never falls back to Docker Hu
 from __future__ import annotations
 
 import json
+import logging
+import platform as _platform
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -19,10 +21,134 @@ from ge_core.models.sandbox_images import (
 )
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
+logger = logging.getLogger(__name__)
 
 
 class LocalImageUnavailable(RuntimeError):
     """The daemon lacks a frozen image and it could not be staged from the registry."""
+
+
+class ImagePlatformUnavailable(LocalImageUnavailable):
+    """The image has no platform this host can run, natively or under emulation."""
+
+
+_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "x86-64": "amd64"}
+
+
+def _os_arch(os_name: str, arch: str) -> str:
+    return f"{os_name.lower()}/{_ARCH.get(arch.lower(), arch.lower())}"
+
+
+def host_platform() -> str:
+    """The platform the local daemon builds and runs natively (`linux/arm64` on
+    Apple Silicon, where Docker's VM is Linux on the host's architecture)."""
+    return _os_arch("linux", _platform.machine() or "x86_64")
+
+
+def manifest_platforms(raw: str) -> list[str] | None:
+    """The `os/arch` of every image in an OCI index or manifest list, leaving out
+    attestation entries (`unknown/unknown`); None when it is not an index."""
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return None
+    manifests = document.get("manifests") if isinstance(document, dict) else None
+    if not isinstance(manifests, list):
+        return None
+    found: list[str] = []
+    for entry in manifests:
+        info = entry.get("platform") if isinstance(entry, dict) else None
+        if not isinstance(info, dict):
+            continue
+        os_name, arch = str(info.get("os", "")), str(info.get("architecture", ""))
+        if not os_name or not arch or "unknown" in (os_name, arch):
+            continue
+        found.append(_os_arch(os_name, arch))
+    return list(dict.fromkeys(found))
+
+
+def emulated_platforms(buildx_inspect: str) -> set[str]:
+    """The platforms the daemon's builder lists as runnable (native and emulated),
+    from the `Platforms:` line of `docker buildx inspect`."""
+    for line in buildx_inspect.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "Platforms":
+            return {
+                "/".join(item.strip().rstrip("*").split("/")[:2])
+                for item in value.split(",")
+                if "/" in item
+            }
+    return set()
+
+
+def choose_platform(
+    ref: str, available: Sequence[str], host: str, runnable: set[str]
+) -> tuple[str, bool]:
+    """The platform to use for `ref` and whether it needs emulation: the host's own
+    when the manifest carries it, else a manifest platform the host can emulate."""
+    if host in available:
+        return host, False
+    for candidate in available:
+        if candidate in runnable:
+            return candidate, True
+    raise ImagePlatformUnavailable(
+        f"image {ref} is available for {', '.join(available) or 'no usable platform'} "
+        f"only; this host is {host} and cannot run it"
+        + (
+            f" (emulation available for: {', '.join(sorted(runnable))})"
+            if runnable
+            else " (no emulation is enabled; turn on Rosetta or QEMU in Docker Desktop)"
+        )
+    )
+
+
+def emulation_notice(ref: str, platform: str, host: str) -> str:
+    return (
+        f"image {ref} is {platform} only; running under emulation on {host}"
+    )
+
+
+def _runnable(*, run: Runner) -> set[str]:
+    out = _run(["docker", "buildx", "inspect"], run=run, timeout=60)
+    return emulated_platforms(out.stdout) if out.returncode == 0 else set()
+
+
+def _target_platform(
+    remote: str, client: list[str], host: str, *, run: Runner
+) -> str | None:
+    """The platform to pull `remote` for, decided from its manifest. A central
+    image on the central platform's own host needs no lookup; an image whose
+    manifest is a single image (no index) is pulled as published (None)."""
+    if host == CENTRAL_REGISTRY_PLATFORM:
+        return CENTRAL_REGISTRY_PLATFORM
+    inspected = _run([*client, "manifest", "inspect", remote], run=run, timeout=120)
+    if inspected.returncode != 0:
+        detail = (inspected.stderr or inspected.stdout).strip()
+        raise LocalImageUnavailable(f"reading the manifest of {remote} failed: {detail}")
+    available = manifest_platforms(inspected.stdout)
+    if available is None:
+        return None
+    chosen, emulated = choose_platform(
+        remote, available, host, _runnable(run=run) if host not in available else set()
+    )
+    if emulated:
+        logger.warning(emulation_notice(remote, chosen, host))
+    return chosen
+
+
+def local_image_platforms(
+    refs: Sequence[str], *, run: Runner = subprocess.run, host: str | None = None
+) -> dict[str, str]:
+    """`ref -> os/arch` for each staged image whose platform is not the host's, so
+    a build or run step can name it. Native and unreadable images are left out."""
+    host = host or host_platform()
+    found: dict[str, str] = {}
+    for ref in dict.fromkeys(refs):
+        out = _inspect(ref, run=run)
+        local = out.stdout.strip().partition(" ")[0]
+        if out.returncode == 0 and local and local != host:
+            found[ref] = local
+    return found
 
 
 def _verb(argv: Sequence[str]) -> str:
@@ -88,9 +214,13 @@ def _inspect(local: str, *, run: Runner) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _carries(inspected: subprocess.CompletedProcess[str], remote: str) -> bool:
-    """Whether an inspect result is `remote`'s exact repository@digest for the
-    runner platform; Docker may record docker.io under a familiar name."""
+def _carries(
+    inspected: subprocess.CompletedProcess[str],
+    remote: str,
+    ok_platform: Callable[[str], bool] = lambda p: p == CENTRAL_REGISTRY_PLATFORM,
+) -> bool:
+    """Whether an inspect result is `remote`'s exact repository@digest for a
+    platform `ok_platform` accepts; Docker may record docker.io under a familiar name."""
     platform, _, recorded = inspected.stdout.strip().partition(" ")
     try:
         carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
@@ -99,15 +229,20 @@ def _carries(inspected: subprocess.CompletedProcess[str], remote: str) -> bool:
         return False
     return (
         inspected.returncode == 0
-        and platform == CENTRAL_REGISTRY_PLATFORM
+        and ok_platform(platform)
         and wanted in carried
     )
 
 
-def _present(local: str, remote: str, *, run: Runner) -> bool:
-    """The local tag already is the frozen `repository@digest`, for the runner
-    platform; the pinned environment starts that exact reference."""
-    return _carries(_inspect(local, run=run), remote)
+def _present(local: str, remote: str, *, run: Runner, host: str) -> bool:
+    """The local tag already is the frozen `repository@digest`, for the host's
+    platform or one it emulates; the pinned environment starts that exact reference."""
+    inspected = _inspect(local, run=run)
+    if host == CENTRAL_REGISTRY_PLATFORM:
+        return _carries(inspected, remote)
+    if _carries(inspected, remote, lambda p: p == host):
+        return True
+    return _carries(inspected, remote, lambda p: p in _runnable(run=run))
 
 
 def _is_central(remote: str, repository: str) -> bool:
@@ -124,11 +259,18 @@ def _is_central(remote: str, repository: str) -> bool:
     return False
 
 
-def _verify_pulled(local: str, remote: str, *, run: Runner) -> None:
+def _verify_pulled(
+    local: str, remote: str, platform: str | None, *, run: Runner, host: str
+) -> None:
     """Fail closed unless `local` is now `remote`'s exact repository@digest,
-    for the runner platform."""
+    for the platform it was pulled for."""
     inspected = _inspect(local, run=run)
-    if not _carries(inspected, remote):
+    if platform is None:
+        runnable = _runnable(run=run)
+        accept = lambda p: p == host or p in runnable  # noqa: E731
+    else:
+        accept = lambda p: p == platform  # noqa: E731
+    if not _carries(inspected, remote, accept):
         found = inspected.stdout.strip() or inspected.stderr.strip()
         raise LocalImageUnavailable(
             f"{local}: pulled image does not carry {remote} ({found})"
@@ -142,14 +284,18 @@ def stage_local_images(
     repository: str = CENTRAL_REPOSITORY,
     registry_host: str | None = None,
     registry_token_path: str | None = None,
+    host: str | None = None,
 ) -> list[str]:
     """Pull and tag every `local -> registry@digest` pair the daemon lacks; a
-    non-central pull is verified against its digest before Harbor sees it."""
+    non-central pull is verified against its digest before Harbor sees it. Each
+    image is pulled for its host's platform, or one the host emulates when the
+    manifest has none native; an image the host cannot run is refused by name."""
+    host = host or host_platform()
     central = {remote: _is_central(remote, repository) for remote in images.values()}
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
-        if not _present(local, remote, run=run)
+        if not _present(local, remote, run=run, host=host)
     ]
     if not wanted:
         return []
@@ -168,13 +314,13 @@ def stage_local_images(
         for local, remote in wanted:
             # The worker's registry token is for the central repository only.
             client = docker if central[remote] else ["docker"]
+            platform = _target_platform(remote, client, host, run=run)
             pulled = _run(
                 [
                     *client,
                     "pull",
                     "--quiet",
-                    "--platform",
-                    CENTRAL_REGISTRY_PLATFORM,
+                    *(["--platform", platform] if platform else []),
                     remote,
                 ],
                 run=run,
@@ -193,7 +339,7 @@ def stage_local_images(
                         f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
                     )
             if not central[remote]:
-                _verify_pulled(local, remote, run=run)
+                _verify_pulled(local, remote, platform, run=run, host=host)
             staged.append(local)
     return staged
 
@@ -204,4 +350,13 @@ def frozen_images(environment_kwargs: Mapping[str, Any]) -> dict[str, str]:
     return {str(k): str(v) for k, v in images.items()}
 
 
-__all__ = ["LocalImageUnavailable", "frozen_images", "stage_local_images"]
+__all__ = [
+    "ImagePlatformUnavailable",
+    "LocalImageUnavailable",
+    "choose_platform",
+    "frozen_images",
+    "host_platform",
+    "local_image_platforms",
+    "manifest_platforms",
+    "stage_local_images",
+]

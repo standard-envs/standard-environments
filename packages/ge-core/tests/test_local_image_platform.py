@@ -1,0 +1,245 @@
+"""The local Docker lane runs an amd64-only registry image on an arm64 host by
+naming the platform the manifest has, at staging, build and run; it never
+hard-codes one and refuses an image the host cannot run."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+from test_image_sources import source_task
+from test_source_approval import BASE, approve
+
+from ge_core.harbor import image_build
+from ge_core.harbor.image_build import TaskImageBuilder, TaskImageBuildError
+from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.local_image_staging import (
+    ImagePlatformUnavailable,
+    LocalImageUnavailable,
+    choose_platform,
+    emulated_platforms,
+    local_image_platforms,
+    manifest_platforms,
+    stage_local_images,
+)
+from ge_core.harbor.pinned_environment import pin_overlay
+
+REPO = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+DIGEST = "sha256:6128f15e1e8da83f26c9a407e647ae20e7f6e0a47dd60ac8353bfc70363eeea5"
+REMOTE = f"{REPO}/apex-agents-v1.1-grader@{DIGEST}"
+LOCAL = "apex-agents-v1.1-grader:1"
+ARM = "linux/arm64"
+
+
+def _index(*platforms: tuple[str, str]) -> str:
+    return json.dumps(
+        {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {"platform": {"os": os_name, "architecture": arch}}
+                for os_name, arch in platforms
+            ],
+        }
+    )
+
+
+AMD64_ONLY = _index(("linux", "amd64"), ("unknown", "unknown"))
+MULTI_ARCH = _index(("linux", "amd64"), ("linux", "arm64"), ("unknown", "unknown"))
+BUILDX_WITH_AMD64 = "Name: x\nPlatforms: linux/arm64, linux/amd64*, linux/amd64/v2\n"
+BUILDX_NATIVE_ONLY = "Name: x\nPlatforms: linux/arm64\n"
+
+
+class _Docker:
+    """Fake daemon on an arm64 host: serves `manifest`, `buildx inspect`, pull."""
+
+    def __init__(self, manifest: str, buildx: str = BUILDX_WITH_AMD64) -> None:
+        self.manifest, self.buildx = manifest, buildx
+        self.calls: list[list[str]] = []
+        self.local: str | None = None
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        words = [a for a in argv[1:] if a not in ("--config",)]
+        if argv[1] == "--config":
+            words = argv[3:]
+        verb = words[0]
+        if verb == "image":
+            if self.local is None:
+                return subprocess.CompletedProcess(argv, 1, "", "No such image")
+            return subprocess.CompletedProcess(
+                argv, 0, f'{self.local} ["{REMOTE}"]\n', ""
+            )
+        if verb == "manifest":
+            return subprocess.CompletedProcess(argv, 0, self.manifest, "")
+        if verb == "buildx":
+            return subprocess.CompletedProcess(argv, 0, self.buildx, "")
+        if verb == "pull":
+            if "--platform" in words:
+                self.local = words[words.index("--platform") + 1]
+            else:
+                self.local = ARM
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def pull(self) -> list[str]:
+        return next(c for c in self.calls if "pull" in c)
+
+
+def test_manifest_platforms_skip_attestations_and_single_images() -> None:
+    assert manifest_platforms(AMD64_ONLY) == ["linux/amd64"]
+    assert manifest_platforms(MULTI_ARCH) == ["linux/amd64", "linux/arm64"]
+    assert manifest_platforms('{"config": {}}') is None
+    assert manifest_platforms("not json") is None
+    assert emulated_platforms(BUILDX_WITH_AMD64) == {"linux/arm64", "linux/amd64"}
+
+
+def test_choice_prefers_native_then_an_emulated_manifest_platform() -> None:
+    both = {"linux/arm64", "linux/amd64"}
+    assert choose_platform("r", ["linux/amd64", ARM], ARM, both) == (ARM, False)
+    assert choose_platform("r", ["linux/amd64"], ARM, both) == ("linux/amd64", True)
+    # decided from the manifest, not hard-coded: an arm64-only image on amd64
+    assert choose_platform("r", [ARM], "linux/amd64", both) == (ARM, True)
+
+
+def test_amd64_only_index_on_arm64_stages_with_the_platform_set(caplog) -> None:
+    docker = _Docker(AMD64_ONLY)
+    with caplog.at_level("WARNING"):
+        staged = stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
+    assert staged == [LOCAL]
+    pull = docker.pull()
+    assert pull[pull.index("--platform") + 1] == "linux/amd64"
+    assert "linux/amd64 only; running under emulation on linux/arm64" in caplog.text
+    # staged once; the next start sees the emulated image as present
+    assert stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM) == []
+
+
+def test_multi_arch_image_keeps_the_native_platform() -> None:
+    docker = _Docker(MULTI_ARCH)
+    stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
+    pull = docker.pull()
+    assert pull[pull.index("--platform") + 1] == ARM
+    assert not any(c[1:3] == ["buildx", "inspect"] for c in docker.calls)
+
+
+def test_an_image_with_no_usable_platform_fails_by_name() -> None:
+    docker = _Docker(_index(("linux", "s390x")))
+    with pytest.raises(ImagePlatformUnavailable, match="s390x only; this host is linux/arm64"):
+        stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
+    assert not any("pull" in c for c in docker.calls)
+    assert issubclass(ImagePlatformUnavailable, LocalImageUnavailable)
+
+
+def test_a_host_without_emulation_gets_an_actionable_error() -> None:
+    docker = _Docker(AMD64_ONLY, buildx=BUILDX_NATIVE_ONLY)
+    with pytest.raises(ImagePlatformUnavailable, match="Rosetta|emulation"):
+        stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
+
+
+def test_local_image_platforms_lists_only_non_native_images() -> None:
+    docker = _Docker(AMD64_ONLY)
+    docker.local = "linux/amd64"
+    assert local_image_platforms([REMOTE], run=docker, host=ARM) == {
+        REMOTE: "linux/amd64"
+    }
+    assert local_image_platforms([REMOTE], run=docker, host="linux/amd64") == {}
+
+
+SERVICES = {
+    "main": {"image": LOCAL},
+    "grader": {"build": {"context": "."}},
+    "plain": {"image": "other:1"},
+}
+
+
+def test_overlay_sets_platform_on_services_that_run_or_build_an_emulated_image() -> None:
+    aliases = {LOCAL: REMOTE}
+    overlay = pin_overlay(aliases, SERVICES, {REMOTE: "linux/amd64"})["services"]
+    assert overlay["main"] == {"image": REMOTE, "platform": "linux/amd64"}
+    assert overlay["grader"]["platform"] == "linux/amd64"
+    assert "docker-image://" + REMOTE in json.dumps(overlay["grader"])
+    assert "plain" not in overlay
+
+
+def test_overlay_leaves_native_images_without_a_platform() -> None:
+    overlay = pin_overlay({LOCAL: REMOTE}, SERVICES, {})["services"]
+    assert "platform" not in overlay["main"] and "platform" not in overlay["grader"]
+
+
+def test_overlay_pins_the_platform_of_a_prebuilt_service_already_at_the_digest() -> None:
+    overlay = pin_overlay({LOCAL: REMOTE}, {"main": {"image": REMOTE}}, {REMOTE: "linux/amd64"})
+    assert overlay == {"services": {"main": {"platform": "linux/amd64"}}}
+
+
+def test_a_service_needing_two_platforms_is_refused() -> None:
+    other = f"{REPO}/other@sha256:{'c' * 64}"
+    with pytest.raises(ImagePlatformUnavailable, match="different platforms"):
+        pin_overlay(
+            {LOCAL: REMOTE, "o:1": other},
+            {"grader": {"build": {"context": "."}}},
+            {REMOTE: "linux/amd64", other: ARM},
+        )
+
+
+# ---- source builds (BuildKit) ----------------------------------------------------------
+async def _build(tmp_path, monkeypatch, host: str, manifest: str, buildx=BUILDX_WITH_AMD64):
+    root = source_task(tmp_path / "task", approved=False)
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    monkeypatch.setattr(image_build, "host_platform", lambda: host)
+    calls: list[tuple[str, ...]] = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        if args[:3] == ("buildx", "imagetools", "inspect"):
+            return manifest
+        if args[:2] == ("buildx", "inspect"):
+            return buildx
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            name = args[-1].removesuffix("-proxy").removesuffix("-netns")
+            return json.dumps({name + "-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        await builder.build(10)
+    finally:
+        await builder.close()
+    return calls
+
+
+def _build_call(calls):
+    return next(c for c in calls if c[:2] == ("buildx", "build"))
+
+
+@pytest.mark.asyncio
+async def test_amd64_only_base_builds_with_platform_on_arm64(tmp_path, monkeypatch):
+    calls = await _build(tmp_path, monkeypatch, ARM, AMD64_ONLY)
+    call = _build_call(calls)
+    assert call[call.index("--platform") + 1] == "linux/amd64"
+
+
+@pytest.mark.asyncio
+async def test_multi_arch_base_builds_natively_on_arm64(tmp_path, monkeypatch):
+    calls = await _build(tmp_path, monkeypatch, ARM, MULTI_ARCH)
+    assert "--platform" not in _build_call(calls)
+
+
+@pytest.mark.asyncio
+async def test_amd64_host_makes_no_platform_lookup(tmp_path, monkeypatch):
+    calls = await _build(tmp_path, monkeypatch, "linux/amd64", AMD64_ONLY)
+    assert "--platform" not in _build_call(calls)
+    assert not any(c[:3] == ("buildx", "imagetools", "inspect") for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_base_with_no_usable_platform_fails_the_build_by_name(tmp_path, monkeypatch):
+    with pytest.raises(TaskImageBuildError, match="cannot run it"):
+        await _build(tmp_path, monkeypatch, ARM, _index(("linux", "s390x")))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
@@ -15,6 +16,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_core.harbor.image_sources import ImageRecipe, ImageSourceError, ImageSources
+from ge_core.harbor.local_image_staging import (
+    ImagePlatformUnavailable,
+    choose_platform,
+    emulated_platforms,
+    emulation_notice,
+    host_platform,
+    manifest_platforms,
+)
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.source_approval import (
     approved_mirrors,
@@ -32,7 +41,10 @@ from ge_core.harbor.source_network import (
     read_build_network_policy,
     registry_fetch_policy,
 )
+from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.scrubber import scrub
+
+_LOG = logging.getLogger(__name__)
 
 BUILDKIT_IMAGE = (
     "moby/buildkit@sha256:"
@@ -155,7 +167,11 @@ class TaskImageBuilder:
                 environment = await build_client_environment(
                     self.root, getattr(self, "registry_hosts", ())
                 )
-                if args[:2] == ("buildx", "build"):
+                if args[:2] == ("buildx", "build") or args[:3] == (
+                    "buildx",
+                    "imagetools",
+                    "inspect",
+                ):
                     refresh_channel_registry_auth(
                         self.root,
                         getattr(self, "registry_token_path", None),
@@ -306,6 +322,50 @@ class TaskImageBuilder:
                 images[key.split("/", 1)[1]] = self.images[key]
         return images
 
+    async def _dependency_platform(self, recipe: ImageRecipe) -> str | None:
+        """On a host that is not the central registry's platform, the platform an
+        approved registry image the recipe builds from needs, decided from its
+        manifest: None when every image has the host's own platform (or the host
+        is the central platform, where nothing changes), else one platform the
+        host emulates. An unreadable manifest leaves BuildKit's own choice."""
+        host = host_platform()
+        if host == CENTRAL_REGISTRY_PLATFORM:
+            return None
+        refs = {
+            ref
+            for dep in recipe.dependencies
+            if (ref := self.registry_images.get(dep))
+            or (dep in self.registry_images.values() and (ref := dep))
+        }
+        chosen: set[str] = set()
+        runnable: set[str] | None = None
+        for ref in sorted(refs):
+            try:
+                raw = await self.command(
+                    "buildx", "imagetools", "inspect", "--raw", ref, timeout=120
+                )
+            except TaskImageBuildError:
+                continue
+            available = manifest_platforms(raw)
+            if available is None or host in available:
+                continue
+            if runnable is None:
+                runnable = emulated_platforms(
+                    await self.command("buildx", "inspect", self.name)
+                )
+            try:
+                platform, _ = choose_platform(ref, available, host, runnable)
+            except ImagePlatformUnavailable as exc:
+                raise TaskImageBuildError(f"{self.role}: {exc}") from exc
+            _LOG.warning(emulation_notice(ref, platform, host))
+            chosen.add(platform)
+        if len(chosen) > 1:
+            raise TaskImageBuildError(
+                f"{self.role}: recipe {recipe.key} builds from images for different "
+                f"platforms ({', '.join(sorted(chosen))}); one host cannot build them together"
+            )
+        return next(iter(chosen), None)
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = self.root / recipe.key.replace("/", "-")
@@ -368,8 +428,9 @@ class TaskImageBuilder:
             args.extend(["--build-arg", f"{key}={value}"])
         if recipe.target:
             args.extend(["--target", recipe.target])
-        if recipe.platform:
-            args.extend(["--platform", recipe.platform])
+        platform = recipe.platform or await self._dependency_platform(recipe)
+        if platform:
+            args.extend(["--platform", platform])
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:

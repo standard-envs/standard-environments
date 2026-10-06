@@ -3,7 +3,9 @@ pinned to its digest so a tag moved in the shared daemon is never read."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,6 +14,15 @@ from typing import Any
 from harbor.environments.base import ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
+
+from ge_core.harbor.local_image_staging import (
+    ImagePlatformUnavailable,
+    emulation_notice,
+    host_platform,
+    local_image_platforms,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def effective_services(output: str) -> dict[str, Any]:
@@ -67,11 +78,31 @@ def _image_mounts(service: Mapping[str, Any], tags: Mapping[str, str]) -> list[A
     ]
 
 
+def _service_platform(
+    name: str, refs: set[str], platforms: Mapping[str, str]
+) -> str | None:
+    """The one non-native platform the images a service builds from or runs need.
+    Compose's `platform` sets both the build and the run platform."""
+    needed = {platforms[ref] for ref in refs if ref in platforms}
+    if len(needed) > 1:
+        raise ImagePlatformUnavailable(
+            f"service {name} uses images for different platforms "
+            f"({', '.join(sorted(needed))}); one host cannot run them together"
+        )
+    return next(iter(needed), None)
+
+
 def pin_overlay(
-    aliases: Mapping[str, str], services: Mapping[str, Any]
+    aliases: Mapping[str, str],
+    services: Mapping[str, Any],
+    platforms: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """A Compose overlay over Compose's own resolved *services*: each alias becomes
-    its digest as a build context, a service image and an image mount."""
+    its digest as a build context, a service image and an image mount. *platforms*
+    (`digest ref -> os/arch`, non-native only) sets each service's `platform` so an
+    emulated image builds and runs for the platform it has."""
+    platforms = platforms or {}
+    refs = set(aliases.values())
     declared = {
         name: service for name, service in services.items() if isinstance(service, dict)
     }
@@ -94,6 +125,12 @@ def pin_overlay(
             pin["image"] = tags[image]
         if mounts := _image_mounts(service, tags):
             pin["volumes"] = mounts
+        used = {image} if isinstance(image, str) and image in refs else set()
+        used |= {ref for ref in ([pin["image"]] if "image" in pin else [])}
+        for context in pin.get("build", {}).get("additional_contexts", {}).values():
+            used.add(context.removeprefix(_IMAGE_CONTEXT))
+        if platform := _service_platform(name, used, platforms):
+            pin["platform"] = platform
         if pin:
             pinned[name] = pin
     return {"services": pinned} if pinned else {}
@@ -129,8 +166,13 @@ class PinnedDockerEnvironment(DockerEnvironment):
             resolved = await super()._run_docker_compose_command(
                 ["config", "--format", "json"], timeout_sec=120
             )
+            platforms = await asyncio.to_thread(
+                local_image_platforms, list(self._aliases.values())
+            )
+            for ref, platform in platforms.items():
+                logger.warning(emulation_notice(ref, platform, host_platform()))
             overlay = pin_overlay(
-                self._aliases, effective_services(resolved.stdout or "")
+                self._aliases, effective_services(resolved.stdout or ""), platforms
             )
             if overlay:
                 role = self.environment_dir.name
