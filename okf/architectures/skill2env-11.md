@@ -8,8 +8,8 @@ sources:
   - resource: "web/src/app/(app)/tasks/[id]/workbench.tsx"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-04T18:17:49Z"
-  method: "Read Workbench, history, sharing pagination and client status contracts against code; 335 UI tests passed across 11 files with one worker. The 11 new regressions failed against the original history component and passed unchanged after the fixes. An initial concurrent run timed out in the unchanged sharing-cap test; its isolated rerun passed. Full TypeScript and touched ESLint passed. Browser conversion/trial and hosted acceptance are separate gates."
+  at: "2026-10-06T16:49:07Z"
+  method: "Read the current portfolio, Workbench, history and client contracts after rebasing on merged #687; 76 scoped UI and 264 artifact/migration tests passed. All 11 second-wave regressions fail against the pre-fix component and pass unchanged after. Frozen web dependencies, TypeScript, touched ESLint, Ruff and mypy passed. Live browser checks used the prior retained conversion in an isolated database copy; no new trial or hosted acceptance is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -48,3 +48,9 @@ Workbench terminal transitions refresh the retained verifier cache, including a 
 The current review validation uses rendered components, real query caches and mocked API responses. It proves progress, error/retry, pagination and deletion behavior in those tests; it does not provide a new browser conversion/trial or hosted acceptance result.
 
 The configuration client validates the server defaults and compressed upload limit instead of supplying its own values.
+
+## Validation on 2026-10-06
+
+The browser opened the initially collapsed portfolio panel for a retained generated task, displayed the NVIDIA Research credit, selected its exact version for an owned benchmark, and received the successful append response. Sharing explicitly selected one completed trial, remained private pending review, and was withdrawn. A server-issued deletion preview named the selected run; choosing Keep runs preserved it. Opening the exact run displayed its retained transcript, all five Harbor reward dimensions, and three declared outputs.
+
+The local database copy required its old fixture schema to be brought into the current model shape. This browser check does not validate a production migration or launch a new conversion or solver trial. Fresh disposable-VM acceptance remains pending.
