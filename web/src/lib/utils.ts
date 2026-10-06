@@ -35,6 +35,7 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
+/** Formats `value` in `timeZone` (default: the viewer's own) on a 24-hour clock. */
 function viewerFormat(
   value: string,
   options: Intl.DateTimeFormatOptions,
