@@ -44,7 +44,6 @@ class _Lifecycle:
             key_alias=f"ge-job-{request.job_id}",
             token_id="tok",
             secret_ref=self.secret_ref(request.job_id),
-            deployment_alias=request.deployment_alias,
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:

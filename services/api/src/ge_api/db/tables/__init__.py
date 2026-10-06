@@ -73,7 +73,7 @@ from ge_api.db.tables.diagnostics import (
     HintCurveSummary,
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
-from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -240,6 +240,7 @@ __all__ = [
     "JobEnv",
     "JobLogRedactionContext",
     "JobLogRedactionCredential",
+    "GatewayLoginModel",
     "JobGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",

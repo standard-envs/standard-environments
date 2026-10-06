@@ -31,6 +31,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import (
     DraftRevisionRun,
@@ -85,6 +86,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -429,8 +431,8 @@ async def _with_deepseek_byok(
 async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
     client, api_app, session, task, tmp_path, provider: str, provider_model_id: str
 ) -> None:
-    """Whatever gateway name submit stores for a key-funded run, the runner's
-    channel check takes it: red while the two held separate lists of shapes."""
+    """The runner's channel check takes the model submit stores for an own-key
+    run; jobs 7cb0f728 and 4f6bacfe failed there on a per-job nickname."""
     from ge_core.adapters.local_runner import LocalHarborRunner
     from ge_core.ports.gateway_route import GatewayRuntime
     from ge_core.ports.runner import JobSpec
@@ -465,7 +467,10 @@ async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
     )
     channel, gateway_model = LocalHarborRunner._gateway_delivery(spec)
     assert channel is not None
-    assert gateway_model == route.model == route.deployment_alias
+    assert gateway_model == route.model == provider_model_id
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, route.upstream_model
+    )
 
 
 async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
@@ -497,7 +502,11 @@ async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     assert route.provider is CredentialProvider.DEEPSEEK
     assert route.credential_id == credential.credential_id
     assert route.upstream_model == "deepseek/deepseek-flash"
-    assert route.deployment_alias == route.model == f"ge-ci-{route.job_id.hex}"
+    # The job carries the real model; the login's gateway entry is named apart.
+    assert route.model == "deepseek/deepseek-flash"
+    assert route.deployment_alias == login_deployment_alias(
+        credential.credential_id, "deepseek/deepseek-flash"
+    )
     assert route.input_cost_per_token == pytest.approx(0.30e-6)
     assert route.output_cost_per_token == pytest.approx(1.20e-6)
     assert route.cache_read_input_token_cost is None
@@ -5898,7 +5907,10 @@ async def test_cheaperinference_replay_rehydrates_after_the_active_job_terminali
     assert rerun_id != first_id
     rerun_route = await session.get(JobGatewayRoute, rerun_id)
     assert rerun_route is not None
-    assert rerun_route.deployment_alias != first_route.deployment_alias
+    # Both runs are served from the login's one entry and name the real model.
+    assert rerun_route.deployment_alias == first_route.deployment_alias
+    assert rerun_route.model == first_route.model
+    assert not rerun_route.model.startswith("ge-")
     assert rerun_route.catalog_observed_at is not None
     assert len(catalog_calls) == 2
 
@@ -8680,3 +8692,60 @@ async def test_a_claude_oauth_launch_is_admitted_from_its_unversioned_list(
     )
 
     assert response.status_code == 202, response.text
+
+
+async def _own_key_group(client, session, credential, *, key: str):
+    """Submit a two-task Local Docker group on the submitter's DeepSeek key."""
+    from run_groups_api_support import _benchmark
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    response = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(task.task_id) for task in tasks],
+            },
+            "idempotency_key": key,
+            "run": {
+                "targets": [
+                    {"harness": "goose", "provider_model_id": "deepseek/deepseek-flash"}
+                ],
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+                "sandbox": {"provider": "docker"},
+            },
+        },
+        headers=as_user("dev-contributor"),
+    )
+    return response, tasks
+
+
+async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Every child names the real model and shares the login's one gateway
+    entry; one nickname per job made the group's children disagree (PR 733)."""
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+
+    response, tasks = await _own_key_group(
+        client, session, credential, key="own-key-two-tasks"
+    )
+
+    assert response.status_code == 202, response.text
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
+            .options(selectinload(JobSubmission.gateway_route))
+        )
+    )
+    assert len(jobs) == 2
+    assert {job.harbor_job_config["agents"][0]["model_name"] for job in jobs} == {
+        "openai/deepseek/deepseek-flash"
+    }
+    assert {job.gateway_route.model for job in jobs} == {"deepseek/deepseek-flash"}
+    assert {job.gateway_route.deployment_alias for job in jobs} == {
+        login_deployment_alias(credential.credential_id, "deepseek/deepseek-flash")
+    }

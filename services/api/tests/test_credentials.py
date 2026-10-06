@@ -52,6 +52,7 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.models.user import Role
 from ge_core.ports.runner import RunStatus
@@ -1357,16 +1358,19 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
         salt="ci-active-revocation",
     )
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential.credential_id, "openai/gpt-4.1-nano")
     job = JobSubmission(
         job_id=job_id,
         submitted_by=users["contributor"],
         status=RunStatus.RUNNING,
-        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
         gateway_route=JobGatewayRoute(
             gateway_id="https://gateway.test",
             key_alias=f"ge-job-{job_id}",
-            model=alias,
+            model=model,
             max_budget_usd=1.0,
             token_id=f"gateway-token-{job_id}",
             secret_ref=secret_store.reference_for(
@@ -1434,7 +1438,8 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
         credential_id = credential.credential_id
 
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential_id, "openai/gpt-4.1-nano")
     try:
         async with factory() as submitter:
             await lock_credential_admission_scope(
@@ -1446,12 +1451,12 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
                     submitted_by=user_id,
                     status=RunStatus.PENDING,
                     harbor_job_config={
-                        "agents": [{"name": "goose", "model_name": alias}]
+                        "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
                     },
                     gateway_route=JobGatewayRoute(
                         gateway_id="https://gateway.test",
                         key_alias=f"ge-job-{job_id}",
-                        model=alias,
+                        model=model,
                         max_budget_usd=1.0,
                         token_id=f"gateway-token-{job_id}",
                         secret_ref=store.reference_for(
@@ -1832,17 +1837,20 @@ async def test_cheaperinference_route_requires_a_complete_price_snapshot(
         salt="ci-complete-price",
     )
     job_id = uuid4()
-    alias = f"ge-ci-{job_id.hex}"
+    model = "cheaperinference/gpt-4.1-nano"
+    alias = login_deployment_alias(credential.credential_id, "openai/gpt-4.1-nano")
     session.add(
         JobSubmission(
             job_id=job_id,
             submitted_by=users["contributor"],
             status=RunStatus.PENDING,
-            harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+            harbor_job_config={
+                "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+            },
             gateway_route=JobGatewayRoute(
                 gateway_id="https://gateway.test",
                 key_alias=f"ge-job-{job_id}",
-                model=alias,
+                model=model,
                 max_budget_usd=1.0,
                 secret_ref=secret_store.reference_for(
                     f"gateway:https://gateway.test:{job_id}"

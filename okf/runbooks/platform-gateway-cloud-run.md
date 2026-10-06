@@ -22,9 +22,9 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "claude/gcp-batch-into-cas"
-  at: "2026-10-03T09:31:01Z"
-  method: "U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the deploy snippet, tear-down bullet and hardening table against infra/litellm/gcp/main.tf (connector_enforcement, ssl_mode, both deletion protections, runtime invoker IAM). Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
+  by: "claude/own-key-real-model-name"
+  at: "2026-10-06T01:30:39Z"
+  method: "Own-key routes (2026-10-05, PR 737 review): the gateway-switch paragraph adds the hand step for users' own-key entries on a gateway being retired; read the added sentences against sweep_stale_login_models (filters on the current lifecycle's gateway_id), ensure_login_model (a row whose gateway_id differs is registered on the current gateway and overwritten) and LiteLlmProxyClient.delete_model; no other passage of the runbook is touched. Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): read the deploy snippet, tear-down bullet and hardening table against infra/litellm/gcp/main.tf (connector_enforcement, ssl_mode, both deletion protections, runtime invoker IAM). Earlier: Attestation only (stored CLI lists, readers, 2026-10-02): this layer makes the codex, claude-code and agy catalog rows USER_LISTED (read from user_cli_models), adds the roster version query, the per-sign-in models refresh route and the listing reasons, and moves GE_HARNESS_VERSION_WINDOW's default to 10; config.py's only change is the version window, which no step here names."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -155,6 +155,10 @@ each with the previous `base_url`, its `master_key`, and the optional
 `runtime_base_url` when management and runtime use separate origins, for example
 `[{"base_url":"https://old-admin.example","runtime_base_url":"https://old-runtime.example","master_key":"<old-master-key>","identity_token_audience":"https://old-admin.example"}]`.
 Keep the old master key available until every old route releases.
+Users' own-key entries (`ge-own-*`) stay on the gateway they were written to and the
+sweep covers the current gateway only. Before the old gateway is retired, delete those
+entries there and run `UPDATE gateway_login_models SET removed_at = now() WHERE
+gateway_id = '<old base_url>'`; each login's next run writes its entry on the new gateway.
 
 Never echo the master key into a log or a transcript, and do not read it from
 another process with `ps eww` (its environment is visible in the output and
