@@ -23,7 +23,9 @@ import {
   useDatasets,
 } from "@/data/hooks";
 import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
+import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { useIdentity } from "@/lib/identity";
+import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 
@@ -403,9 +405,28 @@ function planCap(plan: CompletionPlan): string {
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
 }
 
-/** A server-built request with the confirm's cap; `null` launches every task at once. */
-function withCap(request: Record<string, unknown>, cap: number | null): Record<string, unknown> {
-  return { ...request, run: { ...(request.run as Record<string, unknown>), max_concurrency: cap } };
+/** The plan's pre-filled spend limit per task as field text; blank states none. */
+function planSpendLimit(plan: CompletionPlan): string {
+  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
+  return typeof run?.max_spend_per_run_usd === "number" ? String(run.max_spend_per_run_usd) : "";
+}
+
+/** Whether the plan's launch goes through the gateway, where a run's key has a budget. */
+function planUsesGateway(plan: CompletionPlan): boolean {
+  return (plan.requests[0]?.run as Record<string, unknown> | undefined)?.gateway === "litellm";
+}
+
+/** Field text as the number a run field takes; blank is `null`. */
+function fieldNumber(text: string): number | null {
+  return text.trim() === "" ? null : Number(text);
+}
+
+/** A server-built request with the run fields the confirm changed. */
+function withRunFields(
+  request: Record<string, unknown>,
+  changed: Record<string, number | null>,
+): Record<string, unknown> {
+  return { ...request, run: { ...(request.run as Record<string, unknown>), ...changed } };
 }
 
 /** Fetch the server-built launch for this round, confirm it, then post it with the chosen cap. */
@@ -420,6 +441,9 @@ function CompleteRoundAction({
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
   const [cap, setCap] = useState("");
+  const [spend, setSpend] = useState("");
+  const { identity } = useIdentity();
+  const settingsSpendLimit = useSpendLimit(identity.userId).data?.maxSpendPerRunUsd;
   const configuration = progress.configuration;
   const fetchPlan = async (): Promise<CompletionPlan | string> => {
     const completion = await fetchRoundCompletion(
@@ -433,14 +457,21 @@ function CompleteRoundAction({
     setState({ step: "preparing" });
     try {
       const plan = await fetchPlan();
-      if (typeof plan !== "string") setCap(planCap(plan));
+      if (typeof plan !== "string") {
+        setCap(planCap(plan));
+        setSpend(planSpendLimit(plan));
+      }
       setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
     }
   };
   // Re-plan first: a contributor may have filled tasks while the confirm sat open.
-  const launch = async (confirmed: CompletionPlan, limit: number | null) => {
+  const launch = async (
+    confirmed: CompletionPlan,
+    limit: number | null,
+    spendLimit: number | null,
+  ) => {
     setState({ step: "launching" });
     const groupIds: string[] = [];
     try {
@@ -453,10 +484,14 @@ function CompleteRoundAction({
         setState({ step: "confirm", plan, changed: true });
         return;
       }
-      // An unchanged cap posts the server's body byte for byte.
-      const planned = planCap(plan) === "" ? null : Number(planCap(plan));
+      // Unchanged fields post the server's body byte for byte.
+      const changed: Record<string, number | null> = {};
+      if (limit !== fieldNumber(planCap(plan))) changed.max_concurrency = limit;
+      if (planUsesGateway(plan) && spendLimit !== fieldNumber(planSpendLimit(plan))) {
+        changed.max_spend_per_run_usd = spendLimit;
+      }
       for (const request of plan.requests) {
-        const body = limit === planned ? request : withCap(request, limit);
+        const body = Object.keys(changed).length ? withRunFields(request, changed) : request;
         groupIds.push((await submitRunGroupBody(body)).groupId);
       }
       setState({ step: "launched", plan, groupIds });
@@ -469,7 +504,9 @@ function CompleteRoundAction({
   };
   if (state.step === "confirm") {
     const tasks = taskCount(state.plan.missingTaskCount);
-    const limit = cap.trim() === "" ? null : Number(cap);
+    const limit = fieldNumber(cap);
+    const gateway = planUsesGateway(state.plan);
+    const spendRefusal = gateway ? spendLimitRefusal(spend) : null;
     const capRefusal =
       limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
         ? "Enter a positive whole number, or leave it blank to run every task at once."
@@ -496,16 +533,33 @@ function CompleteRoundAction({
           />
           at a time
         </label>
+        {gateway ? (
+          <label className="flex items-center gap-1">
+            Spend at most $
+            <input
+              type="number"
+              min={0}
+              step={0.01}
+              value={spend}
+              placeholder={spendLimitPlaceholder(settingsSpendLimit)}
+              aria-label="Max spend per task"
+              className="input w-40"
+              onChange={(event) => setSpend(event.target.value)}
+            />
+            per task
+          </label>
+        ) : null}
         <Button
           variant="primary"
           size="sm"
-          disabled={capRefusal !== null}
-          onClick={() => void launch(state.plan, limit)}
+          disabled={capRefusal !== null || spendRefusal !== null}
+          onClick={() => void launch(state.plan, limit, fieldNumber(spend))}
         >
           {`Launch ${tasks}`}
         </Button>
         <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
         {capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
+        {spendRefusal ? <p role="alert" className="text-err">{spendRefusal}</p> : null}
       </div>
     );
   }

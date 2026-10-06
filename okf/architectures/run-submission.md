@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-06T12:57:13Z"
+timestamp: "2026-10-06T13:56:25Z"
 status: stable
 verified:
-  by: "claude/launch-spend-limit"
-  at: "2026-10-06T12:57:13Z"
-  details: "Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
-  method: "Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
+  by: "claude/round-completion-spend-limit"
+  at: "2026-10-06T13:56:25Z"
+  details: "Round completion spend limit (2026-10-06): a round completion carries the caller's own launch limit and its confirm shows the spend box; a single run's retry and a regrade still take the Settings number. Earlier: Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
+  method: "Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -217,8 +217,11 @@ Each child job mints one gateway key, so the limit covers one task's run on that
 all its rounds included. The form prints the number of task runs times the limit as the
 most the launch can spend before retries. A replacement that
 `_create_run_group_attempt_replacement` makes is a new run with its own key and the
-group's stored limit, else the Settings number as it stands at the retry. Round completion, a single run's retry and a regrade state no launch limit and
-take the Settings number.
+group's stored limit, else the Settings number as it stands at the retry. A round
+completion is a launch like any other: its plan carries the limit of the caller's own
+source launch and its confirm shows the same box
+(`okf/datasets/dataset-taxonomy-publication.md`). A single run's retry and a regrade
+state no launch limit and take the Settings number.
 
 ## Agent reasoning effort (2026-09-14)
 
@@ -262,9 +265,10 @@ disqualifies a candidate for that viewer; a failed or invalid attempt leaves its
 task missing and does not consume a scored-round ordinal. Missing task ids and
 names are separately paged and link into the existing submission flow. A "Complete this round" action (2026-10-01) builds `RunGroupSubmitRequest` bodies
 server-side by replaying a contributing job's `execution_snapshot` with the round's CLI
-version pinned, the caller's own credentials bound and the subscription default as
-`max_concurrency`; the web posts each body unchanged through `submitRunGroupBody`
-unless the caller edits that cap in the confirm, so this route's checks apply unchanged.
+version pinned, the caller's own credentials bound, the subscription default as
+`max_concurrency` and the caller's own source launch's `max_spend_per_run_usd`; the web
+posts each body unchanged through `submitRunGroupBody` unless the caller edits the cap or
+the spend limit in the confirm, so this route's checks apply unchanged.
 
 ## Launch options (2026-09-14, layer 2)
 

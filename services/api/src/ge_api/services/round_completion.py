@@ -16,7 +16,9 @@ from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    RunGroupJob,
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
@@ -28,6 +30,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     SandboxSelection,
 )
+from ge_api.services.agents import gateway_selection_id
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
@@ -100,7 +103,13 @@ async def round_completion(
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
     job = await _source_job(session, config_digest)
-    run = await _replayed_launch(session, principal, job, progress)
+    run = await _replayed_launch(
+        session,
+        principal,
+        job,
+        progress,
+        max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
+    )
     try:
         await freeze_launch_versions(
             session,
@@ -238,6 +247,8 @@ async def _replayed_launch(
     principal: Principal,
     job: JobSubmission,
     progress: DatasetLeaderboardProgressRead,
+    *,
+    max_spend_per_run_usd: float | None = None,
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's own target (a job may fan out
     several models) and pinned to the round's observed CLI version."""
@@ -264,7 +275,7 @@ async def _replayed_launch(
             and _is_round_model(target.provider_model_id, configuration.model_name)
         ]
         if route is not None
-        else None
+        else _gateway_targets(job, harness, configuration.model_name)
     )
     pairs = [
         (name, model)
@@ -307,7 +318,47 @@ async def _replayed_launch(
                 credentials.get(CredentialRole.JUDGE),
             ],
         ),
+        max_spend_per_run_usd=max_spend_per_run_usd,
         harness_versions={harness: harness_version},
+    )
+
+
+def _gateway_targets(
+    job: JobSubmission, harness: str, model_name: str
+) -> list[ModelTargetRequest] | None:
+    """A gateway run's one target as the launcher states it, or None off the gateway:
+    its Harbor model name is the gateway's wrapped one, which no launch accepts."""
+    gateway_route = job.gateway_route
+    if gateway_route is None:
+        return None
+    served = (gateway_route.model, gateway_route.upstream_model)
+    if not any(_is_round_model(model, model_name) for model in served):
+        return []
+    return [
+        ModelTargetRequest(
+            harness=harness,
+            provider_model_id=gateway_selection_id(gateway_route.model),
+        )
+        for entry in job.harbor_job_config.get("agents") or []
+        if entry.get("name") == harness
+    ]
+
+
+async def _own_launch_spend_limit(
+    session: AsyncSession, principal: Principal, job: JobSubmission
+) -> float | None:
+    """The spend limit the source job's launch stated, when this caller launched it;
+    another contributor's limit is theirs, so the caller's Settings number applies."""
+    if job.submitted_by != principal.user_id:
+        return None
+    launches = sa.union(
+        sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id == job.job_id),
+        sa.select(RunGroupAttemptExecution.group_id).where(
+            RunGroupAttemptExecution.job_id == job.job_id
+        ),
+    )
+    return await session.scalar(
+        sa.select(RunGroup.max_spend_per_run_usd).where(RunGroup.group_id.in_(launches))
     )
 
 

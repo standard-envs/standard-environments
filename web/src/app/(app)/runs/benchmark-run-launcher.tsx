@@ -50,6 +50,11 @@ import {
   targetsUseGateway,
 } from "@/data/run-setup";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
+import {
+  spendLimitBlankHelp,
+  spendLimitPlaceholder,
+  spendLimitRefusal,
+} from "@/lib/spend-limit";
 import { formatUsd } from "@/lib/utils";
 
 const MAX_ROUNDS = 8;
@@ -350,12 +355,7 @@ function BenchmarkRunLauncherIntent({
   const gatewayLaunches = siblingRunGroups(targets).filter((group) =>
     targetsUseGateway(roster, group),
   ).length;
-  const maxSpendRefusal =
-    gatewayLaunches > 0 &&
-    maxSpend &&
-    !(Number.isFinite(Number(maxSpend)) && Number(maxSpend) > 0)
-      ? "Enter a dollar amount above zero for the spend limit."
-      : null;
+  const maxSpendRefusal = gatewayLaunches > 0 ? spendLimitRefusal(maxSpend) : null;
   // A refused amount shows no total: the launch cannot go out with it.
   const spendLimitPerTask = maxSpendRefusal
     ? null
@@ -816,13 +816,7 @@ function BenchmarkRunLauncherIntent({
               min={0}
               step={0.01}
               value={maxSpend}
-              placeholder={
-                settingsSpendLimit === undefined
-                  ? "Settings limit"
-                  : settingsSpendLimit === null
-                    ? "No limit"
-                    : `${formatUsd(settingsSpendLimit)} from Settings`
-              }
+              placeholder={spendLimitPlaceholder(settingsSpendLimit)}
               disabled={isSubmitting}
               className="input w-56"
               aria-label="Max spend per task"
@@ -831,11 +825,7 @@ function BenchmarkRunLauncherIntent({
             {maxSpendRefusal ? <span role="alert">{maxSpendRefusal}</span> : null}
             <span>
               {"The most one task's run may spend through the gateway, all rounds included. "}
-              {settingsSpendLimit === undefined
-                ? "Leave blank to use your Settings limit."
-                : settingsSpendLimit === null
-                  ? "Leave blank for no limit."
-                  : `Leave blank to use your Settings limit of ${formatUsd(settingsSpendLimit)}.`}
+              {spendLimitBlankHelp(settingsSpendLimit)}
             </span>
             {spendLimitPerTask !== null && gatewayTaskRuns > 0 ? (
               <span>
