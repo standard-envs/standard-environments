@@ -23,7 +23,7 @@ APP_ROOTS = (
 )
 CODE_SUFFIXES = frozenset({".sh", ".toml", ".service", ".yml", ".yaml"})
 #: JavaScript tooling (build scripts, configs); the web app's own source is not read.
-JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts"})
+JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"})
 WEB_SOURCE = "web/src/"
 #: `tempfile` calls that pick the OS temp folder unless given `dir=`.
 TEMPFILE_CALLS = frozenset(
@@ -106,17 +106,20 @@ def kind(path: str, text: str = "") -> str | None:
     return "code" if is_code else None
 
 
-def _without_comment(arguments: str) -> str:
-    """*arguments* up to a shell comment: a `#` that starts a word outside quotes."""
+def _without_comment(text: str, marker: str = "#") -> str:
+    """*text* up to a trailing comment outside quotes: a `#` that starts a word, or
+    JavaScript's `//` anywhere."""
     quote = ""
-    for index, char in enumerate(arguments):
+    for index, char in enumerate(text):
         if quote:
             quote = "" if char == quote else quote
-        elif char in "\"'":
+        elif char in "\"'`":
             quote = char
-        elif char == "#" and (index == 0 or arguments[index - 1].isspace()):
-            return arguments[:index]
-    return arguments
+        elif text.startswith(marker, index) and (
+            marker == "//" or index == 0 or text[index - 1].isspace()
+        ):
+            return text[:index]
+    return text
 
 
 def _names_a_folder(arguments: str) -> bool:
@@ -250,6 +253,9 @@ def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
     Node's `tmpdir()`) or calls `mktemp` or Python `tempfile` without a folder."""
     found = []
     for number, line in _read_lines(text, file_kind):
+        if file_kind != "doc":
+            # A doc block's language is unknown, so only code files lose comments.
+            line = _without_comment(line, "//" if file_kind == "js" else "#")
         # One entry per occurrence, so a second use on a line a row covers still shows.
         calls = [m for m in MKTEMP.finditer(line) if _runs_folderless_mktemp(line, m)]
         variable = JS_TMPDIR if file_kind == "js" else TMPDIR_USE
@@ -434,6 +440,12 @@ def test_every_outside_row_says_where_it_runs() -> None:
         ("> Run:\n>\n>     curl -o /tmp/out https://example.test\n", "doc", ["/tmp"]),
         ("> > ```\n> > cp a /tmp/b\n> > ```\n", "doc", ["/tmp"]),
         ("> never under /tmp, as quoted prose\n", "doc", []),
+        ("echo ready # never write /tmp\n", "code", []),
+        ('cp a "/tmp/b" # stage it\n', "code", ["/tmp"]),
+        ('echo "# not a comment /tmp/x"\n', "code", ["/tmp"]),
+        ("x = 1  # never under /tmp\n", "python", []),
+        ("const ready = true; // never call tmpdir()\n", "js", []),
+        ('const u = "https://example.test/x"; const d = tmpdir();\n', "js", ["tmpdir"]),
     ],
 )
 def test_the_guard_reads_commands_and_not_prose(
@@ -459,6 +471,8 @@ def test_the_guard_reads_commands_and_not_prose(
         ("services/api/tests/data/harbor-dataset-v1/tasks/x/solution/solve.sh", None),
         (".github/workflows/ci.yml", "code"),
         ("web/scripts/extract-trials.mjs", "js"),
+        ("web/vitest.config.mts", "js"),
+        ("web/tooling/build.cts", "js"),
         ("web/scripts/extract-trials.test.mjs", None),
     ],
 )
