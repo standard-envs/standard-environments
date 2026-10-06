@@ -821,6 +821,36 @@ async def test_a_group_whose_isolation_was_only_unproven_enters_the_cohort(
     }
 
 
+async def test_an_unstamped_job_beside_an_attested_one_keeps_its_group_in_the_cohort(
+    client, session, users
+) -> None:
+    """Pins the comparison's handling of a trial with no stamp: it is not a refusal."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="evidence-unstamped"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group = created.json()
+    await _finish_with_receipt_evidence(session, group, tasks)
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == UUID(group["children"][0]["job_id"]))
+        .values(harbor_payload={})
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"/run-groups/{group['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert [member["group_id"] for member in response.json()["members"]] == [
+        group["group_id"]
+    ]
+
+
 async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
     client, session, users
 ) -> None:

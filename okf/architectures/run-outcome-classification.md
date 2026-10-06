@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-06T13:11:58Z"
+timestamp: "2026-10-06T13:24:05Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -26,7 +26,7 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "claude/list-unattested-graded-runs"
-  at: "2026-10-06T13:11:58Z"
+  at: "2026-10-06T13:24:05Z"
   details: "Counted evidence (2026-10-06): rewrote the eligible-provenance paragraphs against trial_policy.counted_evidence and completed_graded_run, run_groups (receipt_eligible), evidence.UNPROVEN_EVIDENCE_REASONS and the host path in evidence.inspect_batch (_has_agent_complete_precondition); no production writer of run-binding.json, reference-envelope.json or end-observation.json exists (grep over packages and services outside tests). Earlier: Purge wording follow-up (2026-10-06): read only the adjacent admin-purge and owner-deletion paragraphs against run_purge.PURGEABLE_STATUSES, _has_graded_trial_clause and confirmed owner deletion. The unchanged rewards and ungraded failed/cancelled eligibility are limited to admin bulk purge; owner deletion removes successful-run rewards and criteria. Documentation-only correction; no full architecture audit. Earlier: Owner deletion (2026-10-06): read only the deletion paragraph against owned_run_deletion eligibility and seven new retention checks; retained regrades and published canonical scores are protected. Earlier: Own-key routes (2026-10-05): the canonical-model bullet no longer describes a transient alias that ingest replaces; the job carries the canonical model and ingest sets the route's canonical name and provider. Earlier: Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
   method: "Counted evidence (2026-10-06): read only the eligible-provenance paragraphs and the 2026-09-07 Apex check below them against the code named in details; test_completed_grades_agree_across_results_counts_and_pagination and test_a_group_whose_isolation_was_only_unproven_enters_the_cohort fail on main and pass here. Earlier: Purge wording follow-up (2026-10-06): read only the adjacent admin-purge and owner-deletion paragraphs against run_purge.PURGEABLE_STATUSES, _has_graded_trial_clause and confirmed owner deletion. The unchanged rewards and ungraded failed/cancelled eligibility are limited to admin bulk purge; owner deletion removes successful-run rewards and criteria. Documentation-only correction; no full architecture audit. Earlier: Owner deletion (2026-10-06): read only the deletion paragraph against owned_run_deletion eligibility and seven new retention checks; retained regrades and published canonical scores are protected. Earlier: Own-key routes (2026-10-05): read the bullet against ingest_job_result (the transient_model_alias parameter and _canonicalize_model_alias are removed), the canonical overwrite in _ingest_trial and the worker's _byok_model_identity; test_cheaperinference_admission_freezes_user_route_without_key and the DeepSeek ingest test pass with Harbor reporting the canonical model. Earlier: Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
@@ -505,10 +505,12 @@ historical evidence is not inferred from a numeric zero or rewritten here.
 Eligible grade provenance is one predicate, `counted_evidence` in
 `services/api/src/ge_api/services/trial_policy.py`, plus the CLI import case. A
 trial counts when its stamp is `host_attested` or `batch_attested`, or when it is
-`invalid` with a reason in `UNPROVEN_EVIDENCE_REASONS`
-(`packages/ge-core/src/ge_core/harbor/evidence.py`). Those reasons say the host
-did not prove verifier isolation; they do not say the evidence contradicts
-itself. A `legacy_unverified` CLI task-run import counts when its durable
+`invalid` with the reason `verifier_isolation_unproven`, the one member of
+`UNPROVEN_EVIDENCE_REASONS` (`packages/ge-core/src/ge_core/harbor/evidence.py`).
+That reason says the host did not prove verifier isolation; it does not say the
+evidence contradicts itself. The other `*_unproven` reasons are not in the set:
+`child_exit_unproven` also covers a failed HMAC, and the session reasons fire on
+a session seen alive. A `legacy_unverified` CLI task-run import counts when its durable
 `CliJobImport` record matches the job, source trial, and canonical task: the
 principal clarified that completed CLI grades belong on benchmarks without
 requiring receipt re-import. Analysis projections stay attached to their source
@@ -516,7 +518,8 @@ trial and are not counted as separate benchmark task grades.
 
 Still excluded: `invalid` with any other reason (hash, identity, digest and
 receipt refusals, and every `batch_*` refusal), `absent` (a cancelled trial),
-unmatched legacy rows, and rows with no stamp.
+unmatched legacy rows, and rows with no stamp. In a run-group cohort a trial with
+no stamp is skipped, as before, and does not by itself disqualify its group.
 
 What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
 `batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs
@@ -532,7 +535,10 @@ places, including runs ingested before the change (the predicate reads the
 stored stamp at query time). Run-group comparison (`receipt_eligible` in
 `run_groups.py`) uses the same `counted_evidence` predicate, without the CLI
 import case. Ingest is unchanged: an `invalid` trial still stores only what
-Harbor's `result.json` reports.
+Harbor's `result.json` reports. One consequence: the `no_answer` label and errored
+reward dimensions come from verifier files that ingest reads only for attested and
+legacy evidence, so a Docker-lane zero from a judge that never ran carries no label
+and counts as a graded zero, where the same result on GCP Batch is excluded.
 
 A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
 6 failed) and 164 attached analyses. The revised predicate admits all 158

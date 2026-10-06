@@ -2550,6 +2550,14 @@ async def test_dataset_filter_keeps_a_superseded_pinned_version(
     assert str(successor.task_id) in catalog_ids
 
 
+_STAMPED_REASON = {
+    "unproven": "verifier_isolation_unproven",
+    "contradicted": "artifact_hmac_mismatch",
+    "child_exit": "child_exit_unproven",
+    "agent_live": "agent_session_absence_unproven",
+}
+
+
 async def test_completed_grades_agree_across_results_counts_and_pagination(
     client, session, two_publications
 ) -> None:
@@ -2578,6 +2586,8 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
         "invalid",
         "unproven",
         "contradicted",
+        "child_exit",
+        "agent_live",
         "absent",
         "legacy_unverified",
         "missing_evidence",
@@ -2595,15 +2605,11 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
             trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
         elif case in {"invalid", "absent", "legacy_unverified"}:
             trial.harbor_payload = {"_ge_evidence_authority": case}
-        elif case in {"unproven", "contradicted"}:
-            # What every platform Docker-lane trial is stamped, and a hash refusal.
+        elif case in _STAMPED_REASON:
+            # What every platform Docker-lane trial is stamped, then three refusals.
             trial.harbor_payload = {
                 "_ge_evidence_authority": "invalid",
-                "_ge_evidence_reason": (
-                    "verifier_isolation_unproven"
-                    if case == "unproven"
-                    else "artifact_hmac_mismatch"
-                ),
+                "_ge_evidence_reason": _STAMPED_REASON[case],
             }
         elif case == "missing_evidence":
             trial.harbor_payload = {}
