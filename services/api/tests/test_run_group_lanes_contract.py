@@ -112,8 +112,9 @@ def test_the_retired_ec2_lane_has_no_registry_row() -> None:
 def test_per_task_sandbox_kwargs_stay_a_lane_row_fact() -> None:
     """Review finding: which kwargs a group's children may differ on is read from
     the lane row, so the next lane that sizes per task adds a row value."""
-    assert {lane.per_task_kwargs for lane in EXECUTION_LANES} == {
-        frozenset({"images", "resources"})
+    assert {lane.provider: lane.per_task_kwargs for lane in EXECUTION_LANES} == {
+        "docker": frozenset({"images", "resources", "source_build_images"}),
+        "gcpbatch": frozenset({"images", "resources"}),
     }
 
 
