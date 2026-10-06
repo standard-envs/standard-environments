@@ -5,7 +5,7 @@ import type {
   Run,
   SelfHostedReasoning,
 } from "@/data/runs-client";
-import { formatDuration } from "@/lib/utils";
+import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 
 function targetLabel(
   configurations: readonly EvaluationConfiguration[],
@@ -104,7 +104,7 @@ export function CompletedRunsTable({
   showTask?: boolean;
 }) {
   const headings = [
-    "Date ran (UTC)",
+    "Date ran",
     ...(showTask ? ["Task"] : []),
     "Runtime",
     "Model",
@@ -142,8 +142,8 @@ export function CompletedRunsTable({
             return (
               <tr key={run.jobId} className="border-b border-border-soft align-top">
                 <td className="whitespace-nowrap px-3 py-2">
-                  <time dateTime={date}>
-                    {new Date(date).toISOString().slice(0, 16).replace("T", " ")}
+                  <time dateTime={date} suppressHydrationWarning>
+                    {formatViewerTimestamp(date)}
                   </time>
                 </td>
                 {showTask ? (

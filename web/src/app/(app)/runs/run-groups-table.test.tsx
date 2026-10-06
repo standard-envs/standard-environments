@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
+import { formatViewerTime } from "@/lib/utils";
 import { RunGroupsTable } from "./run-groups-table";
 
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
@@ -557,7 +558,7 @@ it("renders a stock-out beside the quota pacing it coexists with", async () => {
   renderTable();
 
   const badge = await screen.findByText(
-    "no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen 18:39Z); " +
+    `no n2-standard-4 stock in us-central1-a, -b, -c, -f (last seen ${formatViewerTime("2026-09-28T18:39:12Z")}); ` +
       "placing elsewhere when a region has room",
   );
   expect(badge.closest("a")).toBeNull();

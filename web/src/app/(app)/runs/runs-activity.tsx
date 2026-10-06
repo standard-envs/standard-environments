@@ -8,7 +8,8 @@ import { useActiveRuns } from "@/data/runs-hooks";
 import type { Run, RunQuery } from "@/data/runs-client";
 
 import { runHref, runLogsHref } from "./run-link";
-import { formatRunTimestamp, runTaskLabel } from "./runs-table";
+import { runTaskLabel } from "./runs-table";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 /**
  * Runs in flight, aggregated benchmark → task → runs.
@@ -179,7 +180,7 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
           dateTime={run.startedAt ?? run.submittedAt}
           suppressHydrationWarning
         >
-          {formatRunTimestamp(run.startedAt ?? run.submittedAt)}
+          {formatViewerTimestamp(run.startedAt ?? run.submittedAt)}
         </time>
       </span>
     </>

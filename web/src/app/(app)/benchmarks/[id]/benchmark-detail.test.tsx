@@ -10,6 +10,7 @@ import type {
   CorpusTaskPage,
   TaxonomyFacets,
 } from "@/data/dataset-client";
+import { formatViewerTimestamp } from "@/lib/utils";
 import * as datasetApi from "@/data/dataset-client";
 import { qualifiedTaskName } from "@/data/dataset-client";
 import type { RunGroupPage } from "@/data/run-groups-client";
@@ -1127,6 +1128,10 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("1.00")).toBeInTheDocument();
     expect(within(table).getByText("0.00")).toBeInTheDocument();
     expect(within(table).getByText("$0.00")).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Date ran" })).toBeInTheDocument();
+    expect(
+      within(table).getAllByText(formatViewerTimestamp("2026-08-27T02:15:04Z")).length,
+    ).toBeGreaterThan(0);
     expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
     expect(within(table).getByRole("columnheader", { name: "Reasoning" })).toBeInTheDocument();

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { cn, formatBytes, formatDuration, formatRelative, formatUsd } from "./utils";
+import {
+  cn,
+  formatBytes,
+  formatDuration,
+  formatRelative,
+  formatUsd,
+  formatViewerDate,
+  formatViewerTime,
+  formatViewerTimestamp,
+} from "./utils";
 
 /**
  * These four are load-bearing: the transcript viewer renders every step's
@@ -94,5 +103,23 @@ describe("formatRelative", () => {
 
   it("defaults `now` to the wall clock", () => {
     expect(formatRelative(new Date().toISOString())).toBe("just now");
+  });
+});
+
+describe("viewer time zone", () => {
+  const instant = "2026-10-06T17:20:00Z";
+
+  it("shows a timestamp in the named zone with its abbreviation", () => {
+    expect(formatViewerTimestamp(instant, "America/New_York")).toBe("2026-10-06 13:20 EDT");
+    expect(formatViewerTimestamp(instant, "Asia/Kolkata")).toBe("2026-10-06 22:50 GMT+5:30");
+  });
+
+  it("puts a late-evening instant on the viewer's own day", () => {
+    expect(formatViewerDate("2026-10-07T02:30:00Z", "America/New_York")).toBe("2026-10-06");
+    expect(formatViewerDate("2026-10-07T02:30:00Z", "UTC")).toBe("2026-10-07");
+  });
+
+  it("shows a clock time with the zone", () => {
+    expect(formatViewerTime(instant, "America/New_York")).toBe("13:20 EDT");
   });
 });
