@@ -80,6 +80,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
 2. Codex sessions choose their own model and are not bound by rule 1, but need to choose a codex model, preferably GPT 6.1 Sol high for moderate to high complexity and GPT-6 Luna High for Lower complexity workhorse type tasks.
+3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
 
 
 ## Behavior guidelines to operate with maximum efficiency
