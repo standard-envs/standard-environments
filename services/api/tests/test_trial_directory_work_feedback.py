@@ -93,9 +93,9 @@ async def test_directory_manifest_expansion_work_is_bounded(
     work = [0, artifacts.MAX_RUN_FILES * (artifacts._MAX_RUN_DEPTH + 3)]
     scans = []
 
-    def counted_folder(current):
+    def counted_folder(current, **kwargs):
         """Instrument actual safe retained entries without replacing file discovery."""
-        folder, cut = run_folder(current)
+        folder, cut = run_folder(current, **kwargs)
         scans.append(len(folder))
         return [
             (replace(entry, name=CountedName(entry.name, work)), stat)
@@ -111,7 +111,7 @@ async def test_directory_manifest_expansion_work_is_bounded(
     else:
         content = artifacts.read_artifact(resolved, "artifacts/output/nested/0000.txt")
         assert content is not None and content.text == "safe output\n"
-    assert scans == [artifacts.MAX_RUN_FILES]
+    assert scans == [502]
     assert work[0] <= work[1]
     work[0] = 0
     assert (

@@ -278,7 +278,7 @@ async def run_phase(
             n_concurrent_trials=manifest.n_concurrent_trials,
             # The VM is ours: no Docker Hub probe of a kernel we already know.
             assume_egress_kernel_support=True,
-            source_image_builds=True,
+            source_image_builds=bool(approvals),
             source_build_images=manifest.images,
             source_build_registry_hosts=source_registry_hosts,
             source_build_gcp_registry_host=source_build_gcp_registry_host,

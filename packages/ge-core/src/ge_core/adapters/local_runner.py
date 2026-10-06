@@ -608,13 +608,13 @@ class LocalHarborRunner:
         if source_image_builds:
             setup_hosts = list(environment.get("extra_allowed_hosts") or [])
             for agent in agents:
-                release = harness_release(agent["name"])
-                if release is None:
+                if agent["name"] in {"oracle", "nop"}:
                     continue
-                if not release.setup_hosts:
+                release = harness_release(agent["name"])
+                if release is None or not release.setup_hosts:
                     raise UnsafeModelRoute(
                         "Source builds require reviewed setup host metadata for "
-                        f"{release.harness}"
+                        f"{agent['name']}"
                     )
                 setup_hosts.extend(release.setup_hosts)
                 agent["extra_allowed_hosts"] = list(

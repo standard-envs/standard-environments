@@ -101,3 +101,81 @@ def test_directory_output_refuses_symlinks(tmp_path):
     resolved = ResolvedTrialArtifacts(uuid4(), trial_dir, trial_dir.parent, "codex")
     assert list_artifacts(resolved) == []
     assert read_artifact(resolved, "artifacts/workspace/output/leak.txt") is None
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+@pytest.mark.parametrize("operation", ["list", "read"])
+async def test_output_directory_survives_unrelated_run_file_cap(
+    tmp_path, shipped, operation
+):
+    """Declared outputs retain their own budget when agent files fill the run cap."""
+    from ge_api.services import trial_artifacts as artifacts
+
+    trial = tmp_path / "job/trial"
+    output = trial / "artifacts/output"
+    output.mkdir(parents=True)
+    (output / "result.json").write_text('{"result":"ok"}\n')
+    agent = trial / "agent"
+    agent.mkdir()
+    for index in range(artifacts.MAX_RUN_FILES):
+        (agent / f"{index:05}.txt").touch()
+    (trial / "artifacts/manifest.json").write_text(
+        json.dumps(
+            [{"destination": "artifacts/output", "type": "directory", "status": "ok"}]
+        )
+    )
+    tree = None
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "store")
+        archive = await storage.put_dir_layered(trial.parent)
+        tree = await load_stored_tree(JobOutputReference(None, storage, archive.digest))
+    resolved = ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial") if shipped else trial,
+        PurePosixPath(".") if shipped else trial.parent,
+        "codex",
+        tree=tree,
+    )
+    if operation == "list":
+        assert [row.name for row in list_artifacts(resolved)] == [
+            "artifacts/output/result.json"
+        ]
+    else:
+        content = read_artifact(resolved, "artifacts/output/result.json")
+        assert content is not None and content.text == '{"result":"ok"}\n'
+
+
+@pytest.mark.parametrize("invalid_type", [[], {}, None, 5])
+@pytest.mark.parametrize("operation", ["list", "read"])
+def test_malformed_manifest_type_does_not_hide_valid_output(
+    tmp_path, invalid_type, operation
+):
+    """Malformed records are skipped without breaking valid artifact reads."""
+    trial = tmp_path / "job/trial"
+    output = trial / "artifacts/output"
+    output.mkdir(parents=True)
+    (output / "result.json").write_text("valid output\n")
+    (trial / "artifacts/manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "destination": "artifacts/invalid",
+                    "type": invalid_type,
+                    "status": "ok",
+                },
+                {
+                    "destination": "artifacts/output/result.json",
+                    "type": "file",
+                    "status": "ok",
+                },
+            ]
+        )
+    )
+    resolved = ResolvedTrialArtifacts(uuid4(), trial, trial.parent, "codex")
+    if operation == "list":
+        assert [row.name for row in list_artifacts(resolved)] == [
+            "artifacts/output/result.json"
+        ]
+    else:
+        content = read_artifact(resolved, "artifacts/output/result.json")
+        assert content is not None and content.text == "valid output\n"

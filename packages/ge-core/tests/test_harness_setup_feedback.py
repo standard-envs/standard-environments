@@ -13,7 +13,7 @@ from ge_core.ports.runner import JobSpec
     [
         (
             "claude-code",
-            {"downloads.claude.ai", "storage.googleapis.com", "registry.npmjs.org"},
+            {"downloads.claude.ai", "registry.npmjs.org"},
         ),
         (
             "gemini-cli",
@@ -44,12 +44,15 @@ def test_source_builder_allows_installer_hosts_only_during_setup(
     )
 
 
-def test_source_builder_refuses_missing_installer_metadata_before_build_state(tmp_path):
+@pytest.mark.parametrize("harness", ["antigravity-cli", "aider"])
+def test_source_builder_refuses_missing_installer_metadata_before_build_state(
+    tmp_path, harness
+):
     """A known harness without a reviewed download policy cannot start a build."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
     spec = JobSpec(
         job_id=uuid4(),
-        harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        harbor_job_config={"agents": [{"name": harness}]},
         environment_kwargs={"source_build_images": {}},
     )
     with pytest.raises(UnsafeModelRoute, match="setup host metadata"):
@@ -86,6 +89,20 @@ def test_source_builder_keeps_native_provider_hosts_out_of_setup(
     assert not provider_hosts.intersection(
         rendered["environment"]["extra_allowed_hosts"]
     )
+
+
+def test_claude_setup_refuses_shared_storage_origin(tmp_path):
+    """The native installer needs Claude downloads, not arbitrary GCS buckets."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        environment_kwargs={"source_build_images": {}},
+    )
+    rendered = runner._render_config(spec)
+    setup = set(rendered["environment"]["extra_allowed_hosts"])
+    assert {"downloads.claude.ai", "registry.npmjs.org"} <= setup
+    assert "storage.googleapis.com" not in setup
 
 
 @pytest.mark.parametrize("harness", ["codex", "oracle", "nop"])

@@ -739,7 +739,7 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         destination = record.get("destination")
         if (
             record.get("status") != "ok"
-            or record.get("type") not in {"file", "directory"}
+            or record.get("type") not in ("file", "directory")
             or not isinstance(destination, str)
         ):
             continue
@@ -759,7 +759,7 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                 continue
             expanded_directories.add(destination)
             if directory_files is None:
-                folder, _ = _run_folder(resolved)
+                folder, _ = _run_folder(resolved, outputs_only=True)
                 prefix = resolved.trial_dir.name + "/"
                 directory_files = {}
                 for entry, _ in folder:
@@ -1487,20 +1487,23 @@ def _run_entry_at(
 
 def _run_folder(
     resolved: ResolvedTrialArtifacts,
+    *,
+    outputs_only: bool = False,
 ) -> tuple[list[tuple[_Entry, _Stat]], bool]:
-    """Harbor's job folder for this trial, and whether a cap cut it short.
-
-    Never the storage root above it (handle, attestation keys) and no dotfiles.
-    """
+    """Safe run files or this trial's artifacts, each under its own file budget.
+    Never the storage root above the job, sibling trials or dotfiles."""
+    limit = MAX_OUTPUT_MEMBERS if outputs_only else MAX_RUN_FILES
+    output_prefix = resolved.trial_dir.name + "/artifacts/"
     if resolved.tree is not None:
         rows, cuts = _manifest_run_rows(resolved)
         stored: list[tuple[_Entry, _Stat]] = [
             (entry, (row.size_bytes, None))
             for row in rows
+            if not outputs_only or row.path.startswith(output_prefix)
             if (entry := _run_entry_at(resolved, tuple(row.path.split("/"))))
             is not None
         ]
-        return stored[:MAX_RUN_FILES], bool(cuts) or len(stored) > MAX_RUN_FILES
+        return stored[:limit], bool(cuts) or len(stored) > limit
     harbor_job = Path(resolved.trial_dir.parent)
     names: dict[tuple[str, ...], _Stat] = {}
     cut = False
@@ -1515,7 +1518,7 @@ def _run_folder(
                 for item in listing:
                     # Every entry costs a visit, so empty directories are bounded too.
                     visited += 1
-                    if visited > _MAX_RUN_VISITS * MAX_RUN_FILES:
+                    if visited > _MAX_RUN_VISITS * limit:
                         cut = True
                         return False
                     if not _encodable(item.name):
@@ -1527,7 +1530,7 @@ def _run_folder(
                         names[(*prefix, item.name)] = _local_stat(
                             item.stat(follow_symlinks=False)
                         )
-                        if len(names) > MAX_RUN_FILES:
+                        if len(names) > limit and not outputs_only:
                             return False
                     elif depth is not None and item.is_dir(follow_symlinks=False):
                         below.append(item.name)
@@ -1535,6 +1538,8 @@ def _run_folder(
             # An unreadable subtree is a gap in the listing, never an empty folder.
             cut = True
             return True
+        if outputs_only and len(names) > limit:
+            return False
         for name in sorted(below):
             if depth is not None and depth >= _MAX_RUN_DEPTH:
                 cut = True
@@ -1543,20 +1548,25 @@ def _run_folder(
         return True
 
     # The job's own files only: every other child of the job folder is a trial.
-    more = scan(harbor_job, (), None)
-    if ("harbor.log",) not in names:
+    more = True if outputs_only else scan(harbor_job, (), None)
+    if not outputs_only and ("harbor.log",) not in names:
         fallback = _run_entry_at(resolved, ("harbor.log",))
         root_log = None if fallback is None else _stat_entry(fallback)
         if root_log is not None:
             names[("harbor.log",)] = root_log
     if more:
-        scan(Path(resolved.trial_dir), (resolved.trial_dir.name,), 0)
+        target = Path(resolved.trial_dir)
+        prefix: tuple[str, ...] = (resolved.trial_dir.name,)
+        if outputs_only:
+            target /= "artifacts"
+            prefix += ("artifacts",)
+        scan(target, prefix, len(prefix) - 1)
     entries = [
         (entry, file_stat)
         for parts, file_stat in sorted(names.items())
         if (entry := _run_entry_at(resolved, parts)) is not None
     ]
-    return entries[:MAX_RUN_FILES], cut or len(entries) > MAX_RUN_FILES
+    return entries[:limit], cut or len(entries) > limit
 
 
 def _run_directory(

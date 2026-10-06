@@ -85,6 +85,30 @@ async def test_phases_without_private_source_dependencies_never_mint(
     mint.assert_not_awaited()
 
 
+async def test_prebuilt_antigravity_batch_phase_does_not_require_source_setup(
+    tmp_path, monkeypatch
+):
+    """A prebuilt Batch task does not enter source-build harness admission."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    options, _ = await setup(tmp_path, monkeypatch, kind="shared")
+    render = LocalHarborRunner._render_config
+    configs = []
+
+    def antigravity_config(self, spec):
+        """Select a supported installer lacking source-build metadata."""
+        spec.harbor_job_config["agents"] = [{"name": "antigravity-cli"}]
+        rendered = render(self, spec)
+        configs.append(rendered)
+        return rendered
+
+    monkeypatch.setattr(LocalHarborRunner, "_render_config", antigravity_config)
+    done = await run_phase(**options)
+    assert done.status is RunStatus.SUCCEEDED
+    assert configs[0]["environment"]["import_path"] is None
+    assert "source_build_state" not in configs[0]["environment"].get("kwargs", {})
+
+
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
 @pytest.mark.parametrize("failure", [None, "initial", "renewal", "submit"])
 async def test_private_source_phase_owns_token_and_failure_lifecycle(

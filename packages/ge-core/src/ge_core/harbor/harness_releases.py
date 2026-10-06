@@ -206,7 +206,6 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             setup_hosts=(
                 *_NODE_SETUP_HOSTS,
                 "downloads.claude.ai",
-                "storage.googleapis.com",
             ),
             inference_hosts=(
                 "api.anthropic.com",

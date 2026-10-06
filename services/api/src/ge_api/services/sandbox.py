@@ -563,7 +563,9 @@ def _require_stageable(reference: str, subject: str) -> None:
 
 
 async def _docker_images_from(
-    root: TaskPath, task: StoredRunSubject, session: AsyncSession,
+    root: TaskPath,
+    task: StoredRunSubject,
+    session: AsyncSession,
     *,
     trusted_runtime: bool = False,
 ) -> dict[str, Any]:

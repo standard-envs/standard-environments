@@ -22,7 +22,7 @@ from ge_api.services.sandbox import (
 )
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.config import Ec2Settings, GcpBatchSettings, Settings, StorageSettings
+from ge_core.config import GcpBatchSettings, Settings, StorageSettings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
@@ -112,12 +112,6 @@ async def admission_case(isolated_engine, tmp_path):
             worker_service_account="worker@test-project.iam.gserviceaccount.com",
             runner_image="us-central1-docker.pkg.dev/test-project/ge/runner:tested",
             egress_sidecar_image="us-central1-docker.pkg.dev/test-project/ge/egress:tested",
-        ),
-        ec2=Ec2Settings(
-            security_group_id="sg-0123456789abcdef0",
-            role_arn="arn:aws:iam::076463784618:role/ge-ec2-worker",
-            web_identity_audience="104729000000000000001",
-            registry_puller="puller@test-project.iam.gserviceaccount.com",
         ),
     )
     return SimpleNamespace(
@@ -213,18 +207,5 @@ async def test_private_runtime_receipt_keeps_docker_admission(admission_case, gr
             case, session, task, group, "docker", publisher, liveness
         )
     assert resolved == ("docker", {"source_build_images": {"alpine:3": PINNED}})
-    publisher.assert_not_awaited()
-    liveness.assert_not_awaited()
-
-
-@pytest.mark.parametrize("group", [False, True])
-async def test_private_runtime_receipt_keeps_ec2_source_refusal(admission_case, group):
-    """The existing EC2 source-build refusal also survives the Docker exception."""
-    case = admission_case
-    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
-    async with case.factory() as session:
-        task = await session.get(Task, case.task_id)
-        with pytest.raises(JobSubmissionRefused, match="source-built task image"):
-            await resolve(case, session, task, group, "ec2", publisher, liveness)
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()

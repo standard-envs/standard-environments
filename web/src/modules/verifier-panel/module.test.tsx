@@ -50,6 +50,17 @@ it("renders reported dimensions without inventing an aggregate or criteria", () 
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
 });
 
+it("shows a reward-only mean score independently of the aggregate", () => {
+  renderPanel({
+    trialId: "mean-only", reward: { reward: 0.25, mean_score: 0.75 },
+    rewardDetails: null, exceptionType: null,
+  }, null);
+  const reported = screen.getByLabelText("Reported Harbor reward dimensions");
+  expect(within(reported).getByText("mean_score")).toBeInTheDocument();
+  expect(within(reported).getByText("0.75")).toBeInTheDocument();
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.25");
+});
+
 function renderPanel(
   verifier: VerifierArtifacts,
   validityGate: GateResult | null,
