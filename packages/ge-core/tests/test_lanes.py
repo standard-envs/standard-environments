@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from enum import StrEnum
 
 import pytest
@@ -16,6 +17,7 @@ from ge_core.config import (
     Settings,
     TemporalSettings,
 )
+from ge_core.deployment_switches import DEPLOYMENT_SWITCHES
 from ge_core.lanes import (
     LANES,
     REMOTE_PHASE_LANES,
@@ -116,6 +118,15 @@ def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
     assert task_queue_for("gcpbatch", temporal, host) == "ge-runs"
 
 
+def test_a_host_lane_job_cannot_be_routed_without_a_host_queue() -> None:
+    """A process that serves no host scope (the hosted control plane) has no host
+    queue: routing a host-lane job there fails naming the lane, shared lanes route."""
+    temporal = TemporalSettings()
+    assert task_queue_for("gcpbatch", temporal, None) == "ge-runs"
+    with pytest.raises(KeyError, match="docker.*host"):
+        task_queue_for("docker", temporal, None)
+
+
 def test_the_host_queue_follows_the_work_dir_not_the_hostname(
     tmp_path, monkeypatch
 ) -> None:
@@ -133,3 +144,25 @@ def test_the_host_queue_follows_the_work_dir_not_the_hostname(
     assert host_task_queue(temporal, tmp_path / "other") != first
     pinned = TemporalSettings(local_task_queue="ge-runs-local-beast")
     assert host_task_queue(pinned, tmp_path / "work") == "ge-runs-local-beast"
+
+
+def lanes_run_on_the_worker(allowed: str) -> list[str]:
+    """Lanes in a `GE_RUNNER__ALLOWED_LANES` value whose Harbor process, handle and
+    output tree sit on the worker's own host."""
+    return [
+        name
+        for name in json.loads(allowed)
+        if lane(name).queue_scope != QueueScope.SHARED
+    ]
+
+
+def test_production_allows_no_lane_that_runs_on_the_control_plane() -> None:
+    """The hosted worker only launches and polls: every lane production allows runs
+    Harbor on a machine the lane starts. A host lane in that list is named."""
+    row = next(
+        row for row in DEPLOYMENT_SWITCHES if row.env == "GE_RUNNER__ALLOWED_LANES"
+    )
+    assert row.prod_value is not None
+
+    assert lanes_run_on_the_worker(row.prod_value) == []
+    assert lanes_run_on_the_worker('["gcpbatch","docker"]') == ["docker"]

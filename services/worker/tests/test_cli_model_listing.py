@@ -423,6 +423,48 @@ async def test_a_codex_listing_that_rotated_its_sign_in_publishes_it(
     assert entry["reason"] is None and entry["models"]
 
 
+async def test_a_sweep_leaves_no_cli_home_behind_whether_a_listing_ran_or_failed(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """Each listing's home holds a sign-in and is removed before the sweep returns, so
+    the scratch folder is empty between sweeps even when one CLI call fails."""
+    listed = await _agy(sessions, store)
+    async with sessions() as session, session.begin():
+        refused = await register_credential(
+            session,
+            store,
+            user_id="lister",
+            provider=CredentialProvider.ANTIGRAVITY,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            secret=AGY_TOKEN.replace("placeholder-not", "another-placeholder"),
+            salt=SALT,
+            label="second agy",
+        )
+        await request_listing(
+            session,
+            user_id="lister",
+            harness="antigravity-cli",
+            credential_id=refused.credential_id,
+            version="1.2.14",
+        )
+    token = '"$HOME/.gemini/antigravity-cli/antigravity-oauth-token"'
+    cli = FakeCli(
+        tmp_path,
+        f"grep -q another-placeholder {token} && exit 1\n{_agy_listing()}",
+        "1.2.14",
+    )
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="antigravity-cli")
+    entries = row.versions["1.2.14"]
+    assert entries[str(listed)]["reason"] is None
+    assert entries[str(refused.credential_id)]["reason"] is not None
+    assert len(cli.calls) == 2
+    assert list((tmp_path / "homes").iterdir()) == []
+
+
 async def test_overlapping_sweeps_never_run_one_request_twice(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import BaseModel
 
 from ge_core.config import Settings
@@ -16,6 +18,7 @@ from ge_core.deployment_switches import (
 
 ROOT = Path(__file__).resolve().parents[3]
 PROD_TEMPLATE = ROOT / "infra" / "main-vm" / "env.example"
+PROD_COMPOSE = ROOT / "infra" / "main-vm" / "compose.yaml"
 DEV_TEMPLATE = ROOT / ".env.local.example"
 
 
@@ -39,6 +42,26 @@ def template_values(path: Path, start: str, end: str) -> dict[str, str]:
 def prod_template(path: Path = PROD_TEMPLATE) -> dict[str, str]:
     """The control-plane block of the main VM's env template."""
     return template_values(path, "--- /etc/ge/control-plane.env", "--- /etc/ge/web.env")
+
+
+def compose_values() -> dict[str, str]:
+    """Settings the main VM's compose file fixes itself, across its services: they
+    arrive with the file and win over the secret."""
+    services = yaml.safe_load(PROD_COMPOSE.read_text())["services"]
+    values: dict[str, str] = {}
+    for service in services.values():
+        values.update(
+            {
+                name: str(value)
+                for name, value in (service.get("environment") or {}).items()
+            }
+        )
+    return values
+
+
+def prod_values() -> dict[str, str]:
+    """What production sets: the secret's template plus what compose fixes."""
+    return {**prod_template(), **compose_values()}
 
 
 def dev_template() -> dict[str, str]:
@@ -67,13 +90,29 @@ DEV_SETS = {SwitchIntent.REQUIRED, SwitchIntent.DEV_ONLY}
 
 
 def test_the_prod_template_sets_every_prod_switch() -> None:
-    """Prod's env template sets every required and prod-only row, at its value."""
-    assert template_problems(prod_template(), present=PROD_SETS) == []
+    """Prod sets every required and prod-only row at its value, in the secret's
+    template or the compose file, and no row in both."""
+    assert template_problems(prod_values(), present=PROD_SETS) == []
+    switches = {row.env for row in DEPLOYMENT_SWITCHES}
+    assert sorted(switches & set(prod_template()) & set(compose_values())) == []
 
 
 def test_the_dev_template_sets_every_dev_switch() -> None:
     """The laptop template sets every required and dev-only row, at its value."""
     assert template_problems(dev_template(), present=DEV_SETS) == []
+
+
+def test_production_serves_no_host_queue() -> None:
+    """The hosted worker polls the shared and control queues only: a host queue keeps
+    its marker, locks and run trees on the worker's own disk."""
+    row = next(row for row in DEPLOYMENT_SWITCHES if row.env == "GE_WORKER_SERVES")
+    assert row.intent is SwitchIntent.PROD_ONLY
+    assert row.prod_value is not None
+    assert json.loads(row.prod_value) == ["shared", "control"]
+    # In the compose file, beside the tmpfs: a secret written later would leave the
+    # worker polling a host queue between the two changes.
+    assert compose_values()["GE_WORKER_SERVES"] == row.prod_value
+    assert "GE_WORKER_SERVES" not in prod_template()
 
 
 def test_a_switch_off_somewhere_says_why() -> None:

@@ -358,7 +358,9 @@ class LocalHarborRunner:
         # configured root once so handoff/output paths cannot be reinterpreted
         # relative to the child cwd or a later worker restart cwd.
         self._work_dir = Path(work_dir).resolve()
-        self._work_dir.mkdir(parents=True, exist_ok=True)
+        # No mkdir here: the first job makes it. Hosted processes build this runner,
+        # never run a local job, and keep no folder of their own.
+
         # Harbor is optional in the API/control-plane process. Resolve it on
         # the first submission, then freeze both its real path and the
         # platform-owned bootstrap PATH for every later job. The lock makes
