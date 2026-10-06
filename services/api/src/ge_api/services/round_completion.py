@@ -103,7 +103,13 @@ async def round_completion(
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
     job = await _source_job(session, config_digest)
-    run = await _replayed_launch(session, principal, job, progress)
+    run = await _replayed_launch(
+        session,
+        principal,
+        job,
+        progress,
+        max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
+    )
     try:
         await freeze_launch_versions(
             session,
@@ -241,6 +247,8 @@ async def _replayed_launch(
     principal: Principal,
     job: JobSubmission,
     progress: DatasetLeaderboardProgressRead,
+    *,
+    max_spend_per_run_usd: float | None = None,
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's own target (a job may fan out
     several models) and pinned to the round's observed CLI version."""
@@ -310,7 +318,7 @@ async def _replayed_launch(
                 credentials.get(CredentialRole.JUDGE),
             ],
         ),
-        max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
+        max_spend_per_run_usd=max_spend_per_run_usd,
         harness_versions={harness: harness_version},
     )
 
