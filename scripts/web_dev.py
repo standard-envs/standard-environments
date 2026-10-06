@@ -1,11 +1,14 @@
 """Run the web dev server, and replace it whenever the checkout's HEAD moves.
+A `--before` command (the package install) runs ahead of every start.
 
 The server's own file watcher has gone deaf after fast-forwards and served old code.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -64,16 +67,30 @@ def stop(server: subprocess.Popen[bytes]) -> None:
         raise SystemExit(128 + held[0])
 
 
+def prepare(before: Sequence[str], cwd: Path) -> None:
+    """Run the before command; a failure is reported and the start goes ahead."""
+    code = subprocess.run(before, cwd=cwd, check=False).returncode
+    if code:
+        print(
+            f"web dev: `{shlex.join(before)}` failed (exit {code}); "
+            "starting with what is already installed",
+            flush=True,
+        )
+
+
 def serve(
     command: Sequence[str],
     cwd: Path,
     *,
+    before: Sequence[str] | None = None,
     head: Callable[[Path], str] = checkout_head,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Run *command* until it exits on its own, starting it again when HEAD moves."""
     while True:
         seen = head(cwd)
+        if before:
+            prepare(before, cwd)
         server = subprocess.Popen(command, cwd=cwd, start_new_session=True)
         try:
             while server.poll() is None:
@@ -101,12 +118,16 @@ def _leave(signum: int, _frame: object) -> None:
 
 def main(argv: Sequence[str]) -> int:
     """Serve the command given on the command line from the current folder."""
-    if not argv:
-        print("usage: web_dev.py <command> [args...]", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", help="a command to run ahead of every start")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.error("no server command given")
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, _leave)
-    return serve(argv, Path.cwd())
+    before = shlex.split(args.before) if args.before else None
+    return serve(args.command, Path.cwd(), before=before)
 
 
 if __name__ == "__main__":

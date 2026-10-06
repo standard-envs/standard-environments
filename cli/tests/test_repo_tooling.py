@@ -2639,7 +2639,65 @@ def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> No
     """`mise run web` is the one documented way to start the web dev server."""
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
 
-    assert "../scripts/web_dev.py pnpm dev" in mise["tasks"]["web"]["run"]
+    assert (
+        '../scripts/web_dev.py --before "pnpm install --frozen-lockfile" pnpm dev'
+        in mise["tasks"]["web"]["run"]
+    )
+
+
+def test_the_web_dev_wrapper_runs_its_before_command_ahead_of_every_start(
+    tmp_path: Path,
+) -> None:
+    """2026-10-06: the root checkout ran Next 16.3.5 against a lockfile pinning 16.3.8;
+    packages are now installed before the first start and before each restart."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=2)
+    order = tmp_path / "order.log"
+    record = [
+        sys.executable,
+        "-c",
+        f"open({str(order)!r}, 'a').write('before\\n')",
+    ]
+    heads = iter(["aaa", "aaa", "bbb"])
+
+    def waited(_seconds: float) -> None:
+        """Let the server start, and note it, before the next HEAD read."""
+        _started(log, 1)
+        with order.open("a") as out:
+            out.write("running\n")
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        before=record,
+        head=lambda _cwd: next(heads, "bbb"),
+        sleep=waited,
+    )
+
+    assert code == 0
+    lines = order.read_text().split()
+    first, second = (at for at, line in enumerate(lines) if line == "before")
+    assert first == 0 and "running" in lines[first:second]
+
+
+def test_a_failed_before_command_still_starts_the_web_dev_server(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An install that fails (no network) must not take the dev server down with it."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=1)
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        before=[sys.executable, "-c", "raise SystemExit(7)"],
+        head=lambda _cwd: "aaa",
+        sleep=lambda _s: time.sleep(0.05),
+    )
+
+    assert code == 0
+    assert len(_started(log, 1)) == 1
+    assert "exit 7" in capsys.readouterr().out
 
 
 def test_stopping_the_web_dev_server_outlasts_a_zombie_only_group(
