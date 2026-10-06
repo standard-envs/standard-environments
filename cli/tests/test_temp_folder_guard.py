@@ -86,9 +86,10 @@ def kind(path: str, text: str = "") -> str | None:
     shell = name.endswith(".sh") or ("." not in name and text.startswith("#!"))
     if path.startswith((*APP_ROOTS, WEB_SOURCE)) or _is_test_data(path):
         return None
+    dockerfile = name.startswith("Dockerfile") or name.endswith(".Dockerfile")
     if _is_test(path):
-        # A test's shell script runs commands on the machine; its Python names data.
-        return "code" if shell else None
+        # A test's shell script or Dockerfile runs commands; its Python names data.
+        return "code" if shell or dockerfile else None
     if name.endswith(".md"):
         return "doc"
     if name.endswith(".py"):
@@ -98,8 +99,7 @@ def kind(path: str, text: str = "") -> str | None:
     is_code = (
         Path(path).suffix in CODE_SUFFIXES
         or name == "Makefile"
-        or name.startswith("Dockerfile")
-        or name.endswith(".Dockerfile")
+        or dockerfile
         or path.startswith(".githooks/")
         or shell
     )
@@ -472,6 +472,8 @@ def test_the_guard_reads_commands_and_not_prose(
         (".github/workflows/ci.yml", "code"),
         ("web/scripts/extract-trials.mjs", "js"),
         ("web/vitest.config.mts", "js"),
+        ("cli/example/demo-mcp/tests/Dockerfile", "code"),
+        ("services/api/tests/data/harbor-dataset-v1/tasks/x/tests/Dockerfile", None),
         ("web/tooling/build.cts", "js"),
         ("web/scripts/extract-trials.test.mjs", None),
     ],

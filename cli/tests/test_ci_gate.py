@@ -355,7 +355,9 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     recipe = recipe.partition("\n\n")[0]
     guard = "cli/tests/test_temp_folder_guard.py"
     line = next(line for line in recipe.splitlines() if guard in line)
-    assert line.strip().startswith(f"test ! -f {guard} || ")
+    # A tree whose own Makefile names the guard must have it: a deleted file fails.
+    assert line.strip().startswith("! grep -q test_temp_folder_guard.py Makefile || ")
+    assert "test ! -f" not in line
     # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
     scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
     assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line
