@@ -186,7 +186,7 @@ Each task logs to `logs/<service>-<date>.log` as well as the terminal.
 | Command | Starts |
 | --- | --- |
 | `mise run dev` | API on `127.0.0.1:8001` with reload |
-| `mise run web` | Web on `localhost:3000`, pointed at the API |
+| `mise run web` | Web on `localhost:3000`, pointed at the API; it restarts itself when the checkout's `HEAD` moves |
 | `mise run worker` | Job worker, needed to execute runs; it needs `mise run temporal` |
 | `mise run temporal` | Temporal dev server on `:7233`, UI on `:8233` |
 | `mise run orchestrator` | Temporal workers for dataset workflows |

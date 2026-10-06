@@ -1,0 +1,113 @@
+"""Run the web dev server, and replace it whenever the checkout's HEAD moves.
+
+The server's own file watcher has gone deaf after fast-forwards and served old code.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+POLL_SECONDS = 2.0
+STOP_GRACE_SECONDS = 10.0
+#: Signals that arrived while a server was being stopped; None when none is.
+_held: list[int] | None = None
+
+
+def checkout_head(cwd: Path) -> str:
+    """The commit the checkout holding *cwd* is on, or "" when git cannot say."""
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _signal_group(server: subprocess.Popen[bytes], signum: int) -> bool:
+    """Send *signum* to the server's process group; False once the group is gone."""
+    # Reap the leader first, or the group outlives it as a zombie.
+    server.poll()
+    try:
+        os.killpg(server.pid, signum)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS answers EPERM while the group holds only an unreaped zombie.
+        return True
+    return True
+
+
+def stop(server: subprocess.Popen[bytes]) -> None:
+    """End the server's whole process group, so the next start finds its port free."""
+    global _held
+    _held = []
+    try:
+        deadline = time.monotonic() + STOP_GRACE_SECONDS
+        alive = _signal_group(server, signal.SIGTERM)
+        while alive and time.monotonic() < deadline:
+            time.sleep(0.05)
+            alive = _signal_group(server, 0)
+        if alive:
+            _signal_group(server, signal.SIGKILL)
+        server.wait()
+    finally:
+        held, _held = _held, None
+    if held:
+        raise SystemExit(128 + held[0])
+
+
+def serve(
+    command: Sequence[str],
+    cwd: Path,
+    *,
+    head: Callable[[Path], str] = checkout_head,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Run *command* until it exits on its own, starting it again when HEAD moves."""
+    while True:
+        seen = head(cwd)
+        server = subprocess.Popen(command, cwd=cwd, start_new_session=True)
+        try:
+            while server.poll() is None:
+                sleep(POLL_SECONDS)
+                now = head(cwd)
+                # A start that could not read HEAD takes the first one it can.
+                seen = seen or now
+                if now and now != seen:
+                    print(f"web dev: HEAD moved to {now[:9]}, restarting", flush=True)
+                    break
+            else:
+                return server.returncode
+        finally:
+            stop(server)
+
+
+def _leave(signum: int, _frame: object) -> None:
+    """Turn a signal into an exit, so the server is stopped first; one that arrives
+    during a stop waits for it, since cutting the stop short orphans the server."""
+    if _held is not None:
+        _held.append(signum)
+        return
+    raise SystemExit(128 + signum)
+
+
+def main(argv: Sequence[str]) -> int:
+    """Serve the command given on the command line from the current folder."""
+    if not argv:
+        print("usage: web_dev.py <command> [args...]", file=sys.stderr)
+        return 2
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, _leave)
+    return serve(argv, Path.cwd())
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
