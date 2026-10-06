@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-10-06T01:11:03Z"
+timestamp: "2026-10-06T13:13:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"

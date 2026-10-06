@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-04T06:46:01Z"
+timestamp: "2026-10-06T13:24:05Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -502,15 +502,43 @@ scored primary `reward` with no errored reward dimensions. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 
-Eligible grade provenance includes host/batch-attested trials and
-`legacy_unverified` CLI task-run imports whose durable `CliJobImport` record
-matches the job, source trial, and canonical task. The principal clarified that
-completed CLI grades belong on benchmarks without requiring receipt re-import.
-This is a display eligibility rule: it does not upgrade their evidence authority
-or change the separate attestation requirements for run-group comparison.
-Unmatched legacy rows, missing evidence, and explicitly invalid/absent evidence
-remain excluded. Analysis projections stay attached to their source trial and
-are not counted as separate benchmark task grades.
+Eligible grade provenance is one predicate, `counted_evidence` in
+`services/api/src/ge_api/services/trial_policy.py`, plus the CLI import case. A
+trial counts when its stamp is `host_attested` or `batch_attested`, or when it is
+`invalid` with the reason `verifier_isolation_unproven`, the one member of
+`UNPROVEN_EVIDENCE_REASONS` (`packages/ge-core/src/ge_core/harbor/evidence.py`).
+That reason says the host did not prove verifier isolation; it does not say the
+evidence contradicts itself. The other `*_unproven` reasons are not in the set:
+`child_exit_unproven` also covers a failed HMAC, and the session reasons fire on
+a session seen alive. A `legacy_unverified` CLI task-run import counts when its durable
+`CliJobImport` record matches the job, source trial, and canonical task: the
+principal clarified that completed CLI grades belong on benchmarks without
+requiring receipt re-import. Analysis projections stay attached to their source
+trial and are not counted as separate benchmark task grades.
+
+Still excluded: `invalid` with any other reason (hash, identity, digest and
+receipt refusals, and every `batch_*` refusal), `absent` (a cancelled trial),
+unmatched legacy rows, and rows with no stamp. In a run-group cohort a trial with
+no stamp is skipped, as before, and does not by itself disqualify its group.
+
+What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
+`batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs
+through `LocalHarborRunner`, and `host_attested` needs `run-binding.json`,
+`reference-envelope.json` and `end-observation.json` in the run's state folder.
+No production code writes those files, only the test stager, so every platform
+trial on the Docker lane is stamped `invalid / verifier_isolation_unproven`.
+Until 2026-10-06 that stamp hid every such run from the benchmark's graded-runs
+table, the task and benchmark run counts, the leaderboard and run-group cohorts,
+while the Runs page still listed it. The principal's rule is that a finished,
+graded run counts wherever it ran, so these runs now appear in all of those
+places, including runs ingested before the change (the predicate reads the
+stored stamp at query time). Run-group comparison (`receipt_eligible` in
+`run_groups.py`) uses the same `counted_evidence` predicate, without the CLI
+import case. Ingest is unchanged: an `invalid` trial still stores only what
+Harbor's `result.json` reports. One consequence: the `no_answer` label and errored
+reward dimensions come from verifier files that ingest reads only for attested and
+legacy evidence, so a Docker-lane zero from a judge that never ran carries no label
+and counts as a graded zero, where the same result on GCP Batch is excluded.
 
 A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
 6 failed) and 164 attached analyses. The revised predicate admits all 158

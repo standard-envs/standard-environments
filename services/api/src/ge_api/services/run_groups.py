@@ -75,6 +75,7 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
+from ge_api.services.trial_policy import counted_evidence
 from ge_api.services.visibility import visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.comparison_fingerprint import (
@@ -1033,11 +1034,7 @@ async def read_run_group_cohort(
         sa.select(
             Trial.job_id,
             sa.func.count(Trial.trial_id).label("receipt_count"),
-            sa.func.bool_and(
-                Trial.harbor_payload["_ge_evidence_authority"].astext.in_(
-                    ("host_attested", "batch_attested")
-                )
-            ).label("receipt_eligible"),
+            sa.func.bool_and(counted_evidence(Trial)).label("receipt_eligible"),
         )
         .where(Trial.job_id.is_not(None))
         .group_by(Trial.job_id)

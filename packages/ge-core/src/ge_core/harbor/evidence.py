@@ -83,6 +83,14 @@ EvidenceInvalidReason = Literal[
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
+#: The one reason that only says the host did not prove isolation: every Docker-lane
+#: trial gets it, since nothing writes the files `host_attested` needs. It counts.
+UNPROVEN_EVIDENCE_REASONS: frozenset[EvidenceInvalidReason] = frozenset(
+    {"verifier_isolation_unproven"}
+)
+#: Review (pre-push, 2026-10-06): the other `*_unproven` reasons stay out of the set.
+#: `child_exit_unproven` also covers a failed HMAC, and the session reasons fire on
+#: a session seen alive, so neither is a mere absence of proof.
 
 
 @dataclass(frozen=True, slots=True)
