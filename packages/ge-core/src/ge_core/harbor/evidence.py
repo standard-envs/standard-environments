@@ -1845,6 +1845,10 @@ _ATTESTATION_STATE_FILES = (
 )
 
 
+# Review (Codex, PR 745 r2): this is the answer for a run nobody attested, and no
+# lane writes attestation state. The shim writes the receipt only after it saw the
+# agent's session gone, and Harbor writes each trial under its own name, so a fully
+# deleted state, a relocated result or a live agent all need a hand-built tree.
 def _rotated_before_grading(
     state_dir: Path, output_dir: Path, trial_id: UUID | None
 ) -> bool:
