@@ -200,8 +200,8 @@ async def test_closed_invalid_reason_persists_without_sidecars(
             sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
         )
     )
-    # Every refusal is aggregate-only except the unproven-isolation stamp each
-    # Docker-lane trial carries, which is ingested like a graded run (2026-10-06).
+    # Every refusal is aggregate-only but one: the unproven-isolation stamp keeps
+    # what its reader read (a replaced verifier folder, or a shared verifier).
     reads_files = invalid_reason in UNPROVEN_EVIDENCE_REASONS
     assert bool(criterion_ids) is reads_files
     assert reward_dimensions == {"quality", "real_zero"} | (
@@ -416,13 +416,9 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     assert observed == {
         "read_only_authority": "invalid",
         "read_only_reason": "verifier_isolation_unproven",
-        # Principal (2026-10-06): a Docker-lane result is ingested like any graded
-        # run, so the stamp no longer keeps these rows out. What stops a planted
-        # file is the runner replacing the verifier folder before grading, which
-        # this capture (rotated_verifier=False) did not get.
-        "forged_criterion_persisted": True,
-        "forged_error_persisted": True,
-        "reward_dimensions": {"quality", "real_zero", FORGED_ERROR_DIMENSION},
+        "forged_criterion_persisted": False,
+        "forged_error_persisted": False,
+        "reward_dimensions": {"quality", "real_zero"},
         "authority": "invalid",
         "authority_reason": "verifier_isolation_unproven",
         "agent_claim_survived": False,

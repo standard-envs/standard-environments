@@ -627,8 +627,7 @@ async def test_r13_local_runner_private_state_publishes_and_reuses_receipt(
     [read_only] = _read_trial_results(output).candidates
     assert read_only.evidence.authority == "invalid"
     assert read_only.evidence.reason == "verifier_isolation_unproven"
-    # The stamp each Docker-lane trial carries no longer hides its verifier files.
-    assert read_only.evidence.reward_details
+    assert read_only.evidence.reward_details is None
     assert not (state / "receipt.json").exists()
 
     first = await ingest_job_result(
@@ -771,16 +770,13 @@ async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
     )
     assert trial.harbor_payload[AUTHORITY_KEY] == expected_authority
     assert trial.harbor_payload[AUTHORITY_REASON_KEY] == expected_reason
-    # A cancelled trial stores nothing; an unproven one stores its criterion rows.
-    assert bool(
-        list(
-            await session.scalars(
-                sa.select(TrialCriterionResult).where(
-                    TrialCriterionResult.trial_id == trial.trial_id
-                )
+    assert not list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
             )
         )
-    ) is (state_variant != "valid")
+    )
     reward_dimensions = set(
         await session.scalars(
             sa.select(TrialReward.dimension).where(
@@ -793,11 +789,12 @@ async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
     )
 
 
+@pytest.mark.parametrize("basis", ["rotated", "shared", "neither", "judged"])
 async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
-    session, users, tmp_path: Path
+    session, users, tmp_path: Path, basis: str
 ) -> None:
     """A zero means the answer was judged wrong; a run the judge never scored is
-    labelled instead, on the state folder a Docker-lane run really leaves."""
+    labelled instead, when the verifier folder's files can be the grader's own."""
     from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 
     job = await store.enqueue(
@@ -822,22 +819,38 @@ async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
     os.chmod(handoff, 0o600)
     trial_dir = next(output.glob("*/result.json")).parent
     trial_result = json.loads((trial_dir / "result.json").read_text())
-    trial_result["verifier_result"]["rewards"] = {"quality": 0.0}
-    (trial_dir / "result.json").write_text(json.dumps(trial_result))
-    (trial_dir / "verifier" / "reward.json").write_text('{"quality": 0.0}')
-    (trial_dir / "verifier" / "reward-details.json").write_text(
-        json.dumps(
-            {
-                "quality": [
-                    {
-                        "score": 0.0,
-                        "criteria": [],
-                        "note": "no agent output; judge not invoked",
-                    }
-                ]
-            }
+    if basis == "shared":
+        trial_result["verifier_environment_mode"] = "shared"
+    if basis != "judged":
+        # `judged` keeps the capture as recorded: real criteria and a scored zero.
+        trial_result["verifier_result"]["rewards"] = {"quality": 0.0}
+        (trial_dir / "verifier" / "reward.json").write_text('{"quality": 0.0}')
+        unjudged = {
+            "score": 0.0,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+        (trial_dir / "verifier" / "reward-details.json").write_text(
+            json.dumps({"quality": [unjudged]})
         )
-    )
+    (trial_dir / "result.json").write_text(json.dumps(trial_result))
+    if basis in {"rotated", "judged"}:
+        # The shim's `_record_rotation` receipt for the folder it put in place.
+        identity = (trial_dir / "verifier").stat()
+        receipt = state / f"rotation-status-{trial_result['id']}.json"
+        receipt.write_bytes(
+            _json_bytes(
+                {
+                    "format": "ge-harbor-verifier-rotation-v1",
+                    "trial_id": trial_result["id"],
+                    "trial_name": trial_dir.name,
+                    "quarantine_name": f"verifier-quarantine-{trial_result['id']}",
+                    "verifier_device": identity.st_dev,
+                    "verifier_inode": identity.st_ino,
+                }
+            )
+        )
+        os.chmod(receipt, 0o600)
 
     summary = await ingest_job_result(
         session,
@@ -852,7 +865,19 @@ async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
     assert trial is not None
     assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
     assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
-    assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
+    # Neither basis: the files may be the agent's, so they are not read (R4a).
+    # A zero the judge did score stays a graded zero.
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == (
+        None if basis in {"neither", "judged"} else NO_ANSWER
+    )
+    criteria = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    assert bool(criteria) is (basis == "judged")
 
 
 class _NoRelaunchRunner(LocalHarborRunner):

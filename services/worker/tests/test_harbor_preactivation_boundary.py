@@ -71,7 +71,7 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor import provider_liveness
-from ge_core.harbor.evidence import UNPROVEN_EVIDENCE_REASONS, EvidenceCleanupResult
+from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
@@ -661,9 +661,9 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
             if attested
             else {AUTHORITY_KEY: "invalid", AUTHORITY_REASON_KEY: expected_reason}
         ),
-        # The attested control carries criterion rows, and so does the
-        # unproven-isolation stamp every Docker-lane trial gets; no other refusal does.
-        "criteria_present": attested or expected_reason in UNPROVEN_EVIDENCE_REASONS,
+        # Sidecars are blocked for every refusal but one: a run with no run binding
+        # is every Docker-lane run, and its rotation receipt still vouches for them.
+        "criteria_present": attested or variant == "run_binding_deleted",
         "receipt_sealed": receipt_allowed,
         "receipt_temp": False,
         "relaunched": False,

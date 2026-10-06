@@ -120,6 +120,7 @@ from ge_core.harbor.evidence import (
     UNPROVEN_EVIDENCE_REASONS,
     EvidenceAuthority,
     EvidenceReason,
+    FilesystemEvidence,
     inspect_completed_runs,
     reconcile_completed_runs,
     strip_reserved_fields,
@@ -261,10 +262,15 @@ class IngestSummary:
         return len(self.quarantined)
 
 
-def _reads_verifier_files(readable: bool, reason: EvidenceReason | None) -> bool:
-    """Whether ingest reads a trial's verifier files: every readable authority, and
-    the unproven-isolation refusal each Docker-lane trial carries (2026-10-06)."""
-    return readable or reason in UNPROVEN_EVIDENCE_REASONS
+def _reads_verifier_files(
+    evidence: FilesystemEvidence, trial: Mapping[str, Any]
+) -> bool:
+    """Whether ingest reads a trial's verifier files: the classifier allowed them, or
+    the task shares its verifier with the agent on purpose, so no isolation was owed."""
+    return evidence.sidecars_allowed or (
+        evidence.reason in UNPROVEN_EVIDENCE_REASONS
+        and trial.get("verifier_environment_mode") == "shared"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,9 +490,7 @@ def _read_trial_results(
         projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
-        verifier_files = _reads_verifier_files(
-            evidence.sidecars_allowed, evidence.reason
-        )
+        verifier_files = _reads_verifier_files(evidence, payload)
         if verifier_files:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -1906,16 +1910,19 @@ async def ingest_trial_result(
     # would replace a second colliding key with a synthetic field name and
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
-    # A refused state is aggregate-only, and the readable states carry their
-    # sidecars: the compatibility projection because it claims no provenance for
-    # them, `host_attested` because the receipt is what makes the END-hashed
-    # sidecars believable, and the unproven-isolation refusal because a Docker-lane
-    # run is graded like any other. Keep this guard at ingestion as well as the
-    # filesystem reader so a typed internal candidate cannot carry sidecars
-    # across the authority boundary.
-    sidecars_allowed = _reads_verifier_files(
-        evidence.authority in ("host_attested", "batch_attested", "legacy_unverified"),
-        evidence.reason,
+    # Every invalid state is aggregate-only, and both readable states carry
+    # their sidecars: the compatibility projection because it claims no
+    # provenance for them, and `host_attested` because the receipt is precisely
+    # what makes the END-hashed sidecars believable. Keep this guard at ingestion
+    # as well as the filesystem reader so a typed internal candidate cannot
+    # accidentally carry sidecars across the authority boundary.
+    # An unproven Docker-lane trial carries them only when its reader read them.
+    sidecars_allowed = evidence.authority in (
+        "host_attested",
+        "batch_attested",
+        "legacy_unverified",
+    ) or (
+        evidence.reason in UNPROVEN_EVIDENCE_REASONS and evidence.reward_details_present
     )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a

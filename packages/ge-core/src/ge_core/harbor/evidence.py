@@ -1224,7 +1224,9 @@ class _ObservationRotationCore:
             classified.update(
                 {
                     trial_id: FilesystemEvidence(
-                        "invalid", "verifier_isolation_unproven", False
+                        "invalid",
+                        "verifier_isolation_unproven",
+                        _rotated_before_grading(state_dir, output_dir, trial_id),
                     )
                     for trial_id in pending
                 }
@@ -1832,6 +1834,28 @@ def _confirms_rotation(
         and stat.S_ISDIR(identity.st_mode)
         and (document.get("verifier_device"), document.get("verifier_inode"))
         == (identity.st_dev, identity.st_ino)
+    )
+
+
+def _rotated_before_grading(
+    state_dir: Path, output_dir: Path, trial_id: UUID | None
+) -> bool:
+    """Whether the shim's receipt shows this trial's verifier folder was replaced
+    before grading, which is what makes the files in it the grader's own."""
+    if trial_id is None:
+        return False
+    try:
+        document = json.loads(
+            (state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json").read_bytes()
+        )
+    except (OSError, UnicodeError, ValueError):
+        return False
+    name = document.get("trial_name") if isinstance(document, Mapping) else None
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and Path(name).name == name
+        and _confirms_rotation(state_dir, output_dir, trial_id, name)
     )
 
 
