@@ -465,3 +465,37 @@ def test_a_groups_frozen_sampling_is_part_of_its_comparison_fingerprint() -> Non
     # No sampling set hashes exactly as a route did before the columns existed.
     legacy = _fingerprint(group(SimpleNamespace()))
     assert unset == legacy
+
+
+def test_a_named_self_hosted_groups_build_is_part_of_its_comparison_fingerprint() -> (
+    None
+):
+    """Groups on one self-hosted model with another quantization or context window
+    are not one cohort; a route admitted under its alias keeps its fingerprint."""
+    name = "self-hosted/qwen/qwen3.8-27b"
+
+    def group(model: str, **build: object) -> SimpleNamespace:
+        child = _child([{"name": "goose", "model_name": f"openai/{model}"}])
+        child.gateway_route = SimpleNamespace(
+            model=model, model_sampling=None, judge_model_sampling=None, **build
+        )
+        return child
+
+    q4 = _fingerprint(
+        group(name, model_quantization="UD-Q4_K_XL", model_context_length=128000)
+    )
+    q8 = _fingerprint(
+        group(name, model_quantization="Q8_0", model_context_length=128000)
+    )
+    short = _fingerprint(
+        group(name, model_quantization="UD-Q4_K_XL", model_context_length=32768)
+    )
+
+    assert len({q4, q8, short}) == 3
+    assert q4 == _fingerprint(
+        group(name, model_quantization="UD-Q4_K_XL", model_context_length=128000)
+    )
+    alias = "sh-1a2b3c4d-qwen"
+    assert _fingerprint(group(alias, model_quantization="UD-Q4_K_XL")) == _fingerprint(
+        group(alias, model_quantization="Q8_0")
+    )

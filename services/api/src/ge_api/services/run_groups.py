@@ -25,7 +25,6 @@ from ge_api.db.tables import (
     Dataset,
     EnvironmentImage,
     Job,
-    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -502,14 +501,15 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
     return tuple(sorted((getattr(route, name, None) or {}).items()))
 
 
-def _frozen_build(route: JobGatewayRoute | None) -> tuple[tuple[str, str | int], ...]:
+def _frozen_build(route: object) -> tuple[tuple[str, str | int], ...]:
     """The quantization and context window a self-hosted route froze under the
     model's own name; empty for any other route, and for one admitted by alias."""
-    if route is None or not is_self_hosted_model(route.model):
+    model = getattr(route, "model", None)
+    if not isinstance(model, str) or not is_self_hosted_model(model):
         return ()
     build = {
-        "quantization": route.model_quantization,
-        "context_length": route.model_context_length,
+        "quantization": getattr(route, "model_quantization", None),
+        "context_length": getattr(route, "model_context_length", None),
     }
     return tuple(sorted((k, v) for k, v in build.items() if v is not None))
 
