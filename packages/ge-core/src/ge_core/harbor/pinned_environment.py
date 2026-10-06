@@ -130,9 +130,10 @@ def pin_overlay(
     aliases: Mapping[str, str],
     services: Mapping[str, Any],
     platforms: Mapping[str, str] | None = None,
+    native: str | None = None,
 ) -> dict[str, Any]:
     """A Compose overlay over resolved *services*: each alias becomes its digest as
-    a context, image and mount; *platforms* (non-native only) set `platform`."""
+    a context, image and mount; *platforms* set `platform` unless it is *native*."""
     platforms = platforms or {}
     refs = set(aliases.values())
     declared = {
@@ -162,7 +163,8 @@ def pin_overlay(
             used.add(pin["image"])
         if "build" in pin:
             used |= _consumed(build, pin["build"]["additional_contexts"])
-        if platform := _service_platform(name, used, platforms):
+        platform = _service_platform(name, used, platforms)
+        if platform and platform != native:
             declared_platform = service.get("platform")
             if isinstance(declared_platform, str) and declared_platform != platform:
                 raise ImagePlatformUnavailable(
@@ -208,10 +210,15 @@ class PinnedDockerEnvironment(DockerEnvironment):
             platforms = await asyncio.to_thread(
                 local_image_platforms, list(self._aliases.values())
             )
+            host = host_platform()
             for ref, platform in platforms.items():
-                logger.warning(emulation_notice(ref, platform, host_platform()))
+                if platform != host:
+                    logger.warning(emulation_notice(ref, platform, host))
             overlay = pin_overlay(
-                self._aliases, effective_services(resolved.stdout or ""), platforms
+                self._aliases,
+                effective_services(resolved.stdout or ""),
+                platforms,
+                host,
             )
             if overlay:
                 role = self.environment_dir.name

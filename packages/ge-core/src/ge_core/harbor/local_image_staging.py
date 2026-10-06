@@ -88,6 +88,28 @@ def manifest_platforms(raw: str) -> list[str] | None:
     return list(dict.fromkeys(found))
 
 
+def image_config_platforms(raw: str) -> list[str]:
+    """The platforms in `buildx imagetools inspect --format '{{json .Image}}'`
+    output: one image config, or a map of platform to config. Empty if unreadable."""
+    start = raw.find("{")
+    try:
+        document, _ = (
+            json.JSONDecoder().raw_decode(raw, start) if start >= 0 else ({}, 0)
+        )
+    except ValueError:
+        return []
+    if not isinstance(document, dict):
+        return []
+    configs = [document] if "architecture" in document else list(document.values())
+    return list(
+        dict.fromkeys(
+            _os_arch(str(c.get("os", "linux")), str(c["architecture"]))
+            for c in configs
+            if isinstance(c, dict) and c.get("architecture")
+        )
+    )
+
+
 def emulated_platforms(buildx_inspect: str) -> set[str]:
     """The platforms the daemon's builder lists as runnable (native and emulated),
     from the `Platforms:` line of `docker buildx inspect`."""
@@ -163,16 +185,15 @@ def _target_platform(
 
 
 def local_image_platforms(
-    refs: Sequence[str], *, run: Runner = subprocess.run, host: str | None = None
+    refs: Sequence[str], *, run: Runner = subprocess.run
 ) -> dict[str, str]:
-    """`ref -> os/arch` for each staged image whose platform is not the host's, so
-    a build or run step can name it. Native and unreadable images are left out."""
-    host = host or host_platform()
+    """`ref -> os/arch` of each staged image the daemon holds, native or not, so a
+    build or run step can intersect them; unreadable images are left out."""
     found: dict[str, str] = {}
     for ref in dict.fromkeys(refs):
         out = _inspect(ref, run=run)
         local = out.stdout.strip().partition(" ")[0]
-        if out.returncode == 0 and local and local != host:
+        if out.returncode == 0 and local:
             found[ref] = local
     return found
 
@@ -375,6 +396,7 @@ __all__ = [
     "choose_platform",
     "frozen_images",
     "host_platform",
+    "image_config_platforms",
     "local_image_platforms",
     "manifest_platforms",
     "stage_local_images",

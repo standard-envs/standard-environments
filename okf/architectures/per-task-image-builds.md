@@ -104,9 +104,11 @@ No image push, cache export to a cloud service, or boot-image baking is involved
 On a host that is not `linux/amd64`, a recipe whose approved registry base has no
 native platform is built with `--platform` set to a manifest platform the builder
 can run (`image_build._dependency_platform`, from `buildx imagetools inspect`),
-logged as emulation; a recipe built from an emulated sibling inherits its platform,
-a recipe needing two platforms or an unrunnable base fails the build by name, and an
-unreadable manifest leaves BuildKit's own choice. amd64 hosts make no lookup.
+logged as emulation. The platforms of every base (an index's entries, a single
+image's config, and the platform each earlier sibling recipe was built for, native
+or not) are intersected: a host-native common platform adds no flag, no common
+platform or an unrunnable one fails the build by name, and an unreadable manifest
+leaves BuildKit's own choice. amd64 hosts make no lookup.
 
 A final Compose overlay selects the freshly built images with pulling disabled.
 Harbor executes the original services and tests. Build output and image IDs are

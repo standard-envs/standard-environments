@@ -138,13 +138,10 @@ def test_a_host_without_emulation_gets_an_actionable_error() -> None:
         stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM)
 
 
-def test_local_image_platforms_lists_only_non_native_images() -> None:
+def test_local_image_platforms_reports_native_and_emulated_images() -> None:
     docker = _Docker(AMD64_ONLY)
     docker.local = "linux/amd64"
-    assert local_image_platforms([REMOTE], run=docker, host=ARM) == {
-        REMOTE: "linux/amd64"
-    }
-    assert local_image_platforms([REMOTE], run=docker, host="linux/amd64") == {}
+    assert local_image_platforms([REMOTE], run=docker) == {REMOTE: "linux/amd64"}
 
 
 SERVICES = {
@@ -191,7 +188,12 @@ def test_a_service_needing_two_platforms_is_refused() -> None:
 
 # ---- source builds (BuildKit) ----------------------------------------------
 async def _build(
-    tmp_path, monkeypatch, host: str, manifest: str, buildx=BUILDX_WITH_AMD64
+    tmp_path,
+    monkeypatch,
+    host: str,
+    manifest: str,
+    buildx=BUILDX_WITH_AMD64,
+    config: str = "",
 ):
     root = source_task(tmp_path / "task", approved=False)
     (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
@@ -208,7 +210,7 @@ async def _build(
     async def command(*args, **kwargs):
         calls.append(args)
         if args[:3] == ("buildx", "imagetools", "inspect"):
-            return manifest
+            return config if "--format" in args else manifest
         if args[:2] == ("buildx", "inspect"):
             return buildx
         if args[:2] == ("image", "inspect"):
@@ -486,3 +488,39 @@ def test_a_native_single_manifest_pull_needs_no_builder_probe() -> None:
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     assert stage_local_images({"a:1": other}, run=run, host=ARM) == ["a:1"]
+
+
+def test_a_native_image_alone_sets_no_platform_but_still_constrains() -> None:
+    other = f"{REPO}/amd@sha256:{'e' * 64}"
+    one = {"grader": {"build": {"context": "."}}}
+    plats = {REMOTE: ARM}
+    assert (
+        "platform"
+        not in pin_overlay({LOCAL: REMOTE}, one, plats, ARM)["services"]["grader"]
+    )
+    mixed = {REMOTE: ARM, other: "linux/amd64"}
+    with pytest.raises(ImagePlatformUnavailable, match="different platforms"):
+        pin_overlay({LOCAL: REMOTE, "a:1": other}, one, mixed, ARM)
+
+
+def test_single_image_config_platforms_are_read() -> None:
+    from ge_core.harbor.local_image_staging import image_config_platforms
+
+    assert image_config_platforms('{"os":"linux","architecture":"amd64"}') == [
+        "linux/amd64"
+    ]
+    assert image_config_platforms(
+        '{"linux/arm64":{"os":"linux","architecture":"arm64"}}'
+    ) == [ARM]
+    assert image_config_platforms("nope") == []
+
+
+@pytest.mark.asyncio
+async def test_a_single_image_base_contributes_its_config_platform(
+    tmp_path, monkeypatch
+):
+    calls = await _build(
+        tmp_path, monkeypatch, ARM, '{"config": {}}', config='{"architecture":"amd64"}'
+    )
+    call = _build_call(calls)
+    assert call[call.index("--platform") + 1] == "linux/amd64"

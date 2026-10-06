@@ -22,6 +22,7 @@ from ge_core.harbor.local_image_staging import (
     emulated_platforms,
     emulation_notice,
     host_platform,
+    image_config_platforms,
     manifest_platforms,
 )
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -348,6 +349,15 @@ class TaskImageBuilder:
             except TaskImageBuildError:
                 continue
             available = manifest_platforms(raw)
+            if available is None:  # a single image: its config names the platform
+                try:
+                    config = await self.command(
+                        "buildx", "imagetools", "inspect", "--format",
+                        "{{json .Image}}", ref, timeout=120,
+                    )  # fmt: skip
+                except TaskImageBuildError:
+                    continue
+                available = image_config_platforms(config) or None
             if available is not None:
                 offered.append(set(available))
         if not offered:
@@ -437,8 +447,7 @@ class TaskImageBuilder:
         platform = recipe.platform or await self._dependency_platform(recipe)
         if platform:
             args.extend(["--platform", platform])
-            if platform != host_platform():
-                self.platforms[recipe.key] = platform
+        self.platforms[recipe.key] = platform or host_platform()
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
