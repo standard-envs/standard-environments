@@ -17,7 +17,7 @@ import {
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
-import { cn, formatUsd } from "@/lib/utils";
+import { cn, formatUsd, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
 
@@ -456,7 +456,7 @@ function RunRow({
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
           <time dateTime={run.submittedAt} suppressHydrationWarning>
-            {formatRunTimestamp(run.submittedAt)}
+            {formatViewerTimestamp(run.submittedAt)}
           </time>
         </td>
         <td className="px-3.5 py-2.5 text-right">
@@ -543,22 +543,6 @@ function RunError({ label, message }: { label: string; message: string }) {
       </pre>
     </div>
   );
-}
-
-export function formatRunTimestamp(value: string, timeZone?: string): string {
-  const viewerTimeZone =
-    timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: viewerTimeZone,
-  })
-    .format(new Date(value))
-    .replace(",", "");
 }
 
 export function runTaskLabel(run: Run): string {

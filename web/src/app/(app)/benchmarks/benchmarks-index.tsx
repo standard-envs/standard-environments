@@ -26,6 +26,7 @@ import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
+import { formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 
@@ -170,13 +171,14 @@ function slugLine(benchmark: DatasetSummary): string {
   return benchmark.version ? `${qualified} · v${benchmark.version}` : qualified;
 }
 
-function publishedLine(value: string): string {
+/** `Published Jun 18, 2026`, on the viewer's own calendar day; `timeZone` is for tests. */
+export function publishedLine(value: string, timeZone?: string): string {
   const date = new Date(value);
   return `Published ${new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-    timeZone: "UTC",
+    timeZone,
   }).format(date)}`;
 }
 
@@ -349,7 +351,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
                       {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2">{new Date(row.completedAt).toISOString().slice(0, 10)}</td>
+                    <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
                   </tr>
                 );
               })}

@@ -18,16 +18,13 @@ import {
   useSyncDatasetCatalog,
 } from "@/data/dataset-pipeline-hooks";
 import { useIdentity } from "@/lib/identity";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 const DEFINITION_PAGE_SIZE = 50;
 const RUN_PAGE_SIZE = 25;
 
 function short(value: string): string {
   return value.length <= 10 ? value : value.slice(0, 8);
-}
-
-function timestamp(value: string): string {
-  return value.replace("T", " ").replace(/Z$/, " UTC");
 }
 
 function metric(value: number | null, suffix = ""): string {
@@ -382,7 +379,7 @@ function RunRow({
       <td className="px-3 py-2.5 align-top text-[10.5px] text-muted">
         <span className="block font-mono">{run.requestedBy}</span>
         <time dateTime={run.createdAt} className="block text-faint">
-          {timestamp(run.createdAt)}
+          {formatViewerTimestamp(run.createdAt)}
         </time>
       </td>
       <td className="px-3 py-2.5 align-top font-mono text-[10.5px] text-muted">
