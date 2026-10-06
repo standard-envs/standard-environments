@@ -30,6 +30,7 @@ contracts:
 	uv lock --check
 	uv lock --project infra/litellm --check
 	uv run python services/api/scripts/export_openapi.py --check
+	! grep -q test_temp_folder_guard.py Makefile || { mkdir -p "$$HOME/.cache/ge-gate-tmp/contracts" && TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run pytest cli/tests/test_temp_folder_guard.py -q -p no:cacheprovider; }
 	@heads="$$(cd services/api && uv run alembic heads)" || { \
 		status=$$?; \
 		echo "alembic heads failed (exit $$status)" >&2; \

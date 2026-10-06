@@ -5,13 +5,16 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -73,7 +76,204 @@ def test_suite_lock_path_ignores_process_temp_directory_overrides(
     monkeypatch.setenv("TMP", "/var/tmp/other-third")
 
     assert first == suite_lock.lock_path(uid=501)
-    assert first == "/tmp/ge-full-suite-501.lock"
+    assert first == str(Path.home() / ".cache" / "ge-gate" / "ge-full-suite-501.lock")
+
+
+def test_the_suite_lock_follows_the_account_and_not_home(tmp_path: Path) -> None:
+    """One user's suites take one lock even when a wrapper hands a run another `HOME`:
+    the folder comes from the account's home, which the environment cannot move."""
+    scripts = Path(__file__).parents[2] / "scripts"
+    account_home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    shown = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import suite_lock; print(suite_lock.lock_path(uid=501))",
+        ],
+        env={**os.environ, "PYTHONPATH": str(scripts), "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert shown.stdout.strip() == str(
+        account_home / ".cache" / "ge-gate" / "ge-full-suite-501.lock"
+    )
+
+
+def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wrapper gives its child a temp folder named for the worktree, under
+    `~/.cache/ge-gate-tmp/`, whatever `TMPDIR` the caller had."""
+    suite_lock = _load_suite_lock()
+    seen = tmp_path / "seen"
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
+    monkeypatch.setattr(
+        suite_lock,
+        "lock_path",
+        lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
+    )
+    report = f"import tempfile; open({str(seen)!r}, 'w').write(tempfile.gettempdir())"
+    monkeypatch.setattr(
+        suite_lock.sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", report]
+    )
+
+    assert suite_lock.main() == 0
+
+    expected = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
+    assert Path(seen.read_text()) == expected
+    assert suite_lock.gate_temp_dir("/work/trees/ticket-123") == str(
+        Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+    )
+
+
+def test_a_gate_temp_folder_already_chosen_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook checks a pushed commit out into a folder named `tree`; suites started
+    there keep the temp folder the gate chose for the worktree that pushed."""
+    suite_lock = _load_suite_lock()
+    chosen = Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
+    monkeypatch.setenv("TMPDIR", str(chosen))
+    monkeypatch.chdir(tmp_path)
+
+    assert suite_lock.gate_temp_dir() == str(chosen)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "elsewhere"))
+    assert suite_lock.gate_temp_dir() == str(
+        Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+    )
+
+
+def test_the_gate_points_everything_it_starts_at_its_own_temp_folder(
+    tmp_path: Path,
+) -> None:
+    """The classifier's runs (suites, contracts, the pushed-tree checkout) take the one
+    folder `suite_lock.gate_temp_dir` names, whatever `TMPDIR` the caller had."""
+    scripts = Path(__file__).parents[2] / "scripts"
+    expected = Path.home() / ".cache" / "ge-gate-tmp" / tmp_path.name
+    program = (
+        "import os, stat, run_touched_tests as gate;"
+        "os.umask(0o022);"
+        "print(gate.use_gate_temp_dir()); print(os.environ['TMPDIR']);"
+        "print(oct(stat.S_IMODE(os.stat(os.environ['TMPDIR']).st_mode)))"
+    )
+    try:
+        shown = subprocess.run(
+            [sys.executable, "-c", program],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(scripts), "TMPDIR": "/nowhere"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert shown.stdout.split() == [str(expected), str(expected), "0o700"]
+        assert expected.is_dir()
+    finally:
+        shutil.rmtree(expected, ignore_errors=True)
+
+
+def test_the_verifier_example_writes_its_output_outside_the_checkout() -> None:
+    """The README's self-check is throwaway output: it goes to a folder under
+    `~/.cache` that the reader makes first, so Docker does not create it as root."""
+    readme = (
+        Path(__file__).parents[2] / "images" / "verifier" / "README.md"
+    ).read_text()
+    scratch = "~/.cache/ge-verifier-example"
+
+    assert f"-v {scratch}:/logs/verifier" in readme
+    assert readme.index(f"mkdir -p {scratch}") < readme.index(f"-v {scratch}:")
+
+
+def test_the_gate_temp_folder_is_private_even_when_it_already_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Suite files and the pushed-tree checkout land here: mode 0700 whatever the
+    umask, and a folder an older run left open is closed."""
+    suite_lock = _load_suite_lock()
+    monkeypatch.setattr(suite_lock, "_CACHE", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
+    monkeypatch.chdir(tmp_path)
+    old_umask = os.umask(0o022)
+    try:
+        made = Path(suite_lock.make_gate_temp_dir())
+        assert stat.S_IMODE(made.stat().st_mode) == 0o700
+        made.chmod(0o755)
+        assert suite_lock.make_gate_temp_dir() == str(made)
+        assert stat.S_IMODE(made.stat().st_mode) == 0o700
+    finally:
+        os.umask(old_umask)
+
+
+def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProcess[str]:
+    """Run the `control-plane:db:proxy` task's script against a fake proxy binary."""
+    root = Path(__file__).parents[2]
+    script = tomllib.loads((root / "mise.toml").read_text())["tasks"][
+        "control-plane:db:proxy"
+    ]["run"]
+    work = tmp_path / "dev"
+    (work / ".terraform").mkdir(parents=True)
+    target = work / ".terraform" / "ge-cloud-sql-target.env"
+    target.write_text(
+        "GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME="
+        "general-envs-poc-20260824:us-east1:ge-dev-postgres\n"
+    )
+    target.chmod(0o600)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    proxy = fake_bin / "cloud-sql-proxy"
+    proxy.write_text('#!/usr/bin/env bash\necho started "$@"\n')
+    proxy.chmod(0o755)
+    return subprocess.run(
+        ["bash", "-c", script],
+        cwd=work,
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "GE_CLOUD_SQL_PROXY_SOCKET_ROOT": str(socket_root),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_proxy_refuses_a_socket_path_libpq_cannot_use(tmp_path: Path) -> None:
+    """The default root follows `HOME`; past libpq's 103 bytes the proxy would start
+    and every connection fail, so the task stops first and names the setting."""
+    too_long = tmp_path / ("s" * 80)
+    cache = Path.home() / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    short = Path(tempfile.mkdtemp(prefix="ge-s", dir=cache))
+    try:
+        refused = _proxy_task(tmp_path / "long", too_long)
+        started = _proxy_task(tmp_path / "short", short)
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+
+    assert refused.returncode == 2, refused.stdout
+    assert "GE_CLOUD_SQL_PROXY_SOCKET_ROOT" in refused.stderr
+    assert "started" not in refused.stdout
+    assert started.returncode == 0, started.stderr
+    assert "started --unix-socket" in started.stdout
+
+
+def test_the_suite_lock_makes_its_own_private_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first run on a machine creates the lock folder, mode 0700."""
+    suite_lock = _load_suite_lock()
+    folder = tmp_path / "cache" / "ge-gate"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(folder))
+    monkeypatch.setattr(
+        suite_lock.sys,
+        "argv",
+        ["suite_lock.py", "--", sys.executable, "-c", "raise SystemExit(0)"],
+    )
+
+    assert suite_lock.main() == 0
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    (lock,) = folder.iterdir()
+    assert stat.S_IMODE(lock.stat().st_mode) == 0o600
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
@@ -372,7 +572,7 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
@@ -812,6 +1012,26 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
     assert "contracts check-py" not in output
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "infra/relay/README.md",
+        "README.md",
+        "web/scripts/extract-gates.mjs",
+        "mise.toml",
+    ),
+)
+def test_pre_push_runs_the_temp_folder_guard_for_every_file_it_reads(
+    tmp_path: Path, path: str
+):
+    """The guard reads doc code blocks, JS tooling and `mise.toml`; a push that changes
+    only one of them still runs the suite that holds it."""
+    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+
+    assert any("<cli/tests>" in call for call in calls), calls
+    assert "no application test surface" not in output
+
+
 def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path):
     """A metadata-only push has no application test surface."""
     calls, output = _hook_make_calls_for_change(tmp_path, ".gitignore")
@@ -1241,7 +1461,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1369,7 +1589,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py"):
+    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"

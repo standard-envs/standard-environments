@@ -262,7 +262,9 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"tools"}, False),
-        (["README.md"], set(), False),
+        # A doc's code blocks are read by the temp-folder guard in cli/tests.
+        (["README.md"], {"tools"}, False),
+        ([".gitignore"], set(), False),
     ],
 )
 def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
@@ -309,7 +311,7 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     new.parent.mkdir(parents=True)
     git("mv", str(old), str(new))
     git("commit", "-qm", "move between surfaces")
-    (tmp_path / "README.md").write_text("later metadata-only commit\n")
+    (tmp_path / ".gitattributes").write_text("# later metadata-only commit\n")
     git("add", ".")
     git("commit", "-qm", "later commit")
     head = git("rev-parse", "HEAD")
@@ -344,6 +346,21 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
     with pytest.raises(subprocess.CalledProcessError):
         main()
     assert not output.exists()
+
+
+def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
+    """`contracts` is the one target every push runs, a push of OKF notes alone
+    included, so the guard that reads those notes' commands runs there."""
+    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+    guard = "cli/tests/test_temp_folder_guard.py"
+    line = next(line for line in recipe.splitlines() if guard in line)
+    # A tree whose own Makefile names the guard must have it: a deleted file fails.
+    assert line.strip().startswith("! grep -q test_temp_folder_guard.py Makefile || ")
+    assert "test ! -f" not in line
+    # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
+    scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
+    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:

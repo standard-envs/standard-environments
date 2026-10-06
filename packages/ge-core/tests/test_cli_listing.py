@@ -182,7 +182,9 @@ async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
         tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
     )
 
-    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=0.5)
+    # Long enough for `--version` and the listing's shell to start on a loaded machine:
+    # at half a second the version call alone timed out and no child was ever started.
+    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=3)
 
     assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
     assert await pid_dead(int(pidfile.read_text()))

@@ -10,7 +10,7 @@ tags:
   - operations
   - litellm
   - self-hosted
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-10-05T19:58:41Z"
 status: stable
 sources:
   - "infra/relay/README.md"
@@ -19,10 +19,10 @@ sources:
   - "infra/litellm/config.yaml"
   - "services/api/src/ge_api/services/relay_plugin.py"
 verified:
-  by: "claude/relay-plugin-port"
-  at: "2026-10-03T15:55:33Z"
-  details: "Relay plugin port (2026-10-03): the shipped frps.toml plugin addr is 127.0.0.1:8001, the API port; the passage no longer describes a mismatch and names the test that guards it."
-  method: "Relay plugin port (2026-10-03): read the frps.toml edit passage against infra/relay/frps.toml, the api command in infra/main-vm/compose.yaml, the dev task in mise.toml and packages/ge-core/tests/test_relay_config.py (red on 8000, green on 8001). Earlier: OKF sweep (2026-10-02): read the frps.toml edit passage and the smoke-gateway example against infra/relay/frps.toml, infra/relay/README.md, infra/main-vm/compose.yaml and ge_core/models/self_hosted.py gateway_alias. Review fix (2026-10-03): read it against gateway_alias and _digest in ge_core/models/self_hosted.py. Earlier: automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
+  by: "claude/tooling-tmp-guard"
+  at: "2026-10-05T19:56:38Z"
+  details: "No OS temp folder in tooling (2026-10-05): the install step says the README downloads into /opt/ge-relay and that a test ties its commands to the pinned release. Earlier: Relay plugin port (2026-10-03): the shipped frps.toml plugin addr is 127.0.0.1:8001, the API port; the passage no longer describes a mismatch and names the test that guards it."
+  method: "No OS temp folder in tooling (2026-10-05): read against infra/relay/README.md and frp-release.toml; test_the_install_commands_name_the_pinned_release passes. Earlier: Relay plugin port (2026-10-03): read the frps.toml edit passage against infra/relay/frps.toml, the api command in infra/main-vm/compose.yaml, the dev task in mise.toml and packages/ge-core/tests/test_relay_config.py (red on 8000, green on 8001). Earlier: OKF sweep (2026-10-02): read the frps.toml edit passage and the smoke-gateway example against infra/relay/frps.toml, infra/relay/README.md, infra/main-vm/compose.yaml and ge_core/models/self_hosted.py gateway_alias. Review fix (2026-10-03): read it against gateway_alias and _digest in ge_core/models/self_hosted.py. Earlier: automated-schema-check; frps 0.71.0 and the plugin route exercised locally on 2026-09-02"
   status: pass
 stale_after: "2027-09-02"
 related:
@@ -45,7 +45,8 @@ model registry healthy so users' self-hosted servers stay reachable.
 
 ## Install `frps` (once per relay host)
 
-Follow `infra/relay/README.md`: download frp `0.71.0` for the host
+Follow `infra/relay/README.md` (its commands download into `/opt/ge-relay` and remove the
+archive; `test_the_install_commands_name_the_pinned_release` keeps them equal to the pin): download frp `0.71.0` for the host
 architecture, verify the sha256 from `infra/relay/frp-release.toml`, install
 `frps` under `/opt/ge-relay`, the shipped `frps.toml` under `/etc/ge-relay`,
 and the `ge-relay.service` unit. Put the TLS certificate and key at
