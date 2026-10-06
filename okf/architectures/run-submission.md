@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-06T04:30:17Z"
+timestamp: "2026-10-06T12:57:13Z"
 status: stable
 verified:
-  by: "codex/skill2env-portfolio-api"
-  at: "2026-10-06T06:42:48Z"
-  details: "Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
-  method: "Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
+  by: "claude/launch-spend-limit"
+  at: "2026-10-06T12:57:13Z"
+  details: "Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
+  method: "Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -92,8 +92,9 @@ is driven by its own Temporal `JobWorkflow` in the worker. A queued or provider-
 job is not evidence that an agent has started or a model has answered.
 
 The model-route tables retain admitted per-job targets, prices, credential
-references, and catalog freshness. Gateway-route rows retain protocol, the submitter's
-own per-run cap (`max_budget_usd`, NULL when they set none; 461), secret references, and
+references, and catalog freshness. Gateway-route rows retain protocol, the run's cap
+(`max_budget_usd`: the launch's own limit when its form stated one, else the submitter's
+Settings number, NULL when neither is set; 461), secret references, and
 key-release state; plaintext keys remain in SecretStore. The launch estimate is metered
 against the account ceiling and shown, and never caps the key.
 These persisted contracts are consumed by launch and retry paths.
@@ -199,6 +200,25 @@ for targets and, since 442, on each `oauth_subscription` row of
 `GET /settings/credentials` (`UserCredentialRead`) for the judge. A target's
 default wins over the judge's; an untouched field follows its source, and an
 edited or cleared one stays as typed.
+
+## Spend limit per task on a launch (2026-10-06)
+
+A launch that goes through the gateway shows "Max spend per task (USD)"
+(`max_spend_per_run_usd` on `RunGroupLaunchRequest`, stored on `run_groups`). The
+launcher shows the box when `targetsUseGateway` holds for at least one of the launch's
+sibling groups, and sends the field only with those groups. `submit_task_job` passes the
+number to `run_spend_cap_usd`, which returns it as the child job's `max_budget_usd`. A
+blank box sends nothing: the child takes the submitter's Settings number
+(`users.max_spend_per_run_usd`), which may be no limit, and `_canonical_run_intent` drops
+the unset key so older request digests still match. A limit is never required
+(principal, 2026-10-06).
+
+Each child job mints one gateway key, so the limit covers one task's run on that launch,
+all its rounds included. The form prints the number of task runs times the limit as the
+most the launch can spend before retries. A replacement that
+`_create_run_group_attempt_replacement` makes is a new run with its own key and the
+group's stored limit, else the Settings number as it stands at the retry. Round completion, a single run's retry and a regrade state no launch limit and
+take the Settings number.
 
 ## Agent reasoning effort (2026-09-14)
 

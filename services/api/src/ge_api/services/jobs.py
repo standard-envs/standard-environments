@@ -387,6 +387,16 @@ async def user_spend_cap_usd(
     )
 
 
+async def run_spend_cap_usd(
+    session: AsyncSession, user_id: str | None, launch_limit: float | None
+) -> float | None:
+    """One run's gateway cap: its launch's own limit when the launch stated one,
+    else the user's Settings number, which may itself be no cap."""
+    if launch_limit is not None:
+        return launch_limit
+    return await user_spend_cap_usd(session, user_id)
+
+
 def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
     """The gateway-routed judge row the platform pays for, if `selector` names one."""
     provider = _judge_rides_platform_gateway(selector)
@@ -2703,6 +2713,7 @@ async def submit_task_job(
     may_spend_platform: bool = True,
     task_continuation: TaskContinuation | None = None,
     continue_until_budget: bool | None = None,
+    max_spend_per_run_usd: float | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -3244,7 +3255,9 @@ async def submit_task_job(
         gateway_route=(
             gateway_intent.route_row(
                 job_id=job_id,
-                max_budget_usd=await user_spend_cap_usd(session, submitted_by),
+                max_budget_usd=await run_spend_cap_usd(
+                    session, submitted_by, max_spend_per_run_usd
+                ),
             )
             if gateway_intent is not None
             else None

@@ -11383,6 +11383,18 @@
             ],
             "title": "Max Concurrency"
           },
+          "max_spend_per_run_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Spend Per Run Usd"
+          },
           "model_effort": {
             "anyOf": [
               {
@@ -11562,6 +11574,18 @@
               }
             ],
             "title": "Max Concurrency"
+          },
+          "max_spend_per_run_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Spend Per Run Usd"
           },
           "model_effort": {
             "anyOf": [
