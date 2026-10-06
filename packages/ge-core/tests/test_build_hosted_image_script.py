@@ -419,6 +419,7 @@ WEB_IMAGE = REPO / "images" / "web"
 
 
 def _load_fetch_node():
+    """Import images/web/fetch_node.py, which is not on the package path."""
     spec = importlib.util.spec_from_file_location(
         "fetch_node", WEB_IMAGE / "fetch_node.py"
     )

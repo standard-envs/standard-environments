@@ -1,8 +1,5 @@
 """Install one Node release from nodejs.org, refused unless its SHA256 matches.
-
-Runs inside the web image's node stage with the base image's Python only:
-    python3 fetch_node.py <.nvmrc> <node-releases.json> <target>
-"""
+Usage: python3 fetch_node.py <.nvmrc> <node-releases.json> <target>"""
 
 from __future__ import annotations
 
