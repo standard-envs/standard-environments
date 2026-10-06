@@ -20,11 +20,13 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RunGroup,
+    RunGroupJob,
     Trial,
     TrialReward,
     UserCredential,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_api.db.tables.run_groups import RunGroupAttemptExecution
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
 from ge_core.models.credential import (
@@ -774,6 +776,7 @@ def _gateway_proven_codex(api_app) -> None:
     )
 
     async def registry() -> HarnessRegistryView:
+        """The proven registry view this test pins."""
         return view
 
     api_app.dependency_overrides[get_harness_registry] = registry
@@ -836,3 +839,113 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
     assert child.gateway_route.model == children[0].gateway_route.model
     assert child.gateway_route.max_budget_usd == 25.0
     assert execution_snapshot(child).targets == execution_snapshot(children[0]).targets
+
+
+async def test_completion_carries_the_limit_when_a_retry_produced_the_round(
+    client, session, users, fake_catalogs
+) -> None:
+    """A retry's replacement belongs to its launch only through its execution row,
+    so the limit is found there when the replacement is what scored the round."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "retried-round-source",
+            run={
+                "harness_versions": {"codex": "0.155.0"},
+                "agent_options": {"reasoning_effort": "high"},
+                "max_spend_per_run_usd": 25,
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    initial = (await _children(session, created))[0]
+    initial.status = RunStatus.FAILED
+    initial.terminal_status = RunStatus.FAILED
+    initial.failure_stage = "agent"
+    initial.failure_reason = "model_execution"
+    initial.failure_retryable = False
+    await session.commit()
+    retried = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "retried-round-source-retry",
+            "reason_codes": ["platform_failure"],
+            "max_replacements": 1,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 1, retried.text
+    replacement = await session.scalar(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(RunGroupAttemptExecution.attempt_number > 0)
+    )
+    assert replacement is not None
+    assert await session.get(RunGroupJob, replacement.job_id) is None
+    await _score(session, replacement, harness_version="0.155.0")
+    dataset_id = UUID(request("unused")["dataset_id"])
+
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] == 25.0
+
+
+@pytest.mark.parametrize(
+    ("route_model", "upstream_model", "round_model", "expected"),
+    [
+        # A platform OpenRouter run, as `job_gateway_routes` stores it.
+        (
+            "openrouter/openai/gpt-5.4-mini",
+            None,
+            "gpt-5.4-mini",
+            ["openai/gpt-5.4-mini"],
+        ),
+        # An own-key run keeps its provider-qualified id.
+        (
+            "deepseek/deepseek-flash",
+            "deepseek-flash",
+            "deepseek-flash",
+            ["deepseek/deepseek-flash"],
+        ),
+        # A route that served another model names no target, so the round is refused.
+        ("openrouter/openai/gpt-5.4-mini", None, "gpt-4.1", []),
+    ],
+)
+def test_a_gateway_runs_target_is_its_routes_model_as_the_launcher_states_it(
+    route_model, upstream_model, round_model, expected
+) -> None:
+    """The replayed target comes from the gateway route, not the wrapped Harbor name."""
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_api.services.round_completion import _gateway_targets
+
+    job = JobSubmission(
+        harbor_job_config={
+            "agents": [{"name": "codex", "model_name": f"openai/{route_model}"}]
+        },
+        gateway_route=JobGatewayRoute(model=route_model, upstream_model=upstream_model),
+    )
+
+    targets = _gateway_targets(job, "codex", round_model)
+
+    assert targets is not None
+    assert [target.provider_model_id for target in targets] == expected
+    assert {target.harness for target in targets} <= {"codex"}
+
+
+def test_a_run_off_the_gateway_names_no_gateway_target() -> None:
+    """A run without a gateway route keeps the existing replay of its own entries."""
+    from ge_api.services.round_completion import _gateway_targets
+
+    job = JobSubmission(harbor_job_config={"agents": [{"name": "codex"}]})
+
+    assert _gateway_targets(job, "codex", "gpt-5.4-mini") is None
