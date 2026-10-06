@@ -3154,14 +3154,17 @@ class JobService:
         if runtime_state is RuntimeState.INACTIVE and (
             job.external_ref is not None or rehydrated is not None
         ):
-            # The runtime may have completed between the user's request and
-            # this poll. Cancellation intent cannot erase trials that are
-            # already paid for: inspect the durable handle and route a real
-            # terminal result through the ordinary ingest path.
+            # Phased runners journal cancellation before observation can advance.
+            # Completed trials still follow the ordinary terminal ingest path.
             try:
-                current = await self._runner_status(
-                    job, rehydrated or handle, session=session
-                )
+                if isinstance(self._runner_for(job), RunnerPhaseAdmission):
+                    current = await self._runner_cancel(
+                        job, rehydrated or handle, session=session
+                    )
+                else:
+                    current = await self._runner_status(
+                        job, rehydrated or handle, session=session
+                    )
             except Exception as exc:  # noqa: BLE001 -- the job's workflow runs the step again
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
@@ -4830,7 +4833,13 @@ class JobService:
                 and row.environment in RUNNER_IMAGE_LANES
                 and row.wait_reason in store.ADMISSIBLE_WAIT_REASONS
             ):
-                selected = await self._selected_runner_policy(session, row.environment)
+                runner = self._runner_for(row)
+                policy_key = (
+                    runner_policy_key(runner, row.environment)
+                    if isinstance(runner, RunnerImagePreparation)
+                    else row.environment
+                )
+                selected = await self._selected_runner_policy(session, policy_key)
                 expected = (
                     selected.preparation_identity if selected is not None else None
                 )

@@ -23,6 +23,11 @@ from ge_core.gcp_batch.testing import (
     batch_settings,
     code_wheel,
 )
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialMaterial,
+    CredentialProvider,
+)
 from ge_core.plugins.skill2env.contracts import (
     GENERATION_KIND,
     GenerationInput,
@@ -34,7 +39,7 @@ from ge_core.plugins.skill2env.gcp_runner import (
     object_name,
 )
 from ge_core.plugins.skill2env.plugin import build_runner
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_core.runner_code import RunnerCode
 from ge_core.runner_contract import image_contract_digest
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationPending
@@ -398,3 +403,177 @@ async def test_restarted_worker_prepares_validation_after_creator_stops(image_ca
     )
     assert await restarted_again.poll_once(case.job_id, "old-owner")
     assert len(channels.batch.requests) == 2
+
+
+@pytest.mark.parametrize("phase", ["generation", "validation"])
+async def test_job_state_preserves_prepared_phase_capacity_wait(image_case, phase):
+    """Workflow reads retain the capacity wait for the selected phase proof."""
+    case, root = image_case.case, image_case.root
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        job.status, job.attempts, job.wait_reason = RunStatus.PENDING, 0, "runner_image"
+        job.external_ref = ConversionHandle(
+            job_id=case.job_id,
+            phase=phase,
+            status=RunStatus.RUNNING,
+            created_at=datetime.now(UTC),
+            batch_name=root._batch_name(case.job_id, phase),
+            secret_id="fake-channel",
+        ).model_dump_json()
+        await prepare(case.service, session, job)
+        await session.commit()
+        await wait_for_capacity(case, session, job)
+        await case.service.job_state(case.job_id, "old-owner")
+        await session.refresh(job)
+        assert job.wait_reason == "capacity"
+        assert job.runner_image_digest is not None
+        assert job.attempts == 0
+
+
+async def test_inactive_generation_cancel_does_not_start_validation(image_case):
+    """Cancellation journals intent before observing a stopped creator."""
+    case, root, channels = image_case.case, image_case.root, image_case.channels
+    state = ConversionHandle(
+        job_id=case.job_id,
+        phase="generation",
+        status=RunStatus.RUNNING,
+        created_at=datetime.now(UTC),
+        batch_name=root._batch_name(case.job_id, "generation"),
+        secret_id="fake-channel",
+        secret_version="projects/proj/secrets/fake-channel/versions/1",
+    )
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        job.external_ref = state.model_dump_json()
+        await prepare(case.service, session, job)
+        runner = await case.service._prepared_launch_runner(job, session)
+        await session.commit()
+        await runner._launch(state)
+    await root._save(state)
+    channels.batch.set_state(state.batch_name, "SUCCEEDED")
+    await root.release_auth_rotation(case.job_id)
+    handle = await root.read_handle(case.job_id)
+    state = ConversionHandle.model_validate_json(handle.external_ref)
+    await channels.named.write(
+        object_name(case.job_id, "generation", "done.json"),
+        json.dumps({"job_id": str(case.job_id), "phase": "generation"}).encode(),
+    )
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        job.external_ref = state.model_dump_json()
+        job.cancel_requested_at = datetime.now(UTC)
+        await session.commit()
+    await asyncio.wait_for(case.service.cancel(case.job_id, "old-owner"), 5)
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        assert job.status is RunStatus.CANCELLED
+        assert job.attempts == job.max_attempts == 1
+    assert len(channels.batch.requests) == 1
+
+
+@pytest.mark.parametrize("operation", ["submit", "launch"])
+async def test_revoked_phase_refuses_before_staging_credentials_or_code(
+    image_case, monkeypatch, operation
+):
+    """The actual adapter checks SQL cancellation before staging launch inputs."""
+    case, root, channels = image_case.case, image_case.root, image_case.channels
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        runner = case.service._runner_for(job, session=session)
+        await session.commit()
+        async with case.factory() as other:
+            await other.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == case.job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+            await other.commit()
+        code = AsyncMock(wraps=root._code.env)
+        monkeypatch.setattr(root._code, "env", code)
+        ready = AsyncMock()
+        monkeypatch.setattr(runner, "ensure_ready", ready)
+        if operation == "submit":
+            operation_call = runner.submit(
+                JobSpec(
+                    job_id=case.job_id,
+                    submitted_by=image_case.request.owner_id,
+                    harbor_job_config={
+                        "skill2env": image_case.request.model_dump(mode="json")
+                    },
+                    credential=CredentialMaterial(
+                        provider=CredentialProvider.OPENAI,
+                        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                        env={"CODEX_AUTH_JSON": '{"tokens": {"access_token": "fake"}}'},
+                    ),
+                )
+            )
+        else:
+            operation_call = runner._launch(
+                ConversionHandle(
+                    job_id=case.job_id,
+                    phase="generation",
+                    status=RunStatus.RUNNING,
+                    created_at=datetime.now(UTC),
+                    batch_name=root._batch_name(case.job_id, "generation"),
+                    secret_id="fake-channel",
+                    secret_version="projects/proj/secrets/fake-channel/versions/1",
+                )
+            )
+        with pytest.raises(store.StaleRun):
+            await asyncio.wait_for(operation_call, 3)
+        ready.assert_not_awaited()
+        code.assert_not_awaited()
+        assert channels.secrets.payloads == {}
+        assert channels.batch.requests == []
+        assert not list(channels.tree_cas._root.rglob("*"))
+
+
+async def test_unconfigured_creation_images_do_not_publish_empty_policies(image_case):
+    """A default plugin cannot break publication for the ordinary runner lanes."""
+    case = image_case.case
+    settings = case.service._services.settings.model_copy(
+        update={"skill2env": Skill2EnvSettings()}
+    )
+    root = build_runner(
+        settings,
+        image_case.channels.tree_cas,
+        AsyncMock(return_value=image_case.channels),
+    )
+    case.service._services = replace(
+        case.service._services, settings=settings, kind_runners={GENERATION_KIND: root}
+    )
+    lease = SimpleNamespace(publish_runner_policy=AsyncMock())
+    case.service._control_lease = lease
+    await case.service.publish_runner_policy()
+    requests = lease.publish_runner_policy.await_args.args[1]
+    assert not any("/skill2env/" in key for key in requests)
+
+
+async def test_cancel_retains_completed_validation_receipt(image_case):
+    """An already completed validator keeps its successful result when cancelled."""
+    case, root, channels = image_case.case, image_case.root, image_case.channels
+    state = ConversionHandle(
+        job_id=case.job_id,
+        phase="validation",
+        status=RunStatus.RUNNING,
+        created_at=datetime.now(UTC),
+        batch_name=root._batch_name(case.job_id, "validation"),
+        secret_id="fake-channel",
+        auth_reconciled=True,
+    )
+    async with case.factory() as session:
+        job = await session.get(JobSubmission, case.job_id)
+        job.external_ref = state.model_dump_json()
+        await prepare(case.service, session, job)
+        runner = await case.service._prepared_launch_runner(job, session)
+        await session.commit()
+        await runner._launch(state)
+    await root._save(state)
+    channels.batch.set_state(state.batch_name, "SUCCEEDED")
+    await channels.named.write(
+        object_name(case.job_id, "validation", "done.json"),
+        json.dumps({"job_id": str(case.job_id), "phase": "validation"}).encode(),
+    )
+    current = await root.cancel(root._handle(state))
+    assert current.status is RunStatus.SUCCEEDED
+    assert channels.batch.jobs[state.batch_name].state == "SUCCEEDED"

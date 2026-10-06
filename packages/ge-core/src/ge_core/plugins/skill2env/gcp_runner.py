@@ -127,8 +127,8 @@ class Skill2EnvGcpRunner:
     @property
     def runner_image_reference(self) -> str:
         """Return the configured image authority for this conversion phase."""
-        field = dict(PLUGIN.runner_images)[self._phase]
-        return str(getattr(self.settings.skill2env, field) or "")
+        setting = dict(PLUGIN.runner_images)[self._phase]
+        return str(getattr(self.settings.skill2env, setting) or "")
 
     @property
     def runner_image_policy_key(self) -> str:
@@ -178,7 +178,9 @@ class Skill2EnvGcpRunner:
     def runner_image_profiles(self) -> dict[str, Skill2EnvGcpRunner]:
         """Expose each registered phase for control-holder policy selection."""
         profiles = {}
-        for phase, _ in PLUGIN.runner_images:
+        for phase, setting in PLUGIN.runner_images:
+            if not getattr(self.settings.skill2env, setting):
+                continue
             candidate = copy(self)
             candidate._phase = phase
             profiles[candidate.runner_image_policy_key] = candidate
@@ -853,9 +855,20 @@ class Skill2EnvGcpRunner:
     async def cancel(self, handle: RunHandle) -> RunHandle:
         """Journal cancellation before sending it, and wait for proof the VM stopped."""
         state = await self._state(handle)
+        c = await self._clients()
+        if (
+            state.phase == "validation"
+            and not state.cancel_requested
+            and await self._phase_done(state.job_id, "validation")
+        ):
+            try:
+                view = await c.batch.get_job(state.batch_name)
+            except BatchJobMissing:
+                return await self.status(handle)
+            if view.state == "SUCCEEDED":
+                return await self.status(handle)
         state.cancel_requested = True
         await self._save(state)
-        c = await self._clients()
         with contextlib.suppress(BatchJobMissing):
             await c.batch.cancel_job(state.batch_name)
         return await self.status(self._handle(state))

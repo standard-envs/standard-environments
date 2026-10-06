@@ -11,8 +11,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
   by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:30:00Z"
-  method: "Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,254 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  at: "2026-10-06T21:39:11Z"
+  method: "Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
