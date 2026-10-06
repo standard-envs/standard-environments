@@ -1035,6 +1035,11 @@ class Settings(BaseSettings):
                 missing.append("trusted egress sidecar image")
             if not self.gcpbatch.network or not self.gcpbatch.subnetwork:
                 missing.append("private Batch network/subnetwork")
+        elif self.skill2env.backend == "docker":
+            if self.environment_name != "local":
+                missing.append("local development environment")
+            if self.storage.backend is not StorageBackend.LOCAL:
+                missing.append("local task storage")
         return missing
 
     @property

@@ -203,25 +203,51 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
     assert not (settings.bundle_root / "skill2env-intake").exists()
 
 
-@pytest.mark.parametrize("missing", ["network", "subnetwork", None])
-async def test_hosted_private_network_admission(
-    client, api_app, users, session, tmp_path, missing
+@pytest.mark.parametrize(
+    "backend,missing",
+    [
+        ("gcpbatch", "network"),
+        ("gcpbatch", "subnetwork"),
+        ("gcpbatch", None),
+        ("docker", "hosted"),
+        ("docker", "gcs"),
+        ("docker", None),
+    ],
+)
+async def test_conversion_readiness_matches_the_selected_runner(
+    client, api_app, users, session, bundle_storage, tmp_path, backend, missing
 ):
-    """The Tasks configuration and conversion admission require the runner's network."""
+    """Configuration and admission enforce the selected runner's boundaries."""
     from test_skill2env_portfolio import generated_task
 
     from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
     from ge_api.services.skill2env import Skill2EnvRefused, submit_generation
+    from ge_api.testing import write_bundle
     from ge_core.plugins.skill2env.contracts import GenerationOptions
 
     services = _configure_gcp(api_app, tmp_path)
     settings = services.settings
-    if missing:
+    if backend == "docker":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={"backend": "docker"}
+                ),
+                "environment_name": "hosted" if missing == "hosted" else "local",
+                "storage": settings.storage
+                if missing == "gcs"
+                else StorageSettings(backend="local"),
+            }
+        )
+    elif missing:
         settings = settings.model_copy(
             update={"gcpbatch": settings.gcpbatch.model_copy(update={missing: None})}
         )
-        api_app.state.services = replace(services, settings=settings)
+    api_app.state.services = replace(services, settings=settings)
     task = await generated_task(session, users)
+    task.archive_digest = (
+        await bundle_storage.put_dir_layered(write_bundle(tmp_path / "task"))
+    ).digest
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
     generation = await session.get(Skill2EnvGeneration, origin.generation_id)
     response = await client.get("/skill2env/config", headers=as_user("dev-contributor"))
@@ -229,7 +255,15 @@ async def test_hosted_private_network_admission(
     assert response.json()["enabled"] is (missing is None)
     with pytest.raises(
         Skill2EnvRefused,
-        match="private Batch network" if missing else "usable saved Codex",
+        match=(
+            "local development environment"
+            if missing == "hosted"
+            else "local task storage"
+            if missing == "gcs"
+            else "private Batch network"
+            if missing
+            else "usable saved Codex"
+        ),
     ):
         await submit_generation(
             session,
@@ -242,12 +276,11 @@ async def test_hosted_private_network_admission(
             options=GenerationOptions(),
             idempotency_key=uuid4().hex,
         )
-    if missing:
-        response = await client.post(
-            f"/skill2env/tasks/{task.task_id}/revalidate",
-            headers=as_user("dev-contributor"),
-        )
-        assert response.status_code == 409, response.text
+    response = await client.post(
+        f"/skill2env/tasks/{task.task_id}/revalidate",
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == (409 if missing else 201), response.text
 
 
 @pytest.mark.parametrize("refusal", REFUSALS)

@@ -1447,3 +1447,95 @@ async def test_failed_only_surfaces_a_classified_attempt_failure(
     ).json()
     assert after["total"] == 1
     assert _ids(after) == {str(trial.trial_id)}
+
+
+@pytest.mark.parametrize("owner", [RUNNER, ADMIN])
+@pytest.mark.parametrize("surface", ["payload", "analysis"])
+async def test_owner_deleted_trial_keeps_audit_without_result_or_analysis(
+    client, session, corpus, monkeypatch, tmp_path, surface, owner
+):
+    """Deletion withholds the Harbor result and disables analysis in both views."""
+    from harbor.models.trial.result import TrialResult
+
+    from ge_api.services import owned_run_deletion
+
+    trial = corpus["private_trial"]
+    source = JobSubmission(
+        submitted_by=owner,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        environment="docker",
+        output_dir=str(tmp_path / "retained"),
+        harbor_job_config={},
+    )
+    session.add(source)
+    await session.flush()
+    session.add(Job(job_id=source.job_id, harbor_payload={}))
+    trial.job_id = source.job_id
+    trial.submitted_by = owner
+    trial.finished_at = datetime.now(UTC)
+    payload = TrialResult.model_validate(
+        {
+            "id": str(trial.trial_id),
+            "task_name": trial.task_name,
+            "trial_name": trial.trial_name,
+            "trial_uri": LOCAL_URI,
+            "task_id": {"path": "/tasks/private"},
+            "task_checksum": trial.task_digest,
+            "config": {"task": {"path": "/tasks/private"}, "agent": {"name": "nop"}},
+            "agent_info": {"name": "nop", "version": "1"},
+            "verifier_result": {"rewards": {"reward": 0.75}},
+        }
+    ).model_dump(mode="json")
+    trial.harbor_payload = payload
+    await session.flush()
+
+    async def no_files(*args):
+        """Exercise deletion transactions without external cleanup."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", no_files)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", no_files)
+    path = f"/trials/{trial.trial_id}"
+    before = await client.get(path, headers=as_user(owner))
+    assert before.status_code == 200
+    assert before.json()["harbor_payload"]["verifier_result"]["rewards"] == {
+        "reward": 0.75
+    }
+    assert before.json()["can_analyze"] is True
+    preview = await client.post(
+        "/runs/delete/preview",
+        json={"job_ids": [str(source.job_id)]},
+        headers=as_user(owner),
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        "/runs/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(owner),
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted_job_ids"] == [str(source.job_id)]
+    after = await client.get(path, headers=as_user(owner))
+    if owner == RUNNER:
+        assert after.status_code == 404
+        listed = await client.get("/trials", headers=as_user(owner))
+        assert str(trial.trial_id) not in _ids(listed.json())
+        return
+    assert after.status_code == 200
+    assert after.json()["trial_id"] == str(trial.trial_id)
+    assert after.json()["cost_usd"] == before.json()["cost_usd"]
+    if surface == "payload":
+        assert after.json()["harbor_payload"] == {}
+        assert after.json()["rewards"] == []
+        await session.refresh(trial)
+        assert trial.harbor_payload == payload
+    else:
+        assert after.json()["can_analyze"] is False
+        listed = await client.get("/trials", headers=as_user(owner))
+        row = next(
+            item
+            for item in listed.json()["items"]
+            if item["trial_id"] == str(trial.trial_id)
+        )
+        assert row["can_analyze"] is False
