@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-06T18:14:06Z"
+timestamp: "2026-10-06T19:23:19Z"
 status: stable
 verified:
-  by: "claude/viewer-time-zone"
-  at: "2026-10-06T18:14:06Z"
-  details: "Viewer time zone (2026-10-06): the stock-out note shows its clock in the viewer's zone, not UTC; the example text and one clause changed. Earlier: Round completion spend limit (2026-10-06): a round completion carries the caller's own launch limit and its confirm shows the spend box; a single run's retry and a regrade still take the Settings number. Earlier: Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
-  method: "Viewer time zone (2026-10-06): read only the stock-out sentence against run-groups-table.tsx stockoutLabel and lib/utils.ts formatViewerTime; the rest of the note was not re-read. Earlier: Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
+  by: "claude/self-hosted-comparable"
+  at: "2026-10-06T19:23:19Z"
+  details: "Self-hosted names (2026-10-06): added the paragraph on a self-hosted route (model name, entry, funding CHECK, frozen facts); the studio admission sentence and the platform_funded sentence now name the entry and the name. Earlier: Viewer time zone (2026-10-06): the stock-out note shows its clock in the viewer's zone, not UTC; the example text and one clause changed. Earlier: Round completion spend limit (2026-10-06): a round completion carries the caller's own launch limit and its confirm shows the spend box; a single run's retry and a regrade still take the Settings number. Earlier: Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
+  method: "Self-hosted names (2026-10-06): read those three passages against jobs.py, gateway_routes_sql.py, migration d52e8fa3c171, studio_admission._ALIAS_MATCH and platform_spend.platform_funded; the rest of the note was not re-read. Earlier: Viewer time zone (2026-10-06): read only the stock-out sentence against run-groups-table.tsx stockoutLabel and lib/utils.ts formatViewerTime; the rest of the note was not re-read. Earlier: Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -801,7 +801,7 @@ retired lane only when the round has no source on a live lane.
 A self-hosted endpoint of `ServerKind.UNSLOTH_STUDIO` or `ServerKind.LLAMACPP`
 carries a probed lane ceiling (`endpoint_models.parallel_slots`, valid only
 while `loaded` is true). `ge_worker/studio_admission.py` reads every PENDING
-job's self-hosted aliases off `job_gateway_routes` (`model`, `judge_model`),
+job's self-hosted aliases off `job_gateway_routes` (`entry_model`, `judge_model`),
 matching an endpoint row by its `gateway_alias` or the `legacy_gateway_alias`
 a renamed row keeps registered (`_ALIAS_MATCH`, 2026-09-30), sums the `n_concurrent_trials` already reserved on RUNNING jobs touching the
 same endpoint(s), and admits oldest-first up to what remains -- the rest stay
@@ -822,6 +822,13 @@ beside `model_quantization`: `_platform_gateway_intent` copies
 them. `owned_alias_facts` finds a row by either alias column and keys the facts
 by the name the frozen route asked for, so a retry frozen on a pre-quant alias
 still resolves.
+
+A self-hosted run does the same since 2026-10-06: `model` and the Harbor config hold
+`self-hosted/<model id>`, `deployment_alias` holds the endpoint model's alias, and the
+funding CHECK lets a `platform` route name an entry of that shape only (migration
+`d52e8fa3c171`, which also adds `model_context_length`). The route freezes the model's
+quantization, sampling and context window; a retry is refused once any of them changed
+(`self_hosted_route_refusal`). [The relay note](self-hosted-model-relay.md) has the run path.
 
 A run on the submitter's own key (a `LITELLM_BYOK` provider) stores the canonical
 model as `job_gateway_routes.model` and in the job's Harbor config, and the login's
@@ -1223,7 +1230,7 @@ The runs table labels a pinned target `harness@version` in both the row and its 
 
 ## Owner-only platform funding and the lane allowlist (2026-09-25)
 
-Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is a self-hosted alias. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter.
+Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is self-hosted (`names_self_hosted_model`: the `self-hosted/` name, or an alias on a route from before 2026-10-06). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter.
 
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses, and refuses any lane that is no longer a `RunnerEnvironment` on every deployment. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 

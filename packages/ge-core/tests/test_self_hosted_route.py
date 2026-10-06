@@ -26,6 +26,8 @@ from ge_core.ports.gateway_route import (
 from ge_core.ports.runner import JobSpec
 
 ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b-401f"
+#: The name a run carries for that model; the alias only names its gateway entry.
+MODEL = "self-hosted/qwen/qwen3.8-27b"
 
 
 def _self_hosted_proof(harness: str = "goose") -> GatewaySmokeProof:
@@ -51,8 +53,11 @@ def test_smoke_provider_follows_the_model_shape() -> None:
 
 def test_self_hosted_proof_requires_the_alias_shape() -> None:
     proof = _self_hosted_proof()
-    with pytest.raises(ValueError, match="self-hosted alias"):
+    with pytest.raises(ValueError, match="self-hosted model"):
         replace(proof, gateway_model="openrouter/openai/gpt-4.1")
+    # A proof recorded under the model's own name is as good as one under an alias.
+    named = replace(proof, gateway_model=MODEL, harbor_model=f"openai/{MODEL}")
+    assert named.provider == "self-hosted"
     with pytest.raises(ValueError, match="match its platform provider"):
         replace(proof, provider="openrouter")
     with pytest.raises(ValueError, match="not registered"):
@@ -86,10 +91,10 @@ def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
     assert goose["gateway_smoke_proven"] is False
 
     view = HarnessRegistryView.from_snapshot(result.snapshot)
-    other_alias = "sh-deadbeef-gpt-oss-20b-0b1c"
-    plan = view.self_hosted_plan(("goose",), other_alias)
-    assert plan.gateway_model == other_alias
-    assert plan.harbor_model == f"openai/{other_alias}"
+    other = "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    plan = view.self_hosted_plan(("goose",), other)
+    assert plan.gateway_model == other
+    assert plan.harbor_model == f"openai/{other}"
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     with pytest.raises(
         ValueError,
@@ -98,9 +103,11 @@ def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
             "or self-hosted smoke run"
         ),
     ):
-        view.self_hosted_plan(("claude-code",), other_alias)
-    with pytest.raises(ValueError, match="reviewed alias"):
-        view.self_hosted_plan(("goose",), "openrouter/openai/gpt-4.1")
+        view.self_hosted_plan(("claude-code",), other)
+    # Neither a provider's model nor the gateway's alias is a run's name for one.
+    for refused in ("openrouter/openai/gpt-4.1", ALIAS):
+        with pytest.raises(ValueError, match="reviewed name"):
+            view.self_hosted_plan(("goose",), refused)
     # The OpenRouter route stays fail-closed: a self-hosted proof is not one.
     with pytest.raises(ValueError):
         view.platform_litellm_plan(("goose",), "openrouter/openai/gpt-4.1")
@@ -243,8 +250,8 @@ def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
     assert goose.get("self_hosted_smoke_model") is None
 
     view = HarnessRegistryView.from_snapshot(result.snapshot)
-    plan = view.self_hosted_plan(("goose",), ALIAS)
-    assert plan.gateway_model == ALIAS
+    plan = view.self_hosted_plan(("goose",), MODEL)
+    assert plan.gateway_model == MODEL
     assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
     # An unproven harness still waits for its own gateway proof.
     with pytest.raises(
@@ -254,4 +261,40 @@ def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
             "or self-hosted smoke run"
         ),
     ):
-        view.self_hosted_plan(("claude-code",), ALIAS)
+        view.self_hosted_plan(("claude-code",), MODEL)
+
+
+@pytest.mark.parametrize(
+    ("model_id", "name"),
+    [
+        (
+            "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+            "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+        ),
+        ("gpt-oss:20b", "self-hosted/gpt-oss:20b"),
+        ("/models/Qwen 3.8 (27b).gguf", "self-hosted/models/Qwen-3.8--27b-.gguf"),
+    ],
+)
+def test_a_run_names_a_self_hosted_model_by_its_own_id(
+    model_id: str, name: str
+) -> None:
+    from ge_core.models.model_shapes import (
+        is_self_hosted_alias,
+        is_self_hosted_model,
+        names_self_hosted_model,
+        self_hosted_canonical_model,
+    )
+    from ge_core.models.platform_gateway_providers import is_platform_gateway_model
+
+    assert self_hosted_canonical_model(model_id) == name
+    assert is_self_hosted_model(name) and names_self_hosted_model(name)
+    # The fixed namespace is no provider's, so a server cannot claim a platform model.
+    assert not is_platform_gateway_model(name)
+    assert not is_self_hosted_alias(name) and names_self_hosted_model(ALIAS)
+
+
+def test_a_self_hosted_model_id_with_no_usable_character_is_refused() -> None:
+    from ge_core.models.model_shapes import self_hosted_canonical_model
+
+    with pytest.raises(ValueError, match="no usable name"):
+        self_hosted_canonical_model("///")

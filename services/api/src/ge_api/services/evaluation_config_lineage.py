@@ -2,19 +2,81 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobGatewayRoute, JobSubmission, Trial
+from ge_api.db.sampling_columns import sampling_columns, sampling_from
+from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_core.models.model_shapes import self_hosted_canonical_model
+
+#: A model's frozen run parameters by name: each sampling field, and its context window.
+type ModelParameters = dict[str, float | int]
+
+_PARAMETER_COLUMNS = (
+    JobGatewayRoute.model_context_length,
+    *sampling_columns(JobGatewayRoute, "model_sampling_"),
+)
+
+
+def _parameters(
+    context_length: int | None, sampling: tuple[float | int | None, ...]
+) -> ModelParameters | None:
+    """The set values as one mapping; None when the route froze none."""
+    values: ModelParameters = dict(sampling_from(sampling) or {})
+    if context_length is not None:
+        values["context_length"] = context_length
+    return values or None
+
+
+async def route_model_parameters(
+    session: AsyncSession, job_id: UUID
+) -> ModelParameters | None:
+    """The sampling and context window a job's route froze for its model."""
+    row = (
+        await session.execute(
+            sa.select(*_PARAMETER_COLUMNS).where(JobGatewayRoute.job_id == job_id)
+        )
+    ).one_or_none()
+    return None if row is None else _parameters(row[0], tuple(row[1:]))
+
+
+async def self_hosted_route_facts(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, tuple[str | None, ModelParameters | None]]:
+    """Per routed job: the run name of the endpoint model its entry serves (None off
+    a self-hosted entry, or once that model is gone) and its frozen parameters."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(JobGatewayRoute.job_id, EndpointModel.model_id, *_PARAMETER_COLUMNS)
+        .outerjoin(
+            EndpointModel,
+            sa.or_(
+                EndpointModel.gateway_alias == JobGatewayRoute.entry_model,
+                EndpointModel.legacy_gateway_alias == JobGatewayRoute.entry_model,
+            ),
+        )
+        .where(JobGatewayRoute.job_id.in_(job_ids))
+    )
+    return {
+        job_id: (
+            self_hosted_canonical_model(model_id) if model_id is not None else None,
+            _parameters(context_length, tuple(sampling)),
+        )
+        for job_id, model_id, context_length, *sampling in rows
+    }
 
 
 @dataclass(frozen=True, slots=True)
 class SourceAgentQuantization:
     proven: bool
     value: str | None = None
+    #: The source agent route's frozen model parameters, read with its quantization.
+    parameters: ModelParameters | None = None
 
 
 async def source_agent_quantization(
@@ -36,7 +98,11 @@ async def source_agent_quantization(
         return SourceAgentQuantization(proven=False)
     row = (
         await session.execute(
-            sa.select(JobSubmission.job_id, JobGatewayRoute.model_quantization)
+            sa.select(
+                JobSubmission.job_id,
+                JobGatewayRoute.model_quantization,
+                *_PARAMETER_COLUMNS,
+            )
             .outerjoin(
                 JobGatewayRoute,
                 JobGatewayRoute.job_id == JobSubmission.job_id,
@@ -46,4 +112,8 @@ async def source_agent_quantization(
     ).one_or_none()
     if row is None:
         return SourceAgentQuantization(proven=False)
-    return SourceAgentQuantization(proven=True, value=row.model_quantization)
+    return SourceAgentQuantization(
+        proven=True,
+        value=row.model_quantization,
+        parameters=_parameters(row[2], tuple(row[3:])),
+    )

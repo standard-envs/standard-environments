@@ -39,7 +39,11 @@ from ge_core.models.job_env import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
-from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
+from ge_core.models.model_shapes import (
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+    is_self_hosted_model,
+)
 from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
@@ -560,8 +564,8 @@ def _safe_options(
             harness, candidate_kwargs
         )
         # `sampling_<field>` kwargs need no handling here: only a ported agent on a
-        # self-hosted model carries them, and that trial is already unresolved, by its
-        # `import_path` above and by its self-hosted model name (review, 2026-10-04).
+        # self-hosted model carries them, and that trial is already unresolved by its
+        # `import_path` above; the route's frozen sampling is `model_parameters`.
         admitted = {option.name for option in user_facing_launch_options(harness)}
         if any(name not in admitted for name in candidate_kwargs):
             return None
@@ -596,11 +600,21 @@ def _provider_model_name(
     return model_name
 
 
+def _self_hosted_identity(self_hosted_model: str | None) -> tuple[str, str] | None:
+    """A trial stored under a gateway alias is named by its endpoint model, when the
+    caller found one; the alias itself is never an identity."""
+    if self_hosted_model is None or not is_self_hosted_model(self_hosted_model):
+        return None
+    provider, _, name = self_hosted_model.partition("/")
+    return provider, name
+
+
 def _model_identity(
     harness: str,
     config: Mapping[str, Any],
     model_info: Mapping[str, Any],
     resolved_model_name: str | None,
+    self_hosted_model: str | None = None,
 ) -> tuple[str, str] | None:
     """Return the requested route identity after validating observed evidence."""
     observed_name = _text(model_info.get("name"))
@@ -613,8 +627,10 @@ def _model_identity(
         model_name = _provider_model_name(
             observed_provider, resolved_model_name, observed_name
         )
-        if model_name is None or is_self_hosted_alias(model_name):
+        if model_name is None:
             return None
+        if is_self_hosted_alias(model_name):
+            return _self_hosted_identity(self_hosted_model)
         if (
             resolved_model_name is None
             and observed_provider == "anthropic"
@@ -673,7 +689,7 @@ def _model_identity(
         return None
 
     if is_self_hosted_alias(gateway_model):
-        return None
+        return _self_hosted_identity(self_hosted_model)
     if is_platform_gateway_model(gateway_model):
         gateway_provider = gateway_provider_for_model(gateway_model)
         model_name = _provider_model_name(
@@ -699,6 +715,8 @@ def evaluation_config(
     resolved_model_name: str | None = None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
+    model_parameters: Mapping[str, float | int] | None = None,
+    self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
     agent_credential_provider: CredentialProvider | None = None,
@@ -706,7 +724,9 @@ def evaluation_config(
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
-    """Return comparable configuration identity; unresolved input returns None."""
+    """Return comparable configuration identity; unresolved input returns None.
+    `model_parameters` are the values the route froze for a self-hosted model, and
+    `self_hosted_model` names one whose trial was stored under its gateway alias."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (
@@ -732,7 +752,9 @@ def evaluation_config(
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
-    identity = _model_identity(harness, config, model_info, resolved_model_name)
+    identity = _model_identity(
+        harness, config, model_info, resolved_model_name, self_hosted_model
+    )
     if identity is None:
         return None
     model_provider, model_name = identity
@@ -841,6 +863,9 @@ def evaluation_config(
     }
     if model_quantization is not None:
         document["model_quantization"] = model_quantization
+    if model_parameters:
+        # Absent when none was frozen, so a hosted run's digest does not move.
+        document["model_parameters"] = dict(sorted(model_parameters.items()))
     try:
         encoded = json.dumps(
             document,

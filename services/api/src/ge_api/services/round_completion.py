@@ -47,6 +47,7 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_core.models.model_shapes import names_self_hosted_model
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -337,7 +338,12 @@ def _gateway_targets(
     return [
         ModelTargetRequest(
             harness=harness,
-            provider_model_id=gateway_selection_id(gateway_route.model),
+            # A self-hosted model is picked on the launcher by its entry's alias.
+            provider_model_id=(
+                gateway_route.entry_model
+                if names_self_hosted_model(gateway_route.model)
+                else gateway_selection_id(gateway_route.model)
+            ),
         )
         for entry in job.harbor_job_config.get("agents") or []
         if entry.get("name") == harness

@@ -6452,6 +6452,7 @@ async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_jud
         return {
             alias: SelfHostedAliasFacts(
                 alias=alias,
+                model_id="gemma-4-2b",
                 endpoint_id=uuid4(),
                 endpoint_label="judge endpoint",
                 judge_certified=certified,

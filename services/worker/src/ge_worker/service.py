@@ -179,6 +179,10 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import litellm_byok_provider
+from ge_core.models.model_shapes import (
+    SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_model,
+)
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugins.registry import task_creation_plugins
 from ge_core.ports.gateway_route import (
@@ -376,8 +380,11 @@ async def _job_grading_failure_is_retryable(
     )
 
 
-def _byok_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | None:
-    """A user-funded route's canonical (model name, provider) from its row (460)."""
+def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | None:
+    """A route's canonical (model name, provider) when its row states one: a
+    user-funded route's provider model (460), or a self-hosted model's own name."""
+    if route is not None and is_self_hosted_model(route.model):
+        return route.model, SELF_HOSTED_MODEL_PREFIX
     if route is None or route.provider is None or route.upstream_model is None:
         return None
     row = litellm_byok_provider(route.provider)
@@ -3363,7 +3370,7 @@ class JobService:
                 resolve_task_by_digest = (
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
-            byok_identity = _byok_model_identity(job.gateway_route)
+            model_identity = _route_model_identity(job.gateway_route)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -3383,8 +3390,10 @@ class JobService:
                 ),
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
-                canonical_model_name=byok_identity[0] if byok_identity else None,
-                canonical_model_provider=(byok_identity[1] if byok_identity else None),
+                canonical_model_name=model_identity[0] if model_identity else None,
+                canonical_model_provider=(
+                    model_identity[1] if model_identity else None
+                ),
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:

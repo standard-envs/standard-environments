@@ -27,6 +27,10 @@ verified:
     at: "2026-10-06T16:25:55Z"
     method: "Scoped materialized-output quota review: existing safe stat and output-file size checks now precede member accounting for direct and expanded declarations. Sixteen successful-collection local/CAS list/read regressions failed before; 264 affected artifact/API/migration tests passed after, with Ruff, touched mypy and the full formatter. Earlier acceptance events and native credential behavior are unchanged."
     status: pass
+  - by: "claude/self-hosted-comparable"
+    at: "2026-10-06T19:24:06Z"
+    method: "Attestation only (self-hosted names, 2026-10-06): no note text changes; local_runner.py accepts one more reviewed model-name shape (self-hosted/<model id>). Searched the body for self-hosted, alias, gateway and model name; nothing states which model names the runner accepts. The body was not otherwise re-read."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"

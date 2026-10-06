@@ -77,7 +77,7 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import names_self_hosted_model
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -844,7 +844,7 @@ async def _self_hosted_models_by_job(
             sampling_from(sampling),
         )
         for job_id, model, quantization, supports, default, *sampling in rows.all()
-        if is_self_hosted_alias(model)
+        if names_self_hosted_model(model)
     }
 
 
@@ -929,6 +929,9 @@ async def _trial_evidence_by_job(
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         public_document = configuration.model_dump(mode="json", exclude={"digest"})
+        if public_document["model_parameters"] is None:
+            # Only a self-hosted run froze any; absent keeps other digests as they were.
+            del public_document["model_parameters"]
         public_digest = public_evaluation_configuration_digest(public_document)
         public_configuration = configuration.model_copy(
             update={"digest": public_digest}

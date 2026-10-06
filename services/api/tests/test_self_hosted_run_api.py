@@ -36,6 +36,7 @@ from ge_core.harbor.provider_support import (
     installed_source_sha256,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
@@ -401,7 +402,10 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
     assert accepted.status_code == 202, accepted.text
     route = await session.get(JobGatewayRoute, UUID(accepted.json()["job_id"]))
     assert route is not None
-    assert route.model == alias
+    # The job carries the model's own name; the nickname only names its gateway entry.
+    assert route.model == "self-hosted/qwen/qwen3.8-27b"
+    assert (route.deployment_alias, route.entry_model) == (alias, alias)
+    assert route.funding_route == "platform"
     assert route.judge_model == judge_alias
     assert route.model_quantization == "UD-IQ1_M"
     assert route.judge_model_quantization is None
@@ -414,7 +418,36 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
             {"j": route.job_id},
         )
     ).scalar_one()
-    assert config["agents"][0]["model_name"] == f"openai/{alias}"
+    assert config["agents"][0]["model_name"] == "openai/self-hosted/qwen/qwen3.8-27b"
+    assert alias not in json.dumps(config)
+
+
+def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> None:
+    from ge_api.services.run_groups import _frozen_build
+
+    def route(model: str, **facts: object) -> JobGatewayRoute:
+        return JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model=model,
+            secret_ref="secret://gateway/x",
+            **facts,
+        )
+
+    named = route(
+        "self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_quantization="UD-IQ1_M",
+        model_context_length=32768,
+    )
+    assert _frozen_build(named) == (
+        ("context_length", 32768),
+        ("quantization", "UD-IQ1_M"),
+    )
+    # A group launched under the alias, or on a hosted model, keeps its digest.
+    assert _frozen_build(route("sh-1a2b3c4d-qwen", model_quantization="UD-IQ1_M")) == ()
+    assert _frozen_build(route("openrouter/openai/gpt-5.5")) == ()
+    assert _frozen_build(None) == ()
 
 
 def test_replacement_routes_keep_the_judge_alias() -> None:
@@ -580,7 +613,11 @@ async def test_agent_retry_readmits_the_frozen_self_hosted_alias(
     retried = await client.post(f"/jobs/{live.job_id}/retry-agent", headers=headers)
     assert retried.status_code == 202, retried.text
     route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
-    assert route is not None and route.model == alias
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (
+        self_hosted_canonical_model(endpoint["models"][0]["model_id"]),
+        alias,
+    )
 
     # The endpoint goes silent: still status=connected, no longer live.
     silent = await _failed_self_hosted_job(client, session, task, alias)
@@ -1131,8 +1168,49 @@ async def test_a_retry_of_a_legacy_alias_run_still_resolves(
     retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
     assert retried.status_code == 202, retried.text
     route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
-    # The frozen string is kept; the gateway still registers the legacy name.
-    assert route is not None and route.model == legacy
+    # The frozen entry is kept; the gateway still registers the legacy name.
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (
+        self_hosted_canonical_model(model_id),
+        legacy,
+    )
+
+
+async def test_a_route_admitted_under_its_alias_still_retries(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route from before 2026-10-06 names the alias as its model and no entry."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    source.gateway_route.model = alias
+    source.gateway_route.deployment_alias = None
+    await session.commit()
+    assert source.gateway_route.entry_model == alias
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (alias, None)
+
+    # Its entry is still found by the alias: a silent endpoint refuses the retry.
+    silent = await _failed_self_hosted_job(client, session, task, alias)
+    silent.gateway_route.model = alias
+    silent.gateway_route.deployment_alias = None
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint["endpoint_id"]))
+        .values(last_seen_at=datetime.now(UTC) - timedelta(minutes=10))
+    )
+    await session.commit()
+    refused = await client.post(
+        f"/jobs/{silent.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 409, refused.text
+    assert "no longer served" in refused.text
 
 
 async def test_submission_freezes_the_models_reasoning_facts_on_the_route(

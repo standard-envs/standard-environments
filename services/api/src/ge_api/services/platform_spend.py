@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, RunGroupJob
 from ge_core.config import IdentityBackend, Settings
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import names_self_hosted_model
 from ge_core.ports.identity import Principal
 
 PLATFORM_SPEND_REFUSAL = (
@@ -30,7 +30,9 @@ def platform_funded(funding_route: str, model: str, judge_model: str | None) -> 
     """A platform route spends the owner's key unless all its models are self-hosted."""
     if funding_route != "platform":
         return False
-    return not all(is_self_hosted_alias(name) for name in (model, judge_model) if name)
+    return not all(
+        names_self_hosted_model(name) for name in (model, judge_model) if name
+    )
 
 
 async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:

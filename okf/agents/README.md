@@ -76,7 +76,10 @@ Two policies send a built-in temperature of 0.1 from their source:
 registry rows declare `run_sampling_fields`, so a run on a self-hosted model
 with sampling set hands them its temperature and top-p as
 `sampling_temperature` and `sampling_top_p`, which replace the built-in and any
-configured value (`with_run_sampling`). APEX-SWE still forces temperature 1 for
+configured value (`with_run_sampling`). The MCP Atlas LHAW port picks its provider
+client from the model's name; a self-hosted model, under its `self-hosted/` name or the
+alias an older job carries, is never read as Anthropic or Gemini whatever its id
+contains (`_is_self_hosted_model` in `atlas_lhaw.py`). APEX-SWE still forces temperature 1 for
 the models its policy lists. The other ten send no sampling of their own and
 use the gateway deployment's values.
 

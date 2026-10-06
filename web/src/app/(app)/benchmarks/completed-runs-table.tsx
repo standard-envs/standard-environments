@@ -53,9 +53,13 @@ export function runModelLabel(run: Run): string {
   ) ?? "—";
 }
 
-/** The sampling a self-hosted run froze, e.g. "temperature 0.6 · top_p 0.95". */
+/** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6";
+    the recorded configuration's parameters when it has them, else the route's sampling. */
 export function runSamplingLabel(run: Run): string | null {
-  const entries = Object.entries(run.modelSampling ?? {});
+  const recorded = (run.evaluationConfigurations ?? []).find(
+    (configuration) => configuration.modelParameters,
+  )?.modelParameters;
+  const entries = Object.entries(recorded ?? run.modelSampling ?? {});
   if (entries.length === 0) return null;
   return entries.map(([name, value]) => `${name} ${value}`).join(" · ");
 }

@@ -81,7 +81,13 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import AuthoredRunStatus
-from ge_core.ports.gateway_route import GatewayProtocol, GatewayRoute, GatewayRuntime
+from ge_core.models.trial import CostMeasurementSource
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    GatewayRoute,
+    GatewayRuntime,
+    GatewayUsage,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -2241,6 +2247,157 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     assert stored_trial.resolved_model_name == "cheaperinference/gpt-4.1-nano"
     assert deployment_alias not in str(stored_trial.harbor_payload)
     assert virtual_key not in str(stored_trial.harbor_payload)
+
+
+async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compares(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The job, the agent and the trial carry the model's own name; the alias only
+    names its gateway entry, and the trial's configuration is recorded."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+    from ge_core.ports.model_gateway import ModelTarget
+
+    lifecycle = RecordingGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "self-hosted-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    endpoint = ModelEndpoint(
+        user_id="dev-contributor",
+        label="Unsloth Studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+        last_seen_at=datetime.now(UTC),
+        last_probe_at=datetime.now(UTC),
+    )
+    session.add(endpoint)
+    await session.flush()
+    # The row the Studio probe writes for the loaded model (probe 2026-10-06).
+    model_id = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    alias = f"sh-{endpoint.endpoint_id.hex[:8]}-unsloth-nvidia-nemotron-ud-q4-k-xl"
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=model_id,
+            display_name=model_id,
+            gateway_alias=alias,
+            model_format="gguf",
+            quantization="UD-Q4_K_XL",
+            context_length=128000,
+            parallel_slots=4,
+            loaded=True,
+            sampling_temperature=0.65,
+            sampling_top_p=0.95,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    proven = _smoke_proven_gateway_registry()
+    registry = HarnessRegistryView(
+        rows=tuple(
+            replace(row, self_hosted_smoke_proven=row.name == "goose")
+            for row in proven.rows
+        ),
+        freshness="fresh",
+        generated_at=datetime.now(UTC),
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", alias)],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=registry,
+    )
+    await session.flush()
+
+    name = f"self-hosted/{model_id}"
+    route = job.gateway_route
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (name, alias)
+    assert route.funding_route == "platform"
+    assert route.model_context_length == 128000
+    assert job.harbor_job_config["agents"][0]["model_name"] == f"openai/{name}"
+    assert alias not in str(job.harbor_job_config)
+    job_id = job.job_id
+    runner.result = job_result(
+        [
+            rung_trial(
+                "goose",
+                1.0,
+                task_name=ingested_task.qualified_name,
+                agent_info={
+                    "name": "goose",
+                    "version": "1.0",
+                    "model_info": {"name": name, "provider": "openai"},
+                },
+                agent_result={
+                    "n_input_tokens": 321603,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 3212,
+                    # The harness priced a model it does not know at its own rates.
+                    "cost_usd": 1.688315,
+                },
+            )
+        ]
+    )
+    runner.status_value = RunStatus.RUNNING
+    await drive(service)
+
+    # The key answers to the model's name and is served from the model's entry.
+    request = lifecycle.prepared[0]
+    assert (request.model, request.deployment_alias) == (name, alias)
+    # The gateway metered the entry at its registered price of zero (run 2026-10-06).
+    lifecycle.usage_value = GatewayUsage(
+        requests=20, prompt_tokens=321603, completion_tokens=3212, spend_usd=0.0
+    )
+    await service._services.secrets.put_at(route.secret_ref, "sk-runtime-only")
+    runner.status_value = RunStatus.SUCCEEDED
+    await drive(service)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job_id))
+    assert trial is not None
+    assert (trial.model_name, trial.model_provider) == (name, "self-hosted")
+    assert alias not in str(trial.harbor_payload)
+    assert trial.evaluation_config is not None
+    assert {
+        key: trial.evaluation_config[key]
+        for key in (
+            "model_provider",
+            "model_name",
+            "model_quantization",
+            "model_parameters",
+        )
+    } == {
+        "model_provider": "self-hosted",
+        "model_name": model_id,
+        "model_quantization": "UD-Q4_K_XL",
+        "model_parameters": {
+            "context_length": 128000,
+            "temperature": 0.65,
+            "top_p": 0.95,
+        },
+    }
+    assert trial.evaluation_config_digest is not None
+    # The harness's $1.69 was a price guess; the gateway's number is the cost.
+    assert (trial.cost_usd, trial.cost_measurement_source) == (
+        0.0,
+        CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT,
+    )
 
 
 _FIXTURES = Path(__file__).resolve().parents[3] / "packages/ge-core/tests/fixtures"

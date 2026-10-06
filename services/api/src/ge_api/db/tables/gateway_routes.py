@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -93,6 +94,8 @@ class JobGatewayRoute(Base):
     judge_model: Mapped[str | None] = mapped_column(sa.Text)
     model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: The self-hosted model's context window as its server ran it at submission.
+    model_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     #: The self-hosted model's reasoning facts, frozen with its quantization.
     model_supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
     model_default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)
@@ -126,7 +129,8 @@ class JobGatewayRoute(Base):
         pg_enum(CredentialProvider, "credential_provider"),
     )
     upstream_model: Mapped[str | None] = mapped_column(sa.Text)
-    #: The login's gateway entry this route's key is served from; jobs share it.
+    #: The gateway entry this route's key serves `model` from: a login's entry on an
+    #: own-key route, the endpoint model's alias on a self-hosted one; jobs share it.
     deployment_alias: Mapped[str | None] = mapped_column(sa.Text)
     input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
@@ -142,6 +146,18 @@ class JobGatewayRoute(Base):
     release_error: Mapped[str | None] = mapped_column(sa.Text)
 
     job: Mapped[JobSubmission] = relationship(back_populates="gateway_route")
+
+    @hybrid_property
+    def entry_model(self) -> str:
+        """The gateway entry serving this route's model: its own when it names one,
+        else the model itself (a platform route, or a self-hosted one from before)."""
+        return self.deployment_alias or self.model
+
+    @entry_model.inplace.expression
+    @classmethod
+    def _entry_model_expression(cls) -> sa.ColumnElement[str]:
+        """The same choice in SQL, for joins against an endpoint model's alias."""
+        return sa.func.coalesce(cls.deployment_alias, cls.model)
 
     @property
     def model_sampling(self) -> SamplingValues | None:

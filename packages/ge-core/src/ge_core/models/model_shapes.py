@@ -25,6 +25,8 @@ __all__ = [
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
     "SELF_HOSTED_JUDGE_ROUTE_PATTERN",
+    "SELF_HOSTED_MODEL_PATTERN",
+    "SELF_HOSTED_MODEL_PREFIX",
     "agy_model_efforts",
     "is_agy_model_id",
     "is_claude_judge_model",
@@ -37,6 +39,9 @@ __all__ = [
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
     "is_self_hosted_judge_route",
+    "is_self_hosted_model",
+    "names_self_hosted_model",
+    "self_hosted_canonical_model",
 ]
 
 # Claude accepts its account aliases (including ``sonnet[1m]``) and full IDs.
@@ -59,6 +64,11 @@ OPENROUTER_JUDGE_ROUTE_PATTERN = (
 #: A self-hosted model as the platform gateway names it (ticket 144): a
 #: slash-free alias so every pinned Harbor adapter keeps it intact.
 SELF_HOSTED_ALIAS_PATTERN = r"^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
+
+#: A self-hosted model as a run names it: the server's own model id under a fixed
+#: namespace no provider row uses. The alias above stays the gateway's entry name.
+SELF_HOSTED_MODEL_PREFIX = "self-hosted"
+SELF_HOSTED_MODEL_PATTERN = r"^self-hosted/[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
 #: The same alias behind LiteLLM's OpenAI-compatible route, as a judge value.
 SELF_HOSTED_JUDGE_ROUTE_PATTERN = r"^openai/sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$"
@@ -105,6 +115,8 @@ _CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
 _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
 _SELF_HOSTED_ALIAS = re.compile(SELF_HOSTED_ALIAS_PATTERN)
 _SELF_HOSTED_JUDGE_ROUTE = re.compile(SELF_HOSTED_JUDGE_ROUTE_PATTERN)
+_SELF_HOSTED_MODEL = re.compile(SELF_HOSTED_MODEL_PATTERN)
+_OUTSIDE_SELF_HOSTED_MODEL = re.compile(r"[^A-Za-z0-9._:/-]")
 _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
@@ -154,6 +166,26 @@ def is_self_hosted_alias(value: str) -> bool:
     """Shape only, equal to the exported pattern the DB CHECK and the TS mirror
     carry: a derived alias may legitimately contain ``sk-`` (``task-router-7b``)."""
     return bool(_SELF_HOSTED_ALIAS.fullmatch(value))
+
+
+def is_self_hosted_model(value: str) -> bool:
+    """A run's name for a self-hosted model, by reviewed shape (``fullmatch``)."""
+    return bool(_SELF_HOSTED_MODEL.fullmatch(value))
+
+
+def names_self_hosted_model(value: str) -> bool:
+    """Whether a route or job model is self-hosted: today's ``self-hosted/`` name,
+    or the gateway alias a route admitted before 2026-10-06 carries as its model."""
+    return is_self_hosted_model(value) or is_self_hosted_alias(value)
+
+
+def self_hosted_canonical_model(model_id: str) -> str:
+    """The name a run carries for a self-hosted model: the server's own model id
+    under ``self-hosted/``, with each character outside the reviewed shape as ``-``."""
+    slug = _OUTSIDE_SELF_HOSTED_MODEL.sub("-", model_id).lstrip("._:/-")[:183]
+    if not slug:
+        raise ValueError("self-hosted model id has no usable name")
+    return f"{SELF_HOSTED_MODEL_PREFIX}/{slug}"
 
 
 def is_self_hosted_judge_route(value: str) -> bool:

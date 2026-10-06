@@ -605,6 +605,107 @@ async def test_backfill_uses_the_resolved_cli_model_identity(session, users) -> 
     assert trial.evaluation_config["model_name"] == "gpt-5.5"
 
 
+async def test_backfill_names_a_trial_stored_under_its_alias_by_its_endpoint_model(
+    session, users
+) -> None:
+    """A self-hosted run from before 2026-10-06 (shared database, job 1fbfc0e8): the
+    alias is its model everywhere, and its route froze quant and sampling."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+    alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+    model_id = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    endpoint = ModelEndpoint(
+        user_id="dev-admin",
+        label="Unsloth Studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+    )
+    session.add(endpoint)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=model_id,
+            display_name=model_id,
+            gateway_alias=alias,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    job_ids = [uuid4(), uuid4()]
+    trials = []
+    entries = (alias, "sh-a08ef901-gone-from-the-endpoint")
+    for job_id, entry in zip(job_ids, entries, strict=True):
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"route-{job_id}",
+                    model=entry,
+                    model_quantization="UD-Q4_K_XL",
+                    model_sampling={"temperature": 0.65, "top_p": 0.95},
+                    protocol="anthropic_compatible",
+                    secret_ref=f"secret:route:{job_id}",
+                ),
+            )
+        )
+        await session.flush()
+        session.add(Job(job_id=job_id, n_total_trials=1))
+        await session.flush()
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial.model_name = entry
+        trial.harbor_payload = {
+            "agent_info": {
+                "name": "claude-code",
+                "version": "2.1.291",
+                "model_info": {"name": entry, "provider": "anthropic"},
+            },
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "import_path": None,
+                    "model_name": entry,
+                    "kwargs": {"version": "2.1.291"},
+                    "env": {
+                        "ANTHROPIC_API_KEY": "[redacted:credential]",
+                        "ANTHROPIC_BASE_URL": "https://gateway.test",
+                    },
+                }
+            },
+        }
+        session.add(trial)
+        trials.append(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    named, orphan = trials
+    assert report.projected_trial_ids == [named.trial_id]
+    assert named.evaluation_config is not None
+    assert {
+        key: named.evaluation_config.get(key)
+        for key in (
+            "model_provider",
+            "model_name",
+            "model_quantization",
+            "model_parameters",
+        )
+    } == {
+        "model_provider": "self-hosted",
+        "model_name": model_id,
+        "model_quantization": "UD-Q4_K_XL",
+        "model_parameters": {"temperature": 0.65, "top_p": 0.95},
+    }
+    # No endpoint model serves the other alias any more, so nothing names that trial.
+    assert orphan.trial_id in report.unresolved_trial_ids
+    assert orphan.evaluation_config is None
+
+
 async def test_backfill_regrade_uses_durable_source_agent_quantization(
     session, users
 ) -> None:

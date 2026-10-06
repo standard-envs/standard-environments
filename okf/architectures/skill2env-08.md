@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "okf/architectures/security-threat-model.md"
 verified:
-  by: "claude/docker-unjudged-zero"
-  at: "2026-10-06T14:32:38Z"
-  method: "Attestation only (threat-model evidence row, second edit, 2026-10-06): no note text changes. Searched the body again for evidence, attest, isolation, verifier files and Docker lane; the only hits are Skill2Env receipt and preview-token tests. The body was not otherwise re-read. Earlier: Attestation only (threat-model evidence row, 2026-10-06): no note text changes. Searched the body for evidence, attest, isolation, Docker lane, leaderboard and cohort; the two hits are Skill2Env receipt and preview-token tests, not the Harbor evidence stamp. The body was not otherwise re-read. Earlier: Read the changed receipt mutation and local-admission fixture against the production receipt contract and readiness settings; earlier sections retain their prior evidence. Both existing cases failed individually on fresh owned databases before the fixture corrections; 77 review and portfolio tests passed afterward with unchanged assertions. Hosted acceptance remains pending."
+  by: "claude/self-hosted-comparable"
+  at: "2026-10-06T19:24:06Z"
+  method: "Attestation only (self-hosted names, 2026-10-06): no note text changes; security-threat-model.md TM-10 gained one sentence on the self-hosted namespace. Searched the body for TM-10, route confusion, alias and self-hosted; nothing depends on that row. The body was not otherwise re-read. Earlier: Attestation only (threat-model evidence row, second edit, 2026-10-06): no note text changes. Searched the body again for evidence, attest, isolation, verifier files and Docker lane; the only hits are Skill2Env receipt and preview-token tests. The body was not otherwise re-read. Earlier: Attestation only (threat-model evidence row, 2026-10-06): no note text changes. Searched the body for evidence, attest, isolation, Docker lane, leaderboard and cohort; the two hits are Skill2Env receipt and preview-token tests, not the Harbor evidence stamp. The body was not otherwise re-read. Earlier: Read the changed receipt mutation and local-admission fixture against the production receipt contract and readiness settings; earlier sections retain their prior evidence. Both existing cases failed individually on fresh owned databases before the fixture corrections; 77 review and portfolio tests passed afterward with unchanged assertions. Hosted acceptance remains pending."
   status: pass
 stale_after: "2027-01-01"
 related:

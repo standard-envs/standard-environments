@@ -39,7 +39,11 @@ from ge_core.harbor.provider_support import (
     rederive_harness_provider_support,
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import (
+    SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_model,
+    names_self_hosted_model,
+)
 from ge_core.models.platform_gateway_providers import (
     PLATFORM_GATEWAY_PROVIDERS,
     gateway_provider_for_model,
@@ -78,12 +82,12 @@ class HarnessRegistryRefresh:
 
 #: Proof providers: OpenRouter routes carry the exact model; a self-hosted
 #: proof certifies the harness transport through the gateway alias shape.
-SELF_HOSTED_PROVIDER = "self-hosted"
+SELF_HOSTED_PROVIDER = SELF_HOSTED_MODEL_PREFIX
 GATEWAY_SMOKE_PROVIDERS = frozenset({*PLATFORM_GATEWAY_PROVIDERS, SELF_HOSTED_PROVIDER})
 
 
 def smoke_provider_for(gateway_model: str) -> str:
-    if is_self_hosted_alias(gateway_model):
+    if names_self_hosted_model(gateway_model):
         return SELF_HOSTED_PROVIDER
     return gateway_provider_for_model(gateway_model).id
 
@@ -115,10 +119,10 @@ class GatewaySmokeProof:
                 model_provider = None
             if model_provider is None or model_provider.id != self.provider:
                 raise ValueError("gateway smoke model must match its platform provider")
-        if self.provider == SELF_HOSTED_PROVIDER and not is_self_hosted_alias(
+        if self.provider == SELF_HOSTED_PROVIDER and not names_self_hosted_model(
             self.gateway_model
         ):
-            raise ValueError("gateway smoke model must be a self-hosted alias")
+            raise ValueError("gateway smoke model must be a self-hosted model")
         gateway_protocol_definition(self.protocol)
         # Historical route mappings belong to their original pin, so only a proof
         # recorded at the installed source is checked against today's mapping.
@@ -348,13 +352,13 @@ class HarnessRegistryView:
         return self._litellm_plan((harness,), gateway_model, require_smoke=False)
 
     def self_hosted_plan(
-        self, harnesses: tuple[str, ...], alias: str
+        self, harnesses: tuple[str, ...], model: str
     ) -> GatewayRoutePlan:
-        """A self-hosted alias route: the retained proof certifies the harness
-        transport through the gateway, and the alias is the user's model."""
-        if not is_self_hosted_alias(alias):
-            raise ValueError("self-hosted gateway model must be a reviewed alias")
-        plan = self._litellm_plan(harnesses, alias, require_smoke=False)
+        """A self-hosted route under the model's own name: the retained proof
+        certifies the harness transport; the gateway entry is named on the route."""
+        if not is_self_hosted_model(model):
+            raise ValueError("self-hosted gateway model must be a reviewed name")
+        plan = self._litellm_plan(harnesses, model, require_smoke=False)
         rows = self.by_name()
         for harness in harnesses:
             row = rows.get(harness)
@@ -680,7 +684,7 @@ def _apply_gateway_smoke_proofs(
             proof
             for proof in admissible
             if proof.provider == SELF_HOSTED_PROVIDER
-            and is_self_hosted_alias(proof.gateway_model)
+            and names_self_hosted_model(proof.gateway_model)
         ]
         if self_hosted:
             newest = max(self_hosted, key=lambda proof: proof.recorded_at)

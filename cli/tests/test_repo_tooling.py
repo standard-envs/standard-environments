@@ -1385,33 +1385,6 @@ def test_pre_push_refuses_a_first_push_without_a_review_receipt(tmp_path: Path):
     assert "CLAUDE.md Git rule 6" in output
 
 
-def test_pre_push_asks_no_review_of_a_first_push_that_changes_only_markdown(
-    tmp_path: Path,
-):
-    _calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        ("CLAUDE.md", "okf/runbooks/note.md"),
-        new_branch=True,
-        review_receipt=None,
-    )
-
-    assert "review receipt" not in output
-    assert "CLAUDE.md Git rule 6" not in output
-
-
-def test_pre_push_still_wants_a_review_when_markdown_ships_with_code(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        ("okf/runbooks/note.md", "services/api/src/ge_api/main.py"),
-        new_branch=True,
-        review_receipt=None,
-        expect_success=False,
-    )
-
-    assert calls == []
-    assert "no readable review receipt" in output
-
-
 def test_pre_push_accepts_one_review_whose_findings_were_fixed_after_it(
     tmp_path: Path,
 ):

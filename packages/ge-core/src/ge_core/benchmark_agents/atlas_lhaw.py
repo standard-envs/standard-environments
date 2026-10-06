@@ -35,15 +35,15 @@ from ge_core.harbor.source_identity import (
     begin_direct_port_source,
     finish_direct_port_source,
 )
-from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.model_shapes import names_self_hosted_model
 
 UPSTREAM_REVISION = "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1"
 
 
 def _is_self_hosted_model(model: str) -> bool:
     provider, separator, model_id = model.partition("/")
-    return is_self_hosted_alias(model) or (
-        separator == "/" and provider == "openai" and is_self_hosted_alias(model_id)
+    return names_self_hosted_model(model) or (
+        separator == "/" and provider == "openai" and names_self_hosted_model(model_id)
     )
 
 

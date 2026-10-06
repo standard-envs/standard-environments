@@ -946,6 +946,65 @@ def test_gateway_funding_route_check_derives_from_the_provider_table(
     assert "'deepseek'" in installed
 
 
+def test_a_platform_route_may_name_only_a_self_hosted_entry(
+    migrated_database: str,
+) -> None:
+    """A self-hosted route keeps platform funding and names its endpoint model's
+    alias as its entry; any other entry on a platform route is still refused."""
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"self-hosted-route-{uuid4()}"
+    job_id = uuid4()
+    insert_route = sa.text(
+        "INSERT INTO job_gateway_routes "
+        "(job_id,gateway_id,key_alias,model,protocol,secret_ref,funding_route,"
+        "deployment_alias,model_context_length) "
+        "VALUES (:j,'litellm-primary','ge-job-' || :j,"
+        "'self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF',"
+        "'anthropic_compatible','file:opaque','platform',:entry,128000)"
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id,submitted_by,status,harbor_job_config) "
+                    "VALUES (:j,:u,'pending','{}'::jsonb)"
+                ),
+                {"j": job_id, "u": user_id},
+            )
+        for refused in ("ge-own-0123456789abcdef-0123456789ab", "sh-nothex00-model"):
+            with (
+                pytest.raises(sa.exc.DBAPIError, match="funding_route_coherent"),
+                engine.begin() as connection,
+            ):
+                connection.execute(insert_route, {"j": job_id, "entry": refused})
+        with engine.begin() as connection:
+            connection.execute(
+                insert_route,
+                {
+                    "j": job_id,
+                    "entry": "sh-a08ef901-unsloth-nvidia-nemotron-ud-q4-k-xl",
+                },
+            )
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_gateway_routes WHERE job_id=:j"),
+                {"j": job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
+            )
+        engine.dispose()
+
+
 def test_a_deepseek_byok_route_passes_the_funding_route_check(
     migrated_database: str,
 ) -> None:

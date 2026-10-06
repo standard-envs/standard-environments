@@ -23,6 +23,10 @@ from ge_api.services.evaluation_config import (
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
 )
+from ge_api.services.evaluation_config_lineage import (
+    ModelParameters,
+    self_hosted_route_facts,
+)
 from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
@@ -82,6 +86,7 @@ async def backfill_evaluation_configs(
     agent_credential_ids_by_job: dict[UUID, UUID] = {}
     judge_credential_ids_by_job: dict[UUID, UUID] = {}
     source_job_ids: set[UUID] = set()
+    route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
     if job_ids:
         job_query = (
             sa.select(
@@ -155,7 +160,8 @@ async def backfill_evaluation_configs(
                 JobGatewayRoute.job_id,
                 JobGatewayRoute.model_quantization,
                 JobGatewayRoute.judge_model_quantization,
-                JobGatewayRoute.model,
+                # The entry, so a judge on the agent's own model equals it.
+                JobGatewayRoute.entry_model.label("model"),
                 JobGatewayRoute.judge_model,
             ).where(JobGatewayRoute.job_id.in_(job_ids))
         )
@@ -197,6 +203,8 @@ async def backfill_evaluation_configs(
                 judge_sources_by_job[source_job_id] = credential_source_for(kind)
                 judge_providers_by_job[source_job_id] = provider
 
+        route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
+
     projected: list[UUID] = []
     unresolved: list[UUID] = []
     raced: list[UUID] = []
@@ -226,6 +234,10 @@ async def backfill_evaluation_configs(
             and source_agent_job_id is not None
         ):
             agent_credential_job_id = source_agent_job_id
+        # A regrade's model facts are its source agent job's, as its quantization is.
+        agent_route = route_facts.get(
+            source_agent_job_id or trial.job_id or UUID(int=0), (None, None)
+        )
         try:
             judge_credential_source = (
                 judge_sources_by_job.get(trial.job_id)
@@ -244,6 +256,8 @@ async def backfill_evaluation_configs(
                 resolved_model_name=trial.resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
+                model_parameters=agent_route[1],
+                self_hosted_model=agent_route[0],
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=(
                     judge_providers_by_job.get(trial.job_id)

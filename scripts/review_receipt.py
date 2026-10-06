@@ -157,26 +157,7 @@ def _contains(sha: str, head: str) -> bool:
     return subprocess.run(ancestry, capture_output=True).returncode == 0
 
 
-def _markdown_only(sha: str, base: str) -> bool:
-    """Whether every path the push changes since the merge base is Markdown."""
-    if not base:
-        return False
-    changed = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", "-z", base, sha],
-        capture_output=True,
-        text=True,
-    )
-    paths = [path for path in changed.stdout.split("\0") if path]
-    return (
-        changed.returncode == 0
-        and bool(paths)
-        and all(path.endswith(".md") for path in paths)
-    )
-
-
 def refusal(review_dir: Path, sha: str, base: str) -> str | None:
-    if _markdown_only(sha, base):
-        return None
     receipts = sorted(review_dir.glob("*.json"))
     if not receipts:
         return f"no readable review receipt in {review_dir}"
