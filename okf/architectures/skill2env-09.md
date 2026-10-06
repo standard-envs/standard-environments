@@ -8,8 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/plugins/__init__.py"
 verified:
   by: "codex/skill2env"
-  at: "2026-10-06T13:09:11Z"
-  method: "Borrowed-session, kind-only GCP lane and native-channel recovery paragraphs read against worker.service and API plugins.skill2env. Baseline failed 9 of 13 new controls; current scoped worker, API lifecycle and migration suite passed 379 tests. Ruff, scoped mypy and OKF validation passed. Fixtures use supported lanes, selected image policies and separate shared-CAS channels; no live cloud acceptance or whole-stack verification is attested."
+  at: "2026-10-06T13:23:42Z"
+  method: "Readiness fault isolation (2026-10-06): read the changed readiness passage against admit and its production-shaped matrix. Four runtime/auth transport controls failed before the fix; 404 scoped worker, API lifecycle and migration checks now pass. Cancellation propagates, and warning tests verify credential redaction and 300-character details. No live cloud acceptance or whole-note verification is attested. Earlier: Borrowed-session, kind-only GCP lane and native-channel recovery paragraphs read against worker.service and API plugins.skill2env. Baseline failed 9 of 13 new controls; current scoped worker, API lifecycle and migration suite passed 379 tests. Ruff, scoped mypy and OKF validation passed. Fixtures use supported lanes, selected image policies and separate shared-CAS channels; no live cloud acceptance or whole-stack verification is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -45,6 +45,10 @@ launch attempt; other ready kinds can still claim. Hosted Skill2Env remains
 unavailable because its production runner has no trusted estate phase-admission
 binding. This worker integration does not implement that shared admission or
 establish hosted acceptance.
+
+Readiness faults include runtime and authentication transport errors; cancellation
+still propagates. Warnings retain exception types, redact credentials and limit
+exception details to 300 characters.
 
 A ready creation kind contributes its resolved environment to remote capacity
 routing even when that environment has no generic runner. Its candidate filter

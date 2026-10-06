@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from google.auth.exceptions import TransportError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 from test_skill2env_worker import ConversionRunner, conversion, service_for
@@ -198,10 +199,12 @@ async def test_failed_plugin_classification_is_durable_before_cleanup(
     )
 
 
-@pytest.mark.parametrize("failure", ["missing", "value", "os", "hosted"])
+@pytest.mark.parametrize(
+    "failure", ["missing", "value", "os", "hosted", "runtime", "transport", "cancel"]
+)
 @pytest.mark.parametrize("ordinary_unready", [False, True])
 async def test_unready_kind_stays_pending_other_ready_work_is_admitted(
-    case, monkeypatch, failure, ordinary_unready
+    case, monkeypatch, caplog, failure, ordinary_unready
 ):
     """Kind readiness failures leave attempts untouched while other kinds advance."""
     ready_kind = "ready_creation_tool"
@@ -250,12 +253,16 @@ async def test_unready_kind_stays_pending_other_ready_work_is_admitted(
         clients = AsyncMock()
         bad_runner = Skill2EnvGcpRunner(service._services.settings, clients)
     else:
+        faults = {
+            "value": ValueError,
+            "runtime": RuntimeError,
+            "transport": TransportError,
+            "cancel": asyncio.CancelledError,
+        }
+        fake_secret = "fake-readiness-refresh-Q72hfPn"
+        detail = '{"refresh_token": "' + fake_secret + '"}' + "x" * 400
         bad_runner.ensure_ready = AsyncMock(
-            side_effect=(
-                ValueError("unbound isolation")
-                if failure == "value"
-                else OSError("unavailable clients")
-            )
+            side_effect=faults.get(failure, OSError)(detail)
         )
     service._services = replace(
         service._services,
@@ -264,7 +271,27 @@ async def test_unready_kind_stays_pending_other_ready_work_is_admitted(
             ready_kind: ready_runner,
         },
     )
+    if failure == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await service.admit()
+        async with case.factory() as session:
+            for job in jobs:
+                current = await session.get(JobSubmission, job.job_id)
+                assert current.status is RunStatus.PENDING and current.attempts == 0
+        ready_runner.ensure_ready.assert_not_awaited()
+        return
     admitted = await service.admit()
+    if failure in {"runtime", "transport"}:
+        warning = next(
+            r.getMessage()
+            for r in caplog.records
+            if "creation runner" in r.getMessage()
+        )
+        assert (
+            fake_secret not in warning
+            and len(warning.split(" unavailable: ", 1)[1]) <= 300
+        )
+        assert faults[failure].__name__ in warning
     expected = [jobs[1], jobs[3]] if ordinary_unready else jobs[1:]
     assert set(admitted) == {job.job_id for job in expected}
     async with case.factory() as session:

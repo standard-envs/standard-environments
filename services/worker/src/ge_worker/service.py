@@ -5049,8 +5049,12 @@ class JobService:
                 try:
                     if ensure_ready is not None:
                         await ensure_ready()
-                except (ValueError, OSError) as exc:
-                    logger.warning("creation runner %s unavailable: %s", kind, exc)
+                except Exception as exc:  # noqa: BLE001 -- isolate one kind's readiness fault
+                    logger.warning(
+                        "creation runner %s unavailable: %s",
+                        kind,
+                        shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+                    )
                     continue
                 ready_creation.add(kind)
                 creation_environments[kind] = environment
