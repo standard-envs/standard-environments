@@ -329,7 +329,8 @@ class TaskImageBuilder:
         host = host_platform()
         if host == CENTRAL_REGISTRY_PLATFORM:
             return None
-        refs, chosen = set(), set()
+        refs: set[str] = set()
+        chosen: set[str] = set()
         for dep in recipe.dependencies:
             built = self.sources.aliases.get(dep)
             if built and built.key in self.platforms:
@@ -338,7 +339,7 @@ class TaskImageBuilder:
                 refs.add(ref)
             elif dep in self.registry_images.values():
                 refs.add(dep)
-        runnable: set[str] | None = None
+        offered: list[set[str]] = [{p} for p in chosen]
         for ref in sorted(refs):
             try:
                 raw = await self.command(
@@ -347,25 +348,29 @@ class TaskImageBuilder:
             except TaskImageBuildError:
                 continue
             available = manifest_platforms(raw)
-            if available is None or host in available:
-                continue
-            if runnable is None:
-                runnable = emulated_platforms(
-                    await self.command("buildx", "inspect", self.name)
+            if available is not None:
+                offered.append(set(available))
+        if not offered:
+            return None
+        common = set.intersection(*offered)
+        if host in common:
+            return None
+        runnable = emulated_platforms(
+            await self.command("buildx", "inspect", self.name)
+        )
+        try:
+            if not common:
+                raise ImagePlatformUnavailable(
+                    f"recipe {recipe.key} builds from images with no platform in "
+                    "common ("
+                    + "; ".join(sorted(",".join(sorted(o)) for o in offered))
+                    + ")"
                 )
-            try:
-                platform, _ = choose_platform(ref, available, host, runnable)
-            except ImagePlatformUnavailable as exc:
-                raise TaskImageBuildError(f"{self.role}: {exc}") from exc
-            _LOG.warning(emulation_notice(ref, platform, host))
-            chosen.add(platform)
-        if len(chosen) > 1:
-            raise TaskImageBuildError(
-                f"{self.role}: recipe {recipe.key} builds from images for different "
-                f"platforms ({', '.join(sorted(chosen))}); "
-                "one host cannot build them together"
-            )
-        return next(iter(chosen), None)
+            platform, _ = choose_platform(recipe.key, sorted(common), host, runnable)
+        except ImagePlatformUnavailable as exc:
+            raise TaskImageBuildError(f"{self.role}: {exc}") from exc
+        _LOG.warning(emulation_notice(recipe.key, platform, host))
+        return platform
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"

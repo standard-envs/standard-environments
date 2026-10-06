@@ -3,6 +3,7 @@ before Harbor starts, so a bare `docker_image` tag never falls back to Docker Hu
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import platform as _platform
@@ -40,9 +41,24 @@ def _os_arch(os_name: str, arch: str) -> str:
     return f"{os_name.lower()}/{_ARCH.get(arch.lower(), arch.lower())}"
 
 
+@functools.lru_cache(maxsize=1)
 def host_platform() -> str:
-    """The platform the local daemon builds and runs natively (`linux/arm64` on
-    Apple Silicon, where Docker's VM is Linux on the host's architecture)."""
+    """The platform of the Docker daemon (`linux/arm64` on Apple Silicon), from
+    `docker info`; this process's own machine type when the daemon is unreadable,
+    which a Rosetta-translated interpreter would misreport."""
+    try:
+        out = subprocess.run(
+            ["docker", "info", "--format", "{{.OSType}}/{{.Architecture}}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        os_name, _, arch = out.stdout.strip().partition("/")
+        if out.returncode == 0 and os_name and arch:
+            return _os_arch(os_name, arch)
+    except (OSError, subprocess.SubprocessError):
+        pass
     return _os_arch("linux", _platform.machine() or "x86_64")
 
 

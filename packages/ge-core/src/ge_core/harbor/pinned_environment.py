@@ -94,9 +94,17 @@ def _consumed(build: Any, contexts: Mapping[str, str]) -> set[str]:
         except OSError:
             return refs
     args = build.get("args")
-    text += "\n" + " ".join(
-        str(v) for v in (args.values() if isinstance(args, dict) else [])
-    )
+    for arg, value in (args if isinstance(args, dict) else {}).items():
+        # An argument counts only where it selects an image: FROM or `--from=`.
+        name = re.escape(str(arg))
+        use = rf"\$(?:\{{{name}(?:[:\-][^}}]*)?\}}|{name}\b)"
+        selects = [
+            line
+            for line in text.splitlines()
+            if re.match(r"\s*FROM\b", line, re.I) or "--from=" in line.lower()
+        ]
+        if any(re.search(use, line) for line in selects):
+            text += f"\n{value}"
     return {
         ref.removeprefix(_IMAGE_CONTEXT)
         for name, ref in contexts.items()

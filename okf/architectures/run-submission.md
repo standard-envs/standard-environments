@@ -666,7 +666,7 @@ submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 Images published to the central registry are linux/amd64 only. On a host whose
 platform is `linux/amd64` staging is unchanged (no manifest lookup, pull
 `--platform linux/amd64`). On any other host (Apple Silicon: `linux/arm64`),
-staging reads the image's manifest (`docker manifest inspect`), skips
+staging reads the image's manifest (`docker manifest inspect`; the host platform is the daemon's, from `docker info`), skips
 attestation entries, and pulls the host's own platform when the index has it,
 else a manifest platform the local `default` builder lists as runnable
 (`docker buildx inspect default`)

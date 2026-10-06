@@ -340,6 +340,11 @@ async def test_bases_for_different_platforms_are_refused(tmp_path, monkeypatch):
     builder.platforms["tests/x"] = "linux/amd64"
     builder.platforms["tests/y"] = "linux/riscv64"
     recipe = next(iter(builder.sources.recipes))
+
+    async def inspect(*args, **kwargs):
+        return BUILDX_WITH_AMD64
+
+    monkeypatch.setattr(builder, "command", inspect)
     aliases = {
         "x": type("A", (), {"key": "tests/x"})(),
         "y": type("A", (), {"key": "tests/y"})(),
@@ -348,7 +353,7 @@ async def test_bases_for_different_platforms_are_refused(tmp_path, monkeypatch):
     from dataclasses import replace
 
     recipe = replace(recipe, dependencies=("x", "y"))
-    with pytest.raises(TaskImageBuildError, match="different platforms"):
+    with pytest.raises(TaskImageBuildError, match="no platform in common"):
         await builder._dependency_platform(recipe)
 
 
@@ -369,6 +374,11 @@ async def test_a_recipe_built_from_an_emulated_sibling_inherits_its_platform(
     from dataclasses import replace
 
     recipe = replace(next(iter(builder.sources.recipes)), dependencies=("base",))
+
+    async def inspect(*args, **kwargs):
+        return BUILDX_WITH_AMD64
+
+    monkeypatch.setattr(builder, "command", inspect)
     aliases = {"base": type("A", (), {"key": "tests/base"})()}
     monkeypatch.setattr(builder, "sources", SimpleNamespace(aliases=aliases))
     assert await builder._dependency_platform(recipe) == "linux/amd64"
@@ -398,3 +408,62 @@ def test_an_alias_passed_through_a_build_arg_is_consumed(tmp_path) -> None:
         "services"
     ]
     assert overlay["grader"]["platform"] == "linux/amd64"
+
+
+def test_a_build_arg_that_only_labels_the_image_is_not_a_base(tmp_path) -> None:
+    (tmp_path / "Dockerfile").write_text(
+        "ARG TAG\nARG BASE\nFROM python:3.12\nLABEL org.tag=$TAG\n"
+    )
+    services = {"grader": {"build": {"context": str(tmp_path), "args": {"TAG": LOCAL}}}}
+    overlay = pin_overlay({LOCAL: REMOTE}, services, {REMOTE: "linux/amd64"})[
+        "services"
+    ]
+    assert "platform" not in overlay["grader"]
+
+
+@pytest.mark.asyncio
+async def test_bases_with_no_common_platform_fail_even_when_one_is_native(
+    tmp_path, monkeypatch
+):
+    root = source_task(tmp_path / "task", approved=False)
+    other = "docker.io/library/python@sha256:" + "d" * 64
+    approve(root, {"alpine:3.22": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE},
+    )
+    builder.registry_images = {"alpine:3.22": BASE, "python:3": other}
+    monkeypatch.setattr(image_build, "host_platform", lambda: ARM)
+    manifests = {BASE: _index(("linux", "arm64")), other: AMD64_ONLY}
+
+    async def command(*args, **kwargs):
+        if args[:3] == ("buildx", "imagetools", "inspect"):
+            return manifests[args[-1]]
+        return BUILDX_WITH_AMD64
+
+    monkeypatch.setattr(builder, "command", command)
+    from dataclasses import replace
+
+    recipe = replace(
+        next(iter(builder.sources.recipes)), dependencies=("alpine:3.22", "python:3")
+    )
+    with pytest.raises(TaskImageBuildError, match="no platform in common"):
+        await builder._dependency_platform(recipe)
+
+
+def test_the_host_platform_comes_from_the_daemon(monkeypatch) -> None:
+    from ge_core.harbor import local_image_staging as staging
+
+    staging.host_platform.cache_clear()
+
+    def fake(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 0, "linux/aarch64\n", "")
+
+    monkeypatch.setattr(staging.subprocess, "run", fake)
+    monkeypatch.setattr(staging._platform, "machine", lambda: "x86_64")  # Rosetta
+    try:
+        assert staging.host_platform() == ARM
+    finally:
+        staging.host_platform.cache_clear()
