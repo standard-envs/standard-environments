@@ -1,6 +1,15 @@
 # The Next.js web app as a standalone server, built for WorkOS sign-in.
-# Built by scripts/build_hosted_image.py; the base is mirrored into Artifact Registry.
-FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/node@sha256:bb6834c0669aa71cbc8d94606561a721adf489f6b93d7b8b825f0cf1b498c2c4 AS build
+# Built by scripts/build_hosted_image.py on our registry's Debian (bookworm) Python base.
+ARG BASE=us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301
+
+# Node is .nvmrc's release from nodejs.org, refused unless its pinned SHA256 matches.
+FROM ${BASE} AS node
+ARG TARGETARCH
+COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
+RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
+
+FROM ${BASE} AS build
+COPY --from=node /opt/node /usr/local
 
 WORKDIR /repo/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -10,8 +19,11 @@ COPY packages/ge-core/src/ge_core/sensitive-key-policy.json /repo/packages/ge-co
 ENV GE_IDENTITY__BACKEND=oidc GE_WEB_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
-FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/node@sha256:bb6834c0669aa71cbc8d94606561a721adf489f6b93d7b8b825f0cf1b498c2c4
+FROM ${BASE}
 
+# uid 1000: the VM's web-egress rule and compose's user key on it.
+RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
+COPY --from=node /opt/node/bin/node /usr/local/bin/node
 ARG GE_SOURCE_COMMIT
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/web/.next/standalone ./

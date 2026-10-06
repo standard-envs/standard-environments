@@ -156,7 +156,15 @@ def _stage_runner_code(context: Path) -> None:
 
 
 def _stage_web(context: Path) -> None:
-    _archive(context, "web", "packages/ge-core/src/ge_core/sensitive-key-policy.json")
+    """The Next app, plus .nvmrc and the checksum row the node stage installs."""
+    _archive(
+        context,
+        "web",
+        "packages/ge-core/src/ge_core/sensitive-key-policy.json",
+        ".nvmrc",
+        "images/web/fetch_node.py",
+        "images/web/node-releases.json",
+    )
 
 
 @dataclass(frozen=True)
