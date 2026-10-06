@@ -1,5 +1,6 @@
 """Keep the October 2026 Aikido security fixes in both shipped Python locks."""
 
+import re
 import tomllib
 from pathlib import Path
 
@@ -45,3 +46,17 @@ def test_nextjs_security_floor() -> None:
     ]
     assert versions
     assert all(Version(version) >= Version("16.3.8") for version in versions)
+
+
+def test_verifier_image_uses_the_document_parser_pin() -> None:
+    """The shipped verifier must use the document extra's fixed pypdf version."""
+    manifest = tomllib.loads((ROOT / "packages/ge-criteria/pyproject.toml").read_text())
+    pins = [
+        pin
+        for pin in manifest["project"]["optional-dependencies"]["documents"]
+        if pin.startswith("pypdf==")
+    ]
+    image = (ROOT / "images/verifier/Dockerfile").read_text()
+    installed = re.findall(r'^\s*"(pypdf==[^"\n]+)"\s*\\$', image, re.MULTILINE)
+    assert len(pins) == 1
+    assert installed == pins

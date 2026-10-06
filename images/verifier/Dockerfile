@@ -153,7 +153,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         # documents
         "python-docx==1.2.0" \
         "python-pptx==1.0.2" \
-        "pypdf==6.16.1" \
+        "pypdf==6.19.0" \
         "pdf2image==1.17.0" \
         "pillow==12.3.0" \
         # databases
