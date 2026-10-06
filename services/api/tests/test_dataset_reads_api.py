@@ -2576,6 +2576,8 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
         "partial",
         "errored_dimension",
         "invalid",
+        "unproven",
+        "contradicted",
         "absent",
         "legacy_unverified",
         "missing_evidence",
@@ -2593,6 +2595,16 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
             trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
         elif case in {"invalid", "absent", "legacy_unverified"}:
             trial.harbor_payload = {"_ge_evidence_authority": case}
+        elif case in {"unproven", "contradicted"}:
+            # What every platform Docker-lane trial is stamped, and a hash refusal.
+            trial.harbor_payload = {
+                "_ge_evidence_authority": "invalid",
+                "_ge_evidence_reason": (
+                    "verifier_isolation_unproven"
+                    if case == "unproven"
+                    else "artifact_hmac_mismatch"
+                ),
+            }
         elif case == "missing_evidence":
             trial.harbor_payload = {}
         elif case == "missing":
@@ -2639,16 +2651,17 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
                     kind="verifier_error",
                 )
             )
-        if case in {"zero", "positive"}:
+        if case in {"zero", "positive", "unproven"}:
             expected.add(str(job.job_id))
     await session.flush()
 
     query = f"/runs?task_id={task.task_id}&graded_only=true&limit=1"
-    first = await client.get(query, headers=as_user(READER))
-    second = await client.get(query + "&offset=1", headers=as_user(READER))
-    assert first.status_code == second.status_code == 200
-    pages = [first.json(), second.json()]
-    assert [page["total"] for page in pages] == [2, 2]
+    pages = []
+    for offset in range(3):
+        page = await client.get(f"{query}&offset={offset}", headers=as_user(READER))
+        assert page.status_code == 200
+        pages.append(page.json())
+    assert [page["total"] for page in pages] == [3, 3, 3]
     assert {page["items"][0]["job_id"] for page in pages} == expected
     assert {page["items"][0]["best_reward"] for page in pages} == {0.0, 1.0}
     all_runs = await client.get(
@@ -2658,9 +2671,9 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
     membership = await client.get(
         f"/datasets/{dataset_id}/tasks", headers=as_user(READER)
     )
-    assert [row["run_count"] for row in membership.json()["items"]] == [2, 0, 0]
+    assert [row["run_count"] for row in membership.json()["items"]] == [3, 0, 0]
     summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
-    assert summary.json()["scored_run_count"] == 2
+    assert summary.json()["scored_run_count"] == 3
 
 
 @pytest.mark.parametrize("reported_trials", [0, 2])

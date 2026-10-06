@@ -83,6 +83,19 @@ EvidenceInvalidReason = Literal[
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
+#: Reasons that say only "the host did not prove isolation", never that the evidence
+#: contradicts itself; a result carrying one still counts (principal, 2026-10-06).
+UNPROVEN_EVIDENCE_REASONS: frozenset[EvidenceInvalidReason] = frozenset(
+    {
+        "agent_session_absence_unproven",
+        "verifier_session_absence_unproven",
+        "verifier_isolation_unproven",
+        "verifier_resource_bounds_exceeded",
+        "observation_failed",
+        "isolation_unavailable",
+        "child_exit_unproven",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)

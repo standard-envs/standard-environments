@@ -18,6 +18,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.evidence import UNPROVEN_EVIDENCE_REASONS
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -72,6 +73,22 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     return sa.and_(~superseded, ~outranked)
 
 
+def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """Platform evidence that counts: attested, or refused only because the host did
+    not prove isolation; a contradiction, a cancellation or no stamp does not."""
+    authority = trial.harbor_payload["_ge_evidence_authority"].astext
+    reason = trial.harbor_payload["_ge_evidence_reason"].astext
+    return sa.func.coalesce(
+        sa.or_(
+            authority.in_(("host_attested", "batch_attested")),
+            sa.and_(
+                authority == "invalid", reason.in_(sorted(UNPROVEN_EVIDENCE_REASONS))
+            ),
+        ),
+        False,
+    )
+
+
 def completed_graded_run() -> sa.ColumnElement[bool]:
     """Successful jobs whose authoritative trials all carry complete primary grades."""
     primary_score = (
@@ -105,12 +122,11 @@ def completed_graded_run() -> sa.ColumnElement[bool]:
     complete = sa.and_(
         Trial.finished_at.is_not(None),
         Trial.exception_type.is_(None),
-        sa.func.coalesce(
-            sa.or_(
-                authority.in_(("host_attested", "batch_attested")),
-                sa.and_(authority == "legacy_unverified", imported_task_grade),
+        sa.or_(
+            counted_evidence(Trial),
+            sa.func.coalesce(
+                sa.and_(authority == "legacy_unverified", imported_task_grade), False
             ),
-            False,
         ),
         Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),

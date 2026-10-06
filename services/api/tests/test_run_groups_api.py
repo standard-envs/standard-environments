@@ -777,6 +777,50 @@ async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
     assert pending_anchor.status_code == 409
 
 
+async def test_a_group_whose_isolation_was_only_unproven_enters_the_cohort(
+    client, session, users
+) -> None:
+    """A Docker-lane group counts in comparisons; one with a hash refusal does not."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    groups = {}
+    for key, owner in (
+        ("attested", USER),
+        ("unproven", "dev-reviewer"),
+        ("refused", USER),
+    ):
+        created = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key=f"evidence-{key}"),
+            headers=as_user(owner),
+        )
+        assert created.status_code == 202, created.text
+        groups[key] = created.json()
+    await _finish_with_receipt_evidence(session, groups["attested"], tasks)
+    for key, reason in (
+        ("unproven", "verifier_isolation_unproven"),
+        ("refused", "artifact_hmac_mismatch"),
+    ):
+        await _finish_with_receipt_evidence(
+            session,
+            groups[key],
+            tasks,
+            evidence={
+                "_ge_evidence_authority": "invalid",
+                "_ge_evidence_reason": reason,
+            },
+        )
+
+    response = await client.get(
+        f"/run-groups/{groups['attested']['group_id']}/cohort", headers=as_user(USER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert {member["group_id"] for member in response.json()["members"]} == {
+        groups["attested"]["group_id"],
+        groups["unproven"]["group_id"],
+    }
+
+
 async def test_partial_retry_keeps_complete_current_slot_receipts_eligible(
     client, session, users
 ) -> None:
