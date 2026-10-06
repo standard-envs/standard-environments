@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
@@ -15,6 +16,15 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_core.harbor.image_sources import ImageRecipe, ImageSourceError, ImageSources
+from ge_core.harbor.local_image_staging import (
+    ImagePlatformUnavailable,
+    choose_platform,
+    emulated_platforms,
+    emulation_notice,
+    host_platform,
+    image_config_platforms,
+    manifest_platforms,
+)
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.source_approval import (
     approved_mirrors,
@@ -32,7 +42,10 @@ from ge_core.harbor.source_network import (
     read_build_network_policy,
     registry_fetch_policy,
 )
+from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.scrubber import scrub
+
+_LOG = logging.getLogger(__name__)
 
 BUILDKIT_IMAGE = (
     "moby/buildkit@sha256:"
@@ -110,6 +123,7 @@ class TaskImageBuilder:
             self.evidence = evidence
             self.images: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
+            self.platforms: dict[str, str] = {}
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
@@ -155,7 +169,11 @@ class TaskImageBuilder:
                 environment = await build_client_environment(
                     self.root, getattr(self, "registry_hosts", ())
                 )
-                if args[:2] == ("buildx", "build"):
+                if args[:2] == ("buildx", "build") or args[:3] == (
+                    "buildx",
+                    "imagetools",
+                    "inspect",
+                ):
                     refresh_channel_registry_auth(
                         self.root,
                         getattr(self, "registry_token_path", None),
@@ -306,6 +324,64 @@ class TaskImageBuilder:
                 images[key.split("/", 1)[1]] = self.images[key]
         return images
 
+    async def _dependency_platform(self, recipe: ImageRecipe) -> str | None:
+        """The one non-native platform the recipe's bases need, from their manifests
+        (None on the central platform's host, or when every base is native)."""
+        host = host_platform()
+        if host == CENTRAL_REGISTRY_PLATFORM:
+            return None
+        refs: set[str] = set()
+        chosen: set[str] = set()
+        for dep in recipe.dependencies:
+            built = self.sources.aliases.get(dep)
+            if built and built.key in self.platforms:
+                chosen.add(self.platforms[built.key])  # a sibling built emulated
+            elif ref := self.registry_images.get(dep):
+                refs.add(ref)
+            elif dep in self.registry_images.values():
+                refs.add(dep)
+        offered: list[set[str]] = [{p} for p in chosen]
+        for ref in sorted(refs):
+            try:
+                raw = await self.command(
+                    "buildx", "imagetools", "inspect", "--raw", ref, timeout=120
+                )
+            except TaskImageBuildError:
+                continue
+            available = manifest_platforms(raw)
+            if available is None:  # a single image: its config names the platform
+                try:
+                    config = await self.command(
+                        "buildx", "imagetools", "inspect", "--format",
+                        "{{json .Image}}", ref, timeout=120,
+                    )  # fmt: skip
+                except TaskImageBuildError:
+                    continue
+                available = image_config_platforms(config) or None
+            if available is not None:
+                offered.append(set(available))
+        if not offered:
+            return None
+        common = set.intersection(*offered)
+        if host in common:
+            return None
+        runnable = emulated_platforms(
+            await self.command("buildx", "inspect", self.name)
+        )
+        try:
+            if not common:
+                raise ImagePlatformUnavailable(
+                    f"recipe {recipe.key} builds from images with no platform in "
+                    "common ("
+                    + "; ".join(sorted(",".join(sorted(o)) for o in offered))
+                    + ")"
+                )
+            platform, _ = choose_platform(recipe.key, sorted(common), host, runnable)
+        except ImagePlatformUnavailable as exc:
+            raise TaskImageBuildError(f"{self.role}: {exc}") from exc
+        _LOG.warning(emulation_notice(recipe.key, platform, host))
+        return platform
+
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"
         layout = self.root / recipe.key.replace("/", "-")
@@ -368,8 +444,10 @@ class TaskImageBuilder:
             args.extend(["--build-arg", f"{key}={value}"])
         if recipe.target:
             args.extend(["--target", recipe.target])
-        if recipe.platform:
-            args.extend(["--platform", recipe.platform])
+        platform = recipe.platform or await self._dependency_platform(recipe)
+        if platform:
+            args.extend(["--platform", platform])
+        self.platforms[recipe.key] = platform or host_platform()
         if self.offline_runs:
             args.extend(["--network", "none"])
         else:
