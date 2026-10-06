@@ -627,7 +627,8 @@ async def test_r13_local_runner_private_state_publishes_and_reuses_receipt(
     [read_only] = _read_trial_results(output).candidates
     assert read_only.evidence.authority == "invalid"
     assert read_only.evidence.reason == "verifier_isolation_unproven"
-    assert read_only.evidence.reward_details is None
+    # The stamp each Docker-lane trial carries no longer hides its verifier files.
+    assert read_only.evidence.reward_details
     assert not (state / "receipt.json").exists()
 
     first = await ingest_job_result(
@@ -770,13 +771,16 @@ async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
     )
     assert trial.harbor_payload[AUTHORITY_KEY] == expected_authority
     assert trial.harbor_payload[AUTHORITY_REASON_KEY] == expected_reason
-    assert not list(
-        await session.scalars(
-            sa.select(TrialCriterionResult).where(
-                TrialCriterionResult.trial_id == trial.trial_id
+    # A cancelled trial stores nothing; an unproven one stores its criterion rows.
+    assert bool(
+        list(
+            await session.scalars(
+                sa.select(TrialCriterionResult).where(
+                    TrialCriterionResult.trial_id == trial.trial_id
+                )
             )
         )
-    )
+    ) is (state_variant != "valid")
     reward_dimensions = set(
         await session.scalars(
             sa.select(TrialReward.dimension).where(
@@ -787,6 +791,68 @@ async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
     assert reward_dimensions == (
         set() if state_variant == "valid" else {"quality", "real_zero"}
     )
+
+
+async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
+    session, users, tmp_path: Path
+) -> None:
+    """A zero means the answer was judged wrong; a run the judge never scored is
+    labelled instead, on the state folder a Docker-lane run really leaves."""
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    job_root = tmp_path / str(job.job_id)
+    output = job_root / "jobs" / str(job.job_id)
+    output.parent.mkdir(parents=True)
+    shutil.copytree(RECOVERY, output)
+    # `_prepare_harbor_plugin` writes the handoff and one state file, `hmac.key`.
+    evidence = job_root / "evidence"
+    evidence.mkdir(mode=0o700)
+    state = evidence / (".harbor-state-" + "1" * 32)
+    state.mkdir(mode=0o700)
+    (state / "hmac.key").write_bytes(bytes(range(32)))
+    os.chmod(state / "hmac.key", 0o600)
+    handoff = job_root / ".evidence-state.json"
+    handoff.write_bytes(_handoff_payload(job.job_id, state, uuid4()))
+    os.chmod(handoff, 0o600)
+    trial_dir = next(output.glob("*/result.json")).parent
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    trial_result["verifier_result"]["rewards"] = {"quality": 0.0}
+    (trial_dir / "result.json").write_text(json.dumps(trial_result))
+    (trial_dir / "verifier" / "reward.json").write_text('{"quality": 0.0}')
+    (trial_dir / "verifier" / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "quality": [
+                    {
+                        "score": 0.0,
+                        "criteria": [],
+                        "note": "no agent output; judge not invoked",
+                    }
+                ]
+            }
+        )
+    )
+
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        json.loads((output / "result.json").read_text()),
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+
+    assert summary.n_trials == 1
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
+    assert trial.harbor_payload[SCORE_REASON_KEY] == NO_ANSWER
 
 
 class _NoRelaunchRunner(LocalHarborRunner):
