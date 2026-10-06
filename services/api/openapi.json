@@ -25577,6 +25577,52 @@
               "title": "Task Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "versions_limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Versions Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "versions_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Versions Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "runs_limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Runs Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "runs_offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Runs Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {

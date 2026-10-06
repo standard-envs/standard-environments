@@ -132,11 +132,12 @@ async def test_concurrent_intake_uses_committed_owner_capacity(
         await seed.commit()
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def preview(storage, url, path):
+    async def preview(storage, url, path, *, before_store):
         """Hold the first preview while another database session attempts intake."""
         if url.endswith("first"):
             entered.set()
             await release.wait()
+        await before_store(snapshots)
         return snapshots
 
     monkeypatch.setattr(sources, "preview_github", preview)

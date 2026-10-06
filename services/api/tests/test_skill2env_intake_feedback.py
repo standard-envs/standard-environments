@@ -423,14 +423,14 @@ async def test_configured_remote_source_routes_persist_private_pinned_snapshots(
     url = f"https://github.com/demo/skills/tree/{revision}/{path}"
     calls = []
 
-    async def preview(storage, *args):
+    async def preview(storage, *args, before_store):
         """Replace only the remote downloader while storing a real immutable bundle."""
         assert storage is bundle_storage
         calls.append(args)
         snapshots = await sources.preview_upload(
             storage, _zip({"demo/SKILL.md": "---\nname: demo\n---\nDo the work.\n"})
         )
-        return [
+        selected = [
             snapshot.model_copy(
                 update={
                     "source_kind": route,
@@ -441,6 +441,8 @@ async def test_configured_remote_source_routes_persist_private_pinned_snapshots(
             )
             for snapshot in snapshots
         ]
+        await before_store(selected)
+        return selected
 
     monkeypatch.setattr(sources, f"preview_{route}", preview)
     body = {"url": url, "skill_path": path} if route == "github" else {"path": path}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Annotated, get_args
 from uuid import UUID
@@ -53,6 +54,7 @@ from ge_core.plugins.skill2env.contracts import (
     DEFAULT_MODEL,
     MAX_UPLOAD_BYTES,
     GenerationOptions,
+    SkillSource,
 )
 
 router = APIRouter(prefix="/skill2env", tags=["skill2env"])
@@ -186,6 +188,24 @@ async def _require_source_intake(
         raise HTTPException(429, str(exc)) from exc
 
 
+async def _snapshot_sources(
+    session: AsyncSession,
+    owner_id: str,
+    preview: Callable[..., Awaitable[list[SkillSource]]],
+    *args: object,
+) -> list[Skill2EnvSource]:
+    """Durably charge exact source snapshots before their first immutable write."""
+    rows: list[Skill2EnvSource] = []
+
+    async def record(sources: list[SkillSource]) -> None:
+        """Keep immutable ownership across cancellation and later request rollback."""
+        rows.extend(await store_sources(session, owner_id, sources))
+        await session.commit()
+
+    await preview(*args, before_store=record)
+    return rows
+
+
 @router.post("/sources/github", response_model=SkillSourcePreviewRead)
 async def github_source(
     body: GitHubPreview,
@@ -199,8 +219,14 @@ async def github_source(
     from ge_core.plugins.skill2env.sources import SkillSourceUnavailable, preview_github
 
     try:
-        sources = await preview_github(storage, body.url, body.skill_path)
-        rows = await store_sources(session, principal.user_id, sources)
+        rows = await _snapshot_sources(
+            session,
+            principal.user_id,
+            preview_github,
+            storage,
+            body.url,
+            body.skill_path,
+        )
     except SkillSourceUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
@@ -246,8 +272,9 @@ async def uploaded_source(
                     raise HTTPException(413, "ZIP upload exceeds 32 MiB")
                 target.write(chunk)
         try:
-            sources = await preview_upload(storage, archive)
-            rows = await store_sources(session, principal.user_id, sources)
+            rows = await _snapshot_sources(
+                session, principal.user_id, preview_upload, storage, archive
+            )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     return {"items": [source_read(row) for row in rows]}
@@ -269,8 +296,9 @@ async def skillhub_source(
     )
 
     try:
-        sources = await preview_skillhub(storage, body.path)
-        rows = await store_sources(session, principal.user_id, sources)
+        rows = await _snapshot_sources(
+            session, principal.user_id, preview_skillhub, storage, body.path
+        )
     except SkillSourceUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
@@ -287,6 +315,8 @@ async def generate(
     catalogs: ModelCatalogs,
 ) -> SkillGenerationRead:
     """Admit one credential-scoped conversion through the existing job system."""
+    # This API precedes worker dispatch/import in the plugin lifecycle layer.
+    # Keep Skill2Env disabled until that layer serves its registered job kind.
     try:
         row = await submit_generation(
             session,
@@ -499,7 +529,13 @@ async def revalidate_task(
 
 @router.get("/tasks/{task_id}/history", response_model=SkillTaskHistoryRead)
 async def task_history(
-    task_id: UUID, principal: CurrentUser, session: DbSession
+    task_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    versions_limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    versions_offset: Annotated[int, Query(ge=0)] = 0,
+    runs_limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    runs_offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     """Return immutable owned versions and preserved runs across private edits."""
     task = await session.scalar(
@@ -509,31 +545,41 @@ async def task_history(
     )
     if task is None or await session.get(Skill2EnvTaskOrigin, task_id) is None:
         raise HTTPException(404, "generated task not found")
+    family = (
+        Task.org == task.org,
+        Task.name == task.name,
+        Task.contributor_id == principal.user_id,
+    )
     versions = list(
         await session.scalars(
             sa.select(Task)
-            .where(
-                Task.org == task.org,
-                Task.name == task.name,
-                Task.contributor_id == principal.user_id,
-            )
-            .order_by(Task.version.desc())
+            .where(*family)
+            .order_by(Task.version.desc(), Task.task_id)
+            .limit(versions_limit)
+            .offset(versions_offset)
         )
     )
-    ids = [row.task_id for row in versions]
-    current_id = next(
-        (row.task_id for row in versions if row.superseded_by_task_id is None), task_id
+    current_id = (
+        await session.scalar(
+            sa.select(Task.task_id)
+            .where(*family, Task.superseded_by_task_id.is_(None))
+            .order_by(Task.version.desc(), Task.task_id)
+            .limit(1)
+        )
+        or task_id
     )
     jobs = list(
         await session.scalars(
             sa.select(JobSubmission)
             .where(
-                JobSubmission.task_id.in_(ids),
+                JobSubmission.task_id.in_(sa.select(Task.task_id).where(*family)),
                 JobSubmission.submitted_by == principal.user_id,
                 JobSubmission.kind == "harbor_run",
                 JobSubmission.purged_at.is_(None),
             )
-            .order_by(JobSubmission.submitted_at.desc())
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(runs_limit)
+            .offset(runs_offset)
         )
     )
     return {

@@ -1,5 +1,5 @@
 """Owner-scoped conversion records and trusted, idempotent portfolio import.
-Owner APIs and worker admission are supplied by later stack layers."""
+Worker admission is supplied by the subsequent plugin lifecycle layer."""
 
 from __future__ import annotations
 

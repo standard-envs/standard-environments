@@ -1023,9 +1023,14 @@ async def retry_agent_job(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == source_job_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     submitted_by = principal.user_id
-    if source is None or source.submitted_by != submitted_by:
+    if (
+        source is None
+        or source.submitted_by != submitted_by
+        or source.purged_at is not None
+    ):
         raise JobSubmissionRefused(f"no job {source_job_id}")
     grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
         await session.scalar(

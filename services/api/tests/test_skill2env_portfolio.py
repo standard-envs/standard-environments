@@ -442,9 +442,9 @@ async def test_intake_catalog_and_preview_do_not_cross_owners(
 
     monkeypatch.setattr(sources, "search_skillhub", catalog)
 
-    async def preview(storage, url, skill_path=None):
+    async def preview(storage, url, skill_path=None, *, before_store):
         """Return one hermetic selected skill without performing network intake."""
-        return [
+        snapshots = [
             SkillSource(
                 source_kind="github",
                 source_url=url,
@@ -457,6 +457,8 @@ async def test_intake_catalog_and_preview_do_not_cross_owners(
                 size_bytes=10,
             )
         ]
+        await before_store(snapshots)
+        return snapshots
 
     monkeypatch.setattr(sources, "preview_github", preview)
     headers = as_user("dev-contributor")
@@ -819,6 +821,114 @@ async def test_history_preserves_exact_versions_and_excludes_purged_runs(
             f"/skill2env/tasks/{task_id}/history", headers=as_user(user)
         )
         assert refused.status_code == 404
+
+
+async def test_history_pages_versions_and_runs_independently(client, session, users):
+    """Bound independent pages while retaining off-page runs and current identity."""
+    from datetime import UTC, datetime
+    from hashlib import sha256
+
+    from ge_api.testing import as_user
+
+    first = await generated_task(session, users)
+    versions = [first] + [
+        Task(
+            org=first.org,
+            name=first.name,
+            version=version,
+            digest="sha256:" + sha256(f"version-{version}".encode()).hexdigest(),
+            title="Edited generated task",
+            contributor_id=first.contributor_id,
+            visibility=TaskVisibility.PRIVATE,
+            state=ReviewState.DRAFT,
+        )
+        for version in range(2, 56)
+    ]
+    session.add_all(versions[1:])
+    await session.flush()
+    for older, newer in zip(versions[:-1], versions[1:], strict=True):
+        older.superseded_by_task_id = newer.task_id
+    jobs = [
+        JobSubmission(
+            submitted_by=first.contributor_id,
+            task_id=versions[index % 55].task_id,
+            kind="harbor_run",
+            harbor_job_config={"agents": [{"name": "nop"}]},
+            status=RunStatus.SUCCEEDED,
+            submitted_at=datetime(2026, 10, 6, tzinfo=UTC),
+        )
+        for index in range(60)
+    ]
+    session.add_all(jobs)
+    await session.flush()
+    jobs.sort(key=lambda row: row.job_id)
+    jobs[-1].task_id, jobs[-2].task_id = versions[-1].task_id, first.task_id
+    await session.flush()
+    path = f"/skill2env/tasks/{first.task_id}/history"
+    headers = as_user(first.contributor_id)
+    default = await client.get(path, headers=headers)
+    assert default.status_code == 200, default.text
+    assert len(default.json()["versions"]) == len(default.json()["runs"]) == 50
+    page = await client.get(
+        path,
+        headers=headers,
+        params={
+            "versions_limit": 1,
+            "versions_offset": 1,
+            "runs_limit": 2,
+            "runs_offset": 0,
+        },
+    )
+    assert page.status_code == 200, page.text
+    assert [row["task_id"] for row in page.json()["versions"]] == [
+        str(versions[-2].task_id)
+    ]
+    assert [
+        (row["job_id"], row["earlier_task_version"]) for row in page.json()["runs"]
+    ] == [(str(jobs[-1].job_id), False), (str(jobs[-2].job_id), True)]
+    older = await client.get(
+        path,
+        headers=headers,
+        params={
+            "versions_limit": 100,
+            "versions_offset": 50,
+            "runs_limit": 100,
+            "runs_offset": 50,
+        },
+    )
+    assert older.status_code == 200, older.text
+    assert [row["task_id"] for row in older.json()["versions"]] == [
+        str(row.task_id) for row in reversed(versions[:5])
+    ]
+    assert [row["job_id"] for row in older.json()["runs"]] == [
+        str(row.job_id) for row in reversed(jobs[:10])
+    ]
+
+
+@pytest.mark.parametrize(
+    "parameter,value",
+    [
+        ("versions_limit", 0),
+        ("versions_limit", 101),
+        ("runs_limit", 0),
+        ("runs_limit", 101),
+        ("versions_offset", -1),
+        ("runs_offset", -1),
+    ],
+)
+async def test_history_pagination_rejects_invalid_bounds(
+    client, session, users, parameter, value
+):
+    """Both independent pages reject invalid offsets and excessive or empty limits."""
+    from ge_api.testing import as_user
+
+    task = await generated_task(session, users)
+    response = await client.get(
+        f"/skill2env/tasks/{task.task_id}/history",
+        headers=as_user(task.contributor_id),
+        params={parameter: value},
+    )
+    assert response.status_code == 422, response.text
 
 
 @pytest.mark.parametrize("surface", ["generations", "history", "sharing"])
