@@ -2599,3 +2599,24 @@ def test_the_web_task_runs_the_dev_server_through_the_restarting_wrapper() -> No
     mise = tomllib.loads((Path(__file__).parents[2] / "mise.toml").read_text())
 
     assert "../scripts/web_dev.py pnpm dev" in mise["tasks"]["web"]["run"]
+
+
+def test_stopping_the_web_dev_server_outlasts_a_zombie_only_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """macOS answers EPERM, not ESRCH, while a group holds only an unreaped zombie."""
+    web_dev = _load_web_dev()
+    server = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    real_killpg = os.killpg
+    answers = iter([PermissionError(), PermissionError()])
+
+    def killpg(pgid: int, signum: int) -> None:
+        if signum == 0 and (answer := next(answers, None)) is not None:
+            raise answer
+        real_killpg(pgid, signum)
+
+    monkeypatch.setattr(web_dev.os, "killpg", killpg)
+
+    web_dev.stop(server)
+
+    assert server.returncode is not None and not _alive(server.pid)

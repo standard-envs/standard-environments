@@ -29,19 +29,29 @@ def checkout_head(cwd: Path) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _signal_group(server: subprocess.Popen[bytes], signum: int) -> bool:
+    """Send *signum* to the server's process group; False once the group is gone."""
+    # Reap the leader first, or the group outlives it as a zombie.
+    server.poll()
+    try:
+        os.killpg(server.pid, signum)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS answers EPERM while the group holds only an unreaped zombie.
+        return True
+    return True
+
+
 def stop(server: subprocess.Popen[bytes]) -> None:
     """End the server's whole process group, so the next start finds its port free."""
     deadline = time.monotonic() + STOP_GRACE_SECONDS
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(server.pid, signum)
-            while time.monotonic() < deadline:
-                # Reap the leader, or the group outlives it as a zombie.
-                server.poll()
-                os.killpg(server.pid, 0)
-                time.sleep(0.05)
-        except ProcessLookupError:
-            break
+    alive = _signal_group(server, signal.SIGTERM)
+    while alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+        alive = _signal_group(server, 0)
+    if alive:
+        _signal_group(server, signal.SIGKILL)
     server.wait()
 
 
