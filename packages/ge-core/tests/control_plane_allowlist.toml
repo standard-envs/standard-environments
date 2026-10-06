@@ -350,6 +350,21 @@ names = ["materialise_bundle"]
 host = "EH"
 reason = "the local phase process materialises its admitted source or task archive inside owned execution state"
 
+[[allow]]
+module = "services/api/src/ge_api/routers/skill2env.py"
+function = "uploaded_source"
+names = ["tempfile", "bundle_root"]
+host = "SCRATCH"
+reason = "bounded authoring upload: a TemporaryDirectory under GE_DATA_DIR, capped by the hosted tmpfs and removed on exit"
+
+[[allow]]
+module = "services/api/src/ge_api/routers/owned_run_deletion.py"
+function = "confirm"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "the owner-bound terminal-run deletion path removes only selected local execution folders"
+
+# == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
 # Tools, scripts and doc commands that use the OS temp folder. Each row says where the
 # file runs and how many uses it covers; one more use in that file fails the guard.
 
@@ -472,19 +487,3 @@ path = "cli/src/ge_cli/main.py"
 names = ["tempfile"]
 uses = 1
 reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"
-=======
-[[allow]]
-module = "services/api/src/ge_api/routers/skill2env.py"
-function = "uploaded_source"
-names = ["tempfile", "bundle_root"]
-host = "OPEN"
-reason = "the local authoring API streams a bounded upload to its private intake spool before read-only source selection"
-
-[[allow]]
-module = "services/api/src/ge_api/routers/owned_run_deletion.py"
-function = "confirm"
-names = ["runner_work_dir"]
-host = "EH"
-reason = "the owner-bound terminal-run deletion path removes only selected local execution folders"
-
-# == Files outside the app (cli/tests/test_temp_folder_guard.py) =========

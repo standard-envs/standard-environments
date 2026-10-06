@@ -36,7 +36,7 @@ covers:
 
 Owner-scoped routes expose bounded intake, conversion, cancellation, revalidation, task history and sharing intent. Sharing records one exact version and explicit selected trials; it grants no publication authority. Selected terminal-run deletion uses an owner-bound preview and confirmation.
 
-The upload route streams at most 32 MiB into a private intake spool beneath the configured bundle root. The host-boundary registry reports that control-plane disk write separately from owner-confirmed execution-folder cleanup. No whole-object read is admitted by either entry.
+The upload route streams at most 32 MiB into a private intake spool beneath the configured bundle root. The host-boundary registry classifies the upload as temporary scratch beneath `GE_DATA_DIR`, which is a capped tmpfs on the hosted control plane. Its private directory is removed on exit, separately from owner-confirmed execution-folder cleanup. No whole-object read is admitted by either entry.
 
 All three source POST routes require enabled Skill2Env and either configured GCP Batch execution with GCS or the existing local Docker diagnostic configuration. GCP intake requires immutable phase and creator images, distinct phase identities, isolation policy version 1, the Batch estate and its trusted egress sidecar. Incomplete configurations still refuse downloads and snapshot writes; ZIP refusal precedes reading the upload stream or creating its spool. Read-only SkillHub search remains available while conversion is disabled. Source intake grants no execution authority; the worker still reserves and verifies each disposable VM phase.
 
@@ -63,3 +63,5 @@ Retained replacement trials keep their original agent source ineligible for owne
 Deleted CLI imports stop resolving both public snapshots and retained private originals before storage reads. The existing content sweep traces imported output references and private/public projection roots using the same column registry as live references. It reclaims only unreferenced roots and leaves shared manifests and files available to other runs.
 
 The current-main restack places Skill2Env revision `2ea34cde8901` after gateway revision `e6a1c4d8b702`. Both head checks fail on the forked migration graph and pass after repair; round-trip and ORM drift checks pass on the isolated test database. Hosted execution acceptance remains pending.
+
+The restack also preserves the complete outside-tool allowlist and classifies the upload under the existing `SCRATCH` contract. The host-boundary suite fails on malformed TOML and the obsolete `OPEN` classification; all 122 boundary checks pass after correction. All 97 core source-intake checks pass.
