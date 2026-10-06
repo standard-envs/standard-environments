@@ -168,8 +168,6 @@ async def test_direct_bundle_successor_inherits_generated_containment(session, u
     )
     session.add(successor)
     await session.flush()
-    task.superseded_by_task_id = successor.task_id
-    await session.flush()
     origin = await session.get(Skill2EnvTaskOrigin, successor.task_id)
     assert origin is not None and origin.source_task_id == task.task_id
     assert origin.validated_at is None and origin.security_approved_at is None
@@ -193,6 +191,7 @@ async def test_withdrawal_retry_preserves_first_timestamp(client, session, users
     )
     assert first.status_code == 200
     stamp = row.withdrawn_at
+    assert stamp is not None
     second = await client.post(
         f"/skill2env/sharing-requests/{row.request_id}/withdraw", headers=headers
     )
@@ -705,6 +704,10 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
     assert (
         frozen["revalidate_task_id"] == str(task.task_id)
         and frozen["revalidate_task_digest"] == task.digest
+        and frozen["revalidate_archive_digest"] == task.archive_digest
+    )
+    assert vjob.harbor_job_config["skill2env_revalidate"]["archive_digest"] == (
+        task.archive_digest
     )
     assert not list(
         await session.scalars(
