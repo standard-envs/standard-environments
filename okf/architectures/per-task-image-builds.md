@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - compose
-timestamp: "2026-10-05T11:07:22Z"
+timestamp: "2026-10-06T03:05:00Z"
 status: draft
 sources:
   - "packages/ge-core/src/ge_core/harbor/image_sources.py"
@@ -16,10 +16,10 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
-  by: "codex/skill2env-678"
-  at: "2026-10-05T11:07:22Z"
-  method: "Latest #678 check: read this note and the image_sources.py delta; leading RUN flags are unquoted with the existing raw-word parser, without parsing the shell tail. The converter uses the same final-stage dependency closure. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier evidence and unread cleanup/rollout passages below retain their original scope. Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
-  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
+  by: "claude/local-lane-image-platform"
+  at: "2026-10-06T03:05:00Z"
+  method: "Platform on a non-amd64 host (2026-10-05): read the new paragraph against image_build._dependency_platform and build_recipe; the unreadable-manifest, sibling-inheritance and two-platform paths each have a test in test_local_image_platform.py. Earlier: Latest #678 check: read this note and the image_sources.py delta; leading RUN flags are unquoted with the existing raw-word parser, without parsing the shell tail. The converter uses the same final-stage dependency closure. All 593 converter/image-source/task-build/source-network checks pass (16 Docker cases excluded). Earlier evidence and unread cleanup/rollout passages below retain their original scope. Moved from docs/implementation/per-task-image-builds.md (2026-10-03). Checked by search, not a full read: image_sources.py has POLICY on_demand, the Compose include, extends and profiles refusals, target and platform handling, heredoc-aware instruction parsing and the stage and image dependency-cycle refusals; dataset_images.py reports build_on_run; manifest.py carries source_build_protocol. The AWS Batch sentences were removed because that lane was retired on 2026-10-02. The cleanup-journal, evidence-file and acceptance passages were carried over without a re-read, which is why the status is draft."
+  details: "Platform on a non-amd64 host (2026-10-05): one paragraph on --platform for recipes whose registry base lacks the host platform. Earlier: Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note, minus its AWS Batch sentences."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -100,6 +100,15 @@ and temporary local OCI layouts for dependency handoff. The builder honors the
 Harbor environment CPU/memory limits and build timeout. Only Docker client settings
 are passed to build commands; agent and judge environment credentials are not passed.
 No image push, cache export to a cloud service, or boot-image baking is involved.
+
+On a host that is not `linux/amd64`, a recipe whose approved registry base has no
+native platform is built with `--platform` set to a manifest platform the builder
+can run (`image_build._dependency_platform`, from `buildx imagetools inspect`),
+logged as emulation. The platforms of every base (an index's entries, a single
+image's config, and the platform each earlier sibling recipe was built for, native
+or not) are intersected: a host-native common platform adds no flag, no common
+platform or an unrunnable one fails the build by name, and an unreadable manifest
+leaves BuildKit's own choice. amd64 hosts make no lookup.
 
 A final Compose overlay selects the freshly built images with pulling disabled.
 Harbor executes the original services and tests. Build output and image IDs are
