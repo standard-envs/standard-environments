@@ -165,7 +165,7 @@ async def submit_generation(
     cfg = settings.skill2env
     if not cfg.enabled:
         raise Skill2EnvRefused("Skill2Env generation is not enabled")
-    missing = cfg.missing(egress_sidecar_image=settings.gcpbatch.egress_sidecar_image)
+    missing = settings.skill2env_missing()
     if missing:
         raise Skill2EnvRefused(
             "Skill2Env deployment is not ready: " + "; ".join(missing)

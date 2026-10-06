@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digests
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
@@ -166,7 +167,14 @@ async def reachable_digests(
     return reachable
 
 
-async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> list[str]:
+async def purged_job_manifest_digests(
+    session: AsyncSession,
+    job_id: UUID,
+    *,
+    private_scope: str | None = None,
+    include_unscoped_private: bool = True,
+    private_only: bool = False,
+) -> list[str]:
     """Return phase, handle and imported snapshot roots retained by this tombstone."""
     rows = await session.execute(
         sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest)
@@ -180,16 +188,34 @@ async def purged_job_manifest_digests(session: AsyncSession, job_id: UUID) -> li
     for name, digest in handle_output_digests(external_ref).items():
         if not digests.get(name):
             digests[name] = digest
+    if private_only:
+        digests = {}
     seen: list[str] = []
     for digest in digests.values():
         if digest and _BARE_DIGEST.fullmatch(digest) and digest not in seen:
             seen.append(digest)
     snapshot_values = (
         await session.execute(
-            sa.select(*_SUBMISSION_ROOT_COLUMNS).where(JobSubmission.job_id == job_id)
+            sa.select(
+                *_SUBMISSION_ROOT_COLUMNS,
+                JobSubmission.harbor_job_config[PROJECTION_KEY][
+                    "private_storage_scope"
+                ].astext,
+            ).where(JobSubmission.job_id == job_id)
         )
     ).first()
-    for value in snapshot_values or ():
+    scope = snapshot_values[-1] if snapshot_values else None
+    for column, value in zip(
+        _SUBMISSION_ROOT_COLUMNS, snapshot_values or (), strict=False
+    ):
+        is_private = column.key == "private_snapshot_digest"
+        if private_only and not is_private:
+            continue
+        if is_private and (
+            (scope is not None and scope != private_scope)
+            or (scope is None and not include_unscoped_private)
+        ):
+            continue
         digest = _extract_digest(value) if value else None
         if digest and digest not in seen:
             seen.append(digest)
@@ -241,13 +267,23 @@ async def active_job_count(session: AsyncSession) -> int:
 
 
 async def _purged_run_leaves(
-    session: AsyncSession, storage: ObjectStorage
+    session: AsyncSession, storage: ObjectStorage, *, store: str = "default"
 ) -> tuple[frozenset[str], dict[str, None]]:
     """Purged jobs' root manifests in *storage*, and every digest they name."""
     owned: dict[str, None] = {}
     roots: set[str] = set()
+    try:
+        scope = private_storage_scope(storage, None)
+    except ValueError:
+        scope = None
     for job_id in list(await session.scalars(_purged_job_ids())):
-        for root in await purged_job_manifest_digests(session, job_id):
+        for root in await purged_job_manifest_digests(
+            session,
+            job_id,
+            private_scope=scope,
+            include_unscoped_private=store == "default",
+            private_only=store.startswith("protected:"),
+        ):
             if root in owned:
                 continue
             owned[root] = None
@@ -270,7 +306,7 @@ async def sweep_content_store(
     if delete and (active := await active_job_count(session)):
         raise SweepRefused(f"{active} run(s) are not terminal; sweep when idle")
     reachable = await reachable_digests(session, storage, exclude_purged=True)
-    purged_roots, purged_owned = await _purged_run_leaves(session, storage)
+    purged_roots, purged_owned = await _purged_run_leaves(session, storage, store=store)
     report = SweepReport(store=store)
     samples: dict[bool, int] = {True: 0, False: 0}
     deferred_roots: list[tuple[str, int]] = []
@@ -319,9 +355,19 @@ async def sweep_content_store(
 async def configured_content_stores(
     settings: Settings, default_storage: ObjectStorage
 ) -> AsyncIterator[tuple[str, ObjectStorage]]:
-    """Every store a run's tree can land in: the CAS bucket and the gcpbatch bucket,
-    which keeps its pre-U9 originals even after the copy (`cp -n` deletes none)."""
+    """Default CAS, configured protected originals and retained pre-U9 Batch copies."""
     yield "default", default_storage
+    from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.settings import get_api_settings
+
+    api_settings = get_api_settings()
+    if api_settings.protected_evidence_storage is not None:
+        protected = build_private_evidence_storage(
+            settings, api_settings, default_storage
+        )
+        scope = private_storage_scope(default_storage, protected)
+        if scope != private_storage_scope(default_storage, None):
+            yield "protected:" + scope, protected
     estate = settings.gcpbatch
     if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
         from google.cloud import storage as gcs

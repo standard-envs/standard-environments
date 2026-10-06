@@ -172,11 +172,7 @@ async def _require_source_intake(
         and settings.storage.backend is StorageBackend.LOCAL
     )
     hosted = (
-        settings.skill2env.backend == "gcpbatch"
-        and settings.storage.backend is StorageBackend.GCS
-        and not settings.skill2env.missing()
-        and not settings.gcpbatch.missing()
-        and bool(settings.gcpbatch.egress_sidecar_image)
+        settings.skill2env.backend == "gcpbatch" and not settings.skill2env_missing()
     )
     if not (settings.skill2env.enabled and (local or hosted)):
         raise HTTPException(
@@ -467,9 +463,7 @@ async def configuration(principal: CurrentUser, services: CoreServices) -> dict:
     """Expose enablement and accepted efforts without private configuration."""
     return {
         "enabled": services.settings.skill2env.enabled
-        and not services.settings.skill2env.missing(
-            egress_sidecar_image=services.settings.gcpbatch.egress_sidecar_image
-        ),
+        and not services.settings.skill2env_missing(),
         "default_model": DEFAULT_MODEL,
         "default_effort": DEFAULT_EFFORT,
         "max_upload_bytes": MAX_UPLOAD_BYTES,
@@ -486,9 +480,7 @@ async def revalidate_task(
     task_id: UUID, principal: Contributor, session: DbSession, services: CoreServices
 ) -> SkillGenerationRead:
     """Queue isolated, credential-free validation of an exact edited owned version."""
-    if not services.settings.skill2env.enabled or services.settings.skill2env.missing(
-        egress_sidecar_image=services.settings.gcpbatch.egress_sidecar_image
-    ):
+    if not services.settings.skill2env.enabled or services.settings.skill2env_missing():
         raise HTTPException(409, "Skill2Env validation is not enabled or ready")
     task = await session.scalar(
         sa.select(Task)

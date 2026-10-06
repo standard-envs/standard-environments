@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "services/api/src/ge_api/db/schema_revision.py"
 verified:
-  by: "codex/skill2env-portfolio-api"
-  at: "2026-10-06T03:35:46Z"
-  method: "Portfolio restack (2026-10-06): read only the corrected migration-parent paragraph against revisions e6a1c4d8b702 and 2ea34cde8901; two head checks fail before the correction and all four migration checks pass after. Earlier: PR 683 feedback: read the changed record, visibility, retention and readiness paragraphs against their services and migration. The before-fix PostgreSQL cases failed; 410 affected API tests and four migration chain, round-trip and ORM-drift checks pass locally. Hosted acceptance is not attested. Earlier: Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
+  by: "claude/merge-alembic-heads"
+  at: "2026-10-06T03:51:19Z"
+  method: "Merge revision (2026-10-05): read the revision-chain paragraph against migrations/versions 20261001_skill2env.py (2ea34cde8901) and 20261005_gateway_login_models.py (e6a1c4d8b702), both on d3f4a7b9c015, and the new merge revision b980fe205c1b (no operations) and schema_revision.ALEMBIC_HEAD. Earlier: PR 683 feedback: read the changed record, visibility, retention and readiness paragraphs against their services and migration. The before-fix PostgreSQL cases failed; 410 affected API tests and four migration chain, round-trip and ORM-drift checks pass locally. Hosted acceptance is not attested. Earlier: Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -59,7 +59,7 @@ Exact-version benchmark append validates task ownership against the benchmark ow
 
 Forks with generated lineage remain private drafts with a new unapproved origin, even when the parent has security approval and accepted review state. Ordinary accepted task forks retain their existing state inheritance. Database publication guards stay unchanged; generated fork approval is never copied from the parent.
 
-After rebasing onto main, revision `2ea34cde8901` follows `e6a1c4d8b702`, preserving main's gateway, runner and sampling migrations in one linear chain. The runtime readiness head remains `2ea34cde8901`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
+After rebasing onto main, revision `2ea34cde8901` followed `d3f4a7b9c015`. #737's gateway login models migration (`e6a1c4d8b702`) also followed `d3f4a7b9c015`, so main had two heads until revision `b980fe205c1b` merged them with no schema operations. The runtime readiness head is `b980fe205c1b`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
 
 Revalidation refuses a foreign owner's immutable source before queueing a job. Same-owner revalidation remains credential-free. Local conversion readiness uses the configured digest-pinned egress sidecar as well as the Codex image.
 

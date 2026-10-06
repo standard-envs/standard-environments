@@ -1335,7 +1335,12 @@ async def _stored_trial_projection(
     404 for a trial this principal may not read, before any row is read."""
     agent_name = await session.scalar(
         sa.select(Trial.agent_name).where(
-            Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+            Trial.trial_id == trial_id,
+            trial_traces_visible_to(principal),
+            ~sa.exists().where(
+                JobSubmission.job_id == Trial.job_id,
+                JobSubmission.purged_at.is_not(None),
+            ),
         )
     )
     if agent_name is None:

@@ -6,6 +6,7 @@ import zipfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -79,6 +80,8 @@ def _configure_gcp(api_app, tmp_path):
                 worker_service_account="worker@example.com",
                 runner_image=image,
                 egress_sidecar_image=image,
+                network="ge-batch-vpc",
+                subnetwork="ge-batch-subnet",
             ),
             "storage": StorageSettings(
                 backend="gcs",
@@ -140,6 +143,8 @@ async def test_source_admission_refuses_every_write_path_before_preview(
         "identities",
         "estate",
         "sidecar",
+        "network",
+        "subnetwork",
         "gcs",
     ],
 )
@@ -167,9 +172,13 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
         settings = settings.model_copy(
             update={"skill2env": settings.skill2env.model_copy(update={field: value})}
         )
-    elif missing in {"estate", "sidecar"}:
+    elif missing in {"estate", "sidecar", "network", "subnetwork"}:
         field = (
-            "worker_service_account" if missing == "estate" else "egress_sidecar_image"
+            "worker_service_account"
+            if missing == "estate"
+            else "egress_sidecar_image"
+            if missing == "sidecar"
+            else missing
         )
         settings = settings.model_copy(
             update={"gcpbatch": settings.gcpbatch.model_copy(update={field: None})}
@@ -192,6 +201,53 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
     for boundary in boundaries:
         boundary.assert_not_awaited()
     assert not (settings.bundle_root / "skill2env-intake").exists()
+
+
+@pytest.mark.parametrize("missing", ["network", "subnetwork", None])
+async def test_hosted_private_network_admission(
+    client, api_app, users, session, tmp_path, missing
+):
+    """The Tasks configuration and conversion admission require the runner's network."""
+    from test_skill2env_portfolio import generated_task
+
+    from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
+    from ge_api.services.skill2env import Skill2EnvRefused, submit_generation
+    from ge_core.plugins.skill2env.contracts import GenerationOptions
+
+    services = _configure_gcp(api_app, tmp_path)
+    settings = services.settings
+    if missing:
+        settings = settings.model_copy(
+            update={"gcpbatch": settings.gcpbatch.model_copy(update={missing: None})}
+        )
+        api_app.state.services = replace(services, settings=settings)
+    task = await generated_task(session, users)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+    response = await client.get("/skill2env/config", headers=as_user("dev-contributor"))
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is (missing is None)
+    with pytest.raises(
+        Skill2EnvRefused,
+        match="private Batch network" if missing else "usable saved Codex",
+    ):
+        await submit_generation(
+            session,
+            settings=settings,
+            catalogs=None,
+            secrets=None,
+            owner_id="dev-contributor",
+            source_id=generation.source_id,
+            credential_id=uuid4(),
+            options=GenerationOptions(),
+            idempotency_key=uuid4().hex,
+        )
+    if missing:
+        response = await client.post(
+            f"/skill2env/tasks/{task.task_id}/revalidate",
+            headers=as_user("dev-contributor"),
+        )
+        assert response.status_code == 409, response.text
 
 
 @pytest.mark.parametrize("refusal", REFUSALS)

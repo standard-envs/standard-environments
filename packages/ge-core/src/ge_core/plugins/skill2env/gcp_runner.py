@@ -19,7 +19,7 @@ from ge_core.adapters.gcp_batch_runner import (
     _network_path,
     _subnetwork_path,
 )
-from ge_core.config import Settings, StorageBackend
+from ge_core.config import Settings
 from ge_core.gcp_batch.client import (
     TERMINAL_STATES,
     BatchJobExists,
@@ -99,13 +99,7 @@ class Skill2EnvGcpRunner:
         """Refuse unconfigured images or isolation before consuming capacity."""
         if self._admit_phase is None:
             raise ValueError("Skill2Env unavailable: shared Batch phase admission")
-        reasons = self.settings.skill2env.missing() + self.settings.gcpbatch.missing()
-        if self.settings.storage.backend is not StorageBackend.GCS:
-            reasons.append("GCS task storage")
-        if not self.settings.gcpbatch.egress_sidecar_image:
-            reasons.append("trusted egress sidecar image")
-        if not self.settings.gcpbatch.network or not self.settings.gcpbatch.subnetwork:
-            reasons.append("private Batch network/subnetwork")
+        reasons = self.settings.skill2env_missing()
         if reasons:
             raise ValueError("Skill2Env unavailable: " + ", ".join(reasons))
         c = await self._clients()
