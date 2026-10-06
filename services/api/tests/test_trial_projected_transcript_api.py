@@ -741,6 +741,45 @@ async def test_a_stranger_reads_no_stored_projection(
     assert response.status_code == 404, response.text
 
 
+@pytest.mark.parametrize("public", [False, True])
+async def test_owner_deletion_removes_stored_projection_and_blocks_stale_rows(
+    client, session, users, tmp_path, public
+) -> None:
+    """Owner deletion removes cached text and blocks stale projections."""
+    from ge_api.db.tables import TrialTranscriptProjection
+    from ge_api.services.owned_run_deletion import (
+        delete_owned_runs,
+        preview_owned_deletion,
+    )
+
+    task = await _task(session, name="goose-deleted-projection")
+    if public:
+        task.visibility = TaskVisibility.LISTED
+        task.state = ReviewState.ACCEPTED
+    trial = await _run(
+        session, tmp_path, task=task, agent_name="goose", trajectory_step_bytes=64
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    headers = as_user(STRANGER if public else RUNNER)
+    first = await client.get(url, headers=headers)
+    assert first.status_code == 200, first.text
+    cached = first.json()
+    preview = await preview_owned_deletion(session, RUNNER, [trial.job_id])
+    deleted = await delete_owned_runs(
+        session,
+        RUNNER,
+        preview["preview_token"],
+        live_relay_store=None,
+        data_root=tmp_path,
+    )
+    assert deleted["deleted_job_ids"] == [trial.job_id]
+    assert await session.get(TrialTranscriptProjection, trial.trial_id) is None
+    assert (await client.get(url, headers=headers)).status_code == 404
+    session.add(TrialTranscriptProjection(trial_id=trial.trial_id, document=cached))
+    await session.flush()
+    assert (await client.get(url, headers=headers)).status_code == 404
+
+
 async def test_an_invalid_utf8_transcript_is_not_eligible(
     client, session, users, tmp_path
 ) -> None:

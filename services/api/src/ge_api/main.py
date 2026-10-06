@@ -50,11 +50,13 @@ from ge_api.routers import (
     identity,
     jobs,
     judges,
+    owned_run_deletion,
     people,
     review,
     run_groups,
     run_purge,
     runs,
+    skill2env,
     tasks,
     trials,
 )
@@ -407,6 +409,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Owner-only benchmarks and private forks, reads and writes alike.
         or path == "/custom-benchmarks"
         or path.startswith("/custom-benchmarks/")
+        or path == "/skill2env"
+        or path.startswith("/skill2env/")
         or path == "/forks"
     ):
         response.headers["Cache-Control"] = "private, no-store"
@@ -521,6 +525,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)
+    app.include_router(skill2env.router)
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
@@ -531,6 +536,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(run_groups.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
+    app.include_router(owned_run_deletion.router)
     app.include_router(runs.router)
     app.include_router(review.router)
     app.include_router(catalog.router)

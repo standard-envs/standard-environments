@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-10-03T18:06:36Z"
+timestamp: "2026-10-04T06:46:01Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
@@ -25,10 +25,10 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/own-key-real-model-name"
-  at: "2026-10-06T00:23:54Z"
-  details: "Own-key routes (2026-10-05): the canonical-model bullet no longer describes a transient alias that ingest replaces; the job carries the canonical model and ingest sets the route's canonical name and provider. Earlier: Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
-  method: "Own-key routes (2026-10-05): read the bullet against ingest_job_result (the transient_model_alias parameter and _canonicalize_model_alias are removed), the canonical overwrite in _ingest_trial and the worker's _byok_model_identity; test_cheaperinference_admission_freezes_user_route_without_key and the DeepSeek ingest test pass with Harbor reporting the canonical model. Earlier: Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
+  by: "codex/skill2env-portfolio-api"
+  at: "2026-10-06T05:13:54Z"
+  details: "Purge wording follow-up (2026-10-06): read only the adjacent admin-purge and owner-deletion paragraphs against run_purge.PURGEABLE_STATUSES, _has_graded_trial_clause and confirmed owner deletion. The unchanged rewards and ungraded failed/cancelled eligibility are limited to admin bulk purge; owner deletion removes successful-run rewards and criteria. Documentation-only correction; no full architecture audit. Earlier: Owner deletion (2026-10-06): read only the deletion paragraph against owned_run_deletion eligibility and seven new retention checks; retained regrades and published canonical scores are protected. Earlier: Own-key routes (2026-10-05): the canonical-model bullet no longer describes a transient alias that ingest replaces; the job carries the canonical model and ingest sets the route's canonical name and provider. Earlier: Self-hosted sampling (2026-10-04): RunRead carries model_sampling from the frozen route and the completed-runs view shows it under the model."
+  method: "Purge wording follow-up (2026-10-06): read only the adjacent admin-purge and owner-deletion paragraphs against run_purge.PURGEABLE_STATUSES, _has_graded_trial_clause and confirmed owner deletion. The unchanged rewards and ungraded failed/cancelled eligibility are limited to admin bulk purge; owner deletion removes successful-run rewards and criteria. Documentation-only correction; no full architecture audit. Earlier: Owner deletion (2026-10-06): read only the deletion paragraph against owned_run_deletion eligibility and seven new retention checks; retained regrades and published canonical scores are protected. Earlier: Own-key routes (2026-10-05): read the bullet against ingest_job_result (the transient_model_alias parameter and _canonicalize_model_alias are removed), the canonical overwrite in _ingest_trial and the worker's _byok_model_identity; test_cheaperinference_admission_freezes_user_route_without_key and the DeepSeek ingest test pass with Harbor reporting the canonical model. Earlier: Self-hosted sampling (2026-10-04): read against services/runs.py _self_hosted_models_by_job and run_summaries, web data/runs-client.ts and benchmarks/completed-runs-table.tsx runSamplingLabel; data/hooks.ts gained only the endpoints.setSampling action, which this note does not describe. Earlier: Docker-lane image pins (2026-10-03): the evaluation-configuration paragraph read against evaluation_config._safe_environment and _pinned_kwargs: the pinned import with exactly one frozen_images map of pinned digests projects as type docker, source_build false; any other shape leaves the config null. Earlier: OKF sweep (2026-10-02): read the verifier-details, attempts-axis, void and trial-artifacts passages against services/api/src/ge_api/services/results.py, run_groups.py, schemas.py, cli.py, cli_run_artifact_storage.py and packages/ge-core/src/ge_core/harbor/attempt_outcome.py. Earlier: #654 third review (2026-10-03): the outcome command builds its resolver only with --include-score-reasons; read against cli._run_attempt_outcome_backfill."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -337,10 +337,18 @@ FROM trials;
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
-That is a list filter only: the row, its trials, rewards and spend are unchanged,
-so no classification, reward summary or benchmark total moves when a run is purged.
-Only failed and cancelled jobs with no graded trial can be purged, so a purged run
-never held a result this page classifies (`okf/architectures/run-submission.md`).
+For this admin bulk purge, the row, trials, rewards and spend are unchanged,
+so classification, reward summaries and benchmark totals do not move.
+Admin bulk purge admits only failed and cancelled jobs with no graded trial;
+these purged runs never held a classified result (`okf/architectures/run-submission.md`).
+
+Owner-selected deletion separately removes the selected terminal run's reward and
+criterion rows, including successful runs, while retaining trial identities, spend
+and audit tombstones. Active regrades, retained replacement trials, pending
+analyses, recoverable group results and public canonical scores prevent deletion.
+Admission and confirmed deletion hold the same retained source job; waiting
+admissions recheck purged state before accepting dependent work. See
+[Skill2Env portfolio API](skill2env-07.md).
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the

@@ -707,6 +707,7 @@ async def list_trials(
             sa.select(JobSubmission.job_id).where(
                 JobSubmission.job_id.in_(source_job_ids),
                 JobSubmission.output_dir.is_not(None),
+                JobSubmission.purged_at.is_(None),
             )
         )
     )
@@ -784,6 +785,7 @@ async def get_trial(
         and trial.finished_at is not None
         and source_job is not None
         and source_job.output_dir is not None
+        and source_job.purged_at is None
     )
     if trial.submitted_by == principal.user_id:
         # A replacement trial regrades the attempt at its lineage root, so
@@ -854,7 +856,7 @@ async def get_trial(
                             reasons
                         )
                         detail.grading_retryable = detail.grading_retry_reason is None
-    if not detail.redacted:
+    if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
     return detail
 
@@ -1335,7 +1337,12 @@ async def _stored_trial_projection(
     404 for a trial this principal may not read, before any row is read."""
     agent_name = await session.scalar(
         sa.select(Trial.agent_name).where(
-            Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+            Trial.trial_id == trial_id,
+            trial_traces_visible_to(principal),
+            ~sa.exists().where(
+                JobSubmission.job_id == Trial.job_id,
+                JobSubmission.purged_at.is_not(None),
+            ),
         )
     )
     if agent_name is None:

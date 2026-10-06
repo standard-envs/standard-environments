@@ -1022,6 +1022,37 @@ class Settings(BaseSettings):
         """The laptop stack, where every identity is a dev fixture of the owner's."""
         return self.environment_name.casefold() == "local"
 
+    def skill2env_missing(self) -> list[str]:
+        """Share conversion readiness between owner admission and execution hosts."""
+        missing = self.skill2env.missing(
+            egress_sidecar_image=self.gcpbatch.egress_sidecar_image
+        )
+        if self.skill2env.backend == "gcpbatch":
+            missing.extend(self.gcpbatch.missing())
+            if self.storage.backend is not StorageBackend.GCS:
+                missing.append("GCS task storage")
+            if not self.gcpbatch.egress_sidecar_image:
+                missing.append("trusted egress sidecar image")
+            if not self.gcpbatch.network or not self.gcpbatch.subnetwork:
+                missing.append("private Batch network/subnetwork")
+            for label, image in (
+                ("egress sidecar", self.gcpbatch.egress_sidecar_image),
+                ("Codex image", self.skill2env.codex_image),
+            ):
+                host = (image or "").split("/", 1)[0]
+                if (
+                    host.endswith("-docker.pkg.dev")
+                    and self.gcpbatch.registry_host != host
+                ):
+                    missing.append(f"{label} matching registry host")
+        elif self.skill2env.backend == "docker":
+            # Match the local runner's exact environment boundary, including intake.
+            if self.environment_name != "local":
+                missing.append("local development environment")
+            if self.storage.backend is not StorageBackend.LOCAL:
+                missing.append("local task storage")
+        return missing
+
     @property
     def deployment(self) -> str:
         """The name stamped on this stack's job rows (`job_submissions.deployment`)."""
