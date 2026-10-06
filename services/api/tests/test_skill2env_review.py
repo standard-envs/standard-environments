@@ -96,49 +96,61 @@ async def test_sharing_refuses_trial_of_purged_owned_run(client, session, users)
     assert not await session.scalar(sa.select(Skill2EnvShareRequest.request_id))
 
 
-async def test_preview_pressure_is_isolated_per_owner(session, users):
+async def test_preview_pressure_is_isolated_per_owner(isolated_engine):
     """One owner's previews cannot exhaust another owner's capacity."""
-    from ge_api.db.tables import RunPurgePreviewToken
-    from ge_api.services.run_purge import _consume_preview, _token_sha256
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    own = JobSubmission(
-        submitted_by="dev-contributor",
-        kind="harbor_run",
-        status=RunStatus.SUCCEEDED,
-        harbor_job_config={},
-    )
-    other = JobSubmission(
-        submitted_by="dev-reviewer",
-        kind="harbor_run",
-        status=RunStatus.SUCCEEDED,
-        harbor_job_config={},
-    )
-    session.add_all([own, other])
-    await session.flush()
-    preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
-    reviewer_token = _token_sha256(preview["preview_token"])
-    for _ in range(257):
-        await preview_owned_deletion(session, "dev-contributor", [own.job_id])
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(RunPurgePreviewToken)
-            .where(RunPurgePreviewToken.owner_id == "dev-contributor")
+    from ge_api.db.tables import RunPurgePreviewToken, User
+    from ge_api.services.run_purge import _consume_preview, _token_sha256
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all(
+            User(user_id=owner, role=Role.CONTRIBUTOR)
+            for owner in ("dev-contributor", "dev-reviewer")
         )
-        <= 5
-    )
-    retained = await session.get(RunPurgePreviewToken, reviewer_token)
-    assert retained is not None and retained.owner_id == "dev-reviewer"
-    assert retained.job_ids == [other.job_id]
-    consumed = await _consume_preview(
-        session, preview["preview_token"], owner_id="dev-reviewer"
-    )
-    assert consumed.job_ids == (other.job_id,)
-    assert not await session.scalar(
-        sa.select(RunPurgePreviewToken.token_sha256).where(
-            RunPurgePreviewToken.token_sha256 == reviewer_token
+        await session.flush()
+        own = JobSubmission(
+            submitted_by="dev-contributor",
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
         )
-    )
+        other = JobSubmission(
+            submitted_by="dev-reviewer",
+            kind="harbor_run",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={},
+        )
+        session.add_all([own, other])
+        await session.flush()
+        preview = await preview_owned_deletion(session, "dev-reviewer", [other.job_id])
+        reviewer_token = _token_sha256(preview["preview_token"])
+        await session.commit()
+        for _ in range(257):
+            await preview_owned_deletion(session, "dev-contributor", [own.job_id])
+            await session.commit()
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(RunPurgePreviewToken)
+                .where(RunPurgePreviewToken.owner_id == "dev-contributor")
+            )
+            <= 5
+        )
+        retained = await session.get(RunPurgePreviewToken, reviewer_token)
+        assert retained is not None and retained.owner_id == "dev-reviewer"
+        assert retained.job_ids == [other.job_id]
+        consumed = await _consume_preview(
+            session, preview["preview_token"], owner_id="dev-reviewer"
+        )
+        assert consumed.job_ids == (other.job_id,)
+        assert not await session.scalar(
+            sa.select(RunPurgePreviewToken.token_sha256).where(
+                RunPurgePreviewToken.token_sha256 == reviewer_token
+            )
+        )
 
 
 async def test_direct_bundle_successor_inherits_generated_containment(session, users):
@@ -471,36 +483,16 @@ async def test_later_database_failure_retains_earlier_purge_audit(
     assert (await session.get(JobSubmission, ids[1])).purged_at is None
 
 
-def enable_conversion(api_app, tmp_path):
-    """Configure supported local Docker intake with hermetic storage."""
-    from dataclasses import replace
+def enable_conversion(api_app, tmp_path, backend="docker"):
+    """Reuse production-shaped estate settings without launching a runner."""
+    from test_skill2env_intake_feedback import _configure_gcp
 
-    from ge_core.config import Skill2EnvSettings, StorageSettings
+    from ge_core.config import StorageSettings
 
-    ready = Skill2EnvSettings(
-        enabled=True,
-        backend="docker",
-        generator_image="gen@sha256:" + "a" * 64,
-        validation_image="val@sha256:" + "b" * 64,
-        codex_image="codex@sha256:" + "c" * 64,
-        generation_service_account="generation@test",
-        validation_service_account="validation@test",
-        isolation_policy_version="1",
-    )
-    api_app.state.services = replace(
-        api_app.state.services,
-        settings=api_app.state.services.settings.model_copy(
-            update={
-                "skill2env": ready,
-                "data_dir": tmp_path,
-                "environment_name": "local",
-                "storage": StorageSettings(backend="local"),
-                "gcpbatch": api_app.state.services.settings.gcpbatch.model_copy(
-                    update={"egress_sidecar_image": "sidecar@sha256:" + "d" * 64}
-                ),
-            }
-        ),
-    )
+    services = _configure_gcp(api_app, tmp_path)
+    services.settings.skill2env.backend = backend
+    if backend == "docker":
+        services.settings.storage = StorageSettings(backend="local")
 
 
 async def test_upload_streams_to_configured_disk_and_cleans_failure(
@@ -524,11 +516,11 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
 
     monkeypatch.setattr(Request, "body", forbid_body)
 
-    async def preview(storage, archive):
+    async def preview(storage, archive, *, before_store):
         """Inspect a staged path while returning a valid selectable source snapshot."""
         assert isinstance(archive, Path) and archive.read_bytes() == b"zip-chunks"
         paths.append(archive)
-        return [
+        snapshots = [
             SkillSource(
                 source_kind="upload",
                 skill_path="demo",
@@ -539,6 +531,8 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
                 size_bytes=10,
             )
         ]
+        await before_store(snapshots)
+        return snapshots
 
     async def chunks():
         """Exercise incremental request streaming instead of an eager bytes upload."""
@@ -556,7 +550,7 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
     assert response.json()["items"][0]["source_id"]
     assert paths[0].is_relative_to(tmp_path) and not paths[0].exists()
 
-    async def refused(storage, archive):
+    async def refused(storage, archive, *, before_store):
         """Reject unsafe ZIP input after it was staged without keeping the file."""
         paths.append(archive)
         raise ValueError("invalid ZIP")
@@ -599,8 +593,7 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
     from ge_api.db.tables import JobCredential
     from ge_api.db.tables.skill2env import Skill2EnvGeneration
 
-    enable_conversion(api_app, tmp_path)
-    api_app.state.services.settings.skill2env.backend = backend
+    enable_conversion(api_app, tmp_path, backend)
     task = await generated_task(session, users)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
     parent = await session.get(Skill2EnvGeneration, origin.generation_id)
@@ -1004,7 +997,10 @@ def test_skill2env_downgrade_refuses_to_remove_generated_lineage(database_url):
                 await engine.dispose()
 
         asyncio.run(seed_lineage())
-        with pytest.raises(RuntimeError, match="Skill2Env task origins exist"):
+        with pytest.raises(
+            RuntimeError,
+            match="cannot downgrade: Skill2Env records or owner-scoped previews exist",
+        ):
             command.downgrade(_alembic_config(url), "3b8d5f2a0c6e")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
