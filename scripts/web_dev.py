@@ -1,5 +1,4 @@
-"""Run the web dev server, and replace it whenever the checkout's HEAD moves.
-A `--before` command (the package install) runs ahead of every start.
+"""Run the web dev server after its `--before` command, again whenever HEAD moves.
 
 The server's own file watcher has gone deaf after fast-forwards and served old code.
 """
@@ -69,7 +68,12 @@ def stop(server: subprocess.Popen[bytes]) -> None:
 
 def prepare(before: Sequence[str], cwd: Path) -> None:
     """Run the before command; a failure is reported and the start goes ahead."""
-    code = subprocess.run(before, cwd=cwd, check=False).returncode
+    step = subprocess.Popen(before, cwd=cwd, start_new_session=True)
+    try:
+        code = step.wait()
+    finally:
+        # Its own group, ended like the server's: an install leaves scripts behind.
+        stop(step)
     if code:
         print(
             f"web dev: `{shlex.join(before)}` failed (exit {code}); "

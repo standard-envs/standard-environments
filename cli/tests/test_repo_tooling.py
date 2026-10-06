@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -2506,6 +2507,7 @@ def _load_web_dev():
 def _dev_server(tmp_path: Path, *, exit_on_start: int) -> tuple[list[str], Path]:
     """A stand-in for `pnpm dev`: a parent with a child, as pnpm runs next-server.
     Each start logs both pids; start number *exit_on_start* exits on its own."""
+    tmp_path.mkdir(exist_ok=True)
     log = tmp_path / "starts.log"
     script = tmp_path / "server.py"
     script.write_text(
@@ -2759,3 +2761,24 @@ def test_a_signal_during_a_stop_waits_until_the_server_is_gone(
     finally:
         server.kill()
         server.wait()
+
+
+def test_a_signal_during_the_before_command_ends_its_whole_process_group(
+    tmp_path: Path,
+) -> None:
+    """Review, 2026-10-06: only the install's own process was killed, so the scripts it
+    had spawned kept writing node_modules after the wrapper was gone."""
+    install, installs = _dev_server(tmp_path / "install", exit_on_start=0)
+    server, starts = _dev_server(tmp_path / "server", exit_on_start=0)
+    script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
+    wrapper = subprocess.Popen(
+        [sys.executable, str(script), "--before", shlex.join(install), *server],
+        cwd=tmp_path,
+    )
+    (pids,) = _started(installs, 1)
+
+    wrapper.send_signal(signal.SIGTERM)
+
+    assert wrapper.wait(timeout=15) == 128 + signal.SIGTERM
+    assert not any(_alive(pid) for pid in pids)
+    assert not starts.exists()
