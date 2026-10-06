@@ -354,7 +354,11 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
     recipe = recipe.partition("\n\n")[0]
     guard = "cli/tests/test_temp_folder_guard.py"
-    assert f"test ! -f {guard} || uv run pytest {guard}" in recipe
+    line = next(line for line in recipe.splitlines() if guard in line)
+    assert line.strip().startswith(f"test ! -f {guard} || ")
+    # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
+    scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
+    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:

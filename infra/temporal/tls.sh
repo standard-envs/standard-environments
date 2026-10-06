@@ -17,7 +17,7 @@ for left in "${HOME}/.cache/ge-ops"/tls.*; do
   owner="${left##*/tls.}"
   [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -rf -- "${left}"
 done
-find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mtime +0 -exec rm -rf {} +
+find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mmin +1440 -exec rm -rf {} +
 work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.$$.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 

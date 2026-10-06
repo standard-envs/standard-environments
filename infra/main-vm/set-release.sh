@@ -30,7 +30,7 @@ for left in "${HOME}/.cache/ge-ops"/release.* "${HOME}/.cache/ge-ops"/auth.*; do
   [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -f -- "${left}"
 done
 find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 \( -name 'release.*' -o -name 'auth.*' \) \
-  -mtime +0 -exec rm -f {} +
+  -mmin +1440 -exec rm -f {} +
 response="$(mktemp "${HOME}/.cache/ge-ops/release.$$.XXXXXX")" auth="$(mktemp "${HOME}/.cache/ge-ops/auth.$$.XXXXXX")"
 trap 'rm -f "${response}" "${auth}"' EXIT
 # From a mode-0600 file, not argv, so the token stays out of `ps`.
