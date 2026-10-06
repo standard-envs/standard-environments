@@ -159,6 +159,33 @@ describe("ModelSamplingForm", () => {
     );
   });
 
+  it("shows Save as a button, and as the form's main action once there is an edit to save", () => {
+    render(
+      <ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />,
+    );
+    const save = () => screen.getByRole("button", { name: "Save sampling" });
+    // Bordered even with nothing to save, so it never reads as a label.
+    expect(save()).toHaveClass("border-border");
+    expect(save()).not.toHaveClass("bg-accent");
+
+    type("Temperature", "0.7");
+
+    expect(save()).toHaveProperty("disabled", false);
+    expect(save()).toHaveClass("bg-accent");
+  });
+
+  it("shows a refused value's reason as an error, not as help text", () => {
+    render(
+      <ModelSamplingForm endpointId={ENDPOINT_ID} model={model()} onSave={vi.fn()} />,
+    );
+    expect(screen.getByRole("status")).not.toHaveClass("text-err");
+
+    type("Temperature", "2.5");
+
+    expect(screen.getByRole("status")).toHaveTextContent("Temperature must be 0 to 2");
+    expect(screen.getByRole("status")).toHaveClass("text-err");
+  });
+
   it.each([
     ["Temperature", "2.5", "Temperature must be 0 to 2"],
     ["Top-p", "0", "Top-p must be above 0, up to 1"],

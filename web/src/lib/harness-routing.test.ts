@@ -186,8 +186,9 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
   });
 
   it("refuses launch while a chosen model's sampling is unsaved or saving", () => {
-    expect(samplingPendingRefusal([target], new Map([["form-a", ALIAS]]))).toMatch(
-      /sampling/i,
+    // It names the button and where it is; "save the edit" alone left it unfound.
+    expect(samplingPendingRefusal([target], new Map([["form-a", ALIAS]]))).toBe(
+      'A self-hosted model\'s sampling has an unsaved edit: press "Save sampling" under that model, or undo the edit, before launching.',
     );
     expect(samplingPendingRefusal([target], new Map([["form-a", "other"]]))).toBeNull();
     expect(samplingPendingRefusal([target], new Map())).toBeNull();

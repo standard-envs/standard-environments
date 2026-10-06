@@ -205,7 +205,7 @@ export function samplingPendingRefusal(
   return targets.some(
     (target) => target.providerModelId != null && aliases.has(target.providerModelId),
   )
-    ? "A self-hosted model's sampling is not saved; save or clear the edit before launching."
+    ? 'A self-hosted model\'s sampling has an unsaved edit: press "Save sampling" under that model, or undo the edit, before launching.'
     : null;
 }
 
