@@ -61,6 +61,14 @@ class _Docker:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
+@pytest.fixture(autouse=True)
+def amd64_daemon(monkeypatch):
+    """These Docker command fixtures describe an AMD64 daemon."""
+    monkeypatch.setattr(
+        "ge_core.harbor.local_image_staging.host_platform", lambda: "linux/amd64"
+    )
+
+
 def test_a_present_image_at_the_frozen_digest_is_left_alone() -> None:
     docker = _Docker(present=PRESENT)
     assert stage_local_images({LOCAL: REMOTE}, run=docker) == []

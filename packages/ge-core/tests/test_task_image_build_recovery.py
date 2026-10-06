@@ -20,6 +20,14 @@ from ge_core.harbor.image_build import (
 from ge_core.harbor.image_sources import inspect_image_sources
 
 
+@pytest.fixture(autouse=True)
+def amd64_daemon(monkeypatch):
+    """These Docker command fixtures describe an AMD64 daemon."""
+    monkeypatch.setattr(
+        "ge_core.harbor.image_build.host_platform", lambda: "linux/amd64"
+    )
+
+
 @pytest.mark.parametrize("role", ["environment", "tests"])
 async def test_network_initialization_is_retryable_setup(tmp_path, monkeypatch, role):
     builder = TaskImageBuilder(
