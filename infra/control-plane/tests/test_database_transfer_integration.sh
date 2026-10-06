@@ -2,7 +2,12 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-cluster_dir="$(mktemp -d "${TMPDIR:-/tmp}/ge-cloud-sql-integration.XXXXXX")"
+# Short and outside the OS temp folder: the cluster's socket lives in this folder.
+# No length check (Codex, #728): the socket path is about 50 bytes under an ordinary
+# home, this test is run by hand, and GE_DB_TEST_SCRATCH_ROOT moves it for a long one.
+scratch_root="${GE_DB_TEST_SCRATCH_ROOT:-${HOME}/.cache/ge-db-test}"
+mkdir -p "${scratch_root}"
+cluster_dir="$(mktemp -d "${scratch_root}/it.XXXXXX")"
 cluster_port="${GE_TRANSFER_TEST_PORT:-$((55000 + ($$ % 9000)))}"
 database_user="$(id -un)"
 rollback_dump="${cluster_dir}/verified-target.dump"
@@ -147,12 +152,23 @@ if psql "${target_url}" -XAt -c "SELECT to_regclass('public.target_only_probe')"
   exit 1
 fi
 
+# The copy check keeps its listings in the folder it is given and removes them; it
+# never writes to the OS temp folder, here a folder nothing can write to.
+mkdir "${cluster_dir}/os-temp" "${cluster_dir}/verify-scratch"
+chmod 0500 "${cluster_dir}/os-temp"
 SOURCE_DATABASE_URL="${source_url}" TARGET_DATABASE_URL="${target_url}" \
 GE_DB_RUNTIME_USER=ge_transfer_runtime \
 GE_DB_MIGRATOR_USER=ge_transfer_migrator \
 GE_DB_ALLOW_LOCAL_TEST_TARGET=local-integration-test \
 GE_DB_LOCAL_TEST_CLUSTER_ROOT="${cluster_dir}" \
+TMPDIR="${cluster_dir}/os-temp" \
+GE_DB_VERIFY_SCRATCH_ROOT="${cluster_dir}/verify-scratch" \
   "${repo_root}/infra/control-plane/scripts/verify_database_copy.sh"
+if [[ -n "$(ls -A "${cluster_dir}/verify-scratch")" ]]; then
+  ls -A "${cluster_dir}/verify-scratch" >&2
+  echo "the copy check left files behind" >&2
+  exit 1
+fi
 
 # last_value alone is insufficient: is_called changes the next value returned.
 target_sequence_value="$(psql "${target_url}" -XAt -c 'SELECT last_value FROM cutover_probe_id_seq')"

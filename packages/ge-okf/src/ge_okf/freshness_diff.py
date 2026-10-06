@@ -13,7 +13,11 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from ge_okf.freshness import check_freshness
-from ge_okf.impact import ImpactConfigurationError, _git_merge_base
+from ge_okf.impact import (
+    ImpactConfigurationError,
+    _git_merge_base,
+    snapshot_scratch,
+)
 from ge_okf.models import FreshnessReport, StalenessItem
 from ge_okf.validator import find_repo_root
 
@@ -133,7 +137,9 @@ def compare_freshness(
         warn_days=warn_days,
         external_roots=external_roots,
     )
-    with tempfile.TemporaryDirectory(prefix="ge-okf-freshness-") as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="ge-okf-freshness-", dir=snapshot_scratch()
+    ) as directory:
         snapshot = Path(directory)
         _snapshot(workspace, revision, snapshot)
         (snapshot / relative).mkdir(parents=True, exist_ok=True)

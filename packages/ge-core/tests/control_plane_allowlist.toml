@@ -349,3 +349,127 @@ function = "_run_phase"
 names = ["materialise_bundle"]
 host = "EH"
 reason = "the local phase process materialises its admitted source or task archive inside owned execution state"
+
+# == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
+# Tools, scripts and doc commands that use the OS temp folder. Each row says where the
+# file runs and how many uses it covers; one more use in that file fails the guard.
+
+[[outside]]
+path = "images/batch-runner/Dockerfile"
+names = ["/tmp"]
+uses = 11
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/egress-sidecar/Dockerfile"
+names = ["/tmp"]
+uses = 7
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/minimal/Dockerfile"
+names = ["/tmp"]
+uses = 3
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/verifier/Dockerfile"
+names = ["/tmp"]
+uses = 6
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "cli/example/demo-computer/environment/Dockerfile"
+names = ["/tmp"]
+uses = 4
+reason = "an example task's image build: a path inside the task container"
+
+[[outside]]
+path = "cli/example/composed-two-mcp/tests/test.sh"
+names = ["/tmp"]
+uses = 1
+reason = "an example task's verifier: it reads the artifact path inside its task container"
+
+[[outside]]
+path = "cli/example/composed-two-mcp/task.toml"
+names = ["/tmp"]
+uses = 1
+reason = "an example task's artifact path inside its task container"
+
+[[outside]]
+path = "infra/main-vm/startup.sh"
+names = ["mktemp"]
+uses = 1
+reason = "the main VM's boot script: the cloudflared package download, removed after install"
+
+[[outside]]
+path = "infra/main-vm/ge-release.sh"
+names = ["mktemp"]
+uses = 3
+reason = "the main VM's release watcher: one poll's response, headers and token file, removed before the poll returns"
+
+[[outside]]
+path = "infra/temporal/provision.sh"
+names = ["mktemp"]
+uses = 4
+reason = "the Temporal server VM's provisioning script: each download, render and log is removed by the step that made it"
+
+[[outside]]
+path = "infra/runner-builder/toolchain.Dockerfile"
+names = ["/tmp"]
+uses = 7
+reason = "image build steps: files a layer writes and removes inside the build container"
+
+[[outside]]
+path = "images/minimal/runtime/ge-collect"
+names = ["/tmp"]
+uses = 1
+reason = "runs inside a task container: the default path of the archive it hands back"
+
+[[outside]]
+path = "scripts/build_egress_sidecar_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_gateway_runtime_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_hosted_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_batch_runner_image.py"
+names = ["tempfile"]
+uses = 2
+reason = "an image build on the build box: the Harbor checkout and the build context, each removed when its step returns"
+
+[[outside]]
+path = "scripts/build_verifier_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: the rewardkit checkout, removed when the build returns"
+
+[[outside]]
+path = "scripts/validate_beast_wheel.py"
+names = ["tempfile"]
+uses = 1
+reason = "a wheel check on the build box: the folder the wheel is installed into, removed when the check returns"
+
+[[outside]]
+path = "cli/src/ge_cli/_gate.py"
+names = ["tempfile"]
+uses = 1
+reason = "the ge CLI on a task author's machine: one gate rung's Harbor jobs folder, in the caller's TMPDIR, removed when the rung returns"
+
+[[outside]]
+path = "cli/src/ge_cli/main.py"
+names = ["tempfile"]
+uses = 1
+reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"

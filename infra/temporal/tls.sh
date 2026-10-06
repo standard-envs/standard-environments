@@ -8,9 +8,20 @@ set -euo pipefail
 SERVER_NAME="${SERVER_NAME:-ge-temporal}"
 p="${TLS_SECRET_PREFIX}"
 
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
+# Key material passes through here: a private folder this script owns, removed on exit.
 umask 077
+mkdir -p "${HOME}/.cache/ge-ops"
+# A killed run cannot run its trap: clear each folder whose owner (the pid in its name)
+# is no longer running, and any a day old, since a pid can be reused. The age pass does
+# not ask whether the owner is alive (Codex, #728): a run a day old is a hung terminal,
+# and telling a reused pid from its owner needs a start time each OS's ps prints its own way.
+for left in "${HOME}/.cache/ge-ops"/tls.*; do
+  owner="${left##*/tls.}"
+  [[ "${owner%%.*}" =~ ^[0-9]+$ ]] && kill -0 "${owner%%.*}" 2>/dev/null || rm -rf -- "${left}"
+done
+find "${HOME}/.cache/ge-ops" -mindepth 1 -maxdepth 1 -name 'tls.*' -mmin +1440 -exec rm -rf {} +
+work="$(mktemp -d "${HOME}/.cache/ge-ops/tls.$$.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
 
 # A failed lookup stops the run: reading it as "none yet" would mint a second CA.
 has_version() {
