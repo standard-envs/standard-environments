@@ -174,3 +174,22 @@ async def test_phase_admission_borrows_the_locked_launch_session(case):
             runner.submit(JobSpec(job_id=case.job_id, harbor_job_config={})), 3
         )
         assert len(root.submissions) == 1
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+async def test_creation_runner_is_not_probed_without_waiting_work(
+    case, caplog, unavailable
+):
+    """An idle creation tool makes no readiness call and emits no warning."""
+    root = PhaseRunner()
+    root.ensure_ready = AsyncMock(
+        side_effect=RuntimeError("unused conversion runner") if unavailable else None
+    )
+    case.service._services = replace(
+        case.service._services, kind_runners={GENERATION_KIND: root}
+    )
+    assert await case.service.admit() == []
+    root.ensure_ready.assert_not_awaited()
+    assert not any(
+        "creation runner" in record.getMessage() for record in caplog.records
+    )

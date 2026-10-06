@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
   by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:16:22Z"
-  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,252 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  at: "2026-10-06T21:30:00Z"
+  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:

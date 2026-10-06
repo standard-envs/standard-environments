@@ -8,8 +8,8 @@ sources:
   - resource: "services/api/src/ge_api/plugins/__init__.py"
 verified:
   by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:16:22Z"
-  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,252 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  at: "2026-10-06T21:30:00Z"
+  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -79,3 +79,5 @@ cleanup. Each kind's resource reconciler reads the environment declared by its
 plugin and retains that kind's known jobs across deployments.
 
 Registered generation and validation images have separate selected-policy keys under `gcpbatch/skill2env/`. The control holder publishes those policies through the existing runner-preparation path. Queued jobs must match their current phase policy before admission. A phase transition checkpoints its handle before preparation; recovery prepares validation without rerunning generation. Launch checks the selected SQL proof immediately before Batch creation. Ordinary Harbor jobs keep their existing environment policy key.
+
+Creation readiness is checked only for waiting, admission-eligible jobs on the registered backend in this deployment. A tool with no such job is skipped; its unavailable runner emits no idle warning. Active conversion status observation and the operator enablement switch are unchanged.

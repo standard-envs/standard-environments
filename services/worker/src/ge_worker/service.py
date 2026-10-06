@@ -5189,6 +5189,19 @@ class JobService:
             await session.commit()
             reservations: list[JobSubmission] = []
             plugins = {plugin.job_kind: plugin for plugin in task_creation_plugins()}
+            waiting_creation = set(
+                await session.execute(
+                    sa.select(JobSubmission.kind, JobSubmission.environment)
+                    .where(
+                        *store.claim_readiness_conditions(
+                            datetime.now(UTC), self.deployment, requests
+                        ),
+                        JobSubmission.kind.in_(plugins),
+                        JobSubmission.kind.in_(self._settings.kinds),
+                    )
+                    .distinct()
+                )
+            )
             ready_creation = set()
             creation_environments = {}
             for kind in self._settings.kinds:
@@ -5196,6 +5209,8 @@ class JobService:
                 if plugin is None:
                     continue
                 environment = plugin.execution_environment(self._services.settings)
+                if (kind, environment) not in waiting_creation:
+                    continue
                 if self._services.settings.runner.lane_refusal(environment) is not None:
                     continue
                 runner = self._services.runner_for(environment, kind)
