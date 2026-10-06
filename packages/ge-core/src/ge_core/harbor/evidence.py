@@ -1224,7 +1224,9 @@ class _ObservationRotationCore:
             classified.update(
                 {
                     trial_id: FilesystemEvidence(
-                        "invalid", "verifier_isolation_unproven", False
+                        "invalid",
+                        "verifier_isolation_unproven",
+                        _rotated_before_grading(state_dir, output_dir, trial_id),
                     )
                     for trial_id in pending
                 }
@@ -1832,6 +1834,49 @@ def _confirms_rotation(
         and stat.S_ISDIR(identity.st_mode)
         and (document.get("verifier_device"), document.get("verifier_inode"))
         == (identity.st_dev, identity.st_ino)
+    )
+
+
+#: State files only a run with END attestation state has; no lane writes them today.
+_ATTESTATION_STATE_FILES = (
+    "run-binding.json",
+    "reference-envelope.json",
+    "end-observation.json",
+)
+
+
+# Review (Codex, PR 745 r2): this is the answer for a run nobody attested, and no
+# lane writes attestation state. The shim writes the receipt only after it saw the
+# agent's session gone, and Harbor writes each trial under its own name, so a fully
+# deleted state, a relocated result or a live agent all need a hand-built tree.
+def _rotated_before_grading(
+    state_dir: Path, output_dir: Path, trial_id: UUID | None
+) -> bool:
+    """Whether the shim's receipt shows this trial's verifier folder was replaced
+    before grading, for a run that never had attestation state to damage."""
+    if trial_id is None:
+        return False
+    path = state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json"
+    try:
+        # Damaged or partial attestation state keeps its refusal: only the END
+        # hashes could say its verifier files are unchanged (Codex, PR 745).
+        if any(
+            (state_dir / name).exists() or (state_dir / name).is_symlink()
+            for name in _ATTESTATION_STATE_FILES
+        ):
+            return False
+        if path.is_symlink() or not path.is_file():
+            return False
+        _require_private_state_file(path)
+        document = json.loads(path.read_bytes())
+    except (OSError, UnicodeError, ValueError):
+        return False
+    name = document.get("trial_name") if isinstance(document, Mapping) else None
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and Path(name).name == name
+        and _confirms_rotation(state_dir, output_dir, trial_id, name)
     )
 
 

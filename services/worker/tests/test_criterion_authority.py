@@ -27,7 +27,7 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.evidence import EvidenceInvalidReason
+from ge_core.harbor.evidence import UNPROVEN_EVIDENCE_REASONS, EvidenceInvalidReason
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -200,8 +200,13 @@ async def test_closed_invalid_reason_persists_without_sidecars(
             sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
         )
     )
-    assert criterion_ids == set()
-    assert reward_dimensions == {"quality", "real_zero"}
+    # Every refusal is aggregate-only but one: the unproven-isolation stamp keeps
+    # what its reader read (a replaced verifier folder, or a shared verifier).
+    reads_files = invalid_reason in UNPROVEN_EVIDENCE_REASONS
+    assert bool(criterion_ids) is reads_files
+    assert reward_dimensions == {"quality", "real_zero"} | (
+        {FORGED_ERROR_DIMENSION} if reads_files else set()
+    )
 
 
 async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> None:

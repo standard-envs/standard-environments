@@ -789,6 +789,128 @@ async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
     )
 
 
+@pytest.mark.parametrize("basis", ["rotated", "shared", "neither", "judged"])
+async def test_a_docker_lane_zero_the_judge_never_scored_is_labelled_no_answer(
+    session, users, tmp_path: Path, basis: str
+) -> None:
+    """A zero means the answer was judged wrong; a run the judge never scored is
+    labelled instead, when the verifier folder's files can be the grader's own."""
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    job_root = tmp_path / str(job.job_id)
+    output = job_root / "jobs" / str(job.job_id)
+    output.parent.mkdir(parents=True)
+    shutil.copytree(RECOVERY, output)
+    # `_prepare_harbor_plugin` writes the handoff and one state file, `hmac.key`.
+    evidence = job_root / "evidence"
+    evidence.mkdir(mode=0o700)
+    state = evidence / (".harbor-state-" + "1" * 32)
+    state.mkdir(mode=0o700)
+    (state / "hmac.key").write_bytes(bytes(range(32)))
+    os.chmod(state / "hmac.key", 0o600)
+    handoff = job_root / ".evidence-state.json"
+    handoff.write_bytes(_handoff_payload(job.job_id, state, uuid4()))
+    os.chmod(handoff, 0o600)
+    trial_dir = next(output.glob("*/result.json")).parent
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    if basis == "shared":
+        trial_result["verifier_environment_mode"] = "shared"
+    if basis != "judged":
+        # `judged` keeps the capture as recorded: real criteria and a scored zero.
+        trial_result["verifier_result"]["rewards"] = {"quality": 0.0}
+        (trial_dir / "verifier" / "reward.json").write_text('{"quality": 0.0}')
+        unjudged = {
+            "score": 0.0,
+            "criteria": [],
+            "note": "no agent output; judge not invoked",
+        }
+        (trial_dir / "verifier" / "reward-details.json").write_text(
+            json.dumps({"quality": [unjudged]})
+        )
+    (trial_dir / "result.json").write_text(json.dumps(trial_result))
+    if basis in {"rotated", "judged"}:
+        # The shim's `_record_rotation` receipt for the folder it put in place.
+        identity = (trial_dir / "verifier").stat()
+        receipt = state / f"rotation-status-{trial_result['id']}.json"
+        receipt.write_bytes(
+            _json_bytes(
+                {
+                    "format": "ge-harbor-verifier-rotation-v1",
+                    "trial_id": trial_result["id"],
+                    "trial_name": trial_dir.name,
+                    "quarantine_name": f"verifier-quarantine-{trial_result['id']}",
+                    "verifier_device": identity.st_dev,
+                    "verifier_inode": identity.st_ino,
+                }
+            )
+        )
+        os.chmod(receipt, 0o600)
+
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        json.loads((output / "result.json").read_text()),
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+
+    assert summary.n_trials == 1
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
+    # Neither basis: the files may be the agent's, so they are not read (R4a).
+    # A zero the judge did score stays a graded zero.
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == (
+        None if basis in {"neither", "judged"} else NO_ANSWER
+    )
+    criteria = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    assert bool(criteria) is (basis == "judged")
+
+
+def test_a_rotation_receipt_that_is_not_a_private_file_is_refused_unread(
+    tmp_path: Path,
+) -> None:
+    """A FIFO where the receipt should be is refused before it is opened, so a
+    worker reading terminal evidence cannot be parked on it."""
+    import threading
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    trial_id = uuid4()
+    fifo = state / f"rotation-status-{trial_id}.json"
+    os.mkfifo(fifo, 0o600)
+    answers: list[bool] = []
+    reader = threading.Thread(
+        target=lambda: answers.append(
+            harbor_evidence._rotated_before_grading(state, tmp_path, trial_id)  # noqa: SLF001
+        ),
+        daemon=True,
+    )
+    reader.start()
+    reader.join(timeout=5)
+    parked = reader.is_alive()
+    if parked:
+        # Release a reader the old code left blocked in open().
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(timeout=5)
+
+    assert not parked
+    assert answers == [False]
+
+
 class _NoRelaunchRunner(LocalHarborRunner):
     def __init__(self, work_dir: Path) -> None:
         super().__init__(work_dir)

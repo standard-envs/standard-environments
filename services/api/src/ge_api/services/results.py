@@ -117,8 +117,10 @@ from ge_core.harbor.batch_evidence import (
     read_batch_handle,
 )
 from ge_core.harbor.evidence import (
+    UNPROVEN_EVIDENCE_REASONS,
     EvidenceAuthority,
     EvidenceReason,
+    FilesystemEvidence,
     inspect_completed_runs,
     reconcile_completed_runs,
     strip_reserved_fields,
@@ -258,6 +260,21 @@ class IngestSummary:
     @property
     def n_quarantined(self) -> int:
         return len(self.quarantined)
+
+
+def _reads_verifier_files(
+    evidence: FilesystemEvidence, trial: Mapping[str, Any]
+) -> bool:
+    """Whether ingest reads a trial's verifier files: the classifier allowed them, or
+    the task shares its verifier with the agent on purpose, so no isolation was owed."""
+    # Review (Codex, PR 745): a shared verifier is read on purpose. The classifier
+    # already sends that topology to the compatibility projection, sidecars allowed,
+    # (`_declares_unsupported_topology`); this is the same answer for a run that
+    # never reaches that branch because no lane writes attestation state.
+    return evidence.sidecars_allowed or (
+        evidence.reason in UNPROVEN_EVIDENCE_REASONS
+        and trial.get("verifier_environment_mode") == "shared"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,7 +494,8 @@ def _read_trial_results(
         projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
-        if evidence.sidecars_allowed:
+        verifier_files = _reads_verifier_files(evidence, payload)
+        if verifier_files:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
             except RecursionError:
@@ -530,7 +548,7 @@ def _read_trial_results(
                     authority=evidence.authority,
                     reason=evidence.reason,
                     reward_details=reward_details,
-                    reward_details_present=evidence.sidecars_allowed,
+                    reward_details_present=verifier_files,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
@@ -1902,10 +1920,13 @@ async def ingest_trial_result(
     # what makes the END-hashed sidecars believable. Keep this guard at ingestion
     # as well as the filesystem reader so a typed internal candidate cannot
     # accidentally carry sidecars across the authority boundary.
+    # An unproven Docker-lane trial carries them only when its reader read them.
     sidecars_allowed = evidence.authority in (
         "host_attested",
         "batch_attested",
         "legacy_unverified",
+    ) or (
+        evidence.reason in UNPROVEN_EVIDENCE_REASONS and evidence.reward_details_present
     )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
