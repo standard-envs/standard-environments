@@ -1040,13 +1040,18 @@ def test_installing_never_creates_a_custom_folder(mac: Mac) -> None:
 
 def test_a_missing_python_is_named_before_any_folder_check(mac: Mac) -> None:
     """Review: without python3 the folder check must not misreport a shared folder."""
-    usr = mac.root / "usr-bin-no-python"
-    usr.mkdir()
-    for name in os.listdir("/usr/bin"):
-        if not name.startswith("python"):
-            (usr / name).symlink_to(Path("/usr/bin") / name)
+    # A private tool folder with every system tool except python*. /bin is not
+    # left on PATH: on a merged-/usr box it is /usr/bin, which would put python3
+    # back and make the installer succeed.
+    tools = mac.root / "system-tools-no-python"
+    tools.mkdir()
+    for system_dir in ("/usr/bin", "/bin"):
+        for name in os.listdir(system_dir):
+            if not name.startswith("python") and not (tools / name).exists():
+                (tools / name).symlink_to(Path(system_dir) / name)
     (mac.root / "bin" / "python3").unlink(missing_ok=True)
-    mac.env["PATH"] = f"{mac.root / 'bin'}:{usr}:/bin"
+    mac.env["PATH"] = f"{mac.root / 'bin'}:{tools}"
+    assert shutil.which("python3", path=mac.env["PATH"]) is None
 
     done = mac.run(INSTALL)
 
