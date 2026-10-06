@@ -942,6 +942,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     del pre_pr_intent["run"]["harness_versions"]
     pre_pr_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     pre_pr_intent["run"].pop("continue_until_budget")  # absent before continuation
+    pre_pr_intent["run"].pop("max_spend_per_run_usd")  # absent before the launch limit
     pre_pr_intent["selection"]["task_ids"] = sorted(
         pre_pr_intent["selection"]["task_ids"]
     )
@@ -976,6 +977,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent["run"].pop("automatic_retry")
     legacy_intent["run"].pop("max_concurrency")  # 429: absent pre-429
     legacy_intent["run"].pop("continue_until_budget")  # absent before continuation
+    legacy_intent["run"].pop("max_spend_per_run_usd")  # absent before the launch limit
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")

@@ -431,14 +431,21 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     )
 
 
+@pytest.mark.parametrize(
+    ("launch_limit", "replacement_budget"), [(None, 4.0), (7, 7.0)]
+)
 async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
-    client, session, users
+    client, session, users, launch_limit, replacement_budget
 ) -> None:
+    """A replacement's budget is its launch's own limit when the launch stated one,
+    else the submitter's Settings number as it stands at the retry."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="automatic-retry-gateway")
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = 1
+    if launch_limit is not None:
+        run["max_spend_per_run_usd"] = launch_limit
     run["automatic_retry"] = {
         "max_retries": 1,
         "spend_ceiling_usd": "0",
@@ -487,7 +494,7 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     assert route.token_id is None
     assert route.model == "openrouter/example/model"
     assert route.protocol == "openai_compatible"
-    assert route.max_budget_usd == 4.0
+    assert route.max_budget_usd == replacement_budget
 
 
 async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(

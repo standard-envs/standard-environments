@@ -375,6 +375,7 @@ async def _fan_out_group(
             harness_versions=frozen_versions,
             task_continuation=continuations[selected.task.archive_digest],
             continue_until_budget=launch.continue_until_budget,
+            max_spend_per_run_usd=launch.max_spend_per_run_usd,
         )
         jobs.append(job)
     group = await finalize_run_group(

@@ -8751,7 +8751,7 @@ async def test_a_claude_oauth_launch_is_admitted_from_its_unversioned_list(
     assert response.status_code == 202, response.text
 
 
-async def _own_key_group(client, session, credential, *, key: str):
+async def _own_key_group(client, session, credential, *, key: str, **run):
     """Submit a two-task Local Docker group on the submitter's DeepSeek key."""
     from run_groups_api_support import _benchmark
 
@@ -8772,11 +8772,88 @@ async def _own_key_group(client, session, credential, *, key: str):
                 "credential_id": str(credential.credential_id),
                 "gateway": "litellm",
                 "sandbox": {"provider": "docker"},
+                **run,
             },
         },
         headers=as_user("dev-contributor"),
     )
     return response, tasks
+
+
+async def _own_key_group_budgets(session, tasks) -> set[float | None]:
+    """The gateway budget each child of a launch over `tasks` was given."""
+    return set(
+        await session.scalars(
+            sa.select(JobGatewayRoute.max_budget_usd)
+            .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
+            .where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
+        )
+    )
+
+
+async def test_a_launch_states_its_own_spend_limit_for_each_of_its_runs(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """The launch form's limit is each child run's gateway budget, over the
+    Settings number, so a long benchmark is not cut off by a short one's limit."""
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+    settings_limit = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": 3},
+        headers=as_user("dev-contributor"),
+    )
+    assert settings_limit.status_code == 200, settings_limit.text
+
+    response, tasks = await _own_key_group(
+        client,
+        session,
+        credential,
+        key="own-key-launch-limit",
+        max_spend_per_run_usd=25,
+    )
+
+    assert response.status_code == 202, response.text
+    assert await _own_key_group_budgets(session, tasks) == {25.0}
+
+
+@pytest.mark.parametrize(("settings_limit", "budget"), [(None, None), (3, 3.0)])
+async def test_a_launch_without_its_own_spend_limit_takes_the_settings_one(
+    client, api_app, session, users, tmp_path, settings_limit, budget
+) -> None:
+    """A launch that states no limit keeps today's behaviour: the Settings number,
+    and no budget at all when Settings has none."""
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+    saved = await client.put(
+        "/settings/spend-limit",
+        json={"max_spend_per_run_usd": settings_limit},
+        headers=as_user("dev-contributor"),
+    )
+    assert saved.status_code == 200, saved.text
+
+    response, tasks = await _own_key_group(
+        client, session, credential, key="own-key-settings-limit"
+    )
+
+    assert response.status_code == 202, response.text
+    assert await _own_key_group_budgets(session, tasks) == {budget}
+
+
+@pytest.mark.parametrize("invalid", [0, -1, "nan", "inf"])
+async def test_a_launch_refuses_a_spend_limit_that_is_not_a_positive_amount(
+    client, api_app, session, users, tmp_path, invalid
+) -> None:
+    """Zero, negative and non-finite limits are refused before anything is stored."""
+    credential = await _with_deepseek_byok(api_app, session, tmp_path)
+
+    response, _ = await _own_key_group(
+        client,
+        session,
+        credential,
+        key=f"own-key-bad-limit-{invalid}",
+        max_spend_per_run_usd=invalid,
+    )
+
+    assert response.status_code == 422, response.text
 
 
 async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(

@@ -803,6 +803,9 @@ class RunGroupLaunchRequest(BaseModel):
     #: A user-set cap on concurrent trials for a run riding a subscription
     #: CLI's own rate limiter (429); every lane honours it.
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
+    #: The most each run of this launch may spend through the gateway; None
+    #: takes the submitter's Settings number, which may itself be no limit.
+    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
 

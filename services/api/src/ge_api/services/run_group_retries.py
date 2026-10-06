@@ -51,8 +51,8 @@ from ge_api.services.jobs import (
     ImageLiveness,
     dead_sandbox_image_reason,
     pending_publish_hold,
+    run_spend_cap_usd,
     sandbox_preflight_hold,
-    user_spend_cap_usd,
 )
 from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
@@ -906,7 +906,7 @@ def _clone_gateway_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         protocol=source.protocol,
-        # 461: the submitter's cap as it stands now, never the frozen one.
+        # 461: the launch's own limit, else the submitter's cap as it stands now.
         max_budget_usd=max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
@@ -1322,7 +1322,9 @@ async def _create_run_group_attempt_replacement(
             current.attempt_number,
             gateway_route_lifecycle,
             credentials,
-            max_budget_usd=await user_spend_cap_usd(session, source.submitted_by),
+            max_budget_usd=await run_spend_cap_usd(
+                session, source.submitted_by, group.max_spend_per_run_usd
+            ),
             publish_hold=await pending_publish_hold(session, source),
         )
     )
