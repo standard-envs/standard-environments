@@ -6338,3 +6338,58 @@ async def test_a_replaced_key_leaves_the_gateway_once_no_run_uses_it(
     assert len(lifecycle.registered) == 2
     assert row.removed_at is None
     assert row.credential_secret_ref == credential.secret_ref
+
+
+async def test_registering_a_login_waits_for_a_sweep_holding_its_row(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The row is read under a lock: a sweep deleting the entry holds that lock, so
+    a run starting meanwhile registers after the delete, never before it."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-row-lock"
+    )
+    first, second = (_own_key_job(lifecycle, credential) for _ in range(2))
+    session.add_all([first, second])
+    await session.flush()
+    await service._gateway_runtime(session, first)
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Keep each statement the second registration check sends."""
+        statements.append(statement)
+
+    connection = (await session.connection()).sync_connection
+    sa.event.listen(connection, "before_cursor_execute", record)
+    try:
+        await service._gateway_runtime(session, second)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", record)
+
+    reads = [text for text in statements if "FROM gateway_login_models" in text]
+    assert reads and all("FOR UPDATE" in text for text in reads)
+
+
+async def test_a_cache_price_that_went_away_recreates_the_login_entry(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A gateway update keeps a price the new registration omits, so an entry whose
+    cache price disappeared is deleted and written again."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-cache-price"
+    )
+    priced, unpriced = (_own_key_job(lifecycle, credential) for _ in range(2))
+    priced.gateway_route.cache_read_input_token_cost = 0.00000001
+    session.add_all([priced, unpriced])
+    await session.flush()
+
+    await service._gateway_runtime(session, priced)
+    assert lifecycle.forgotten == []
+
+    await service._gateway_runtime(session, unpriced)
+
+    alias = lifecycle.registered[0].alias
+    assert lifecycle.forgotten == [alias]
+    assert len(lifecycle.registered) == 2
+    assert lifecycle.registered[1].cache_read_input_token_cost is None
+    row = await session.get(GatewayLoginModel, alias)
+    assert row is not None and row.cache_read_input_token_cost is None

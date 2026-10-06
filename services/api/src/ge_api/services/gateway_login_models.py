@@ -79,13 +79,29 @@ async def ensure_login_model(
     if not secret_ref:
         raise ValueError("own-key gateway route names no stored key")
     wanted = _wanted(route, api_base=api_base, secret_ref=secret_ref)
-    row = await session.get(GatewayLoginModel, alias, populate_existing=True)
+    # Locked, so a sweep deleting this entry finishes before it is written again.
+    row = await session.get(
+        GatewayLoginModel, alias, populate_existing=True, with_for_update=True
+    )
     if (
         row is not None
         and row.removed_at is None
         and all(getattr(row, name) == value for name, value in wanted.items())
     ):
         return False
+    if (
+        row is not None
+        and row.removed_at is None
+        and any(
+            getattr(row, name) is not None and wanted[name] is None
+            for name in (
+                "cache_read_input_token_cost",
+                "cache_creation_input_token_cost",
+            )
+        )
+    ):
+        # A gateway update keeps a price the new registration omits; start clean.
+        await lifecycle.forget_login_model(alias)
     # Review (PR 737): this rewrites the entry under the login's runs still in flight,
     # so they finish on the new key and price. Intended: the same login replaced its
     # key, and a run pinned to the replaced key would fail if that key is dead.
