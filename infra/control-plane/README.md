@@ -40,7 +40,11 @@ listener; its private Unix socket lives inside the mode-700 cluster directory.
 It verifies copy integrity, runtime least privilege, enforced source fencing,
 and complete snapshot rollback, including removal of archive-absent objects.
 
-## Connect through automatic IAM authentication
+## Operator connection through automatic IAM authentication
+
+Application services use the in-process Cloud SQL connector; new developers
+follow [Contributing](../../CONTRIBUTING.md). The proxy procedure below is for
+operator cutover, migration and libpq verification work.
 
 After apply, resolve the non-secret Terraform outputs while still using the
 operator identity. Then impersonate the migrator and start the pinned proxy:
