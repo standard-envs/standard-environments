@@ -830,7 +830,7 @@ async def _self_hosted_models_by_job(
     rows = await session.execute(
         sa.select(
             JobGatewayRoute.job_id,
-            JobGatewayRoute.model,
+            JobGatewayRoute.entry_model,
             JobGatewayRoute.model_quantization,
             JobGatewayRoute.model_supports_reasoning,
             JobGatewayRoute.model_default_reasoning_effort,
@@ -843,8 +843,8 @@ async def _self_hosted_models_by_job(
             SelfHostedReasoningRead(supports=supports, default_effort=default),
             sampling_from(sampling),
         )
-        for job_id, model, quantization, supports, default, *sampling in rows.all()
-        if is_self_hosted_alias(model)
+        for job_id, entry, quantization, supports, default, *sampling in rows.all()
+        if is_self_hosted_alias(entry)
     }
 
 
@@ -929,6 +929,9 @@ async def _trial_evidence_by_job(
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         public_document = configuration.model_dump(mode="json", exclude={"digest"})
+        if public_document["model_parameters"] is None:
+            # Only a self-hosted run froze any; absent keeps other digests as they were.
+            del public_document["model_parameters"]
         public_digest = public_evaluation_configuration_digest(public_document)
         public_configuration = configuration.model_copy(
             update={"digest": public_digest}

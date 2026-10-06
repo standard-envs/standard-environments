@@ -84,7 +84,11 @@ from ge_api.services.evaluation_config import (
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
 )
-from ge_api.services.evaluation_config_lineage import source_agent_quantization
+from ge_api.services.evaluation_config_lineage import (
+    ModelParameters,
+    route_model_parameters,
+    source_agent_quantization,
+)
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.transcript_projection import record_projection
 from ge_api.services.trial_artifacts import (
@@ -155,6 +159,7 @@ from ge_core.models.credential import (
     credential_source_for,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.ports.storage import ObjectStorage
@@ -1090,7 +1095,8 @@ async def ingest_job_result(
             sa.select(
                 JobGatewayRoute.model_quantization,
                 JobGatewayRoute.judge_model_quantization,
-                JobGatewayRoute.model,
+                # The entry, so a judge on the agent's own model equals it.
+                JobGatewayRoute.entry_model.label("model"),
                 JobGatewayRoute.judge_model,
             ).where(JobGatewayRoute.job_id == job_id)
         )
@@ -1496,6 +1502,8 @@ async def ingest_trial_result(
         cost_source,
         _per_trial_gateway_usage(_gateway_usage, _trials_in_job),
     )
+    if _canonical_model_provider == SELF_HOSTED_MODEL_PREFIX:
+        cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
     if evidence.grader_window:
@@ -1587,7 +1595,8 @@ async def ingest_trial_result(
                 sa.select(
                     JobGatewayRoute.model_quantization,
                     JobGatewayRoute.judge_model_quantization,
-                    JobGatewayRoute.model,
+                    # The entry, so a judge on the agent's own model equals it.
+                    JobGatewayRoute.entry_model.label("model"),
                     JobGatewayRoute.judge_model,
                 ).where(JobGatewayRoute.job_id == job_id)
             )
@@ -1608,6 +1617,7 @@ async def ingest_trial_result(
             route_judge_model = gateway_quantizations_row.judge_model
     source_quantization_proven = True
     source_agent_job_id: UUID | None = None
+    model_parameters: ModelParameters | None = None
     if job_id is not None:
         lineage = (
             await session.execute(
@@ -1627,11 +1637,14 @@ async def ingest_trial_result(
                 source_agent_job_id=lineage.source_agent_job_id,
             )
             source_quantization_proven = source_quantization.proven
+            model_parameters = source_quantization.parameters
             _, judge_model_quantization = gateway_quantizations or (None, None)
             gateway_quantizations = (
                 source_quantization.value,
                 judge_model_quantization,
             )
+        elif uses_gateway_route:
+            model_parameters = await route_model_parameters(session, job_id)
     if (
         not agent_credential_provider_loaded
         or not judge_credential_source_loaded
@@ -1816,6 +1829,7 @@ async def ingest_trial_result(
             resolved_model_name=resolved_model_name,
             model_quantization=model_quantization,
             judge_model_quantization=judge_model_quantization,
+            model_parameters=model_parameters,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
             agent_credential_provider=agent_credential_provider,
@@ -1888,6 +1902,7 @@ async def ingest_trial_result(
                 resolved_model_name=resolved_model_name,
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
+                model_parameters=model_parameters,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
                 agent_credential_provider=agent_credential_provider,
@@ -2478,6 +2493,18 @@ def _successful_gateway_requests(usage: GatewayUsage | None) -> int | None:
     if usage is None:
         return None
     return max(usage.requests - usage.failed_requests, 0)
+
+
+def _gateway_metered_cost(
+    usage: GatewayUsage | None, n_trials: int
+) -> tuple[float | None, CostMeasurementSource | None]:
+    """A self-hosted model's cost: what the gateway metered at its entry's price, never
+    the harness's guess. A job that spent nothing cost each of its trials nothing."""
+    if usage is None or usage.requests == 0:
+        return None, None
+    if n_trials == 1 or usage.spend_usd == 0:
+        return usage.spend_usd, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+    return None, None
 
 
 def _merge_gateway_usage(

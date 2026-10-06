@@ -36,6 +36,7 @@ from ge_core.harbor.provider_support import (
     installed_source_sha256,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRouteRequest
@@ -401,7 +402,10 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
     assert accepted.status_code == 202, accepted.text
     route = await session.get(JobGatewayRoute, UUID(accepted.json()["job_id"]))
     assert route is not None
-    assert route.model == alias
+    # The job carries the model's own name; the nickname only names its gateway entry.
+    assert route.model == "self-hosted/qwen/qwen3.8-27b"
+    assert (route.deployment_alias, route.entry_model) == (alias, alias)
+    assert route.funding_route == "platform"
     assert route.judge_model == judge_alias
     assert route.model_quantization == "UD-IQ1_M"
     assert route.judge_model_quantization is None
@@ -414,7 +418,133 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
             {"j": route.job_id},
         )
     ).scalar_one()
-    assert config["agents"][0]["model_name"] == f"openai/{alias}"
+    assert config["agents"][0]["model_name"] == "openai/self-hosted/qwen/qwen3.8-27b"
+    assert alias not in json.dumps(config)
+
+
+def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> None:
+    from ge_api.services.run_groups import _frozen_build
+
+    def route(model: str, **facts: object) -> JobGatewayRoute:
+        return JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model=model,
+            secret_ref="secret://gateway/x",
+            **facts,
+        )
+
+    named = route(
+        "self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_quantization="UD-IQ1_M",
+        model_context_length=32768,
+    )
+    assert _frozen_build(named) == (
+        ("context_length", 32768),
+        ("quantization", "UD-IQ1_M"),
+    )
+    # A group launched under the alias, or on a hosted model, keeps its digest.
+    assert _frozen_build(route("sh-1a2b3c4d-qwen", model_quantization="UD-IQ1_M")) == ()
+    assert _frozen_build(route("openrouter/openai/gpt-5.5")) == ()
+    assert _frozen_build(None) == ()
+
+
+_NAME = "self-hosted/qwen/qwen3.8-27b"
+_ENTRY = "sh-1a2b3c4d-qwen-qwen3.8-27b"
+
+
+@pytest.mark.parametrize(
+    ("model", "entry", "judge", "funded"),
+    [
+        # A self-hosted route under the model's name, alone or with its own judge.
+        (_NAME, _ENTRY, None, False),
+        (_NAME, _ENTRY, "sh-1a2b3c4d-gemma", False),
+        # A route admitted before 2026-10-06: the alias is its model, no entry.
+        (_ENTRY, None, None, False),
+        # A judge the owner's key pays for makes the route platform-funded.
+        (_NAME, _ENTRY, "cheaperinference/gpt-5.4-mini", True),
+        ("openrouter/openai/gpt-5.5", None, None, True),
+        # A self-hosted-looking name with no self-hosted entry is not exempt.
+        (_NAME, None, None, True),
+    ],
+)
+def test_only_a_route_served_wholly_by_self_hosted_entries_spends_no_platform_key(
+    model: str, entry: str | None, judge: str | None, funded: bool
+) -> None:
+    from ge_api.services.platform_spend import platform_funded
+
+    route = JobGatewayRoute(model=model, deployment_alias=entry, judge_model=judge)
+
+    assert platform_funded("platform", route.entry_model, route.judge_model) is funded
+    assert platform_funded("byo_api_key", route.entry_model, route.judge_model) is False
+
+
+@pytest.mark.parametrize(
+    ("usage", "trials", "cost"),
+    [
+        (None, 1, None),
+        # The gateway saw no request: nothing was metered.
+        ((0, 0.0), 1, None),
+        ((20, 0.0), 1, 0.0),
+        ((20, 0.42), 1, 0.42),
+        # A job that spent nothing cost each trial nothing; a spend cannot be split.
+        ((20, 0.0), 3, 0.0),
+        ((20, 0.42), 3, None),
+    ],
+)
+def test_a_self_hosted_trials_cost_is_what_the_gateway_metered(
+    usage: tuple[int, float] | None, trials: int, cost: float | None
+) -> None:
+    from ge_api.services.results import _gateway_metered_cost
+    from ge_core.models.trial import CostMeasurementSource
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    metered = (
+        GatewayUsage(
+            requests=usage[0], prompt_tokens=10, completion_tokens=5, spend_usd=usage[1]
+        )
+        if usage is not None
+        else None
+    )
+
+    assert _gateway_metered_cost(metered, trials) == (
+        cost,
+        CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT if cost is not None else None,
+    )
+
+
+async def test_a_retry_keeps_the_frozen_context_window_and_refuses_once_it_changed(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=32768)
+    )
+    await session.commit()
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_context_length == 32768
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert route is not None and route.model_context_length == 32768
+
+    # The owner reloads the model with another window: the frozen run is not this one.
+    reloaded = await _failed_self_hosted_job(client, session, task, alias)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=8192)
+    )
+    await session.commit()
+    refused = await client.post(f"/jobs/{reloaded.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "context window changed from 32768 to 8192" in refused.text
 
 
 def test_replacement_routes_keep_the_judge_alias() -> None:
@@ -429,6 +559,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         judge_model="sh-1a2b3c4d-gemma",
         model_quantization="UD-IQ1_M",
         judge_model_quantization="Q4_K_M",
+        model_context_length=32768,
         model_supports_reasoning=True,
         model_default_reasoning_effort="high",
         protocol="openai_compatible",
@@ -442,6 +573,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone.model == source.model
     assert clone.model_quantization == "UD-IQ1_M"
     assert clone.judge_model_quantization == "Q4_K_M"
+    assert clone.model_context_length == 32768
     assert clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
 
@@ -580,7 +712,11 @@ async def test_agent_retry_readmits_the_frozen_self_hosted_alias(
     retried = await client.post(f"/jobs/{live.job_id}/retry-agent", headers=headers)
     assert retried.status_code == 202, retried.text
     route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
-    assert route is not None and route.model == alias
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (
+        self_hosted_canonical_model(endpoint["models"][0]["model_id"]),
+        alias,
+    )
 
     # The endpoint goes silent: still status=connected, no longer live.
     silent = await _failed_self_hosted_job(client, session, task, alias)
@@ -1131,8 +1267,49 @@ async def test_a_retry_of_a_legacy_alias_run_still_resolves(
     retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
     assert retried.status_code == 202, retried.text
     route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
-    # The frozen string is kept; the gateway still registers the legacy name.
-    assert route is not None and route.model == legacy
+    # The frozen entry is kept; the gateway still registers the legacy name.
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (
+        self_hosted_canonical_model(model_id),
+        legacy,
+    )
+
+
+async def test_a_route_admitted_under_its_alias_still_retries(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route from before 2026-10-06 names the alias as its model and no entry."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    source.gateway_route.model = alias
+    source.gateway_route.deployment_alias = None
+    await session.commit()
+    assert source.gateway_route.entry_model == alias
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retried.status_code == 202, retried.text
+    route = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert route is not None
+    assert (route.model, route.deployment_alias) == (alias, None)
+
+    # Its entry is still found by the alias: a silent endpoint refuses the retry.
+    silent = await _failed_self_hosted_job(client, session, task, alias)
+    silent.gateway_route.model = alias
+    silent.gateway_route.deployment_alias = None
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == UUID(endpoint["endpoint_id"]))
+        .values(last_seen_at=datetime.now(UTC) - timedelta(minutes=10))
+    )
+    await session.commit()
+    refused = await client.post(
+        f"/jobs/{silent.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 409, refused.text
+    assert "no longer served" in refused.text
 
 
 async def test_submission_freezes_the_models_reasoning_facts_on_the_route(

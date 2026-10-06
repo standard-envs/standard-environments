@@ -2786,6 +2786,8 @@ class EvaluationConfigurationRead(BaseModel):
     model_provider: str
     model_name: str
     model_quantization: str | None = None
+    #: A self-hosted model's frozen sampling and context window, by name.
+    model_parameters: dict[str, float | int] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -2815,6 +2817,8 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     model_provider: str
     model_name: str
     model_quantization: str | None = None
+    #: A self-hosted model's frozen sampling and context window, by name.
+    model_parameters: dict[str, float | int] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str

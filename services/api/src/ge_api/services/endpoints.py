@@ -429,10 +429,10 @@ async def _aliases_held(session: AsyncSession, names: set[str]) -> set[str]:
     if not names:
         return set()
     rows = await session.execute(
-        sa.select(JobGatewayRoute.model, JobGatewayRoute.judge_model).where(
+        sa.select(JobGatewayRoute.entry_model, JobGatewayRoute.judge_model).where(
             JobGatewayRoute.released_at.is_(None),
             sa.or_(
-                JobGatewayRoute.model.in_(names),
+                JobGatewayRoute.entry_model.in_(names),
                 JobGatewayRoute.judge_model.in_(names),
             ),
         )
@@ -1356,6 +1356,8 @@ class SelfHostedAliasFacts:
     """What submission needs to know about one alias the caller named."""
 
     alias: str
+    #: The model exactly as its server names it; a run's model name is built from it.
+    model_id: str
     endpoint_id: UUID
     endpoint_label: str
     judge_certified: bool
@@ -1376,6 +1378,8 @@ class SelfHostedAliasFacts:
     default_reasoning_effort: str | None = None
     #: The owner's sampling, frozen on the job route; None is the server's default.
     sampling: SamplingValues | None = None
+    #: The context window the server runs the model with, frozen on the job route.
+    context_length: int | None = None
 
     @property
     def has_lanes(self) -> bool:
@@ -1529,7 +1533,7 @@ async def _unfinished_runs_on(session: AsyncSession, row: EndpointModel) -> int:
             .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
             .where(
                 sa.or_(
-                    JobGatewayRoute.model.in_(_deployment_names(row)),
+                    JobGatewayRoute.entry_model.in_(_deployment_names(row)),
                     JobGatewayRoute.judge_model.in_(_deployment_names(row)),
                 ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
@@ -1620,6 +1624,7 @@ async def owned_alias_facts(
     return {
         name: SelfHostedAliasFacts(
             alias=name,
+            model_id=model.model_id,
             endpoint_id=endpoint.endpoint_id,
             endpoint_label=endpoint.label,
             judge_certified=model.judge_certified_at is not None,
@@ -1628,6 +1633,7 @@ async def owned_alias_facts(
             supports_reasoning=model.supports_reasoning,
             default_reasoning_effort=model.default_reasoning_effort,
             sampling=model.sampling,
+            context_length=model.context_length,
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
             lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
@@ -1650,12 +1656,14 @@ async def self_hosted_route_refusal(
     judge_model_quantization: str | None = None,
     model_sampling: SamplingValues | None = None,
     judge_model_sampling: SamplingValues | None = None,
+    model_context_length: int | None = None,
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
     hold_sampling: bool = False,
 ) -> str | None:
-    """Why a frozen route's self-hosted aliases may not run now; None when they may."""
+    """Why a frozen route's self-hosted aliases may not run now; None when they may.
+    `model` is the route's gateway entry (`JobGatewayRoute.entry_model`)."""
     aliases = {
         alias for alias in (model, judge_model) if alias and is_self_hosted_alias(alias)
     }
@@ -1717,6 +1725,17 @@ async def self_hosted_route_refusal(
                     f"self-hosted model {alias} quantization changed from "
                     f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
+        # A context window frozen as unknown has nothing to reproduce, as with quant.
+        if (
+            is_self_hosted_alias(model)
+            and model_context_length is not None
+            and facts[model].context_length != model_context_length
+        ):
+            return (
+                f"self-hosted model {model} context window changed from "
+                f"{model_context_length} to {facts[model].context_length}; "
+                "submit a new run"
+            )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
         for role, alias, frozen, current in (

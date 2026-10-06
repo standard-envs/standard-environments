@@ -57,12 +57,12 @@ LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
 #: own UI, which never writes back to our database.
 STUDIO_LANE_REFRESH_SECONDS = 30
 
-#: A job's self-hosted aliases live on job_gateway_routes (model, judge_model);
+#: A job's self-hosted aliases live on job_gateway_routes (its entry, judge_model);
 #: either can name a row by its alias or by the legacy name it keeps registered.
 _ALIAS_MATCH = sa.or_(
-    EndpointModel.gateway_alias == JobGatewayRoute.model,
+    EndpointModel.gateway_alias == JobGatewayRoute.entry_model,
     EndpointModel.gateway_alias == JobGatewayRoute.judge_model,
-    EndpointModel.legacy_gateway_alias == JobGatewayRoute.model,
+    EndpointModel.legacy_gateway_alias == JobGatewayRoute.entry_model,
     EndpointModel.legacy_gateway_alias == JobGatewayRoute.judge_model,
 )
 
@@ -309,11 +309,12 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         await session.execute(
             sa.select(
                 JobSubmission.submitted_by,
-                JobGatewayRoute.model,
+                JobGatewayRoute.entry_model,
                 JobGatewayRoute.judge_model,
                 JobGatewayRoute.model_quantization,
                 JobGatewayRoute.judge_model_quantization,
                 JobGatewayRoute.protocol,
+                JobGatewayRoute.model_context_length,
                 *sampling_columns(JobGatewayRoute, "model_sampling_"),
                 *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
             )
@@ -326,8 +327,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
     submitted_by, model, judge_model, quantization, judge_quantization, protocol = row[
         :6
     ]
+    context_length = row[6]
     # The model's sampling columns, then the judge's, each in registry order.
-    sampling = row[6:]
+    sampling = row[7:]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -337,6 +339,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         judge_model_quantization=judge_quantization,
         model_sampling=sampling_from(sampling[: len(sampling) // 2]),
         judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
+        model_context_length=context_length,
         protocol=protocol,
         require_snapshot_match=True,
         require_live=False,

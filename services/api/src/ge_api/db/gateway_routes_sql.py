@@ -9,13 +9,14 @@ from ge_core.models.model_providers import (
     ModelProvider,
     gateway_only_credential_providers,
 )
+from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 
 __all__ = ["render_funding_route_check"]
 
 
 def render_funding_route_check(providers: Iterable[ModelProvider] | None = None) -> str:
-    """The ``job_gateway_routes`` funding CHECK: a platform route names no
-    user facts; a user-funded one names every fact of a ``LITELLM_BYOK`` row."""
+    """The ``job_gateway_routes`` funding CHECK: a platform route names no user facts
+    but a self-hosted entry; a user-funded one names every ``LITELLM_BYOK`` fact."""
     names = ", ".join(
         f"'{provider.value}'"
         for provider in sorted(gateway_only_credential_providers(providers))
@@ -23,7 +24,9 @@ def render_funding_route_check(providers: Iterable[ModelProvider] | None = None)
     return (
         "(funding_route = 'platform' AND credential_id IS NULL AND "
         "provider IS NULL AND upstream_model IS NULL AND "
-        "deployment_alias IS NULL AND input_cost_per_token IS NULL AND "
+        "(deployment_alias IS NULL OR "
+        f"deployment_alias ~ '{SELF_HOSTED_ALIAS_PATTERN}') "
+        "AND input_cost_per_token IS NULL AND "
         "output_cost_per_token IS NULL AND cache_read_input_token_cost IS NULL "
         "AND cache_creation_input_token_cost IS NULL "
         "AND catalog_endpoint IS NULL AND "

@@ -112,6 +112,7 @@ export const evaluationConfigurationWireSchema = z.object({
   model_provider: z.string(),
   model_name: z.string(),
   model_quantization: z.string().nullable().default(null),
+  model_parameters: z.record(z.string(), z.number()).nullable().default(null),
   harness: z.string(),
   harness_version: z.string(),
   reasoning_effort: z.string(),
@@ -256,6 +257,8 @@ export interface EvaluationConfiguration {
   readonly modelProvider: string;
   readonly modelName: string;
   readonly modelQuantization: string | null;
+  /** A self-hosted model's frozen sampling and context window, by name. */
+  readonly modelParameters?: Readonly<Record<string, number>> | null;
   readonly harness: string;
   readonly harnessVersion: string;
   readonly reasoningEffort: string;
@@ -276,6 +279,7 @@ export function evaluationConfigurationFromWire(
     modelProvider: wire.model_provider,
     modelName: wire.model_name,
     modelQuantization: wire.model_quantization,
+    modelParameters: wire.model_parameters,
     harness: wire.harness,
     harnessVersion: wire.harness_version,
     reasoningEffort: wire.reasoning_effort,

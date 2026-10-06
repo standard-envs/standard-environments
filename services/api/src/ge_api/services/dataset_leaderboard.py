@@ -47,6 +47,7 @@ _CONFIGURATION_KEYS = (
     "model_provider",
     "model_name",
     "model_quantization",
+    "model_parameters",
     "harness",
     "harness_version",
     "reasoning_effort",
@@ -96,6 +97,12 @@ def _json_optional_string(value: Any) -> sa.ColumnElement[bool]:
     )
 
 
+def _json_optional_object(value: Any) -> sa.ColumnElement[bool]:
+    """Absent, or a JSON object: a self-hosted model's parameters by name."""
+    kind = sa.func.jsonb_typeof(value)
+    return sa.or_(kind.is_(None), kind == "object")
+
+
 def _json_nonempty_string(value: Any) -> sa.ColumnElement[bool]:
     return sa.and_(
         sa.func.jsonb_typeof(value) == "string",
@@ -128,6 +135,7 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_nonempty_string(value["model_provider"]),
         _json_nonempty_string(value["model_name"]),
         _json_optional_string(value["model_quantization"]),
+        _json_optional_object(value["model_parameters"]),
         _json_nonempty_string(value["harness"]),
         _json_nonempty_string(value["harness_version"]),
         _json_nonempty_string(value["reasoning_effort"]),
@@ -758,6 +766,7 @@ def _progress_configuration(
             "model_provider": document["model_provider"],
             "model_name": document["model_name"],
             "model_quantization": document.get("model_quantization"),
+            "model_parameters": document.get("model_parameters"),
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
@@ -794,6 +803,9 @@ def _public_configuration(
             "model_quantization": judge.get("model_quantization"),
         },
     }
+    if document.get("model_parameters"):
+        # Only when present, so a hosted configuration's public digest does not move.
+        public_document["model_parameters"] = document["model_parameters"]
     return DatasetLeaderboardConfigurationRead.model_validate(
         {
             "digest": public_evaluation_configuration_digest(public_document),

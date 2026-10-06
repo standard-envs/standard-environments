@@ -102,6 +102,30 @@ describe("runSamplingLabel", () => {
       runSamplingLabel(run({ modelSampling: { temperature: 0.6, top_p: 0.95 } })),
     ).toBe("temperature 0.6 · top_p 0.95");
   });
+
+  it("prefers the recorded configuration's parameters, context window included", () => {
+    expect(
+      runSamplingLabel(
+        run({
+          modelSampling: { temperature: 0.65, top_p: 0.95 },
+          evaluationConfigurations: [
+            {
+              digest: "sha256:" + "b".repeat(64),
+              modelProvider: "self-hosted",
+              modelName: "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+              modelQuantization: "UD-Q4_K_XL",
+              modelParameters: { context_length: 128000, temperature: 0.65, top_p: 0.95 },
+              harness: "claude-code",
+              harnessVersion: "2.1.0",
+              reasoningEffort: "provider_default",
+              agentOptions: {},
+              judge: { backend: "none", model: "", effort: "", modelQuantization: null },
+            },
+          ],
+        }),
+      ),
+    ).toBe("context_length 128000 · temperature 0.65 · top_p 0.95");
+  });
 });
 
 describe("runContinuationLabel", () => {

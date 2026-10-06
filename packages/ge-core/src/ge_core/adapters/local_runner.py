@@ -90,8 +90,8 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_providers import litellm_byok_provider_for_model
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
-    is_self_hosted_alias,
     is_self_hosted_judge_route,
+    names_self_hosted_model,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_core.ports.gateway_route import (
@@ -968,7 +968,7 @@ class LocalHarborRunner:
             own_key = litellm_byok_provider_for_model(gateway_model)
             reviewed = (
                 is_platform_gateway_model(gateway_model)
-                or is_self_hosted_alias(gateway_model)
+                or names_self_hosted_model(gateway_model)
                 or (
                     own_key is not None
                     and own_key.admits_model(

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from importlib import import_module
 from uuid import uuid4
@@ -910,7 +911,7 @@ def test_task_default_judge_credential_provider_changes_identity() -> None:
     assert missing is None
 
 
-def test_self_hosted_agent_identity_is_unresolved_without_content_fingerprint() -> None:
+def test_a_gateway_alias_alone_is_never_a_model_identity() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
     trial["agent_info"] = {
@@ -1156,7 +1157,7 @@ def test_resolved_model_identity_rejects_an_empty_model_component() -> None:
     assert resolved_config(trial, resolved_model_name="anthropic/") is None
 
 
-def test_self_hosted_agent_quantization_does_not_make_identity_comparable() -> None:
+def test_a_quantization_does_not_name_an_alias_stored_trial() -> None:
     alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
     trial = payload()
     trial["agent_info"] = {
@@ -1186,3 +1187,160 @@ def test_self_hosted_judge_quantization_does_not_make_identity_comparable() -> N
         resolved_config(payload(), judge_env=judge_env, judge_model_quantization="BF16")
         is None
     )
+
+
+_NEMOTRON = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+_NEMOTRON_ALIAS = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+_QWEN_ALIAS = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+
+
+def _self_hosted_trial(
+    harness: str, version: str, model_info: dict, agent: dict
+) -> dict:
+    """The agent_info and config.agent a self-hosted trial stores (shared database,
+    2026-10-06: jobs 1fbfc0e8 on claude-code and cb94b2ff on opencode)."""
+    return {
+        "agent_info": {"name": harness, "version": version, "model_info": model_info},
+        "config": {"agent": {"name": harness, "import_path": None, **agent}},
+    }
+
+
+def _named_run(**kwargs):
+    """A run stored under the model's own name, as ingest writes it since 2026-10-06."""
+    trial = _self_hosted_trial(
+        "claude-code",
+        "2.1.291",
+        {"name": f"self-hosted/{_NEMOTRON}", "provider": "self-hosted"},
+        {
+            "model_name": f"self-hosted/{_NEMOTRON}",
+            "kwargs": {"version": "2.1.291"},
+            "env": {
+                "ANTHROPIC_API_KEY": "[redacted:credential]",
+                "ANTHROPIC_BASE_URL": "https://gateway.example",
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=f"self-hosted/{_NEMOTRON}",
+        uses_gateway_route=True,
+        **kwargs,
+    )
+
+
+def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() -> None:
+    parameters = {"context_length": 128000, "temperature": 0.65, "top_p": 0.95}
+    base = _named_run(model_quantization="UD-Q4_K_XL", model_parameters=parameters)
+
+    assert base is not None
+    assert {
+        key: base[0][key]
+        for key in (
+            "model_provider",
+            "model_name",
+            "model_quantization",
+            "model_parameters",
+        )
+    } == {
+        "model_provider": "self-hosted",
+        "model_name": _NEMOTRON,
+        "model_quantization": "UD-Q4_K_XL",
+        "model_parameters": parameters,
+    }
+    # The same model, quant and parameters is the same configuration.
+    again = _named_run(
+        model_quantization="UD-Q4_K_XL",
+        model_parameters=dict(reversed(parameters.items())),
+    )
+    assert again is not None and again[1] == base[1]
+    # Any one of them changing is another configuration.
+    for changed in (
+        {"model_quantization": "Q8_0", "model_parameters": parameters},
+        {
+            "model_quantization": "UD-Q4_K_XL",
+            "model_parameters": {**parameters, "temperature": 0.7},
+        },
+        {
+            "model_quantization": "UD-Q4_K_XL",
+            "model_parameters": {**parameters, "context_length": 32768},
+        },
+        {"model_quantization": "UD-Q4_K_XL", "model_parameters": None},
+    ):
+        other = _named_run(**changed)
+        assert other is not None and other[1] != base[1]
+
+
+def test_a_run_with_no_frozen_parameter_keeps_its_document_and_digest() -> None:
+    """A hosted run freezes none, so the new key never moves an existing digest."""
+    plain = resolved_config(payload())
+    assert plain is not None and "model_parameters" not in plain[0]
+    assert resolved_config(payload(), model_parameters={}) == plain
+
+
+@pytest.mark.parametrize(
+    ("trial", "alias", "model"),
+    [
+        (
+            _self_hosted_trial(
+                "claude-code",
+                "2.1.291",
+                {"name": _NEMOTRON_ALIAS, "provider": "anthropic"},
+                {
+                    "model_name": _NEMOTRON_ALIAS,
+                    "kwargs": {"version": "2.1.291"},
+                    "env": {
+                        "ANTHROPIC_API_KEY": "[redacted:credential]",
+                        "ANTHROPIC_BASE_URL": "https://gateway.example",
+                    },
+                },
+            ),
+            _NEMOTRON_ALIAS,
+            _NEMOTRON,
+        ),
+        (
+            _self_hosted_trial(
+                "opencode",
+                "1.18.31",
+                {"name": _QWEN_ALIAS, "provider": "openai"},
+                {
+                    "model_name": f"openai/{_QWEN_ALIAS}",
+                    "kwargs": {},
+                    "env": {
+                        "OPENAI_API_KEY": "[redacted:credential]",
+                        "OPENAI_BASE_URL": "https://gateway.example/v1",
+                    },
+                },
+            ),
+            _QWEN_ALIAS,
+            "unsloth/Qwen3.8-Flash-Next-GGUF",
+        ),
+    ],
+    ids=("claude-code", "opencode"),
+)
+def test_a_trial_stored_under_its_alias_is_named_by_its_endpoint_model(
+    trial: dict, alias: str, model: str
+) -> None:
+    """A run from before 2026-10-06 stores the gateway alias as its model."""
+    stored = {
+        "credential_source": CredentialSource.PLATFORM,
+        "model_quantization": "UD-Q4_K_XL",
+        "uses_gateway_route": True,
+    }
+    # The alias alone names nothing, and no other route's name can stand in for it.
+    assert evaluation_config(trial, **stored) is None
+    assert (
+        evaluation_config(
+            trial, **stored, self_hosted_model="openrouter/openai/gpt-5.5"
+        )
+        is None
+    )
+
+    named = evaluation_config(trial, **stored, self_hosted_model=f"self-hosted/{model}")
+
+    assert named is not None
+    assert (named[0]["model_provider"], named[0]["model_name"]) == (
+        "self-hosted",
+        model,
+    )
+    assert alias not in json.dumps(named[0])

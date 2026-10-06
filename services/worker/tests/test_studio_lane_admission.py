@@ -4,11 +4,14 @@ probed `parallel_slots` and queues the rest (ticket 415 layer 3)."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
+
+import pytest
 
 from ge_api.db.tables import (
     EndpointModel,
@@ -101,6 +104,20 @@ async def _endpoint(
     return endpoint, model
 
 
+#: Whether `_job` builds a route under the model's own name (alias as its entry) or,
+#: as before 2026-10-06, with the alias as its model; every test runs both ways.
+_NAMED_ROUTE = {"on": False}
+
+
+@pytest.fixture(autouse=True, params=(False, True), ids=("alias-model", "named-model"))
+def _route_shape(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Run each test here against both shapes a self-hosted route can take; other
+    modules that borrow `_job` keep the alias shape."""
+    _NAMED_ROUTE["on"] = request.param
+    yield
+    _NAMED_ROUTE["on"] = False
+
+
 def _job(
     *,
     status: RunStatus,
@@ -144,7 +161,8 @@ def _job(
         gateway_route=JobGatewayRoute(
             gateway_id=_GATEWAY_ID,
             key_alias=f"ge-job-{job_id}",
-            model=alias,
+            model=f"self-hosted/unsloth/{alias}" if _NAMED_ROUTE["on"] else alias,
+            deployment_alias=alias if _NAMED_ROUTE["on"] else None,
             judge_model=judge_alias,
             max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{job_id}",

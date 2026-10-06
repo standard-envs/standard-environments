@@ -26,11 +26,12 @@ def may_spend_platform(principal: Principal, settings: Settings) -> bool:
     )
 
 
-def platform_funded(funding_route: str, model: str, judge_model: str | None) -> bool:
-    """A platform route spends the owner's key unless all its models are self-hosted."""
+def platform_funded(funding_route: str, entry: str, judge_model: str | None) -> bool:
+    """A platform route spends the owner's key unless all its models are self-hosted;
+    `entry` is the route's gateway entry (`JobGatewayRoute.entry_model`)."""
     if funding_route != "platform":
         return False
-    return not all(is_self_hosted_alias(name) for name in (model, judge_model) if name)
+    return not all(is_self_hosted_alias(name) for name in (entry, judge_model) if name)
 
 
 async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:
@@ -38,7 +39,7 @@ async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:
     routes = await session.execute(
         sa.select(
             JobGatewayRoute.funding_route,
-            JobGatewayRoute.model,
+            JobGatewayRoute.entry_model,
             JobGatewayRoute.judge_model,
         )
         .join(RunGroupJob, RunGroupJob.job_id == JobGatewayRoute.job_id)

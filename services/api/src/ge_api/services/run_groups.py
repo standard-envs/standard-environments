@@ -106,6 +106,7 @@ from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import is_self_hosted_model
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -175,6 +176,9 @@ class ExecutionSnapshot:
     #: empty when none is set, so groups from before sampling keep their digests.
     model_sampling: tuple[tuple[str, float | int], ...] = ()
     judge_model_sampling: tuple[tuple[str, float | int], ...] = ()
+    #: A route under the model's own name also freezes its build: quantization and
+    #: context window. Empty for every earlier route, so those digests are unchanged.
+    model_build: tuple[tuple[str, str | int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +369,12 @@ def _group_comparison_fingerprint(
                         if snapshot.model_sampling
                         else {}
                     ),
+                    # Nor are runs of another quantization or context window.
+                    **(
+                        {"model_build": dict(snapshot.model_build)}
+                        if snapshot.model_build
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -464,6 +474,7 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         targets=targets,
         model_sampling=_frozen_sampling(route, "model_sampling"),
         judge_model_sampling=_frozen_sampling(route, "judge_model_sampling"),
+        model_build=_frozen_build(route),
         harness_versions=tuple(sorted(versions.items())),
         agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
@@ -488,6 +499,19 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
     """A gateway route's frozen sampling as sorted pairs; empty with no route
     or none set."""
     return tuple(sorted((getattr(route, name, None) or {}).items()))
+
+
+def _frozen_build(route: object) -> tuple[tuple[str, str | int], ...]:
+    """The quantization and context window a self-hosted route froze under the
+    model's own name; empty for any other route, and for one admitted by alias."""
+    model = getattr(route, "model", None)
+    if not isinstance(model, str) or not is_self_hosted_model(model):
+        return ()
+    build = {
+        "quantization": getattr(route, "model_quantization", None),
+        "context_length": getattr(route, "model_context_length", None),
+    }
+    return tuple(sorted((k, v) for k, v in build.items() if v is not None))
 
 
 def custom_benchmark_digest(

@@ -159,6 +159,7 @@ from ge_core.models.model_providers import (
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
     login_deployment_alias,
+    self_hosted_canonical_model,
 )
 from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
@@ -287,6 +288,7 @@ class PlatformGatewayIntent:
     judge_model: str | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
+    model_context_length: int | None = None
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
@@ -308,7 +310,8 @@ class PlatformGatewayIntent:
     def identity(self) -> tuple[object, ...]:
         return (
             self.lifecycle.gateway_id,
-            self.upstream_model or self.plan.gateway_model,
+            # The gateway entry, so a route admitted under its alias compares equal.
+            self.deployment_alias or self.plan.gateway_model,
             self.judge_model,
             self.model_quantization,
             self.judge_model_quantization,
@@ -316,6 +319,7 @@ class PlatformGatewayIntent:
             self.upstream_model,
             self.model_sampling or None,
             self.judge_model_sampling or None,
+            self.model_context_length,
         )
 
     def route_row(
@@ -333,6 +337,7 @@ class PlatformGatewayIntent:
             judge_model=self.judge_model,
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
+            model_context_length=self.model_context_length,
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
@@ -480,8 +485,10 @@ def _platform_gateway_intent(
         )
     facts = self_hosted or {}
     model_quantization: str | None = None
+    model_context_length: int | None = None
     model_sampling: SamplingValues | None = None
     reasoning: tuple[bool | None, str | None] = (None, None)
+    deployment_alias: str | None = None
     try:
         if is_self_hosted_alias(model):
             if model not in facts:
@@ -498,11 +505,16 @@ def _platform_gateway_intent(
                     f"load the model on {facts[model].endpoint_label} before launching"
                 )
             model_quantization = facts[model].quantization
+            model_context_length = facts[model].context_length
             reasoning = (
                 facts[model].supports_reasoning,
                 facts[model].default_reasoning_effort,
             )
-            plan = registry.self_hosted_plan(harnesses, model)
+            # The job carries the model's own name; the alias only names its entry.
+            plan = registry.self_hosted_plan(
+                harnesses, self_hosted_canonical_model(facts[model].model_id)
+            )
+            deployment_alias = model
             # Only what the route's protocol carries is recorded: top-k set on
             # the model never reaches the server on the Anthropic route.
             model_sampling = carried_sampling(
@@ -528,10 +540,12 @@ def _platform_gateway_intent(
         judge_model=judge_model,
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
+        model_context_length=model_context_length,
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
         judge_model_sampling=judge_sampling(facts, judge_model),
+        deployment_alias=deployment_alias,
     )
 
 
@@ -841,12 +855,13 @@ async def _readmit_self_hosted_route(
     reason = await self_hosted_route_refusal(
         session,
         user_id=user_id,
-        model=source.model,
+        model=source.entry_model,
         judge_model=source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_context_length=source.model_context_length,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -874,7 +889,7 @@ async def _retry_gateway_route(
     if source is None:
         return None
     if not may_spend_platform and platform_funded(
-        source.funding_route, source.model, source.judge_model
+        source.funding_route, source.entry_model, source.judge_model
     ):
         raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
     if credential_override:
@@ -893,6 +908,7 @@ async def _retry_gateway_route(
         judge_model=source.judge_model,
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
+        model_context_length=source.model_context_length,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
@@ -2435,7 +2451,7 @@ def _incompatible_active_fields(
     active_gateway_identity = (
         (
             active.gateway_route.gateway_id,
-            active.gateway_route.upstream_model or active.gateway_route.model,
+            active.gateway_route.entry_model,
             active.gateway_route.judge_model,
             active.gateway_route.model_quantization,
             active.gateway_route.judge_model_quantization,
@@ -2443,6 +2459,7 @@ def _incompatible_active_fields(
             active.gateway_route.upstream_model,
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
+            active.gateway_route.model_context_length,
         )
         if active.gateway_route is not None
         else None
@@ -2847,7 +2864,7 @@ async def submit_task_job(
         and gateway_intent is not None
         and platform_funded(
             "byo_api_key" if gateway_intent.credential_id else "platform",
-            gateway_intent.plan.gateway_model,
+            gateway_intent.deployment_alias or gateway_intent.plan.gateway_model,
             gateway_intent.judge_model,
         )
     ):
