@@ -668,14 +668,17 @@ platform is `linux/amd64` staging is unchanged (no manifest lookup, pull
 `--platform linux/amd64`). On any other host (Apple Silicon: `linux/arm64`),
 staging reads the image's manifest (`docker manifest inspect`), skips
 attestation entries, and pulls the host's own platform when the index has it,
-else a manifest platform the builder lists as runnable (`docker buildx inspect`)
+else a manifest platform the local `default` builder lists as runnable
+(`docker buildx inspect default`)
 with the warning "image is linux/amd64 only; running under emulation on
 linux/arm64". An index with no platform the host can run raises
 `ImagePlatformUnavailable` (a `LocalImageUnavailable`) naming the platforms and
 how to enable emulation. `PinnedDockerEnvironment` then reads each staged
 alias's platform from the daemon and writes `platform:` on every service that
-runs the image or builds from a Dockerfile naming it; a service needing two
-platforms is refused. GCP lanes run on amd64 and take none of these paths.
+runs the image or builds from a Dockerfile or build arg naming it; a service
+needing two platforms, or declaring a different one itself, is refused. A cached
+non-native variant is pulled again at staging so a native one replaces it. A
+digest the task names itself (no alias) is not given a platform. GCP lanes run on amd64 and take none of these paths.
 Tests: `packages/ge-core/tests/test_local_image_platform.py`.
 
 ## Related contracts and evidence

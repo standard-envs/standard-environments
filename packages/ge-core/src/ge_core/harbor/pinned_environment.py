@@ -93,6 +93,10 @@ def _consumed(build: Any, contexts: Mapping[str, str]) -> set[str]:
             )
         except OSError:
             return refs
+    args = build.get("args")
+    text += "\n" + " ".join(
+        str(v) for v in (args.values() if isinstance(args, dict) else [])
+    )
     return {
         ref.removeprefix(_IMAGE_CONTEXT)
         for name, ref in contexts.items()
@@ -151,6 +155,12 @@ def pin_overlay(
         if "build" in pin:
             used |= _consumed(build, pin["build"]["additional_contexts"])
         if platform := _service_platform(name, used, platforms):
+            declared_platform = service.get("platform")
+            if isinstance(declared_platform, str) and declared_platform != platform:
+                raise ImagePlatformUnavailable(
+                    f"service {name} declares platform {declared_platform} but its "
+                    f"image only runs as {platform}"
+                )
             pin["platform"] = platform
         if pin:
             pinned[name] = pin

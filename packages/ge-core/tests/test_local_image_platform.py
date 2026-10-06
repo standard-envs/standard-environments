@@ -73,6 +73,7 @@ class _Docker:
         if verb == "manifest":
             return subprocess.CompletedProcess(argv, 0, self.manifest, "")
         if verb == "buildx":
+            assert words[1:] == ["inspect", "default"], words
             return subprocess.CompletedProcess(argv, 0, self.buildx, "")
         if verb == "pull":
             if "--platform" in words:
@@ -109,8 +110,8 @@ def test_amd64_only_index_on_arm64_stages_with_the_platform_set(caplog) -> None:
     pull = docker.pull()
     assert pull[pull.index("--platform") + 1] == "linux/amd64"
     assert "linux/amd64 only; running under emulation on linux/arm64" in caplog.text
-    # staged once; the next start sees the emulated image as present
-    assert stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM) == []
+    # a cached non-native variant is pulled again, so a native one can replace it
+    assert stage_local_images({LOCAL: REMOTE}, run=docker, host=ARM) == [LOCAL]
 
 
 def test_multi_arch_image_keeps_the_native_platform() -> None:
@@ -371,3 +372,29 @@ async def test_a_recipe_built_from_an_emulated_sibling_inherits_its_platform(
     aliases = {"base": type("A", (), {"key": "tests/base"})()}
     monkeypatch.setattr(builder, "sources", SimpleNamespace(aliases=aliases))
     assert await builder._dependency_platform(recipe) == "linux/amd64"
+
+
+def test_a_declared_service_platform_that_conflicts_is_refused() -> None:
+    services = {"main": {"image": LOCAL, "platform": ARM}}
+    with pytest.raises(ImagePlatformUnavailable, match="declares platform linux/arm64"):
+        pin_overlay({LOCAL: REMOTE}, services, {REMOTE: "linux/amd64"})
+    same = {"main": {"image": LOCAL, "platform": "linux/amd64"}}
+    assert (
+        pin_overlay({LOCAL: REMOTE}, same, {REMOTE: "linux/amd64"})["services"]["main"][
+            "platform"
+        ]
+        == "linux/amd64"
+    )
+
+
+def test_an_alias_passed_through_a_build_arg_is_consumed(tmp_path) -> None:
+    (tmp_path / "Dockerfile").write_text("ARG BASE\nFROM ${BASE}\n")
+    services = {
+        "grader": {
+            "build": {"context": str(tmp_path), "args": {"BASE": LOCAL}},
+        }
+    }
+    overlay = pin_overlay({LOCAL: REMOTE}, services, {REMOTE: "linux/amd64"})[
+        "services"
+    ]
+    assert overlay["grader"]["platform"] == "linux/amd64"

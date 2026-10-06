@@ -113,9 +113,9 @@ def emulation_notice(ref: str, platform: str, host: str) -> str:
 
 
 def _runnable(*, run: Runner) -> set[str]:
-    """Platforms the daemon's builder can run; a failed probe is its own error, not
-    "no emulation"."""
-    out = _run(["docker", "buildx", "inspect"], run=run, timeout=60)
+    """Platforms the local daemon's `default` builder runs; a failed probe is its own
+    error, not "no emulation"."""
+    out = _run(["docker", "buildx", "inspect", "default"], run=run, timeout=60)
     if out.returncode != 0:
         detail = (out.stderr or out.stdout).strip()
         raise LocalImageUnavailable(f"reading the builder's platforms failed: {detail}")
@@ -241,14 +241,9 @@ def _carries(
 
 
 def _present(local: str, remote: str, *, run: Runner, host: str) -> bool:
-    """The local tag already is the frozen `repository@digest`, for the host's
-    platform or one it emulates; the pinned environment starts that exact reference."""
-    inspected = _inspect(local, run=run)
-    if host == CENTRAL_REGISTRY_PLATFORM:
-        return _carries(inspected, remote)
-    if _carries(inspected, remote, lambda p: p == host):
-        return True
-    return _carries(inspected, remote, lambda p: p in _runnable(run=run))
+    """The local tag already is the frozen `repository@digest` on the host's platform.
+    A cached variant for another platform is pulled again, so a native one wins."""
+    return _carries(_inspect(local, run=run), remote, lambda p: p == host)
 
 
 def _is_central(remote: str, repository: str) -> bool:
