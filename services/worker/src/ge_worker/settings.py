@@ -18,6 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
+from ge_core.plugins.registry import task_creation_plugins
 
 
 class WorkerSettings(BaseSettings):
@@ -34,12 +35,15 @@ class WorkerSettings(BaseSettings):
     #: than the string it started as. Splitting them is then a deployment decision
     #: (`GE_WORKER_KINDS='["validity_gate"]'`) rather than a code change, which
     #: is what the `kind` column on `job_submissions` was for.
-    kinds: list[str] = [
-        "harbor_run",
-        "validity_gate",
-        "trial_analyze",
-        "image_build",
-    ]
+    kinds: list[str] = Field(
+        default_factory=lambda: [
+            "harbor_run",
+            "validity_gate",
+            "trial_analyze",
+            "image_build",
+            *(plugin.job_kind for plugin in task_creation_plugins()),
+        ]
+    )
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"

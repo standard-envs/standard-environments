@@ -5368,7 +5368,7 @@ async def test_a_running_trial_is_polled_without_runner_preparation(
         """A moved toolchain would need preparation only before another launch."""
         raise AssertionError("running trial requested a build")
 
-    async def status(*args):
+    async def status(*args, session=None):
         """The existing VM keeps reporting its current execution state."""
         return RunHandle(job_id=job.job_id, status=RunStatus.RUNNING)
 
@@ -5397,7 +5397,7 @@ async def test_runner_preparation_at_a_phase_boundary_preserves_observation(
     assert job is not None
     job.environment = "gcpbatch"
 
-    async def status(*args):
+    async def status(*args, session=None):
         """The finished predecessor reaches an adapter's new-phase boundary."""
         await prepare_before_launch()
         raise AssertionError("unprepared phase was launched")
@@ -5482,7 +5482,7 @@ async def test_gcp_preparation_pause_is_committed_in_the_job_handle(
         )
         monkeypatch.setattr(service, "_schedule_live_preview", lambda _: None)
 
-        async def status(_, handle):
+        async def status(_, handle, *, session=None):
             """Use the real GCP phase boundary beneath the worker callback."""
             return await h.runner.status(handle)
 

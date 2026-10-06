@@ -264,7 +264,7 @@ async def test_permanent_phase_configuration_failure_cancels_and_terminalizes(
         AsyncMock(side_effect=ValueError("invalid repository")),
     )
 
-    async def at_phase_boundary(*_):
+    async def at_phase_boundary(*_, session=None):
         """Exercise the real callback installed around runner observation."""
         await prepare_before_launch()
 
@@ -340,7 +340,7 @@ async def test_preparation_failure_survives_asynchronous_provider_cancellation(
         AsyncMock(side_effect=RunnerPreparationFailed("build failed")),
     )
 
-    async def boundary(*_):
+    async def boundary(*_, session=None):
         """The first poll reaches the failed launch boundary."""
         await prepare_before_launch()
 
