@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-05T22:18:53Z"
-  method: "PR 681: read shared validation CPU/RAM constants and creator allocation against settings/runtime. Candidate acceptance and per-task bounds remain unchanged. All 1464 affected checks pass with one Docker case excluded. The real local fake-login filesystem and private-network controls pass separately; no new Harbor conversion, model call or cloud acceptance is claimed."
+  by: "claude/skill2env-allowlist-row"
+  at: "2026-10-06T00:24:05Z"
+  method: "Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the operator's host allowlist and the phase runtime's trial runner; no sentence names the row's function. Earlier: PR 681: read shared validation CPU/RAM constants and creator allocation against settings/runtime. Candidate acceptance and per-task bounds remain unchanged. All 1464 affected checks pass with one Docker case excluded. The real local fake-login filesystem and private-network controls pass separately; no new Harbor conversion, model call or cloud acceptance is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:

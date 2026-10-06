@@ -345,7 +345,7 @@ reason = "the explicit local Docker executor owns durable run folders and passes
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
-function = "run_phase"
+function = "_run_phase"
 names = ["materialise_bundle"]
 host = "EH"
 reason = "the local phase process materialises its admitted source or task archive inside owned execution state"
