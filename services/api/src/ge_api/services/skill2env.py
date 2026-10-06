@@ -146,7 +146,7 @@ async def submit_generation(
         raise Skill2EnvRefused(
             f"model {options.model!r} is unavailable for the selected credential"
         )
-    if model.efforts and options.reasoning_effort not in model.efforts:
+    if options.reasoning_effort not in model.efforts:
         raise Skill2EnvRefused(
             "selected model does not support the requested reasoning effort"
         )

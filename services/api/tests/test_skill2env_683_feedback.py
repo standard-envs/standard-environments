@@ -1,17 +1,21 @@
 """Exercise retained history, approved visibility and revalidation ownership."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from alembic import command
 from sqlalchemy.orm import Session
+from test_custom_benchmarks_api import _forks
 from test_migrations import _alembic_config
 from test_runs_surface import _run, _stats, _trial
+from test_skill2env_benchmark_feedback import FIELDS
 from test_skill2env_fork_feedback import _accepted_parent
 
 from ge_api.db.tables import (
+    CustomBenchmarkTask,
     JobSubmission,
     Skill2EnvGeneration,
     Skill2EnvShareRequest,
@@ -20,8 +24,11 @@ from ge_api.db.tables import (
     Task,
     Trial,
     User,
+    UserCredential,
 )
 from ge_api.db.tables.run_purges import RunPurgePreviewToken
+from ge_api.services import credentials, custom_benchmarks, skill2env
+from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.forks import fork_task
 from ge_api.services.run_visibility import job_visible_to, task_graded_run_count
 from ge_api.services.skill2env import (
@@ -32,6 +39,8 @@ from ge_api.services.skill2env import (
 from ge_api.services.visibility import public_task_trial_clause
 from ge_api.testing import as_user, temporary_migrated_database
 from ge_core.config import GcpBatchSettings, Settings, Skill2EnvSettings
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.plugins.skill2env.contracts import (
@@ -41,6 +50,7 @@ from ge_core.plugins.skill2env.contracts import (
     SkillSource,
 )
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -323,3 +333,141 @@ async def test_local_admission_uses_configured_egress_sidecar(
             catalogs=None,
             secrets=None,
         )
+
+
+@pytest.mark.parametrize("efforts", [(), ("low",), ("high",)])
+async def test_conversion_refuses_unsupported_effort_before_refresh(
+    session, users, bundle_storage, tmp_path, monkeypatch, efforts
+):
+    """Tierless models refuse before refresh; a supported effort reaches preflight."""
+    task = await _accepted_parent(
+        session, bundle_storage, tmp_path, "effort-admission", generated=True
+    )
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
+    credential = UserCredential(
+        user_id=OWNER,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="Test subscription",
+        secret_ref="test:" + uuid4().hex,
+        fingerprint=uuid4().hex,
+        hint="auth.json",
+    )
+    session.add(credential)
+    await session.flush()
+    options = GenerationOptions(reasoning_effort="high")
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENAI,
+        credential_id=credential.credential_id,
+        endpoint="subscription-cli",
+        freshness=CatalogFreshness.FRESH,
+        models=(
+            CatalogModel(options.model, options.model, options.model, efforts=efforts),
+        ),
+        observed_at=datetime.now(UTC),
+        fresh_until=None,
+        stale_until=None,
+    )
+    refreshed = []
+
+    async def selected_catalog(*args, **kwargs):
+        """Return the selected account's production-shaped catalog without model I/O."""
+        return catalog
+
+    async def preflight(*args, **kwargs):
+        """Record whether effort admission reached credential preflight."""
+        refreshed.append(True)
+        raise CredentialUnusable("preflight reached")
+
+    monkeypatch.setattr(skill2env, "selected_account_catalog", selected_catalog)
+    monkeypatch.setattr(credentials, "preflight_refresh", preflight)
+    settings = Settings(
+        skill2env=Skill2EnvSettings(
+            enabled=True,
+            backend="docker",
+            codex_image="registry.example/codex@sha256:" + "f" * 64,
+            isolation_policy_version="1",
+        ),
+        gcpbatch=GcpBatchSettings(
+            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
+        ),
+    )
+    expected = (
+        "preflight reached" if "high" in efforts else "requested reasoning effort"
+    )
+    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    with pytest.raises(Skill2EnvRefused, match=expected):
+        await submit_generation(
+            session,
+            owner_id=OWNER,
+            source_id=parent.source_id,
+            credential_id=credential.credential_id,
+            options=options,
+            idempotency_key=str(uuid4()),
+            settings=settings,
+            catalogs=SimpleNamespace(providers=MODEL_PROVIDERS),
+            secrets=None,
+        )
+    assert bool(refreshed) is ("high" in efforts)
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == before
+    )
+
+
+@pytest.mark.parametrize("path", ["owned", "forks"])
+async def test_appends_preserve_benchmark_wide_capacity(
+    session, users, monkeypatch, path
+):
+    """A full benchmark permits duplicate appends and removal, but refuses growth."""
+    monkeypatch.setattr(
+        custom_benchmarks, "CUSTOM_BENCHMARK_MEMBER_LIMIT", 2, raising=False
+    )
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    benchmark = await custom_benchmarks.create_custom_benchmark(session, owner, FIELDS)
+    tasks = await _forks(session, OWNER, 3)
+
+    async def append(selected):
+        """Exercise both production append paths against the same small boundary."""
+        if path == "owned":
+            await custom_benchmarks.append_owned_tasks(
+                session,
+                owner,
+                benchmark.benchmark_id,
+                [(task.task_id, task.digest) for task in selected],
+            )
+        else:
+            locked = await custom_benchmarks.load_owned(
+                session, owner, benchmark.benchmark_id, for_update=True
+            )
+            await custom_benchmarks.append_forks(session, locked, selected)
+
+    await append(tasks[:2])
+    if path == "owned":
+        await append(tasks[:2])
+    with pytest.raises(custom_benchmarks.CustomBenchmarkInvalid, match="member limit"):
+        await append(tasks[2:])
+    rows = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask).order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    assert [(row.task_id, row.ordinal) for row in rows] == [
+        (tasks[0].task_id, 0),
+        (tasks[1].task_id, 1),
+    ]
+    await custom_benchmarks.set_member_order(
+        session,
+        owner,
+        benchmark.benchmark_id,
+        [tasks[1].task_id],
+        [tasks[0].task_id, tasks[1].task_id],
+    )
+    await append(tasks[2:])
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(CustomBenchmarkTask)
+        )
+        == 2
+    )

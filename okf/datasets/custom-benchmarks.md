@@ -12,6 +12,7 @@ timestamp: "2026-10-05T18:05:20Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
@@ -28,6 +29,8 @@ related:
   - "okf/datasets/dataset-taxonomy-publication.md"
   - "okf/architectures/ui-lab-consoles.md"
 covers:
+  - "services/api/src/ge_api/custom_benchmark_limits.py"
+  - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -114,6 +117,8 @@ form reopened after a deploy reads the new one. A failed registry refetch keeps
 the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
+
+Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
 pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate

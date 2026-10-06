@@ -41,6 +41,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
@@ -1581,9 +1582,9 @@ class CustomBenchmarkOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     #: Bounded far above any real benchmark (the largest import is about 12,000).
-    task_ids: list[UUID] = Field(max_length=100_000)
+    task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
     #: The members the client read; a member added since then refuses the save.
-    expected_task_ids: list[UUID] = Field(max_length=100_000)
+    expected_task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
 
 
 class CustomBenchmarkTaskRead(BaseModel):

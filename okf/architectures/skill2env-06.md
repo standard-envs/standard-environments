@@ -9,7 +9,7 @@ sources:
 verified:
   by: "codex/skill2env"
   at: "2026-10-05T17:26:14Z"
-  method: "PR 683 feedback: read the changed record, visibility, retention and readiness paragraphs against their services and migration. The before-fix PostgreSQL cases failed; 356 affected API tests and four migration chain, round-trip and ORM-drift checks pass locally. Hosted acceptance is not attested. Earlier: Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
+  method: "PR 683 feedback: read the changed record, visibility, retention and readiness paragraphs against their services and migration. The before-fix PostgreSQL cases failed; 410 affected API tests and four migration chain, round-trip and ORM-drift checks pass locally. Hosted acceptance is not attested. Earlier: Main restack (2026-10-05): read only the migration-parent paragraph against the Alembic graph, revision header and runtime schema revision. The graph had two heads before reparenting; the single-head, runtime-head, round-trip and ORM-drift checks pass on the owned ge_test_skill2env_710_20261005 database. No hosted acceptance or whole-note re-verification is attested. Earlier: Read the changed benchmark ownership, append/save locking and generated-fork contracts against current services and unchanged database guards; 258 local PostgreSQL/API tests passed. Hosted acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -64,3 +64,5 @@ After rebasing onto main, revision `2ea34cde8901` follows `d3f4a7b9c015`, preser
 Revalidation refuses a foreign owner's immutable source before queueing a job. Same-owner revalidation remains credential-free. Local conversion readiness uses the configured digest-pinned egress sidecar as well as the Codex image.
 
 Unapproved generated runs remain owner-only. Explicit security approval restores ordinary task/run visibility rules; private tasks remain private. Grade completeness is independent of retention, so an owner's explicit graded purged-history request still returns audit rows. Public projections and benchmark run counts continue to exclude purged jobs.
+
+Conversion admission requires the requested effort to appear in the selected model catalog, including models with no supported effort flag. Unsupported efforts refuse before credential refresh or queueing.

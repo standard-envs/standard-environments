@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.services.run_visibility import (
     task_graded_run_count,
@@ -327,12 +328,17 @@ async def append_forks(
 async def _append_members(
     session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
 ) -> None:
-    """Append validated task versions at the next ordinal."""
-    start = await session.scalar(
-        sa.select(
-            sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0)
-        ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-    )
+    """Append validated versions within the caller-held benchmark lock."""
+    start, count = (
+        await session.execute(
+            sa.select(
+                sa.func.coalesce(sa.func.max(CustomBenchmarkTask.ordinal) + 1, 0),
+                sa.func.count(),
+            ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        )
+    ).one()
+    if count + len(tasks) > CUSTOM_BENCHMARK_MEMBER_LIMIT:
+        raise CustomBenchmarkInvalid("the benchmark member limit would be exceeded")
     session.add_all(
         CustomBenchmarkTask(
             benchmark_id=benchmark.benchmark_id,
