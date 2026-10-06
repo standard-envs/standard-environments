@@ -3361,7 +3361,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
           judge_certification_reason: null,
           seen_at: "2026-09-02T10:05:00Z",
           disappeared_at: null,
-          sampling: { temperature: 0.6, top_p: 0.95 },
+          sampling: { temperature: 0.6, top_p: 0.95, reasoning: "on" },
           sampling_fields: [
             {
               name: "top_k",
@@ -3372,6 +3372,18 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
               maximum: null,
               exclusive_minimum: false,
               protocols: ["openai_compatible"],
+              choices: [],
+            },
+            {
+              name: "reasoning",
+              label: "Reasoning",
+              description: "Whether the model thinks before it answers.",
+              kind: "choice",
+              minimum: 0,
+              maximum: null,
+              exclusive_minimum: false,
+              protocols: ["openai_compatible", "anthropic_compatible"],
+              choices: ["on", "off"],
             },
           ],
         },
@@ -3384,7 +3396,11 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
 
     const [endpoint] = await client.fetchEndpoints();
 
-    expect(endpoint.models[0].sampling).toEqual({ temperature: 0.6, top_p: 0.95 });
+    expect(endpoint.models[0].sampling).toEqual({
+      temperature: 0.6,
+      top_p: 0.95,
+      reasoning: "on",
+    });
     expect(endpoint.models[0].samplingFields).toEqual([
       {
         name: "top_k",
@@ -3395,6 +3411,18 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
         maximum: null,
         exclusiveMinimum: false,
         protocols: ["openai_compatible"],
+        choices: [],
+      },
+      {
+        name: "reasoning",
+        label: "Reasoning",
+        description: "Whether the model thinks before it answers.",
+        kind: "choice",
+        minimum: 0,
+        maximum: null,
+        exclusiveMinimum: false,
+        protocols: ["openai_compatible", "anthropic_compatible"],
+        choices: ["on", "off"],
       },
     ]);
   });

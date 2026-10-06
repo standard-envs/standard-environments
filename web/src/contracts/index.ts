@@ -244,27 +244,29 @@ export interface EndpointModel {
   readonly seenAt: string;
   /** Prefill for the Studio load form; null off every other server kind. */
   readonly loadOptions: StudioLoadOptions | null;
-  /** The owner's sampling for runs on this model; null is the server default. */
+  /** What a run on this model uses: the owner's values and its reasoning literal. */
   readonly sampling?: SamplingValues | null;
   /** The fields `sampling` may carry, as the API's registry states them. */
   readonly samplingFields?: readonly SamplingField[];
 }
 
 /** Set sampling values by field name; an absent field uses the server default. */
-export type SamplingValues = Readonly<Record<string, number>>;
+export type SamplingValues = Readonly<Record<string, number | string>>;
 
 /** One sampling field a model's owner may set, with its accepted range. */
 export interface SamplingField {
   readonly name: string;
   readonly label: string;
   readonly description: string;
-  readonly kind: "float" | "int";
+  readonly kind: "float" | "int" | "choice";
   readonly minimum: number;
   readonly maximum: number | null;
   /** The lower bound itself is refused. */
   readonly exclusiveMinimum: boolean;
   /** Gateway protocols whose requests carry the field to the server. */
   readonly protocols: readonly string[];
+  /** A choice field's values for this model; one value cannot be changed. */
+  readonly choices?: readonly string[];
 }
 
 /** What the launcher and settings card prefill from; null off a non-Studio

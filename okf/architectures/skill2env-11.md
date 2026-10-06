@@ -7,9 +7,10 @@ tags: [skill2env, harbor]
 sources:
   - resource: "web/src/app/(app)/tasks/[id]/workbench.tsx"
 verified:
-  by: "codex/skill2env"
-  at: "2026-10-06T16:49:07Z"
-  method: "Read the current portfolio, Workbench, history and client contracts after rebasing on merged #687; 76 scoped UI and 264 artifact/migration tests passed. All 11 second-wave regressions fail against the pre-fix component and pass unchanged after. Frozen web dependencies, TypeScript, touched ESLint, Ruff and mypy passed. Live browser checks used the prior retained conversion in an isolated database copy; no new trial or hosted acceptance is claimed."
+  by: "claude/self-hosted-reasoning"
+  at: "2026-10-06T20:36:46Z"
+  details: "Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; client.ts and hooks.ts changed only in the endpoint model's sampling types and parser."
+  method: "Attestation only (self-hosted reasoning, 2026-10-06): searched the note for sampling and reasoning; it names neither. The body was not otherwise re-read. Earlier: Read the current portfolio, Workbench, history and client contracts after rebasing on merged #687; 76 scoped UI and 264 artifact/migration tests passed. All 11 second-wave regressions fail against the pre-fix component and pass unchanged after. Frozen web dependencies, TypeScript, touched ESLint, Ruff and mypy passed. Live browser checks used the prior retained conversion in an isolated database copy; no new trial or hosted acceptance is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:

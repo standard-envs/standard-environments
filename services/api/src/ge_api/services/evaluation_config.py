@@ -48,6 +48,7 @@ from ge_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
 )
+from ge_core.models.sampling import REASONING
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -715,7 +716,7 @@ def evaluation_config(
     resolved_model_name: str | None = None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
-    model_parameters: Mapping[str, float | int] | None = None,
+    model_parameters: Mapping[str, float | int | str] | None = None,
     self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
@@ -772,7 +773,11 @@ def evaluation_config(
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
     ) or "reasoning_effort"
-    effort = _text(options.get(effort_key)) or PROVIDER_DEFAULT
+    # A self-hosted route's frozen reasoning is the run's effort, stated once there;
+    # it leaves the frozen values first, so they stay numbers whichever effort wins.
+    frozen = dict(model_parameters or {})
+    frozen_reasoning = _text(frozen.pop(REASONING, None))
+    effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {
         name: value
         for name, value in (judge_env or {}).items()
@@ -862,9 +867,9 @@ def evaluation_config(
     }
     if model_quantization is not None:
         document["model_quantization"] = model_quantization
-    if model_parameters:
+    if frozen:
         # Absent when none was frozen, so a hosted run's digest does not move.
-        document["model_parameters"] = dict(sorted(model_parameters.items()))
+        document["model_parameters"] = dict(sorted(frozen.items()))
     try:
         encoded = json.dumps(
             document,

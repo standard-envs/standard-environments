@@ -1775,18 +1775,22 @@ const endpointModelWireSchema = z.object({
   seen_at: z.string(),
   disappeared_at: z.string().nullable(),
   load_options: studioLoadOptionsWireSchema.nullable().default(null),
-  sampling: z.record(z.string(), z.number()).nullable().default(null),
+  sampling: z
+    .record(z.string(), z.union([z.number(), z.string()]))
+    .nullable()
+    .default(null),
   sampling_fields: z
     .array(
       z.object({
         name: z.string().min(1),
         label: z.string(),
         description: z.string(),
-        kind: z.enum(["float", "int"]),
+        kind: z.enum(["float", "int", "choice"]),
         minimum: z.number(),
         maximum: z.number().nullable(),
         exclusive_minimum: z.boolean(),
         protocols: z.array(z.string()),
+        choices: z.array(z.string()).default([]),
       }),
     )
     .default([]),
@@ -1907,6 +1911,7 @@ function endpointFromWire(
           maximum: field.maximum,
           exclusiveMinimum: field.exclusive_minimum,
           protocols: field.protocols,
+          choices: field.choices,
         })),
       })),
   };
@@ -2033,7 +2038,7 @@ export async function declareEndpointModelQuantization(
 export async function setEndpointModelSampling(
   endpointId: string,
   gatewayAlias: string,
-  sampling: Readonly<Record<string, number | null>>,
+  sampling: Readonly<Record<string, number | string | null>>,
 ): Promise<void> {
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/sampling`,

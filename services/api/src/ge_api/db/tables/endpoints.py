@@ -13,7 +13,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
-from ge_core.models.sampling import SamplingValues
+from ge_core.models.sampling import (
+    SamplingValues,
+    effective_sampling,
+    reasoning_choices,
+)
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
 
@@ -148,6 +152,15 @@ class EndpointModel(Base):
             name="default_reasoning_effort_bounded",
         ),
         sa.CheckConstraint(
+            "reasoning_style IS NULL OR length(reasoning_style) BETWEEN 1 AND 100",
+            name="reasoning_style_bounded",
+        ),
+        sa.CheckConstraint(
+            "sampling_reasoning IS NULL OR "
+            "length(sampling_reasoning) BETWEEN 1 AND 100",
+            name="sampling_reasoning_bounded",
+        ),
+        sa.CheckConstraint(
             "context_length IS NULL OR context_length > 0",
             name="context_length_positive",
         ),
@@ -191,6 +204,9 @@ class EndpointModel(Base):
     #: Effort tiers the server states; null is unknown, empty is none stated.
     reasoning_efforts: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)
+    #: How the server says the template switches reasoning, and whether it can.
+    reasoning_style: Mapped[str | None] = mapped_column(sa.Text)
+    reasoning_always_on: Mapped[bool | None] = mapped_column(sa.Boolean)
     context_length: Mapped[int | None] = mapped_column(sa.Integer)
     loaded: Mapped[bool | None] = mapped_column(sa.Boolean)
     #: Reproducibility facts advertised by the server; paths are never retained.
@@ -203,6 +219,7 @@ class EndpointModel(Base):
     sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
     sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
     sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
+    sampling_reasoning: Mapped[str | None] = mapped_column(sa.Text)
     training_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     parameter_count: Mapped[int | None] = mapped_column(sa.BigInteger)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
@@ -236,3 +253,21 @@ class EndpointModel(Base):
     def sampling(self, values: SamplingValues | None) -> None:
         """Replace the whole of the model's sampling."""
         write_sampling(self, "sampling_", values)
+
+    @property
+    def reasoning_choices(self) -> tuple[str, ...]:
+        """The reasoning values an owner may pick, from what the server reported."""
+        return reasoning_choices(
+            self.supports_reasoning, self.reasoning_style, self.reasoning_always_on
+        )
+
+    @property
+    def run_sampling(self) -> SamplingValues | None:
+        """What a run on the model uses and freezes: the owner's values plus the
+        reasoning literal a model with a switch always has."""
+        return effective_sampling(
+            self.sampling,
+            supports_reasoning=self.supports_reasoning,
+            reasoning_style=self.reasoning_style,
+            reasoning_always_on=self.reasoning_always_on,
+        )

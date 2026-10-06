@@ -103,6 +103,26 @@ describe("runSamplingLabel", () => {
     ).toBe("temperature 0.6 · top_p 0.95");
   });
 
+  it("shows a run's frozen reasoning as its effort, not as a parameter", () => {
+    const frozen = run({
+      modelReasoning: { supports: true, defaultEffort: null },
+      modelSampling: { temperature: 0.6, reasoning: "off" },
+      reasoningEfforts: ["provider_default"],
+    });
+    expect(runReasoningLabel(frozen)).toBe("off");
+    expect(runSamplingLabel(frozen)).toBe("temperature 0.6");
+    expect(runSamplingLabel(run({ modelSampling: { reasoning: "on" } }))).toBeNull();
+    // A run from before reasoning was frozen still says what the server stated.
+    expect(
+      runReasoningLabel(
+        run({
+          modelReasoning: { supports: true, defaultEffort: null },
+          reasoningEfforts: ["provider_default"],
+        }),
+      ),
+    ).toBe("model default (reasoning)");
+  });
+
   it("prefers the recorded configuration's parameters, context window included", () => {
     expect(
       runSamplingLabel(

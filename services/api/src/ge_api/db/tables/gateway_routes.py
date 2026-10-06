@@ -59,6 +59,13 @@ class JobGatewayRoute(Base):
             name="model_default_reasoning_effort_bounded",
         ),
         sa.CheckConstraint(
+            "(model_sampling_reasoning IS NULL OR "
+            "length(model_sampling_reasoning) BETWEEN 1 AND 100) AND "
+            "(judge_model_sampling_reasoning IS NULL OR "
+            "length(judge_model_sampling_reasoning) BETWEEN 1 AND 100)",
+            name="sampling_reasoning_bounded",
+        ),
+        sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
@@ -104,10 +111,12 @@ class JobGatewayRoute(Base):
     model_sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
     model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
     model_sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
+    model_sampling_reasoning: Mapped[str | None] = mapped_column(sa.Text)
     #: The same, for a self-hosted judge whose deployment samples the grading calls.
     judge_model_sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
     judge_model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
     judge_model_sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
+    judge_model_sampling_reasoning: Mapped[str | None] = mapped_column(sa.Text)
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )

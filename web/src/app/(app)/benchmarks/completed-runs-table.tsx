@@ -7,6 +7,9 @@ import type {
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 
+/** The registry's name for the reasoning a self-hosted run froze. */
+const REASONING = "reasoning";
+
 function targetLabel(
   configurations: readonly EvaluationConfiguration[],
   key: (configuration: EvaluationConfiguration) => string,
@@ -31,9 +34,12 @@ function modelDefaultLabel(reasoning: SelfHostedReasoning): string {
   return reasoning.supports ? "model default (reasoning)" : "model default";
 }
 
-function effortLabel(value: string, reasoning?: SelfHostedReasoning): string {
+/** A run's effort; one not recorded yet shows the reasoning its route froze. */
+function effortLabel(value: string, run: Run): string {
   if (value !== "provider_default") return value;
-  return reasoning ? modelDefaultLabel(reasoning) : "provider default";
+  const frozen = run.modelSampling?.[REASONING];
+  if (typeof frozen === "string") return frozen;
+  return run.modelReasoning ? modelDefaultLabel(run.modelReasoning) : "provider default";
 }
 
 /** Old self-hosted aliases end in a digest; the frozen quant names the build. */
@@ -59,7 +65,10 @@ export function runSamplingLabel(run: Run): string | null {
   const recorded = (run.evaluationConfigurations ?? []).find(
     (configuration) => configuration.modelParameters,
   )?.modelParameters;
-  const entries = Object.entries(recorded ?? run.modelSampling ?? {});
+  // Reasoning is the run's effort and is shown there, not as a parameter.
+  const entries = Object.entries(recorded ?? run.modelSampling ?? {}).filter(
+    ([name]) => name !== REASONING,
+  );
   if (entries.length === 0) return null;
   return entries.map(([name, value]) => `${name} ${value}`).join(" · ");
 }
@@ -73,14 +82,13 @@ export function runHarnessLabel(run: Run): string {
   ) ?? "—";
 }
 
+/** Every reasoning effort the run's configurations and config name, each once. */
 export function runReasoningLabel(run: Run): string {
   const efforts = [
     ...(run.evaluationConfigurations ?? []).map((configuration) =>
-      effortLabel(configuration.reasoningEffort, run.modelReasoning),
+      effortLabel(configuration.reasoningEffort, run),
     ),
-    ...(run.reasoningEfforts ?? []).map((value) =>
-      effortLabel(value, run.modelReasoning),
-    ),
+    ...(run.reasoningEfforts ?? []).map((value) => effortLabel(value, run)),
   ];
   return [...new Set(efforts)].join(" + ") || "—";
 }

@@ -25,7 +25,7 @@ export interface ModelSamplingFormProps {
   onSave: (
     endpointId: string,
     gatewayAlias: string,
-    sampling: Readonly<Record<string, number | null>>,
+    sampling: Readonly<Record<string, number | string | null>>,
   ) => Promise<void>;
   /** Mirrors unsaved or in-flight edits under this form's own id, so a launch
    *  gate can wait for the save and tell two forms on one model apart. */
@@ -59,13 +59,15 @@ function enterText(field: SamplingField): string {
   return field.exclusiveMinimum ? `a number ${range}` : `a number from ${range}`;
 }
 
-/** A typed value as the number to save, `null` for blank, or why it is refused. */
+/** A typed value as the value to save, `null` for blank, or why it is refused. */
 function parseField(
   field: SamplingField,
   text: string,
-): { value: number | null } | { error: string } {
+): { value: number | string | null } | { error: string } {
   const trimmed = text.trim();
   if (!trimmed) return { value: null };
+  // A choice comes from the field's own list, so it has nothing to refuse.
+  if (field.kind === "choice") return { value: trimmed };
   const value = Number(trimmed);
   if (!Number.isFinite(value)) return { error: `${field.label} must be a number` };
   if (field.kind === "int" && !Number.isInteger(value)) {
@@ -123,7 +125,7 @@ export function ModelSamplingForm({
   const firstError = parsed.find(({ result }) => "error" in result)?.result;
 
   async function save() {
-    const sampling: Record<string, number | null> = {};
+    const sampling: Record<string, number | string | null> = {};
     for (const { field, result } of parsed) {
       if ("error" in result) return;
       sampling[field.name] = result.value;
@@ -153,6 +155,42 @@ export function ModelSamplingForm({
         {fields.map((field, index) => {
           const inputId = `${baseId}-${field.name}`;
           const hintId = `${inputId}-range`;
+          if (field.kind === "choice") {
+            const choices = field.choices ?? [];
+            const fixed = choices.length < 2;
+            return (
+              <div key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
+                <span className="flex items-center gap-1">
+                  <label htmlFor={inputId}>{field.label}</label>
+                  <FieldHelp
+                    label={field.label}
+                    what={field.description}
+                    enter={choices.join(" or ")}
+                    align={index % COLUMNS === COLUMNS - 1 ? "right" : "left"}
+                  />
+                </span>
+                <select
+                  id={inputId}
+                  className={FIELD}
+                  value={text(field)}
+                  disabled={saving || fixed}
+                  aria-describedby={hintId}
+                  onChange={(event) =>
+                    setEdits((current) => ({ ...current, [field.name]: event.target.value }))
+                  }
+                >
+                  {choices.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {choice}
+                    </option>
+                  ))}
+                </select>
+                <span id={hintId} className="text-[10px] leading-snug text-faint">
+                  {fixed ? "fixed by this model" : choices.join(" or ")}
+                </span>
+              </div>
+            );
+          }
           return (
             <div key={field.name} className="grid min-w-0 content-start gap-0.5 text-[10.5px] text-muted">
               <span className="flex items-center gap-1">

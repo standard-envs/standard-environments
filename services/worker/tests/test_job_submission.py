@@ -2298,6 +2298,10 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
             loaded=True,
             sampling_temperature=0.65,
             sampling_top_p=0.95,
+            # What its /v1/status states: a thinking switch the owner left alone.
+            supports_reasoning=True,
+            reasoning_style="enable_thinking",
+            reasoning_always_on=False,
             seen_at=datetime.now(UTC),
         )
     )
@@ -2331,6 +2335,12 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
     assert (route.model, route.deployment_alias) == (name, alias)
     assert route.funding_route == "platform"
     assert route.model_context_length == 128000
+    # Nobody chose a reasoning value, so the route froze the literal the entry sends.
+    assert route.model_sampling == {
+        "temperature": 0.65,
+        "top_p": 0.95,
+        "reasoning": "on",
+    }
     assert job.harbor_job_config["agents"][0]["model_name"] == f"openai/{name}"
     assert alias not in str(job.harbor_job_config)
     job_id = job.job_id
@@ -2381,6 +2391,7 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
             "model_name",
             "model_quantization",
             "model_parameters",
+            "reasoning_effort",
         )
     } == {
         "model_provider": "self-hosted",
@@ -2391,6 +2402,8 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
             "temperature": 0.65,
             "top_p": 0.95,
         },
+        # The frozen literal, where a local run used to record `provider_default`.
+        "reasoning_effort": "on",
     }
     assert trial.evaluation_config_digest is not None
     # The harness's $1.69 was a price guess; the gateway's number is the cost.
