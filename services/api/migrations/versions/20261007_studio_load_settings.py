@@ -1,5 +1,5 @@
 """A Studio model stores the settings its last load reported, and a run's route freezes
-them with its lanes. Revision ID: f3b82d6a1c47. Revises: f3b8a6d1c047."""
+them with its lanes. Revision ID: f3b82d6a1c47. Revises: f8b52d0a3c69."""
 
 from collections.abc import Sequence
 
@@ -8,7 +8,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
 revision: str = "f3b82d6a1c47"
-down_revision: str | Sequence[str] | None = "f3b8a6d1c047"
+down_revision: str | Sequence[str] | None = "f8b52d0a3c69"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

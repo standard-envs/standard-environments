@@ -168,7 +168,7 @@ def decide_retry_schedule(
     max_retries: int,
     cumulative_spend_usd: Decimal,
     estimated_next_spend_usd: Decimal,
-    spend_ceiling_usd: Decimal,
+    spend_ceiling_usd: Decimal | None,
     base_delay: timedelta,
     max_delay: timedelta,
     jitter: timedelta,
@@ -193,7 +193,9 @@ def decide_retry_schedule(
         raise ValueError("max_retries must be a non-negative integer")
     _require_spend(cumulative_spend_usd, "cumulative_spend_usd")
     _require_spend(estimated_next_spend_usd, "estimated_next_spend_usd")
-    _require_spend(spend_ceiling_usd, "spend_ceiling_usd")
+    # An operator retry carries no ceiling, and then there is no spend check.
+    if spend_ceiling_usd is not None:
+        _require_spend(spend_ceiling_usd, "spend_ceiling_usd")
     if not isinstance(base_delay, timedelta):
         raise TypeError("base_delay must be a timedelta")
     if base_delay <= timedelta(0):
@@ -236,7 +238,7 @@ def decide_retry_schedule(
             None,
             None,
         )
-    if _sum_exceeds(
+    if spend_ceiling_usd is not None and _sum_exceeds(
         cumulative_spend_usd,
         estimated_next_spend_usd,
         spend_ceiling_usd,

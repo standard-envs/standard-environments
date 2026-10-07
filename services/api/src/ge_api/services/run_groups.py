@@ -1198,7 +1198,7 @@ async def read_run_group_cohort(
     ) = snapshot_row
     if anchor_eligible is not True:
         raise RunGroupCohortIneligible(
-            "run group is not terminal with complete receipt-attested trials"
+            "Not comparable: every run must finish with a receipt-attested result."
         )
     members = [
         RunGroupCohortMemberRead(

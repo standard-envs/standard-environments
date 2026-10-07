@@ -702,15 +702,17 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
 
 
 @pytest.mark.parametrize("automatic_budget", [0, 1])
-@pytest.mark.parametrize("grader_regrade", [False, True])
+@pytest.mark.parametrize("grader_stage", [False, True])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     client,
     api_app,
     session,
     users,
     automatic_budget,
-    grader_regrade,
+    grader_stage,
 ) -> None:
+    """An expired judge credential refuses the retry by name; once it is valid again
+    the same request reruns the agent on the original binding and replays by key."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
     request["run"]["n_attempts"] = 1
@@ -734,20 +736,12 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
         JobCredential(role=CredentialRole.JUDGE, credential_id=original_id)
     )
     source.status = RunStatus.FAILED
-    source.failure_stage = "grader" if grader_regrade else "agent"
+    source.failure_stage = "grader" if grader_stage else "agent"
     source.failure_reason = (
-        "capacity_unavailable" if grader_regrade else "runner_transport"
+        "capacity_unavailable" if grader_stage else "runner_transport"
     )
-    if grader_regrade:
+    if grader_stage:
         source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source_id}"
-        unused_agent = _oauth_credential(label="Unused revoked agent", revoked=True)
-        session.add(unused_agent)
-        await session.flush()
-        source.credentials.append(
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=unused_agent.credential_id
-            )
-        )
     source.failure_retryable = True
     automatic = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
@@ -805,11 +799,10 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                         "idempotency_key": "same-credential-recovery",
                         "reason_codes": [
                             "capacity_unavailable"
-                            if grader_regrade
+                            if grader_stage
                             else "sandbox_startup_loss"
                         ],
                         "max_replacements": 1,
-                        "spend_ceiling_usd": "0",
                     }
                     if infer_reasons:
                         retry_request.pop("reason_codes")
@@ -864,14 +857,9 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                     ).all()
                     assert bindings == [(CredentialRole.JUDGE, original_id)]
                     replacement = await session.get(JobSubmission, replacement_id)
-                    if grader_regrade:
-                        assert "agents" not in replacement.harbor_job_config
-                        assert (
-                            replacement.harbor_job_config["source_jobs"][0]["action"]
-                            == "regrade"
-                        )
-                    else:
-                        assert replacement.harbor_job_config["agents"]
+                    # An operator's retry reruns the agent, retained output or not.
+                    assert replacement.harbor_job_config["agents"]
+                    assert "source_jobs" not in replacement.harbor_job_config
                     replay = await client.post(
                         f"/run-groups/{group_id}/retry",
                         json=retry_request,
@@ -930,7 +918,6 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
             "idempotency_key": "partial-retry",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 2,
-            "spend_ceiling_usd": "0",
         },
         headers=as_user(USER),
     )
@@ -1302,7 +1289,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1318,7 +1304,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1349,7 +1334,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
         json={
             "idempotency_key": "operator-retry-one-click-empty",
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -2883,7 +2867,6 @@ async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_la
             "idempotency_key": "operator-retry-docker-lane",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-admin"),
     )
@@ -2929,7 +2912,6 @@ async def test_a_dev_cannot_retry_a_group_another_user_launched_when_hosted(
             "idempotency_key": "operator-retry-cross-user-dev",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-dev"),
     )
