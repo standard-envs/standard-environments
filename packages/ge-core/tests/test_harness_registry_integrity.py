@@ -1209,6 +1209,16 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
             },
             {},
         ),
+        (
+            "codex",
+            {},
+            {
+                "config": {
+                    "model_context_window": 128000,
+                    "model_auto_compact_token_limit": 115200,
+                }
+            },
+        ),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(

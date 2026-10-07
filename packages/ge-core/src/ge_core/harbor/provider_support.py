@@ -958,6 +958,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'config["openai_base_url"] = openai_base_url',
                 'model = self.model_name.split("/", 1)[-1]',
             ),
+            # Codex's own config keys, written to config.toml by Harbor: the window
+            # it assumes and the token count at which it compacts.
+            compaction=CompactionSetting(
+                kwargs={
+                    "config": {
+                        "model_context_window": "{context_length}",
+                        "model_auto_compact_token_limit": "{compact_at}",
+                    }
+                }
+            ),
         ),
         _row(
             "cortex-code",
