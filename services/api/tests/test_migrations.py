@@ -5288,3 +5288,89 @@ def test_operator_retry_ceiling_is_dropped_and_the_downgrade_restores_it(databas
             assert nullable("run_group_operator_retry_requests") is None
         finally:
             engine.dispose()
+
+
+def test_profile_migration_keeps_fixture_labels_and_clears_signed_in_ones(
+    downgrade_refusal_database: str,
+) -> None:
+    """A label survives on an account with no identity and is cleared on one with."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    fixture, signed_in = f"fixture-{uuid4()}", f"signed-in-{uuid4()}"
+    try:
+        command.downgrade(config, "f8b52d0a3c69")
+        with engine.begin() as connection:
+            for user_id in (fixture, signed_in):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role, display_name) "
+                        "VALUES (:user, 'admin', 'Dev Admin')"
+                    ),
+                    {"user": user_id},
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO identities (provider, subject, user_id) "
+                    "VALUES ('oidc:test', :subject, :user)"
+                ),
+                {"subject": f"user_{uuid4().hex}", "user": signed_in},
+            )
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            rows = {
+                user_id: label
+                for user_id, label in connection.execute(
+                    sa.text(
+                        "SELECT user_id, display_name FROM users "
+                        "WHERE user_id IN (:fixture, :signed_in) "
+                        "AND first_name IS NULL AND last_name IS NULL "
+                        "AND github_username IS NULL AND linkedin_url IS NULL "
+                        "AND website_url IS NULL"
+                    ),
+                    {"fixture": fixture, "signed_in": signed_in},
+                )
+            }
+        assert rows == {fixture: "Dev Admin", signed_in: None}
+    finally:
+        engine.dispose()
+
+
+def test_profile_migration_lets_two_accounts_hold_one_email_and_reverses(
+    downgrade_refusal_database: str,
+) -> None:
+    """Head has no email uniqueness; the downgrade clears shared emails first."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    shared, alone = f"shared-{uuid4()}@example.com", f"alone-{uuid4()}@example.com"
+    users = {f"first-{uuid4()}": shared, f"second-{uuid4()}": shared}
+    users[f"third-{uuid4()}"] = alone
+    try:
+        with engine.begin() as connection:
+            for user_id, email in users.items():
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role, email) "
+                        "VALUES (:user, 'contributor', :email)"
+                    ),
+                    {"user": user_id, "email": email},
+                )
+        command.downgrade(config, "f8b52d0a3c69")
+        with engine.connect() as connection:
+            emails = sorted(
+                str(email)
+                for (email,) in connection.execute(
+                    sa.text("SELECT email FROM users WHERE user_id = ANY(:users)"),
+                    {"users": list(users)},
+                )
+                if email is not None
+            )
+            constraints = sa.inspect(connection).get_unique_constraints("users")
+        assert emails == [alone]
+        assert ["email"] in [item["column_names"] for item in constraints]
+        command.upgrade(config, "head")
+    finally:
+        engine.dispose()
