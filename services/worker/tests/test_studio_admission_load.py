@@ -949,6 +949,7 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
     assert (
         "requested UD-IQ1_M, actual UD-Q4_K_XL" in load_jobs[endpoint.endpoint_id].error
     )
+    load_error = load_jobs[endpoint.endpoint_id].error
     # The worker's next tick opens a fresh session; drop the setup's cached rows.
     session.expire_all()
 
@@ -958,9 +959,8 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
 
     assert job_id not in second.reservations
     assert second.load_failures[job_id] == (
-        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
-        "UD-Q4_K_XL; submit a new run",
-        False,
+        f"loading {alias} on studio-load-q failed: {load_error}",
+        True,
     )
 
 
@@ -1338,3 +1338,99 @@ async def test_worker_refuses_judge_context_drift(
     else:
         assert job.job_id in admission.reservations
         assert admission.load_failures == {}
+
+
+async def test_failed_settings_load_cannot_admit_resident_model_or_next_job(
+    session, users
+) -> None:
+    """A resident model is not verified merely because a failed load left lanes."""
+    alias = "sh-00000240-failed"
+    endpoint, model = await _endpoint(
+        session, users, label="studio-failed", alias=alias, parallel_slots=1
+    )
+    model.context_length = 128000
+    model.requested_load_options = {"context_length": 128000, "lanes": 4}
+    first = _job(status=RunStatus.PENDING, alias=alias)
+    second = _job(status=RunStatus.PENDING, alias=alias)
+    first.submitted_at = datetime.now(UTC)
+    second.submitted_at = first.submitted_at + timedelta(seconds=1)
+    session.add_all([first, second])
+    await session.flush()
+    failure = "Studio lanes: requested 4, actual 1. Settings were not applied."
+    load_jobs = {
+        endpoint.endpoint_id: StudioLoadJob(
+            load_request_id="failed-verification",
+            gateway_alias=alias,
+            started_at=datetime.now(UTC),
+            state="failed",
+            error=failure,
+        )
+    }
+    server = _StudioServer(model.model_id, alias, parallel_slots=1)
+    server.active_model = model.model_id
+    server.context_length = 128000
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    assert admission.reservations == {}
+    assert failure in admission.load_failures[first.job_id][0]
+    assert failure in admission.load_failures[second.job_id][0]
+    assert all(call != ("POST", "/v1/load") for call in server.calls)
+
+
+@pytest.mark.parametrize("judge", [False, True])
+@pytest.mark.parametrize("drift", ["context", "lanes", "variant", "matching", "legacy"])
+async def test_saved_settings_are_verified_without_a_local_load_job(
+    session, users, judge, drift
+) -> None:
+    """Restarted workers verify explicit intent for entry and judge Studio routes."""
+    alias = "sh-00000241-requested"
+    _, model = await _endpoint(
+        session, users, label="studio-requested", alias=alias, parallel_slots=1
+    )
+    model.context_length = 128000
+    model.quantization = "UD-IQ1_M"
+    model.judge_certified_at = datetime.now(UTC)
+    if drift != "legacy":
+        model.requested_load_options = {
+            "context_length": 256000 if drift == "context" else 128000,
+            "lanes": 4 if drift == "lanes" else 1,
+            "gguf_variant": "Q4_K_M" if drift == "variant" else "UD-IQ1_M",
+        }
+    job = _job(
+        status=RunStatus.PENDING,
+        alias="openrouter/openai/gpt-5.5" if judge else alias,
+        judge_alias=alias if judge else None,
+    )
+    # A launch can freeze today's observed window despite older unapplied intent.
+    if judge:
+        job.gateway_route.judge_model_context_length = 128000
+    else:
+        job.gateway_route.model_context_length = 128000
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(model.model_id, alias, parallel_slots=1)
+    server.active_model = model.model_id
+    server.context_length = 128000
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs={},
+        transport=server,
+    )
+    if drift in {"matching", "legacy"}:
+        assert admission.reservations == {job.job_id: 1}
+        assert admission.load_failures == {}
+    else:
+        assert admission.reservations == {}
+        label = {
+            "context": "context length",
+            "lanes": "lanes",
+            "variant": "GGUF variant",
+        }[drift]
+        assert f"Studio {label}: requested" in admission.load_failures[job.job_id][0]
+        assert "Settings were not applied." in admission.load_failures[job.job_id][0]
+    assert all(call != ("POST", "/v1/load") for call in server.calls)

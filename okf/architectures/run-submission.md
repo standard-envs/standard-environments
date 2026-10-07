@@ -852,13 +852,21 @@ retired lane only when the round has no source on a live lane.
 
 The benchmark launcher awaits each selected Studio model's unified Save settings
 operation before creating runs, including the self-hosted judge. Repeated target
-cards for one endpoint and model share one editor. Different aliases on the same
-Studio endpoint are refused before any settings callback runs, across target cards
-and the judge. Clean forms verify live settings
+cards for one endpoint and model share one editor. Before any settings callback,
+each submitted sibling group is checked with its shared judge: different aliases
+on one Studio endpoint are refused within that group. Separate comparison groups
+may use different aliases on the same endpoint; worker admission serializes their
+loads. Settings saves remain deduplicated across all groups. Clean forms verify live settings
 before launch. Edited load fields must validate and the API must
 verify the model, requested context, lanes and explicit quantization. A failed save
 keeps edits visible and creates no runs. Untouched unloaded models with unknown load
 values still use worker automatic loading from saved preferences or observed facts.
+After settings save, the launcher checks the Studio judge's fresh certification,
+including a judge that shares its target's editor. Invalidated certification refuses
+submission and directs the user to Servers → Certify judge; launch never certifies
+automatically. Workbench has no Studio settings editor and uses saved preferences.
+All Studio jobs compare persisted context, lanes and explicit variant with live
+loaded facts during worker admission, including models already loaded.
 
 Loads reserve `model_endpoints.studio_load_expires_at` under the worker admission
 transaction lock. Existing trials drain while new admissions wait; completion clears

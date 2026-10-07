@@ -34,10 +34,15 @@ from ge_api.services.studio_control import (
     begin_load,
     evict_job,
     saved_load_options,
+    verify_loaded_settings,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
-from ge_core.adapters.studio_control import StudioLoadOptions
+from ge_core.adapters.studio_control import (
+    StudioControlError,
+    StudioLoadOptions,
+    StudioStatus,
+)
 from ge_core.adapters.studio_control import status as fetch_status
 from ge_core.config import Settings
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
@@ -274,6 +279,27 @@ def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
         lanes=model.parallel_slots or 1,
         gguf_variant=model.effective_quantization,
     )
+
+
+def _saved_settings_refusal(model: EndpointModel) -> str | None:
+    """A loaded Studio model must serve the owner's saved configuration."""
+    if model.requested_load_options is None:
+        return None
+    try:
+        verify_loaded_settings(
+            model.model_id,
+            saved_load_options(model.requested_load_options),
+            StudioStatus(
+                active_model=model.model_id,
+                context_length=model.context_length,
+                native_context_length=model.training_context_length,
+                parallel_slots=model.parallel_slots,
+                gguf_variant=model.effective_quantization,
+            ),
+        )
+    except StudioControlError as exc:
+        return str(exc)
+    return None
 
 
 async def _load_endpoint_for_load(
@@ -530,6 +556,7 @@ async def studio_admission_for_tick(
                 EndpointModel.display_name,
                 ModelEndpoint.label,
                 ModelEndpoint.server_kind,
+                EndpointModel,
             )
             .select_from(JobSubmission)
             .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
@@ -580,7 +607,16 @@ async def studio_admission_for_tick(
             claim_kinds is None or job_kinds[job_id] in claim_kinds
         )
         studio_aliases: dict[UUID, set[str]] = defaultdict(set)
-        for endpoint_id, _slots, _loaded, alias, _name, _label, kind in endpoints:
+        for (
+            endpoint_id,
+            _slots,
+            _loaded,
+            alias,
+            _name,
+            _label,
+            kind,
+            _model,
+        ) in endpoints:
             if kind is ServerKind.UNSLOTH_STUDIO:
                 studio_aliases[endpoint_id].add(alias)
                 if job_loads:
@@ -605,6 +641,7 @@ async def studio_admission_for_tick(
             display_name,
             label,
             server_kind,
+            model,
         ) in endpoints:
             in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
             if job_loads and in_flight is not None and _load_expired(in_flight):
@@ -631,6 +668,25 @@ async def studio_admission_for_tick(
                 wait_reason = f"waiting for the load on {label} to finish"
                 remaining = None
                 break
+            if (
+                job_loads
+                and in_flight is not None
+                and in_flight.gateway_alias == gateway_alias
+                and in_flight.state == "failed"
+            ):
+                assert load_jobs is not None
+                load_jobs.pop(endpoint_id)
+                load_failure = (
+                    f"loading {display_name} on {label} failed: "
+                    f"{in_flight.error or 'the load failed'}",
+                    True,
+                )
+                break
+            if loaded and server_kind is ServerKind.UNSLOTH_STUDIO:
+                refusal = _saved_settings_refusal(model)
+                if refusal is not None:
+                    load_failure = (refusal, False)
+                    break
             if not (loaded and parallel_slots):
                 if job_loads and server_kind is ServerKind.UNSLOTH_STUDIO:
                     endpoint_in_use = (

@@ -1222,6 +1222,8 @@ export function EmptyRun({
               Failed to load harnesses: {agentsError.message}
             </p>
           ) : null}
+          {/* Workbench has no Studio settings editor; admission verifies saved preferences
+              against live loaded context, lanes and explicit variant. */}
           <AgentSelector
             agents={picker.agents}
             rows={picker.rows}

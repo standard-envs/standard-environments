@@ -1937,6 +1937,67 @@ describe("BenchmarkRunLauncher", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("launches different Studio aliases on one server as separate sibling groups", async () => {
+    const alias = "sh-1a2b3c4d-muse";
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{
+      id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
+      hasUpstreamKey: false, anthropicDialect: true, status: "connected", createdAt: "2026-09-02T10:00:00Z",
+      models: [{modelId: "muse", displayName: "MUSE", gatewayAlias: alias,
+        harborModelName: `openai/${alias}`, supportsTools: true, supportsVision: false, supportsReasoning: null,
+        contextLength: 128000, loaded: false, modelFormat: "gguf", quantization: "Q4_K_M",
+        declaredQuantization: null, quantizationSource: "probed", trainingContextLength: 128000,
+        parameterCount: null, sizeBytes: null, parallelSlots: 1, speculativeDecoding: null,
+        serverBuild: null, judgeCertified: true, seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: {nativeContextLength: 128000, contextLength: 128000, parallelSlots: 1,
+          ggufVariant: "Q4_K_M", speculativeDecoding: null, serverBuild: null}}],
+    }]);
+    const secondAlias = "sh-1a2b3c4d-nemotron";
+    const endpoints = await api.fetchEndpoints();
+    const entryModel = endpoints[0]!.models[0]!;
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{...endpoints[0]!, models: [entryModel,
+      {...entryModel, modelId: "nemotron", displayName: "Nemotron", gatewayAlias: secondAlias,
+        harborModelName: `openai/${secondAlias}`, loadOptions: {...entryModel.loadOptions!, contextLength: 128000, parallelSlots: 1}},
+    ]}]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 500, offset: 0,
+    });
+    const agent = {...gatewayOnlyEntry(), harnessVersions: {
+      versions: ["1.0.0", "0.9.0"], newestVersion: "1.0.0", syncedAt: "2026-10-07T10:00:00Z",
+    }};
+    stubAgentRoster({items: [{...agent, selfHostedModels: {
+      state: "gateway_proven", freshness: "fresh", choices: [alias, secondAlias], models: [alias, secondAlias].map((modelAlias) => ({
+        providerModelId: modelAlias, harborModelName: `openai/${modelAlias}`, displayName: modelAlias === alias ? "MUSE" : "Nemotron",
+        contextLength: 128000, inputModalities: ["text"], outputModalities: ["text"],
+        supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
+      })),
+    }}], total: 1, limit: 100, offset: 0});
+    const sampling = vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
+    const load = vi.spyOn(api, "loadStudioModel").mockResolvedValue({state: "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null});
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", {name: /grok-build/});
+    await user.selectOptions(screen.getByRole("combobox", {name: "Harness"}), "grok-build");
+    await user.selectOptions(screen.getByRole("combobox", {name: "grok-build route"}),
+      "self-hosted:endpoint:1a2b3c4d-0000-4000-8000-000000000001");
+    await user.click(screen.getByRole("combobox", {name: "grok-build model"}));
+    await user.click(await screen.findByRole("option", {name: /MUSE/}));
+    await user.selectOptions(screen.getByRole("combobox", {name: "Harness"}), "grok-build");
+    await user.selectOptions(screen.getAllByRole("combobox", {name: "grok-build route"})[1]!,
+      "self-hosted:endpoint:1a2b3c4d-0000-4000-8000-000000000001");
+    await user.selectOptions(screen.getAllByRole("combobox", {name: "grok-build version"})[1]!, "0.9.0");
+    await user.click(screen.getAllByRole("combobox", {name: "grok-build model"})[1]!);
+    await user.click((await screen.findAllByRole("option", {name: /Nemotron/}))[1]!);
+    await user.click(screen.getByRole("button", {name: "Load and run"}));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(sampling).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[0]?.[0].runs.map((run) => run.targets)).toEqual([
+      [{harness: "grok-build", providerModelId: alias}],
+      [{harness: "grok-build", providerModelId: secondAlias}],
+    ]);
+  });
+
   it("awaits the Studio judge settings and refuses a failed load before submission", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
@@ -1970,6 +2031,55 @@ describe("BenchmarkRunLauncher", () => {
       expect.objectContaining({contextLength: 128000})));
     expect(submit).not.toHaveBeenCalled();
     expect(await screen.findByRole("button", {name: "Retry launch"})).toBeEnabled();
+  });
+
+  it.each([true, false])("checks fresh Studio judge certification after settings save (changed: %s)", async (changed) => {
+    const alias = "sh-1a2b3c4d-muse";
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
+    }]);
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{
+      id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
+      hasUpstreamKey: false, anthropicDialect: true, status: "connected", createdAt: "2026-09-02T10:00:00Z",
+      models: [{modelId: "muse", displayName: "MUSE", gatewayAlias: alias,
+        harborModelName: `openai/${alias}`, supportsTools: true, supportsVision: false, supportsReasoning: null,
+        contextLength: 4096, loaded: true, modelFormat: "gguf", quantization: "Q4_K_M",
+        declaredQuantization: null, quantizationSource: "probed", trainingContextLength: 128000,
+        parameterCount: null, sizeBytes: null, parallelSlots: 1, speculativeDecoding: null,
+        serverBuild: null, judgeCertified: true, seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: {nativeContextLength: 128000, contextLength: 4096, parallelSlots: 1,
+          ggufVariant: "Q4_K_M", speculativeDecoding: null, serverBuild: null}}],
+    }]);
+    vi.spyOn(api, "setEndpointModelSampling").mockImplementation(async () => {
+      if (!changed) return;
+      const original = await api.fetchEndpoints();
+      vi.mocked(api.fetchEndpoints).mockResolvedValue(original.map((endpoint) => ({...endpoint,
+        models: endpoint.models.map((model) => ({...model, judgeCertified: false})),
+      })));
+    });
+    const certify = vi.spyOn(api, "certifyEndpointJudge");
+    vi.spyOn(api, "studioLoadProgress").mockResolvedValue({state: "loaded", phase: null,
+      fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null});
+    const load = vi.spyOn(api, "loadStudioModel").mockResolvedValue({state: "loaded",
+      phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null,
+      error: null});
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+    await user.selectOptions(screen.getByRole("combobox", {name: "judge"}), "self-hosted");
+    await user.selectOptions(screen.getByRole("combobox", {name: /^judge model/}), alias);
+    if (changed) fireEvent.change(screen.getByLabelText("Context length"), {target: {value: "128000"}});
+    await user.click(screen.getByRole("button", {name: "Launch run group"}));
+    if (changed) {
+      expect(await screen.findByText(/Servers.*Certify judge/)).toBeVisible();
+      expect(load).toHaveBeenCalledOnce();
+      expect(submit).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      expect(load).not.toHaveBeenCalled();
+    }
+    expect(certify).not.toHaveBeenCalled();
   });
 
   it("rebinds a judge variant alias and holds the obsolete launch request", async () => {

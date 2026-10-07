@@ -58,3 +58,25 @@ it("applies aliases on separate Studio endpoints", async () => {
   expect(first).toHaveBeenCalledOnce();
   expect(second).toHaveBeenCalledOnce();
 });
+
+it("allows different aliases on one endpoint in separate submitted groups", async () => {
+  const {result} = renderHook(() => useModelSettings());
+  const first = vi.fn().mockResolvedValue(true);
+  const second = vi.fn().mockResolvedValue(true);
+  result.current.register({endpointId: "studio", gatewayAlias: "muse"}, first);
+  result.current.register({endpointId: "studio", gatewayAlias: "nemotron"}, second);
+  await result.current.save([["muse"], ["nemotron"]]);
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledOnce();
+});
+
+it("checks every submitted group before applying a shared judge", async () => {
+  const {result} = renderHook(() => useModelSettings());
+  const first = vi.fn().mockResolvedValue(true);
+  const second = vi.fn().mockResolvedValue(true);
+  result.current.register({endpointId: "studio", gatewayAlias: "muse"}, first);
+  result.current.register({endpointId: "studio", gatewayAlias: "nemotron"}, second);
+  await expect(result.current.save([["muse"], ["nemotron", "muse"]])).rejects.toThrow("one model at a time");
+  expect(first).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
+});

@@ -464,6 +464,7 @@ function BenchmarkRunLauncherIntent({
     }
   }
 
+  /** Apply settings and submit each compatible sibling group under one launch key. */
   async function launch() {
     if (!runLane || laneRefusal || maxConcurrencyRefusal || maxSpendRefusal) return;
     const groups = siblingRunGroups(targets);
@@ -559,8 +560,18 @@ function BenchmarkRunLauncherIntent({
     let created: readonly RunGroup[] = [];
     try {
       settingsRekeyed.current = false;
-      await modelSettings.save();
+      await modelSettings.save(groups.map((group) => [
+        ...group.flatMap((target) => target.providerModelId ? [target.providerModelId] : []),
+        ...(judge.judgeBackend && judge.judgeModel ? [judge.judgeModel] : []),
+      ]));
       if (settingsRekeyed.current) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
+      const studioJudge = judge.judgeBackend && findStudioLoadModel(
+        queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId)) ?? [],
+        judge.judgeModel,
+      );
+      if (studioJudge && !studioJudge.model.judgeCertified) {
+        throw new Error("The Studio judge needs certification after its settings changed. Open Servers, choose Certify judge for this model, then retry launch.");
+      }
       if (stale()) return;
       // Another tab deciding the same request waits here, then reuses this key.
       const key =
