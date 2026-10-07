@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Protocol, TextIO, TypeVar
+from uuid import uuid4
 
 from ge_core.gcp_batch.egress import (
     VM_PLATFORM,
@@ -33,7 +34,8 @@ from ge_core.harbor.source_network import BuildNetwork, build_network_policy
 from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key
 
-from ..contracts import DEFAULT_GENERATION_HOSTS
+from ..contracts import DEFAULT_GENERATION_HOSTS, GenerationOptions
+from ..project import ACQUIRE_SCRIPT, snapshot_digest, stage_project
 from .axes import AxisPreference, valid_axis_label
 from .models import (
     AssetRecommendation,
@@ -239,6 +241,8 @@ class ContainerizedCodexRunner:
         self._active_processes: set[subprocess.Popen[str]] = set()
         self._active_lock = threading.Lock()
         self._cancelled = threading.Event()
+        self.project_snapshot: Path | None = None
+        self.generation_options: GenerationOptions | None = None
 
     def cancel_all(self) -> None:
         """Refuse queued launches and terminate active creator or planner processes."""
@@ -518,6 +522,47 @@ class ContainerizedCodexRunner:
                     shutil.rmtree(self._shared_codex_home)
                     self._shared_codex_home = None
 
+    def acquire_project(self, options: GenerationOptions, destination: Path) -> Path:
+        """Fetch exact public Git objects without mounting the model login."""
+        project = options.project
+        if project is None:
+            raise ValueError("project acquisition requires a supplied project")
+        destination.mkdir(parents=True)
+        container = "skill2env-project-" + uuid4().hex
+        try:
+            result = _host_command(
+                [
+                    "docker",
+                    "run",
+                    *self._creator_network_args(),
+                    "--rm",
+                    "--name",
+                    container,
+                    *self._sandbox_container_args(),
+                    "--mount",
+                    f"type=bind,src={destination.resolve()},dst=/project",
+                    "--entrypoint",
+                    "/bin/bash",
+                    self.image,
+                    "-c",
+                    ACQUIRE_SCRIPT,
+                    "skill2env-project",
+                    project.repository_url,
+                    project.commit,
+                    project.comparison_commit or "",
+                ],
+                timeout=900,
+            )
+        finally:
+            _host_command(["docker", "rm", "--force", container], timeout=60)
+        if result.returncode:
+            raise GeneratorError(
+                "project_acquisition_failed", _bounded_output(result, 4000)
+            )
+        snapshot = destination / "repository"
+        snapshot_digest(snapshot)
+        return snapshot
+
     def analyze(
         self,
         bundle: SkillBundle,
@@ -548,8 +593,12 @@ class ContainerizedCodexRunner:
         workspace = _new_workspace(state_dir, f"analyze-{_safe_name(bundle.id)}-")
         try:
             _stage_bundle(bundle, workspace / "source")
+            if self.project_snapshot is not None:
+                stage_project(self.project_snapshot, workspace)
             prompt = workflow_analysis_prompt(
-                bundle=bundle, max_workflows=max_workflows
+                bundle=bundle,
+                max_workflows=max_workflows,
+                options=self.generation_options,
             )
             result_path = workspace / "workflows.json"
             self._run_codex(
@@ -685,6 +734,8 @@ class ContainerizedCodexRunner:
         workspace = _new_workspace(state_dir, f"create-{_safe_name(bundle.id)}-")
         try:
             _stage_bundle(bundle, workspace / "source")
+            if self.project_snapshot is not None:
+                stage_project(self.project_snapshot, workspace)
             task_dir = workspace / task_name
             for relative in ("environment", "tests", "solution"):
                 (task_dir / relative).mkdir(parents=True, exist_ok=True)
@@ -694,7 +745,12 @@ class ContainerizedCodexRunner:
                 variant_index=variant_index,
                 axes=axes,
                 workflow=workflow,
+                options=self.generation_options,
             )
+            if self.project_snapshot is not None:
+                shutil.copytree(
+                    self.project_snapshot, task_dir / "environment" / "project"
+                )
             transcript_path = workspace / "creator-transcript.jsonl"
             output_path = workspace / "creator-last-message.txt"
             result_path = workspace / "creator-result.json"

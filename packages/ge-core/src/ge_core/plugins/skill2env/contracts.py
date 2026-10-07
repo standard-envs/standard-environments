@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from ge_core.models.common import DIGEST_PATTERN, Digest
 
@@ -144,6 +152,31 @@ class SkillSource(BaseModel):
     size_bytes: int = Field(ge=0, le=MAX_SOURCE_BYTES)
 
 
+class ProjectInput(BaseModel):
+    """A public project pinned to the Git objects the user wants evaluated."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    repository_url: str = Field(max_length=512)
+    commit: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
+    comparison_commit: (
+        Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
+    ) = None
+
+    @field_validator("repository_url")
+    @classmethod
+    def public_repository(cls, value: str) -> str:
+        """Normalize a credential-free public GitHub repository URL."""
+        match = re.fullmatch(
+            r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?", value
+        )
+        if match is None:
+            raise ValueError("use a public HTTPS GitHub repository URL")
+        owner, repo = match[1], match[2].removesuffix(".git")
+        if owner in {".", ".."} or repo in {"", ".", ".."}:
+            raise ValueError("GitHub URL must name an owner and repository")
+        return f"https://github.com/{owner}/{repo}"
+
+
 class GenerationOptions(BaseModel):
     """Upstream generation defaults, with bounded optional user choices."""
 
@@ -151,6 +184,15 @@ class GenerationOptions(BaseModel):
     model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=200)
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = DEFAULT_EFFORT
     max_tasks_per_skill: int | None = Field(default=None, ge=1, le=MAX_VARIANTS)
+    project: ProjectInput | None = None
+    assignment: str | None = Field(default=None, min_length=1, max_length=8000)
+
+    @model_validator(mode="after")
+    def project_assignment(self) -> Self:
+        """Require a usable assignment when a project is supplied."""
+        if self.project is not None and not (self.assignment or "").strip():
+            raise ValueError("a supplied project requires an assignment")
+        return self
 
 
 class GenerationInput(BaseModel):

@@ -111,3 +111,7 @@ guard. Its normal local Harbor trial built both agent/world and grader recipes,
 executed Codex and produced six mixed rewards without a trial exception. Both build
 journals record completed cleanup. This proves local execution of that repaired
 task, not automatic repair, an all-pass task, or hosted isolation acceptance.
+
+## Supplied project input (2026-10-07)
+
+The shared generation engine acquires optional pinned project inputs through the existing generation egress namespace and trusted creator image, without mounting a model login for acquisition. Its candidate handoff includes the original regular-file snapshot and bounded provenance. Validation writes that snapshot to the shared task CAS and verifies the candidate initial project before retention. Batch control markers keep their existing location.

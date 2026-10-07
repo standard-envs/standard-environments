@@ -1,0 +1,325 @@
+"""Supplied projects remain exact inputs throughout task authoring."""
+
+import pytest
+from pydantic import ValidationError
+
+from ge_core.plugins.skill2env.contracts import GenerationOptions
+
+PROJECT = {
+    "repository_url": "https://github.com/theskumar/python-dotenv",
+    "commit": "2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6",
+    "comparison_commit": "751f8c148222e58aa173c83c4e5e6cfccb2cc124",
+}
+
+
+def test_project_request_survives_frozen_serialization():
+    """A reviewed revision and assignment reach the durable generation options."""
+    options = GenerationOptions(project=PROJECT, assignment="Review the actual diff.")
+    dumped = options.model_dump(mode="json")
+    assert dumped["project"] == PROJECT
+    assert GenerationOptions.model_validate(dumped) == options
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:token@github.com/owner/repo",
+        "https://github.com/owner/repo/tree/main",
+        "http://github.com/owner/repo",
+        "https://github.com/owner/repo?token=secret",
+        "https://github.com/../repo",
+    ],
+)
+def test_project_rejects_non_repository_urls(url):
+    """Acquisition cannot carry credentials or change its admitted origin."""
+    with pytest.raises(ValidationError):
+        GenerationOptions(
+            project={**PROJECT, "repository_url": url}, assignment="Review."
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"commit": "main"},
+        {"comparison_commit": "HEAD"},
+        {"commit": "a" * 39},
+    ],
+)
+def test_project_requires_exact_commits(change):
+    """Mutable branches and abbreviated object names are not snapshot identities."""
+    with pytest.raises(ValidationError):
+        GenerationOptions(project={**PROJECT, **change}, assignment="Review.")
+
+
+def test_project_requires_assignment():
+    """A supplied checkout has an explicit observable task to perform."""
+    with pytest.raises(ValidationError, match="assignment"):
+        GenerationOptions(project=PROJECT)
+
+
+def test_old_generation_options_remain_retryable():
+    """Production JSON predating project inputs normalizes to the current defaults."""
+    old = {
+        "model": "gpt-5.6-sol",
+        "reasoning_effort": "xhigh",
+        "max_tasks_per_skill": None,
+    }
+    assert GenerationOptions.model_validate(old) == GenerationOptions()
+
+
+def git(repository, *args):
+    """Create and inspect actual object fixtures without executing project code."""
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-C", str(repository), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def project_repository(tmp_path):
+    """Keep the selected revision behind HEAD and preserve executable files."""
+    repo = tmp_path / "upstream"
+    repo.mkdir()
+    git(repo, "init", "--template=")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.com")
+    (repo / "LICENSE").write_text("Fixture license\n")
+    (repo / "license-link").symlink_to("LICENSE")
+    (repo / "review.py").write_text("original = True\n")
+    script = repo / "check.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o755)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "review.py").write_text("original = False\n")
+    git(repo, "commit", "-am", "Selected")
+    selected = git(repo, "rev-parse", "HEAD")
+    (repo / "review.py").write_text("unrelated = True\n")
+    git(repo, "commit", "-am", "Latest")
+    return repo, base, selected
+
+
+def acquire_fixture(tmp_path, monkeypatch, project_repository):
+    """Run trusted acquisition with real objects and capture the Docker boundary."""
+    import subprocess
+
+    from ge_core.plugins.skill2env._upstream import generator
+
+    repo, base, selected = project_repository
+    auth = tmp_path / "auth.json"
+    auth.write_text('{"canary":"NEVER_MOUNT_FOR_ACQUISITION"}')
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="trusted-image",
+        container_args=("--network", "container:owned-egress"),
+    )
+    options = GenerationOptions(
+        project={**PROJECT, "commit": selected, "comparison_commit": base},
+        assignment="Review the actual change.",
+    )
+    destination = tmp_path / "acquired"
+
+    def host(command, *, timeout):
+        """Run the trusted script and assert the admitted launch shape."""
+        if command[:3] == ["docker", "rm", "--force"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        assert str(auth) not in " ".join(command)
+        assert "container:owned-egress" in command
+        assert "trusted-image" in command
+        assert "--cap-drop" in command
+        offset = command.index("-c")
+        script = command[offset + 1].replace("/project", str(destination))
+        args = command[offset + 2 :]
+        args[1] = str(repo)
+        return subprocess.run(
+            ["bash", "-c", script, *args],
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+        )
+
+    monkeypatch.setattr(generator, "_host_command", host)
+    snapshot = runner.acquire_project(options, destination)
+    return snapshot, options
+
+
+def test_acquisition_uses_selected_objects_and_modes(
+    tmp_path, monkeypatch, project_repository
+):
+    """Current HEAD cannot replace the selected target and comparison objects."""
+    snapshot, options = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    assert git(snapshot, "rev-parse", "HEAD") == options.project.commit
+    assert (
+        git(snapshot, "rev-parse", "refs/skill2env/comparison")
+        == options.project.comparison_commit
+    )
+    assert (snapshot / "review.py").read_text() == "original = False\n"
+    assert (snapshot / "check.sh").stat().st_mode & 0o111
+    assert not (snapshot / "license-link").is_symlink()
+    assert (snapshot / "license-link").read_text() == "LICENSE"
+    assert git(snapshot, "ls-tree", "HEAD", "license-link").startswith("120000 blob")
+    assert "-original = True" in git(
+        snapshot, "diff", options.project.comparison_commit, options.project.commit
+    )
+
+
+def test_attempt_copies_cannot_change_original(
+    tmp_path, monkeypatch, project_repository
+):
+    """Retry and parallel workspaces each start from the acquired project."""
+    from ge_core.plugins.skill2env.project import stage_project, verify_task_project
+
+    snapshot, _ = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    stage_project(snapshot, first)
+    (first / "project/review.py").write_text("changed by creator\n")
+    stage_project(snapshot, second)
+    assert (second / "project/review.py").read_text() == "original = False\n"
+    import shutil
+
+    task = tmp_path / "task"
+    shutil.copytree(snapshot, task / "environment/project")
+    git(task / "environment/project", "status", "--porcelain")
+    verify_task_project(snapshot, task)
+    (task / "environment/project/review.py").write_text("changed initial world\n")
+    with pytest.raises(ValueError, match="differs"):
+        verify_task_project(snapshot, task)
+
+
+def test_failed_acquisition_is_not_a_fallback(tmp_path, monkeypatch):
+    """A refused source stops before any planning or model login mount."""
+    import subprocess
+
+    from ge_core.plugins.skill2env._upstream import generator
+
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=tmp_path / "auth.json",
+        image="trusted-image",
+        container_args=("--network", "container:owned-egress"),
+    )
+    monkeypatch.setattr(
+        generator,
+        "_host_command",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 1, "", "repository not found"
+        ),
+    )
+    with pytest.raises(generator.GeneratorError, match="repository not found"):
+        runner.acquire_project(
+            GenerationOptions(project=PROJECT, assignment="Review."),
+            tmp_path / "failed",
+        )
+
+
+@pytest.mark.parametrize("unsupported", ["symlink", "lfs", "size"])
+def test_snapshot_refuses_unsupported_content(tmp_path, monkeypatch, unsupported):
+    """A project cannot silently omit linked or oversized starting material."""
+    from ge_core.plugins.skill2env import project
+
+    root = tmp_path / "snapshot"
+    root.mkdir()
+    if unsupported == "symlink":
+        (root / "link").symlink_to(tmp_path)
+    elif unsupported == "lfs":
+        (root / "large").write_text(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:abc\n"
+        )
+    else:
+        (root / "large").write_text("too large")
+        monkeypatch.setattr(project, "MAX_SOURCE_BYTES", 1)
+    with pytest.raises(ValueError):
+        project.snapshot_digest(root)
+
+
+@pytest.mark.asyncio
+async def test_creation_retains_snapshot_in_cas(
+    tmp_path, monkeypatch, project_repository
+):
+    """Bind the receipt and task to the stored project without claiming scores."""
+    import json
+    import shutil
+
+    from test_engine import handoff
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.plugins.skill2env import engine
+    from ge_core.plugins.skill2env.project import snapshot_digest
+
+    snapshot, options = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    request, candidates, task = handoff(tmp_path)
+    request = request.model_copy(update={"options": options})
+    shutil.copytree(snapshot, task / "environment/project")
+    shutil.copytree(snapshot, candidates / "project-input")
+    evidence = {
+        "project": options.project.model_dump(mode="json"),
+        "assignment": options.assignment,
+        "checkout_representation": "git-core-symlinks-false",
+        "snapshot_digest": snapshot_digest(snapshot),
+    }
+    inventory = json.loads((candidates / "inventory.json").read_text())
+    inventory["project_input"] = evidence
+    (candidates / "inventory.json").write_text(json.dumps(inventory))
+    storage = LocalFileStorage(tmp_path / "cas")
+    monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+    result = await engine.validate_candidates(
+        request, tmp_path, candidates, storage, run_trials=False
+    )
+    [candidate] = result.candidates
+    assert candidate.status == "retained"
+    receipt = json.loads(await storage.get_bytes(candidate.evidence_digest))
+    assert receipt["project_input"] == evidence
+    assert receipt["runtime_validated"] is False and "oracle_reward" not in receipt
+    restored = tmp_path / "restored"
+    await storage.materialise_dir(evidence["snapshot_digest"], restored)
+    assert snapshot_digest(restored) == evidence["snapshot_digest"]
+    assert git(restored, "rev-parse", "HEAD") == options.project.commit
+    # Replacing provenance cannot authorize a different project under the same request.
+    inventory["project_input"]["project"] = {
+        **evidence["project"],
+        "commit": options.project.comparison_commit,
+    }
+    (candidates / "inventory.json").write_text(json.dumps(inventory))
+    with pytest.raises(ValueError, match="project inventory"):
+        await engine.validate_candidates(
+            request, tmp_path, candidates, storage, run_trials=False
+        )
+
+
+def test_both_prompts_require_the_same_project(tmp_path):
+    """A supplied target overrides synthetic asset suggestions in both passes."""
+    from ge_core.plugins.skill2env._upstream.axes import sample_axes
+    from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
+    from ge_core.plugins.skill2env._upstream.prompts import (
+        creator_prompt,
+        workflow_analysis_prompt,
+    )
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "SKILL.md").write_text(
+        "---\nname: review\n---\nReview code with evidence."
+    )
+    bundle = load_skill_bundle(source)
+    options = GenerationOptions(project=PROJECT, assignment="Review the actual diff.")
+    for prompt in (
+        workflow_analysis_prompt(bundle=bundle, options=options),
+        creator_prompt(
+            bundle=bundle,
+            task_name="review",
+            variant_index=0,
+            axes=sample_axes(bundle, 0),
+            options=options,
+        ),
+    ):
+        assert PROJECT["commit"] in prompt and PROJECT["comparison_commit"] in prompt
+        assert "Review the actual diff." in prompt
+        assert "Do not replace it with a synthetic fixture" in prompt
+        assert "git -c core.symlinks=true reset --hard HEAD" in prompt

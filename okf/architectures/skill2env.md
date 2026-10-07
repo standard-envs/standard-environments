@@ -57,29 +57,63 @@ An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation.
 
-## Inputs and the project-commit gap
+## Inputs and pinned projects
 
 The GE form currently takes a skill, a saved Codex login, and generation options.
 A skill can be one Markdown file or a folder with supporting files. A GitHub
 skill is frozen at a commit. That commit identifies the **skill's source**, not
 the project the solver will work on.
 
-**The GE form does not currently accept a target project repository and commit.**
-Its planner recommends starting material, including real public repositories;
-the creator obtains and bundles that material. A user cannot currently require
-the app to use their own codebase at a selected commit.
+The optional **Use a project at a commit** section accepts a public GitHub
+repository URL, full target SHA, optional full comparison SHA, and assignment.
+These fields live in `GenerationOptions`, the generation's existing JSONB options,
+and the frozen `GenerationInput` inside its ordinary job submission. No migration
+or new runner image setting is required. Older option dictionaries normalize
+through the current model before idempotency comparison, so existing retries
+remain valid. A different project, SHA or assignment cannot reuse a request key.
 
-The separate local Skill2Env plugin accepts `--project <checkout>` and
-`--revision <commit>`. Its preparation helper resolves the commit SHA, snapshots
-tracked files with `git archive`, records an archive hash, and excludes working
-tree edits. The host agent then authors the task from that frozen project. Adding
-this project input to the GE form and generation request remains work to do.
+For example, choose `https://github.com/theskumar/python-dotenv`, target
+`2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6` and comparison
+`751f8c148222e58aa173c83c4e5e6cfccb2cc124`, then assign a review of that actual
+diff with file/line evidence and reproductions. The
+[package walkthrough](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#use-a-real-project)
+gives the form inputs, generated Dockerfiles and first-trial steps.
+
+Both Docker and GCP authoring call the same engine. Before native inference,
+trusted Git acquisition fetches the exact objects through generation egress,
+without mounting the model login or running repository setup. Planning and every
+creator attempt receive independent copies of the snapshot and the same
+assignment. The creator cannot replace the supplied checkout with invented
+starting material. A source failure stops conversion before planning.
+
+The candidate keeps the initial checkout under `environment/project`, including
+Git objects, public tests and license files. Its world Dockerfile copies that
+tree to `/workspace/project`; the separate grader owns private answers and checks.
+Regular-file CAS transport uses `core.symlinks=false`: link blobs remain files,
+and the world Dockerfile restores links inside its container. The engine checks
+source bytes, executable modes and original objects/refs before retention.
+Git index/log updates are excluded from the initial-source comparison.
+
+The creation receipt records the requested repository, both commits, assignment,
+checkout representation and original snapshot's shared-CAS digest. Conversion
+history shows the selected target; `project-input.json` accompanies the retained
+task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
+private and structurally checked, without runtime or quality scores.
+
+This initial project path supports public GitHub only, with 128 MiB/10,000-entry
+snapshots. Missing commits, submodules and LFS pointer files fail visibly.
+Existing requests without a project retain planner-selected starting material.
+The separate local plugin uses `--project <checkout>` and `--revision <commit>`;
+it resolves a local Git revision, archives tracked files and excludes working
+tree edits. The app does not yet upload local project archives or authenticate
+private GitHub repositories.
 
 ## How a conversion becomes a task
 
 1. **Snapshot the skill.** GE retains the selected skill and its supporting files
    without running them during intake.
-2. **Plan the assignment.** The planner reads the skill, selects a workflow and
+2. **Acquire the supplied project and plan.** If supplied, the execution host
+   freezes the requested project commits first. The planner reads the skill, selects a workflow and
    recommends concrete starting material. One skill can produce up to eight
    task variants; set the task limit to one for a small exploratory conversion.
 3. **Define the task.** The task contains instructions, starting project files,

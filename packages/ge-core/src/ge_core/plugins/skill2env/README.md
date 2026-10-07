@@ -6,8 +6,8 @@ Harbor then runs an agent against that task and grades its output.
 
 The [OKF walkthrough](../../../../../../okf/architectures/skill2env.md#what-the-tool-does)
 explains the inputs, Dockerfile authoring, validation and saved portfolio task.
-The app currently accepts the skill but has no target-project-and-commit input;
-the standalone local plugin can snapshot a supplied checkout at a commit.
+The app accepts a public GitHub project at an exact commit. The standalone local
+plugin accepts a local checkout at a commit, including projects unavailable publicly.
 
 The converter is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
 pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. NVIDIA's Apache-2.0 license
@@ -57,14 +57,19 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
    or search the GitHub-backed SkillHub index.
 2. Preview and select the skill. A skill can be one `SKILL.md` or a directory
    containing references, scripts, and assets. Preserve the files it references.
-3. Choose a saved native Codex credential, an available model, and a task limit.
+3. To use your own project, expand **Use a project at a commit** and enter its
+   public GitHub repository URL, full 40-character target SHA, and assignment.
+   For a code review, also enter the full comparison SHA. Both commits must
+   exist in that repository. Leaving this section empty lets the planner choose
+   starting material as before.
+4. Choose a saved native Codex credential, an available model, and a task limit.
    The default conversion model is `gpt-5.6-sol`, with `xhigh` reasoning.
    The picker intersects the credential's live model choices with the converter's
    accepted reasoning levels.
-4. Start conversion and inspect its progress. The planner identifies workflows;
+5. Start conversion and inspect its progress. The planner identifies workflows;
    creators define both task Dockerfiles; a separate packaging phase checks
    structure and freezes dependencies without launching Oracle/NOP trials.
-5. Inspect the retained private draft in the portfolio. Choose a trial against
+6. Inspect the retained private draft in the portfolio. Choose a trial against
    that version or append it to an owned private benchmark. Explicit revalidation
    requests Oracle/NOP; saving does not claim their scores.
 
@@ -77,6 +82,60 @@ Dockerfile on demand; separate creator images and phase accounts are optional
 overrides. Existing run isolation remains enforced. The local results
 below do not prove the hosted worker or browser workflow works. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
+
+### Use a real project
+
+For a review task, supply:
+
+```text
+Project repository URL: https://github.com/theskumar/python-dotenv
+Target commit SHA: 2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6
+Comparison commit SHA: 751f8c148222e58aa173c83c4e5e6cfccb2cc124
+Assignment: Review the actual diff for actionable regressions in set_key value
+escaping and round-trip behavior. Cite file/line evidence and a reproduction
+for each finding. Write /workspace/output/review.json and leave the checkout unchanged.
+```
+
+The selected skill provides review methods; the project and assignment determine
+what the solver reviews. A saved generation records both original SHAs and the
+assignment. Retrying an uncertain submission preserves all three inputs and the
+same request key; changing a commit requires a new request.
+
+The execution host fetches only the requested commit objects using the trusted
+creator image, the generation network allowlist, and no mounted model login.
+It runs no project setup during acquisition. The original snapshot is kept
+outside creator workspaces; planning, retries and parallel variants receive
+separate copies. A supplied repository that cannot be acquired fails conversion
+rather than causing the creator to substitute a fixture.
+
+The creator defines `environment/Dockerfile` for the agent/world and
+`tests/Dockerfile` for the separate grader. The world copies `environment/project`
+to `/workspace/project`; private answers and verifier code belong in the grader.
+The owner can inspect these recipes before choosing a normal trial. The ordinary
+GE source builder builds both role images on demand from their Dockerfiles.
+This project input does not introduce another platform or creator-image setting.
+
+GE's CAS stores regular files. Git link blobs therefore travel as regular files
+with `core.symlinks=false`, while the original Git tree keeps their symlink modes.
+The world Dockerfile restores links with `git -c core.symlinks=true reset --hard HEAD`
+inside the container. Source bytes, executable modes, Git objects and original
+refs are checked before retaining a candidate; mutable Git index/log files may
+change during inspection. The task includes `project-input.json`, and its private
+creation receipt references the original snapshot in shared CAS. No project
+snapshot or runner wheel is written to the Batch bucket's `sha256/` prefix.
+
+Project intake currently supports public GitHub repositories and full lowercase
+40-character SHAs. The snapshot limit is 128 MiB and 10,000 entries, including
+Git objects. Submodules, LFS pointer files and live filesystem links are refused
+with an error; they are not silently omitted. Private repositories and app
+uploads of project archives need separate intake support. The local plugin can
+prepare an existing checkout, but that is a different input path.
+
+A retained private creation proves structural checks and preserved project data.
+It does not prove that the images build, a solver succeeds, or the rubric is sound.
+Run a real solver to exercise the assignment, and inspect the graded results.
+Oracle/NOP runs check the reference and no-op controls when revalidation is
+requested. Neither type of trial approves public sharing.
 
 ### Local conversion
 

@@ -336,7 +336,13 @@ async def generate(
             credential_id=body.credential_id,
             options=GenerationOptions(
                 **body.model_dump(
-                    include={"model", "reasoning_effort", "max_tasks_per_skill"}
+                    include={
+                        "model",
+                        "reasoning_effort",
+                        "max_tasks_per_skill",
+                        "project",
+                        "assignment",
+                    }
                 )
             ),
             idempotency_key=body.idempotency_key,

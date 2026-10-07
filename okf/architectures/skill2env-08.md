@@ -39,3 +39,5 @@ requires the stored task ID and digest, validation timestamp and evidence digest
 Missing validation or evidence refuses before registry work. These execution
 checks do not set security approval, accepted state or public visibility. Hosted
 acceptance remains pending.
+
+Supplied-project API cases exercise Docker and GCP Batch admission with the production frozen-request envelope. They check repository and commit persistence, changed-commit idempotency refusal, and replay of legacy JSON options that omitted the new fields. These mocked admission cases do not establish hosted execution or publication approval.

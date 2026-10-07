@@ -157,7 +157,7 @@ async def submit_generation(
         bindings = {row.credential_id for row in job.credentials}
         if (
             old.source_id != source_id
-            or old.options != options.model_dump(mode="json")
+            or GenerationOptions.model_validate(old.options) != options
             or credential_id not in bindings
         ):
             raise Skill2EnvRefused(
@@ -219,7 +219,7 @@ async def submit_generation(
         assert prior_job is not None
         if (
             old.source_id != source_id
-            or old.options != options.model_dump(mode="json")
+            or GenerationOptions.model_validate(old.options) != options
             or credential_id
             not in {binding.credential_id for binding in prior_job.credentials}
         ):

@@ -181,3 +181,7 @@ The image auditor preserves an existing, validated source-image approval table w
 The shared auditor resolver permits at most 16 distinct image dependencies per candidate lookup, refusing excess references before any registry command. This bound applies to preparation and exact-version auditing; repeated references still reuse the digest cache. Multi-stage fixtures include internal COPY references so every declared stage is part of the inspected build.
 
 Private task creation now defers the byte-identical grader-copy check to requested runtime validation, allowing the same starting project in both image contexts. Both creation checks and requested validation still scan for credentials and private source provenance. The upstream checker defaults remain strict for standalone validation callers; GE opts out only while authoring or packaging a private creation.
+
+## Supplied project input (2026-10-07)
+
+Supplied-project authoring keeps exact Git objects and source under `environment/project`. The creator prompt requires the world Dockerfile to copy that project and restore Git links inside the container; private answers remain in the separate grader. Both prompts use the same assignment, and failed acquisition cannot fall back to a fixture.

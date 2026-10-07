@@ -85,3 +85,7 @@ services against actual local CAS and an isolated migrated PostgreSQL database.
 It remained private and draft, kept validation/security timestamps empty, admitted
 a first trial and appended its exact digest to an owned benchmark. Repeated import
 returned the same task ID. These service checks do not attest the browser flow.
+
+## Supplied project input (2026-10-07)
+
+Generation admission accepts an optional public GitHub project descriptor with exact target/comparison SHAs and assignment through `GenerationOptions`. The existing JSONB options and frozen job request retain them. Both idempotency comparisons normalize persisted legacy option dictionaries through that model; changing a project or assignment conflicts with the original request key. No database migration is added.
