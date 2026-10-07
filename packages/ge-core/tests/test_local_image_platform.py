@@ -579,6 +579,19 @@ def test_a_native_image_still_conflicts_with_a_declared_other_platform() -> None
         pin_overlay({LOCAL: REMOTE}, services, {REMOTE: ARM}, ARM)
 
 
+@pytest.mark.parametrize(
+    ("declared", "staged"),
+    [("linux/arm64/v8", ARM), ("linux/aarch64", ARM), ("linux/x86_64", "linux/amd64")],
+)
+def test_a_declared_variant_or_alias_of_the_staged_platform_is_not_a_conflict(
+    declared: str, staged: str
+) -> None:
+    """A variant or another arch spelling names the platform the daemon reports."""
+    services = {"main": {"image": LOCAL, "platform": declared}}
+    overlay = pin_overlay({LOCAL: REMOTE}, services, {REMOTE: staged}, staged)
+    assert "platform" not in overlay["services"]["main"]
+
+
 def test_a_central_single_manifest_image_is_checked_after_the_pull() -> None:
     """A central amd64-only single image on a host that cannot emulate is refused."""
     state = {"pulled": False}

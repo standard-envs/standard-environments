@@ -20,6 +20,7 @@ from ge_core.harbor.local_image_staging import (
     emulation_notice,
     host_platform,
     local_image_platforms,
+    platform_os_arch,
 )
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,7 @@ def pin_overlay(
         if (
             platform
             and isinstance(declared_platform, str)
-            and declared_platform != platform
+            and platform_os_arch(declared_platform) != platform
         ):
             raise ImagePlatformUnavailable(
                 f"service {name} declares platform {declared_platform} but its "

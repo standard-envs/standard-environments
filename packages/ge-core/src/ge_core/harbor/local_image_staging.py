@@ -41,6 +41,13 @@ def _os_arch(os_name: str, arch: str) -> str:
     return f"{os_name.lower()}/{_ARCH.get(arch.lower(), arch.lower())}"
 
 
+def platform_os_arch(platform: str) -> str:
+    """A Compose `platform` value as the `os/arch` the daemon reports: its variant
+    (`/v8`) dropped and its architecture spelling made Docker's."""
+    os_name, _, rest = platform.partition("/")
+    return _os_arch(os_name, rest.partition("/")[0])
+
+
 @functools.lru_cache(maxsize=1)
 def host_platform() -> str:
     """The Docker daemon's platform from `docker info`, else this process's machine
