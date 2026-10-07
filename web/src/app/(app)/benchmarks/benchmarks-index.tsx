@@ -29,6 +29,7 @@ import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 import { formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
+import { frozenValuesLabel } from "./completed-runs-table";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -332,6 +333,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     <td className="px-2 py-2">
                       {row.configuration.modelProvider}/{row.configuration.modelName}
                       {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+                      {frozenSuffix(row.configuration)}
                     </td>
                     <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
                     <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
@@ -378,6 +380,20 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
       ) : null}
     </>
   );
+}
+
+/** A round's frozen model values after its name, e.g. " · temperature 0.6 · cache_type_kv q8_0";
+    they are what tells two rounds on one model apart. */
+function frozenSuffix(configuration: {
+  readonly modelParameters?: Readonly<Record<string, number>> | null;
+  readonly modelLoadSettings?: Readonly<Record<string, string | readonly string[]>> | null;
+}): string {
+  return [
+    ...frozenValuesLabel(configuration.modelParameters ?? {}),
+    ...frozenValuesLabel(configuration.modelLoadSettings ?? {}),
+  ]
+    .map((label) => ` · ${label}`)
+    .join("");
 }
 
 /** Each contributor with their task count, largest share first, as the API orders them. */
@@ -641,6 +657,7 @@ function IncompleteRoundProgress({
       <p className="mt-1 text-faint">
         {configuration.modelProvider}/{configuration.modelName}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
+        {frozenSuffix(configuration)}
         {` · ${configuration.harness} ${configuration.harnessVersion}`}
         {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
       </p>

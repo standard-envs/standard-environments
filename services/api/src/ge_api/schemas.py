@@ -73,6 +73,7 @@ from ge_core.models.job_env import (
     is_codex_judge_model,
     is_openrouter_judge_route,
 )
+from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import (
     CODEX_MODEL_EFFORTS,
@@ -1270,6 +1271,10 @@ class JobSubmissionRead(BaseModel):
     model_sampling: dict[str, float | int | str] | None = None
     #: The same for a self-hosted judge; null when it had none or the judge is not one.
     judge_model_sampling: dict[str, float | int | str] | None = None
+    #: The Studio model's load settings and lanes frozen at submission, by
+    #: `LOAD_SETTINGS` name; a setting that is absent was not set.
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+    model_parallel_slots: int | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store
@@ -2246,6 +2251,17 @@ class StudioLoadRequest(BaseModel):
             )
         return self
 
+    def settings(self) -> LoadSettingValues:
+        """The set optional settings, by `LOAD_SETTINGS` name."""
+        values = {
+            setting.name: getattr(self, setting.name) for setting in LOAD_SETTINGS
+        }
+        return {
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in values.items()
+            if value
+        }
+
 
 class StudioLoadOptionsRead(BaseModel):
     """What the launcher prefills for this model; null off an Unsloth Studio."""
@@ -2257,6 +2273,9 @@ class StudioLoadOptionsRead(BaseModel):
     gguf_variant: str | None
     speculative_decoding: bool | None
     server_build: str | None
+    #: What the model's last load reported, by `LOAD_SETTINGS` name; a setting
+    #: that is absent was not set.
+    settings: dict[str, str | list[str]] = Field(default_factory=dict)
 
 
 class SamplingFieldRead(BaseModel):
@@ -2824,6 +2843,8 @@ class EvaluationConfigurationRead(BaseModel):
     model_quantization: str | None = None
     #: A self-hosted model's frozen sampling and context window, by name.
     model_parameters: dict[str, float | int] | None = None
+    #: A Studio model's KV cache type and extra arguments, when its load set either.
+    model_load_settings: dict[str, str | list[str]] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -2855,6 +2876,8 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     model_quantization: str | None = None
     #: A self-hosted model's frozen sampling and context window, by name.
     model_parameters: dict[str, float | int] | None = None
+    #: A Studio model's KV cache type and extra arguments, when its load set either.
+    model_load_settings: dict[str, str | list[str]] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -3021,6 +3044,10 @@ class RunRead(BaseModel):
     model_reasoning: SelfHostedReasoningRead | None = None
     #: The self-hosted model's sampling frozen at submission; null is its default.
     model_sampling: dict[str, float | int | str] | None = None
+    #: The Studio model's load settings and lanes frozen at submission, by
+    #: `LOAD_SETTINGS` name; a setting that is absent was not set.
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+    model_parallel_slots: int | None = None
     #: Set when the run asked to continue until budget; None is single-turn.
     continuation: RunContinuationRead | None = None
 

@@ -108,6 +108,7 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.models.credential import CredentialRole
+from ge_core.models.load_settings import configuration_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import is_self_hosted_model
 from ge_core.ports.identity import Principal
@@ -181,7 +182,7 @@ class ExecutionSnapshot:
     judge_model_sampling: tuple[tuple[str, float | int], ...] = ()
     #: A route under the model's own name also freezes its build: quantization and
     #: context window. Empty for every earlier route, so those digests are unchanged.
-    model_build: tuple[tuple[str, str | int], ...] = ()
+    model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,15 +525,16 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
 
 def _frozen_build(
     route: object, compacted: Collection[str] = ()
-) -> tuple[tuple[str, str | int], ...]:
-    """The quantization and context window a self-hosted route froze under the
-    model's own name, and the agents told to compact; empty for any other route."""
+) -> tuple[tuple[str, str | int | tuple[str, ...]], ...]:
+    """The quantization, context window and round-defining load settings a self-hosted
+    route froze under its model's name, and the agents told to compact; else empty."""
     model = getattr(route, "model", None)
     if not isinstance(model, str) or not is_self_hosted_model(model):
         return ()
-    build = {
+    build: dict[str, str | int | tuple[str, ...] | None] = {
         "quantization": getattr(route, "model_quantization", None),
         "context_length": getattr(route, "model_context_length", None),
+        **configuration_settings(getattr(route, "model_load_settings", None)),
         # None applied reads as a route from before the switch: those digests stay.
         "compaction": ",".join(sorted(compacted)) or None,
     }

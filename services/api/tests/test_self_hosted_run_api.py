@@ -36,6 +36,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     installed_source_sha256,
 )
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
@@ -452,6 +453,23 @@ def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> N
         ("context_length", 32768),
         ("quantization", "UD-IQ1_M"),
     )
+    # The two load settings that define a round join it; the speed-only ones do not.
+    loaded = route(
+        "self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_quantization="UD-IQ1_M",
+        model_load_settings={
+            "cache_type_kv": "q8_0",
+            "speculative_type": "off",
+            "llama_extra_args": ("--top-k", "1"),
+        },
+        model_parallel_slots=4,
+    )
+    assert _frozen_build(loaded) == (
+        ("cache_type_kv", "q8_0"),
+        ("llama_extra_args", ("--top-k", "1")),
+        ("quantization", "UD-IQ1_M"),
+    )
     # A group launched under the alias, or on a hosted model, keeps its digest.
     assert _frozen_build(route("sh-1a2b3c4d-qwen", model_quantization="UD-IQ1_M")) == ()
     assert _frozen_build(route("openrouter/openai/gpt-5.5")) == ()
@@ -553,6 +571,118 @@ async def test_a_retry_keeps_the_frozen_context_window_and_refuses_once_it_chang
     refused = await client.post(f"/jobs/{reloaded.job_id}/retry-agent", headers=headers)
     assert refused.status_code == 409, refused.text
     assert "context window changed from 32768 to 8192" in refused.text
+
+
+async def _state_last_load(
+    session, alias: str, *, lanes: int | None = None, **settings: object
+) -> None:
+    """Write what a Studio refresh stores for a model's last load (its reported
+    settings and lanes), replacing whatever the row held."""
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    model.load_settings = settings
+    if lanes is not None:
+        model.parallel_slots = lanes
+    await session.commit()
+
+
+_LAST_LOAD = {
+    "cache_type_kv": "q8_0",
+    "speculative_type": "off",
+    "gpu_memory_mode": "manual",
+    "llama_extra_args": ("--top-k", "1"),
+}
+
+
+async def test_submission_freezes_the_load_settings_and_lanes_and_a_retry_keeps_them(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route freezes the model's settings and lanes, and a retry copies them."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await _state_last_load(session, alias, lanes=2, **_LAST_LOAD)
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_load_settings == _LAST_LOAD
+    assert source.gateway_route.model_parallel_slots == 2
+    read = (await client.get(f"/jobs/{source.job_id}", headers=headers)).json()
+    assert read["model_load_settings"] == {
+        **_LAST_LOAD,
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    assert read["model_parallel_slots"] == 2
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert clone is not None and clone.model_load_settings == _LAST_LOAD
+    assert clone.model_parallel_slots == 2
+
+
+async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache_type(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A retry passes after a speed-only change and not after a KV change."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await _state_last_load(session, alias, lanes=2, **_LAST_LOAD)
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    # Speculative decoding, GPU memory mode and lanes change speed, not answers.
+    await _state_last_load(
+        session,
+        alias,
+        lanes=4,
+        **{**_LAST_LOAD, "speculative_type": "auto", "gpu_memory_mode": "auto"},
+    )
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+
+    again = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(session, alias, **{**_LAST_LOAD, "cache_type_kv": "q4_0"})
+    refused = await client.post(f"/jobs/{again.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "KV cache type changed from q8_0 to q4_0" in refused.text
+
+    changed = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(
+        session,
+        alias,
+        **{**_LAST_LOAD, "cache_type_kv": "q4_0", "llama_extra_args": ()},
+    )
+    refused = await client.post(f"/jobs/{changed.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    # The same text is stored on a queued run anyone may read, so it names the
+    # arguments by fingerprint.
+    was = published_load_settings(_LAST_LOAD)["llama_extra_args"]
+    assert f"Extra arguments changed from {was} to none" in refused.text
+    assert "--top-k" not in refused.text
+
+
+async def test_a_run_frozen_with_no_load_setting_refuses_a_retry_once_the_model_has_one(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route that recorded none ran with none, a route from before the columns
+    included; on a model still holding neither it retries."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_load_settings == {}
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+
+    unrecorded = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(session, alias, cache_type_kv="q8_0")
+    refused = await client.post(
+        f"/jobs/{unrecorded.job_id}/retry-agent", headers=headers
+    )
+    assert refused.status_code == 409, refused.text
+    assert "KV cache type changed from none to q8_0" in refused.text
 
 
 async def _self_hosted_alias_with_window(
@@ -2170,6 +2300,50 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
         judge_model=route.judge_model,
         model_sampling=route.model_sampling,
         judge_model_sampling=route.judge_model_sampling,
+        protocol=route.protocol,
+        require_snapshot_match=True,
+    )
+    assert refusal is None
+
+
+async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_load_settings(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    """The judge-only route names the judge as its model, so it must freeze the
+    judge's load settings or admission would refuse it as changed."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+    from ge_api.services.jobs import _regrade_judge_route
+
+    endpoint = await _connected_endpoint(client, api_app)
+    judge_alias = endpoint["models"][0]["gateway_alias"]
+    await _state_last_load(session, judge_alias, lanes=2, **_LAST_LOAD)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    route = await _regrade_judge_route(
+        session,
+        None,
+        wired,
+        uuid4(),
+        user_id="dev-contributor",
+        judge_selector=f"openai/{judge_alias}",
+    )
+
+    assert route is not None and route.model == judge_alias
+    assert route.model_load_settings == _LAST_LOAD
+    assert route.model_parallel_slots == 2
+    refusal = await self_hosted_route_refusal(
+        session,
+        user_id="dev-contributor",
+        model=route.model,
+        judge_model=route.judge_model,
+        model_sampling=route.model_sampling,
+        judge_model_sampling=route.judge_model_sampling,
+        model_load_settings=route.model_load_settings,
         protocol=route.protocol,
         require_snapshot_match=True,
     )

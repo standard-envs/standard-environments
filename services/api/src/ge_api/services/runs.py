@@ -44,6 +44,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
+from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -76,6 +77,11 @@ from ge_api.services.trial_policy import authoritative_trial, completed_graded_r
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
+)
+from ge_core.models.load_settings import (
+    LOAD_SETTINGS,
+    LoadSettingValues,
+    published_load_settings,
 )
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
@@ -134,6 +140,8 @@ class RunRow:
     model_quantization: str | None = None
     model_reasoning: SelfHostedReasoningRead | None = None
     model_sampling: SamplingValues | None = None
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +367,15 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     owns = viewer_owns(job, principal)
     raw_env = {entry.name: entry.value for entry in job.env}
     refused = sorted(refused_job_env_selector_names(raw_env))
+    # Arguments are the submitter's own text; anyone else reads a fingerprint.
+    load_settings: dict[str, str | list[str]] = (
+        {
+            name: value if isinstance(value, str) else list(value)
+            for name, value in (row.model_load_settings or {}).items()
+        }
+        if owns
+        else {**published_load_settings(row.model_load_settings)}
+    )
     read = RunRead(
         job_id=job.job_id,
         kind=job.kind,
@@ -386,6 +403,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
         model_sampling=row.model_sampling,
+        model_load_settings=load_settings,
+        model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
@@ -812,19 +831,30 @@ async def _hydrate_run_rows(
             model_quantization=self_hosted.get(row.job.job_id, _NO_ROUTE)[0],
             model_reasoning=self_hosted.get(row.job.job_id, _NO_ROUTE)[1],
             model_sampling=self_hosted.get(row.job.job_id, _NO_ROUTE)[2],
+            model_load_settings=self_hosted.get(row.job.job_id, _NO_ROUTE)[3],
+            model_parallel_slots=self_hosted.get(row.job.job_id, _NO_ROUTE)[4],
         )
         for row in fetched
     ]
 
 
-#: What a job with no self-hosted route reads as: no quant, reasoning or sampling.
-_NO_ROUTE: tuple[None, None, None] = (None, None, None)
+#: A job with no self-hosted route froze nothing for a model.
+_NO_ROUTE: tuple[None, None, None, None, None] = (None, None, None, None, None)
+
+type _FrozenModel = tuple[
+    str | None,
+    SelfHostedReasoningRead,
+    SamplingValues | None,
+    LoadSettingValues,
+    int | None,
+]
 
 
 async def _self_hosted_models_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
-) -> dict[UUID, tuple[str | None, SelfHostedReasoningRead, SamplingValues | None]]:
-    """The quant, reasoning and sampling each self-hosted job froze on its route."""
+) -> dict[UUID, _FrozenModel]:
+    """The quant, reasoning, sampling, load settings and lanes each self-hosted job
+    froze on its route."""
     if not job_ids:
         return {}
     rows = await session.execute(
@@ -834,6 +864,8 @@ async def _self_hosted_models_by_job(
             JobGatewayRoute.model_quantization,
             JobGatewayRoute.model_supports_reasoning,
             JobGatewayRoute.model_default_reasoning_effort,
+            JobGatewayRoute.model_parallel_slots,
+            *load_setting_columns(JobGatewayRoute, "model_load_"),
             *sampling_columns(JobGatewayRoute, "model_sampling_"),
         ).where(JobGatewayRoute.job_id.in_(job_ids))
     )
@@ -841,9 +873,11 @@ async def _self_hosted_models_by_job(
         job_id: (
             quantization,
             SelfHostedReasoningRead(supports=supports, default_effort=default),
-            sampling_from(sampling),
+            sampling_from(frozen[len(LOAD_SETTINGS) :]),
+            load_settings_from(frozen[: len(LOAD_SETTINGS)]),
+            lanes,
         )
-        for job_id, entry, quantization, supports, default, *sampling in rows.all()
+        for job_id, entry, quantization, supports, default, lanes, *frozen in rows
         if is_self_hosted_alias(entry)
     }
 
@@ -929,12 +963,19 @@ async def _trial_evidence_by_job(
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         public_document = configuration.model_dump(mode="json", exclude={"digest"})
-        if public_document["model_parameters"] is None:
+        # A run's configurations are read by everyone who may see the run.
+        load_settings = published_load_settings(public_document["model_load_settings"])
+        public_document["model_load_settings"] = load_settings or None
+        for frozen_key in ("model_parameters", "model_load_settings"):
             # Only a self-hosted run froze any; absent keeps other digests as they were.
-            del public_document["model_parameters"]
+            if public_document[frozen_key] is None:
+                del public_document[frozen_key]
         public_digest = public_evaluation_configuration_digest(public_document)
         public_configuration = configuration.model_copy(
-            update={"digest": public_digest}
+            update={
+                "digest": public_digest,
+                "model_load_settings": load_settings or None,
+            }
         )
         configurations.setdefault(job_id, {}).setdefault(
             public_digest, public_configuration

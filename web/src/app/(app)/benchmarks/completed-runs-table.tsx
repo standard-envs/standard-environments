@@ -59,18 +59,33 @@ export function runModelLabel(run: Run): string {
   ) ?? "—";
 }
 
-/** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6";
-    the recorded configuration's parameters when it has them, else the route's sampling. */
+/** Frozen values as "name value" pairs; an argument list reads as it was typed. */
+export function frozenValuesLabel(
+  values: Readonly<Record<string, number | string | readonly string[]>>,
+): string[] {
+  return Object.entries(values).map(
+    ([name, value]) => `${name} ${typeof value === "object" ? value.join(" ") : value}`,
+  );
+}
+
+/** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6": its
+    recorded parameters, else the route's sampling, then load settings and lanes. */
 export function runSamplingLabel(run: Run): string | null {
   const recorded = (run.evaluationConfigurations ?? []).find(
     (configuration) => configuration.modelParameters,
   )?.modelParameters;
   // Reasoning is the run's effort and is shown there, not as a parameter.
-  const entries = Object.entries(recorded ?? run.modelSampling ?? {}).filter(
-    ([name]) => name !== REASONING,
+  const sampling = Object.fromEntries(
+    Object.entries(recorded ?? run.modelSampling ?? {}).filter(
+      ([name]) => name !== REASONING,
+    ),
   );
-  if (entries.length === 0) return null;
-  return entries.map(([name, value]) => `${name} ${value}`).join(" · ");
+  const labels = [
+    ...frozenValuesLabel(sampling),
+    ...frozenValuesLabel(run.modelLoadSettings ?? {}),
+    ...(run.modelParallelSlots ? [`lanes ${run.modelParallelSlots}`] : []),
+  ];
+  return labels.length > 0 ? labels.join(" · ") : null;
 }
 
 export function runHarnessLabel(run: Run): string {
