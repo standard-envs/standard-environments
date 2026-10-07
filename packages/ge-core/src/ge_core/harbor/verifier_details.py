@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ MAX_DETAILS_BYTES = 8 * 1024 * 1024
 MAX_COMPANION_BYTES = 2 * 1024 * 1024
 
 MAX_CHECK_NAME_CHARS = 120
+#: A score map's rationale is stored on every criterion, so their number is capped.
+MAX_SCORE_MAP_ENTRIES = 200
 
 Converter = Callable[[object, Mapping[str, Any] | None], dict[str, Any]]
 
@@ -196,6 +199,20 @@ def _check_list(fields: CheckListFields) -> Converter:
     return convert
 
 
+def _finite(value: object, field: str) -> float:
+    """*value* as a finite float; anything else, a number too large included, is
+    refused as invalid details, since ingest catches no other error."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidVerifierDetails(f"{field!r} must be numeric")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise InvalidVerifierDetails(f"{field!r} is out of range") from None
+    if not math.isfinite(number):
+        raise InvalidVerifierDetails(f"{field!r} must be finite")
+    return number
+
+
 @dataclass(frozen=True, slots=True)
 class ScoreMapFields:
     """Which fields of a grader's object carry its named scores and its total."""
@@ -226,19 +243,20 @@ def _score_map(fields: ScoreMapFields) -> Converter:
         scores = document.get(fields.scores)
         if not isinstance(scores, Mapping):
             raise InvalidVerifierDetails(f"{fields.scores!r} must be an object")
-        total = document.get(fields.score)
-        if isinstance(total, bool) or not isinstance(total, (int, float)):
-            raise InvalidVerifierDetails(f"{fields.score!r} must be numeric")
+        if len(scores) > MAX_SCORE_MAP_ENTRIES:
+            raise InvalidVerifierDetails(f"{fields.scores!r} holds too many scores")
+        total = _finite(document.get(fields.score), fields.score)
         reasoning = named(document, fields.reasoning)
         criteria: list[dict[str, Any]] = []
         for name, value in scores.items():
-            if _text(name) is None:
-                raise InvalidVerifierDetails("a score needs a string name")
+            # The name is the criterion's stored id, so it is refused, not cut.
+            if _text(name) is None or len(name) > MAX_CHECK_NAME_CHARS:
+                raise InvalidVerifierDetails("a score needs a short string name")
             verdict = _verdict(value)
             criteria.append(
                 {
                     "id": name,
-                    "name": name[:MAX_CHECK_NAME_CHARS],
+                    "name": name,
                     "value": verdict,
                     "weight": 1.0,
                     "raw": f"{verdict:g}",
@@ -250,7 +268,7 @@ def _score_map(fields: ScoreMapFields) -> Converter:
             "model": named(document, fields.judge_model),
         }
         detail: dict[str, Any] = {
-            "score": float(total),
+            "score": total,
             "kind": "llm" if any(judge.values()) else "programmatic",
             "criteria": criteria,
         }

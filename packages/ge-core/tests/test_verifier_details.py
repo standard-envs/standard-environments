@@ -463,6 +463,15 @@ def test_a_score_map_without_a_judge_is_programmatic_and_keeps_its_note(
         {"score": 0.5, "breakdown": {"quality": 1.4}},
         {"score": 0.5, "breakdown": ["quality"]},
         {"score": 0.5},
+        # Ingest catches only InvalidVerifierDetails: a total no float can hold,
+        # or one that is not a number at all, must be refused, never raised.
+        {"score": 10**400, "breakdown": {}},
+        {"score": float("nan"), "breakdown": {}},
+        {"score": float("inf"), "breakdown": {}},
+        # The one rationale is stored on every criterion, so their number is capped,
+        # and a name is the criterion's stored id, so its length is too.
+        {"score": 0.5, "notes": "why", "breakdown": {f"c{n}": 1.0 for n in range(201)}},
+        {"score": 0.5, "breakdown": {"n" * 121: 1.0}},
     ],
 )
 def test_a_score_map_of_another_shape_is_refused(

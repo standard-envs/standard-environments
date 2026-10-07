@@ -908,7 +908,11 @@ is a criterion at weight 1 whose id is its name, the rationale is every criterio
 (the grader gave one for all of them), and the kind is `llm` when a judge is named and
 `programmatic` otherwise. The dimension score is the grader's own total, so a total that is
 not the mean of its scores shows as the panel's "criteria give" notice. A rationale with no
-scores at all is the dimension's note. PinchBench's `grading_details.json` is the first row
+scores at all is the dimension's note. Ingest catches only `InvalidVerifierDetails`, so the
+converter refuses, and never raises on, a total that is not a finite number (a JSON integer
+too large for a float included), more than `MAX_SCORE_MAP_ENTRIES` (200) scores, since the
+one rationale is stored on each, and a name over `MAX_CHECK_NAME_CHARS`, since the name is
+the stored id. PinchBench's `grading_details.json` is the first row
 (`breakdown`, `score`, `notes`, `judge`, `judge_model`, as `pb_grade.py` writes them in the
 `pinchbench-grader` image). Until that row existed its trials showed a score with nothing
 behind it, though the grader had written four scores and the judge's notes (trial
