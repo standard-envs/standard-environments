@@ -455,7 +455,7 @@ def _expected_compaction(
     context_length: int | None,
 ) -> tuple[dict[str, str], dict[str, Any]] | None:
     """The compaction env and kwargs this entry must hold: the setting its job froze
-    for it, filled; empty when it holds none of its names; None when unreadable."""
+    for it, filled; empty when the job froze none for it; None when unreadable."""
     if not isinstance(frozen, Mapping) or channel is None or context_length is None:
         return {}, {}
     try:
@@ -463,11 +463,6 @@ def _expected_compaction(
     except (TypeError, ValueError):
         return None
     env = agent.get("env")
-    if not any(
-        isinstance(held, Mapping) and any(name in held for name in names)
-        for held, names in ((env, setting.env), (agent.get("kwargs"), setting.kwargs))
-    ):
-        return {}, {}
     base_url = _channel_base_url(channel, env) if isinstance(env, Mapping) else None
     gateway_model = _stored_gateway_model(channel, agent.get("model_name"))
     if base_url is None or gateway_model is None:

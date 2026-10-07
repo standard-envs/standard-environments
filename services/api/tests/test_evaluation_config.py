@@ -1285,7 +1285,9 @@ def _frozen(harness: str) -> dict:
     return {harness: setting.as_mapping()}
 
 
-def _claude_run(own_env: dict[str, str], parameters: dict | None):
+def _claude_run(
+    own_env: dict[str, str], parameters: dict | None, frozen: dict | None = None
+):
     """`_named_run` with the agent's own env as `harbor_process._inject_channels`
     writes it beside the channel's, from `LocalRunner._credential_channels`."""
     trial = _self_hosted_trial(
@@ -1309,7 +1311,7 @@ def _claude_run(own_env: dict[str, str], parameters: dict | None):
         uses_gateway_route=True,
         model_quantization="UD-Q4_K_XL",
         model_parameters=parameters,
-        compaction_settings=_frozen("claude-code"),
+        compaction_settings=_frozen("claude-code") if frozen is None else frozen,
     )
 
 
@@ -1342,18 +1344,25 @@ def test_compaction_off_is_a_different_configuration() -> None:
 def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration() -> (
     None
 ):
-    """The route says some agent in the job was told to compact; this agent's
-    entry carries none of its values, so it ran with its own switch off."""
-    off_in_job = _claude_run({}, _COMPACTED)
+    """The route says some agent in the job was told to compact; the job froze no
+    setting for this one (`task_job_config` freezes only applied agents): it ran off."""
+    off_in_job = _claude_run({}, _COMPACTED, {"goose": _frozen("goose")["goose"]})
     off = _claude_run({}, {"context_length": 128000})
     on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
 
     assert off_in_job is not None and off_in_job == off
     assert on is not None and on[1] != off_in_job[1]
     assert "compact_at" not in off_in_job[0]["model_parameters"]
-    assert _terminus_run({}, _COMPACTED) == _terminus_run(
+    assert _terminus_run({}, _COMPACTED, {}) == _terminus_run(
         {}, {"context_length": 128000}
     )
+
+
+def test_an_agent_the_job_froze_a_setting_for_must_hold_its_values() -> None:
+    """A frozen setting means the launch applied it, so an entry holding none of its
+    values is unresolved, never the off configuration."""
+    assert _claude_run({}, _COMPACTED) is None
+    assert _terminus_run({}, _COMPACTED) is None
 
 
 @pytest.mark.parametrize(
@@ -1452,7 +1461,6 @@ def test_a_trial_is_checked_against_the_setting_its_job_froze() -> None:
     assert _terminus_run(_summarize_below(884800), _COMPACTED, earlier_row) is None
     # A job that froze no setting for this agent told it nothing.
     assert _terminus_run(_summarize_below(884800), _COMPACTED, {}) is None
-    assert _terminus_run({}, _COMPACTED, {}) == _terminus_run({}, _COMPACTED)
 
 
 def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dict):
