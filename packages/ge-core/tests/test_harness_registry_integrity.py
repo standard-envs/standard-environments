@@ -1210,6 +1210,62 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
         ("mimo", {"MIMOCODE_COMPACTION_TRIGGER_RATIO": "0.1152"}, {}),
         ("copilot-cli", {"COPILOT_BACKGROUND_COMPACTION_THRESHOLD": "0.9"}, {}),
         ("grok-build", {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"}, {}),
+        (
+            "kimi-cli",
+            {},
+            {
+                "agent_settings": {
+                    "loop_control": {
+                        "compaction_trigger_ratio": 0.99,
+                        "reserved_context_size": 15872,
+                    }
+                }
+            },
+        ),
+        (
+            "kimi-code",
+            {},
+            {
+                "agent_settings": {
+                    "loop_control": {
+                        "compaction_trigger_ratio": 0.99,
+                        "reserved_context_size": 146944,
+                    }
+                }
+            },
+        ),
+        (
+            "hermes",
+            {},
+            {
+                "agent_settings": {
+                    "compression": {"threshold_tokens": 115200, "threshold": 0.95}
+                }
+            },
+        ),
+        ("pi", {}, {"agent_settings": {"compaction": {"reserveTokens": 12800}}}),
+        (
+            "qwen-coder",
+            {},
+            {"agent_settings": {"context": {"autoCompactThreshold": 0.576}}},
+        ),
+        (
+            "deerflow",
+            {},
+            {
+                "agent_settings": {
+                    "summarization": {
+                        "enabled": True,
+                        "trigger": [{"type": "tokens", "value": 115200}],
+                    }
+                }
+            },
+        ),
+        (
+            "openhands-sdk",
+            {},
+            {"agent_settings": {"condenser": {"max_tokens": 115200}}},
+        ),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(
@@ -1226,13 +1282,42 @@ def test_row_tells_its_agent_when_to_compact(
     ) == (env, kwargs)
 
 
-@pytest.mark.parametrize("harness", ["opencode", "kimi-cli", "kimi-code", "computer-1"])
+@pytest.mark.parametrize(
+    "harness", ["opencode", "cline-cli", "mcode", "computer-1", "openclaw"]
+)
 def test_an_agent_whose_only_lever_is_a_context_size_states_no_setting(
     harness: str,
 ) -> None:
     """No row tells an agent a context size to make it compact: these agents need
-    one (or a config file Harbor does not write), so their rows state nothing."""
+    one, or fix their trigger themselves, so their rows state nothing."""
     assert provider_support.compaction_setting_for(harness) is None
+
+
+def test_every_agent_settings_row_names_an_adapter_that_takes_them() -> None:
+    """A row that sends `agent_settings` needs a pinned Harbor adapter that merges
+    them into the agent's settings file; any other adapter refuses the argument."""
+    import importlib
+    import inspect
+
+    from harbor.agents.installed.base import BaseInstalledAgent
+
+    sending = {
+        harness: row
+        for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
+        if row.compaction is not None and "agent_settings" in row.compaction.kwargs
+    }
+    assert len(sending) == 7
+    for harness, row in sending.items():
+        adapters = [
+            member
+            for _, member in inspect.getmembers(importlib.import_module(row.module))
+            if inspect.isclass(member)
+            and issubclass(member, BaseInstalledAgent)
+            and member.__module__ == row.module
+        ]
+        assert [adapter.ACCEPTS_AGENT_SETTINGS for adapter in adapters] == [True], (
+            harness
+        )
 
 
 def test_no_compaction_setting_names_a_context_size() -> None:

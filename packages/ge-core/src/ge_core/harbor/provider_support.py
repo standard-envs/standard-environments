@@ -1213,6 +1213,19 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'base_url = self._get_env("OPENAI_BASE_URL")',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            # Its own token cap in config.yaml; the ratio beside it is raised so the
+            # cap decides, up to the 256,000 it assumes when no probe answers.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "compression": {
+                            "threshold_tokens": "{compact_at}",
+                            "threshold": 0.95,
+                        }
+                    }
+                },
+                most_context=270_223,
+            ),
         ),
         _row(
             "junie",
@@ -1270,6 +1283,20 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 # Kimi Code otherwise reserves the entire window for output.
                 extra_env={"KIMI_MODEL_MAX_OUTPUT_SIZE": "16384"},
             ),
+            # The same two keys in its config.toml, against the 262,144 it assumes
+            # when no window is stated.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "loop_control": {
+                            "compaction_trigger_ratio": 0.99,
+                            "reserved_context_size": "{compact_free}",
+                        }
+                    }
+                },
+                assumed_window=262_144,
+                most_context=288_358,
+            ),
         ),
         _row(
             "kimi-cli",
@@ -1308,6 +1335,20 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"type": "openai_legacy"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            # Its own two loop-control keys: with the ratio at its maximum, the
+            # reserve below the 131,072 Harbor states for the model decides.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "loop_control": {
+                            "compaction_trigger_ratio": 0.99,
+                            "reserved_context_size": "{compact_free}",
+                        }
+                    }
+                },
+                assumed_window=131_072,
+                most_context=144_179,
+            ),
         ),
         _row(
             "langgraph",
@@ -1353,6 +1394,17 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_channel=_openrouter_named_channel(
                 harbor_model_prefix="openrouter",
                 agent_kwargs={"openrouter_base_url": "{base_url}"},
+            ),
+            # Its own summarization trigger as a token count; no window is involved.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "summarization": {
+                            "enabled": True,
+                            "trigger": [{"type": "tokens", "value": "{compact_at}"}],
+                        }
+                    }
+                },
             ),
         ),
         _row(
@@ -1575,6 +1627,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_channel=_openai_channel(
                 api_key_env="LLM_API_KEY", base_url_env="LLM_BASE_URL"
             ),
+            # The SDK's summarizing condenser, built by Harbor's runner with this cap.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {"condenser": {"max_tokens": "{compact_at}"}}
+                },
+            ),
         ),
         _row(
             "pi",
@@ -1603,6 +1661,17 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_channel=_openai_channel(
                 agent_kwargs={"model_api": "openai-completions"}
             ),
+            # Its own reserve in settings.json: the free tokens left of the 128,000 it
+            # assumes for a custom endpoint's model.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "compaction": {"reserveTokens": "{compact_free}"}
+                    }
+                },
+                assumed_window=128_000,
+                most_context=142_222,
+            ),
         ),
         _row(
             "qwen-coder",
@@ -1622,6 +1691,17 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 '--openai-api-key "$OPENAI_API_KEY"',
                 '--openai-base-url "${OPENAI_BASE_URL:-https://api.openai.com/v1}"',
+            ),
+            # Its own threshold in settings.json: a share of the 200,000 it assumes,
+            # capped 33,000 below that window.
+            compaction=CompactionSetting(
+                kwargs={
+                    "agent_settings": {
+                        "context": {"autoCompactThreshold": "{compact_share}"}
+                    }
+                },
+                assumed_window=200_000,
+                most_context=185_555,
             ),
         ),
         _row(

@@ -156,21 +156,21 @@ def test_harness_takes_compaction_reads_the_registry_row(
 ) -> None:
     """A row with a `compaction` setting takes compaction; a row without one, a
     credentialless agent and an unknown name do not."""
-    row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT["kimi-code"]
+    row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT["swe-agent"]
     assert row.compaction is None
-    assert not provider_support.harness_takes_compaction("kimi-code")
+    assert not provider_support.harness_takes_compaction("swe-agent")
     assert not provider_support.harness_takes_compaction("oracle")
     assert not provider_support.harness_takes_compaction("no-such-agent")
     assert provider_support.compaction_setting_for("no-such-agent") is None
 
-    setting = CompactionSetting(env={"KIMI_COMPACT_AT": "{compact_at}"})
+    setting = CompactionSetting(env={"SWE_COMPACT_AT": "{compact_at}"})
     monkeypatch.setitem(
         provider_support.PINNED_HARNESS_PROVIDER_SUPPORT,
-        "kimi-code",
+        "swe-agent",
         replace(row, compaction=setting),
     )
 
-    assert provider_support.harness_takes_compaction("kimi-code")
-    assert provider_support.compaction_setting_for("kimi-code") == setting
+    assert provider_support.harness_takes_compaction("swe-agent")
+    assert provider_support.compaction_setting_for("swe-agent") == setting
     # The setting is not part of the channel, so the job's shared channel stands.
-    assert provider_support.gateway_channel_for("kimi-code") == row.gateway_channel
+    assert provider_support.gateway_channel_for("swe-agent") == row.gateway_channel

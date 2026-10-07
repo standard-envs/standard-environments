@@ -9,7 +9,7 @@ tags:
   - wheels
   - pin
   - smoke-proofs
-timestamp: "2026-10-06T04:48:15Z"
+timestamp: "2026-10-07T13:01:35Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -20,10 +20,10 @@ sources:
   - "images/control-plane/Dockerfile"
   - "images/egress-sidecar/Dockerfile"
 verified:
-  by: "claude/harbor-pin-b7a9016d"
-  at: "2026-10-06T04:48:15Z"
-  method: "Pin move b7a9016d (2026-10-06): re-read The pin, Wheels and Changing the pin against the diff (the three pyproject pin lines and the five uv.lock entries; uv lock --check passes). git diff 2b214569..b7a9016d in harbor-patches touches only the antigravity agent, agents/base.py and their tests, so the sidecar context is unchanged and step 3 needs no new COPY. Earlier: Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for boto, AWS, pyproject and uv lock: every hit is about the harbor and harbor-rewardkit pin lines, which git diff origin/main shows unchanged. Earlier: Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
-  details: "Pin move b7a9016d (2026-10-06): the pin moved from 2b214569 to b7a9016d (harbor-patches#24 agy MCP config file, #25 antigravity web-tools block); Changing the pin now names that move beside the 2026-10-02 ones. Earlier: Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: EC2 lane retired (2026-10-05): attestation only; packages/ge-core/pyproject.toml loses its boto3 line and uv.lock the four AWS SDK packages, and the two Harbor pin lines do not move. Earlier: Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
+  by: "claude/agent-compaction-switch"
+  at: "2026-10-07T13:01:35Z"
+  method: "Pin move 66d96fd4 (2026-10-07): re-read Changing the pin against the diff (the three pyproject pin lines and the five uv.lock entries; uv lock moved only harbor and harbor-rewardkit). git diff b7a9016d..66d96fd4 in harbor-patches touches seven installed-agent adapters, agents/installed/base.py, the openhands-sdk runner and one new test file; the rest of the body was not re-read. Earlier: Pin move b7a9016d (2026-10-06): re-read The pin, Wheels and Changing the pin against the diff (the three pyproject pin lines and the five uv.lock entries; uv lock --check passes). git diff 2b214569..b7a9016d in harbor-patches touches only the antigravity agent, agents/base.py and their tests, so the sidecar context is unchanged and step 3 needs no new COPY. Earlier: Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: EC2 lane retired (2026-10-05): attestation only; searched the body for boto, AWS, pyproject and uv lock: every hit is about the harbor and harbor-rewardkit pin lines, which git diff origin/main shows unchanged. Earlier: Scoped publisher check (2026-10-03): read the managed-publication paragraph against scripts/build_batch_runner_image.py.stage_harbor_wheels, runner_code.py backend options and images/batch-runner/Dockerfile hash-locked binary install; recipe/backend tests passed in the 450-test focused run. Earlier: Read the control-plane image section against images/control-plane/Dockerfile: harbor-wheels.json staging and install are unchanged; only a groupadd/useradd layer was added before them. Earlier: Pin move 2b214569 (2026-10-02): re-read The pin, Wheels and Changing the pin against the diff (pyproject pin lines, uv.lock): stage_harbor_wheels built both wheels from 2b214569 with a manifest, uv lock --check passes, the harbor wheel still carries bin/dns-snoop, and the new GPU support (harbor.environments.docker, #23) touches no pin.py, wheel-staging or proof-identity claim."
+  details: "Pin move 66d96fd4 (2026-10-07): the pin moved from b7a9016d to 66d96fd4 (harbor-patches#26, the agent_settings argument); Changing the pin names that move. Earlier: Pin move b7a9016d (2026-10-06): the pin moved from 2b214569 to b7a9016d (harbor-patches#24 agy MCP config file, #25 antigravity web-tools block); Changing the pin now names that move beside the 2026-10-02 ones. Earlier: Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: EC2 lane retired (2026-10-05): attestation only; packages/ge-core/pyproject.toml loses its boto3 line and uv.lock the four AWS SDK packages, and the two Harbor pin lines do not move. Earlier: Control-plane uid (2026-10-03): the image's new useradd layer does not touch how the pinned Harbor wheels are staged or installed."
   status: pass
 stale_after: "2027-03-30"
 related:
@@ -115,7 +115,9 @@ To change the pin:
    harbor-patches#24 (the antigravity agent writes a task's MCP servers to
    `~/.gemini/config/mcp_config.json` for agy 1.2.x) and #25 (that agent denies web
    search, URL reading and browser tools by default, and an agent given
-   `deny_web_*` that cannot enforce it raises).)
+   `deny_web_*` that cannot enforce it raises), and the 2026-10-07 move to
+   `66d96fd4`, harbor-patches#26 (seven installed-agent adapters take one
+   `agent_settings` mapping and merge it into the settings file their agent reads).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
