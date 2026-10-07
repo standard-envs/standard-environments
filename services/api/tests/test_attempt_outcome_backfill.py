@@ -916,6 +916,8 @@ async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
     assert report.graded_timeout_trial_ids == []
+    await session.refresh(trial)
+    assert trial.exception_type == "AgentTimeoutError"
 
 
 async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trials(
@@ -1089,4 +1091,11 @@ async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trial
             stats = await verify.get(Job, job_id)
             assert submission.status == "succeeded"
             assert stats.n_errored_trials == 1
-    assert trial.exception_type == "AgentTimeoutError"
+        for trial_id in trial_ids:
+            persisted = await verify.get(Trial, trial_id)
+            assert persisted.exception_type is None
+            assert (
+                persisted.harbor_payload["exception_info"]["exception_type"]
+                == "AgentTimeoutError"
+            )
+            assert await _reward_rows(verify, trial_id) == [(0.0, "scored", None)]
