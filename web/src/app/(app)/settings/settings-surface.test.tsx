@@ -53,21 +53,17 @@ describe("SettingsSurface", () => {
     expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
   });
 
-  it("heads the page with the saved name and role label, never the account id", () => {
-    mocks.useProfile.mockReturnValue({ data: { displayName: "Ada Lovelace" }, isSuccess: true });
+  it.each([
+    ["a saved name", "Ada Lovelace"],
+    ["no saved name", null],
+  ])("heads the page with the role label and no name with %s", (_state, displayName) => {
+    mocks.useProfile.mockReturnValue({ data: { displayName }, isSuccess: true });
     render(<SettingsSurface section="profile" />);
 
     const header = screen.getByRole("heading", { name: "Settings" }).closest("header")!;
-    expect(header).toHaveTextContent("Ada Lovelace");
     expect(header).toHaveTextContent("contributor");
-    expect(document.body).not.toHaveTextContent("dev-contributor");
-  });
-
-  it("heads the page with Unnamed once the profile is read and holds no name", () => {
-    mocks.useProfile.mockReturnValue({ data: { displayName: null }, isSuccess: true });
-    render(<SettingsSurface section="profile" />);
-
-    expect(screen.getByText("Unnamed")).toBeInTheDocument();
+    expect(header).not.toHaveTextContent("Ada Lovelace");
+    expect(header).not.toHaveTextContent("Unnamed");
     expect(document.body).not.toHaveTextContent("dev-contributor");
   });
 

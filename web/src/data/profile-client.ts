@@ -43,18 +43,6 @@ export interface Profile extends Readonly<Record<ProfileFieldKey, string | null>
   readonly role: Role;
 }
 
-/**
- * The signed-in user's name for the shell and the Settings header: the saved one once the
- * profile is read (`known`), and until then the server-verified one, if there is any.
- */
-export function ownName(
-  profile: { readonly data?: Pick<Profile, "displayName">; readonly isSuccess: boolean },
-  verifiedName: string,
-): { readonly name: string | null; readonly known: boolean } {
-  if (profile.isSuccess && profile.data) return { name: profile.data.displayName, known: true };
-  return { name: verifiedName || null, known: false };
-}
-
 const errorWireSchema = z.object({ detail: z.unknown() });
 const fieldErrorsWireSchema = z.array(
   z.object({ loc: z.array(z.union([z.string(), z.number()])), msg: z.string() }),
