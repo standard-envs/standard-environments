@@ -763,7 +763,7 @@ def _progress_configuration(
 ) -> DatasetLeaderboardProgressConfigurationRead:
     """Project the route identity a contributor needs to add runs to this round."""
     judge = document["judge"]
-    return DatasetLeaderboardProgressConfigurationRead.model_validate(
+    configuration = DatasetLeaderboardProgressConfigurationRead.model_validate(
         {
             "digest": digest,
             "model_provider": document["model_provider"],
@@ -788,6 +788,18 @@ def _progress_configuration(
             },
         }
     )
+    configuration._stored_digest = digest
+    if document.get("model_load_settings"):
+        # The stored digest is over the argument text, so a guessed list could be
+        # checked against it; publish one over the fields shown instead, plus the
+        # environment, a lane identity that keeps rounds on two lanes apart.
+        configuration.digest = public_evaluation_configuration_digest(
+            {
+                **configuration.model_dump(mode="json", exclude={"digest"}),
+                "environment": document["environment"],
+            }
+        )
+    return configuration
 
 
 def _public_configuration(

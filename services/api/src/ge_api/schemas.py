@@ -30,6 +30,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     RootModel,
     StrictFloat,
     StrictInt,
@@ -2881,6 +2882,15 @@ class DatasetLeaderboardProgressJudgeConfigurationRead(
 
 class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfigurationRead):
     """Full reproducible identity a contributor needs to add runs to this round."""
+
+    #: The digest its trials are stored under, kept on the server when `digest` is
+    #: taken over the published fields instead.
+    _stored_digest: str | None = PrivateAttr(default=None)
+
+    @property
+    def stored_digest(self) -> str:
+        """The digest the round's trials carry, whichever one `digest` publishes."""
+        return self._stored_digest or self.digest
 
     # Review finding (route categories shown to visitors) answered by the principal,
     # 2026-09-30: route categories are not secret on an open platform, so every
