@@ -1304,3 +1304,404 @@ async def test_a_failed_re_ingest_clears_prior_scored_rewards_with_no_new_map(
     assert trial is not None
     assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
     assert await _rows(session, trial_id) == []
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+@pytest.mark.parametrize("split_batch", [False, True])
+@pytest.mark.parametrize("superseded_aggregate_error", [False, True])
+async def test_graded_agent_timeout_has_no_effective_error(
+    session, users, score, split_batch, superseded_aggregate_error
+):
+    """An agent time limit preserves the earned grade without an error status."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": score})
+    timeout = {
+        "exception_type": "AgentTimeoutError",
+        "exception_message": "Agent timed out",
+    }
+    result["exception_info"] = None if split_batch else timeout
+    evidence = _TrialEvidence(
+        authority="batch_attested" if split_batch else "host_attested",
+        agent_record={"exception_info": timeout} if split_batch else None,
+        reward_errors=(
+            {
+                "reward": {
+                    "status": "errored",
+                    "error": "superseded",
+                    "kind": "aggregate",
+                }
+            }
+            if superseded_aggregate_error
+            else None
+        ),
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", score, "scored", None)]
+    if not split_batch:
+        assert trial.harbor_payload["exception_info"] == timeout
+
+
+@pytest.mark.parametrize(
+    "exception_type", ["VerifierTimeoutError", "RuntimeError", "CancelledError"]
+)
+async def test_other_exceptions_keep_effective_error_even_with_reward(
+    session, users, exception_type
+):
+    """A retained reward cannot hide a grader, infrastructure, or cancellation error."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": exception_type}
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == exception_type
+
+
+async def test_timeout_admission_reads_the_sanitised_reward_errors(session, users):
+    """A sidecar too deep to sanitise is an invalid error, so the timeout stays failed
+    instead of clearing its error beside an errored verifier row."""
+    from ge_api.services.results import _TrialEvidence
+
+    deep: dict = {}
+    for _ in range(200):
+        deep = {"nested": deep}
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.5})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    errors = {
+        "reward": {
+            "status": "errored",
+            "error": "superseded",
+            "kind": "aggregate",
+            "meta": deep,
+        }
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested", reward_errors=errors),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+@pytest.mark.parametrize(
+    "reward_errors",
+    [
+        None,
+        {
+            "criterion": {
+                "status": "errored",
+                "error": "judge unavailable",
+                "kind": "judge",
+            }
+        },
+    ],
+)
+async def test_ungraded_agent_timeout_keeps_error(session, users, reward_errors):
+    """A timeout with missing or errored grading cannot become completed."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(
+        trial_id, usage=412, rewards={} if reward_errors is None else {"reward": 0.0}
+    )
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            reward_errors=reward_errors,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+async def test_graded_timeout_without_model_calls_remains_failed(session, users):
+    """A hung agent that never reached a model cannot contribute a completed zero."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+    assert await _rows(session, trial_id) == [
+        ("reward", None, "errored", "agent_failed")
+    ]
+
+
+@pytest.mark.parametrize(
+    "authority, reason",
+    [
+        ("absent", "trial_cancelled"),
+        ("invalid", "batch_grader_incomplete"),
+        ("invalid", "artifact_hmac_mismatch"),
+        ("invalid", "result_identity_mismatch"),
+        ("invalid", "batch_phase_not_succeeded"),
+    ],
+)
+async def test_timeout_grade_cannot_hide_missing_or_incomplete_evidence(
+    session, users, authority, reason
+):
+    """Absent evidence and a failed grader retain the effective timeout error."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority=authority, reason=reason),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+    if reason == "batch_grader_incomplete":
+        assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+        assert await _rows(session, trial_id) == [
+            ("reward", None, "errored", "agent_failed")
+        ]
+
+
+@pytest.mark.parametrize(
+    "criteria", [[], [{"id": "c1", "name": "correct", "value": 0.0, "weight": 1.0}]]
+)
+async def test_timeout_keeps_primary_grade_and_scored_criteria(
+    session, users, criteria
+):
+    """A timeout zero stays scored with empty-answer notes or failed criteria."""
+    from ge_api.db.tables import TrialCriterionResult
+    from ge_api.services.results import _TrialEvidence
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    details = {
+        "reward": {
+            "score": 0.0,
+            "kind": "deterministic",
+            "criteria": criteria,
+            "note": "no agent output; judge not invoked" if not criteria else "judged",
+        }
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            reward_details=details,
+            reward_details_present=True,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert SCORE_REASON_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    rows = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    assert len(rows) == len(criteria)
+    assert all(row.status == "scored" and row.score == 0.0 for row in rows)
+
+
+@pytest.mark.parametrize("usage", [0, 412])
+@pytest.mark.parametrize("root_timeout", [False, True])
+async def test_timeout_steps_cannot_hide_proven_zero_model_calls(
+    session, users, usage, root_timeout
+):
+    """A stepped timeout completes only when its agent usage is not proven empty."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=usage, rewards={"reward": 0.0})
+    result["exception_info"] = (
+        {"exception_type": "AgentTimeoutError"} if root_timeout else None
+    )
+    result["step_results"] = [
+        {
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "agent_result": result.pop("agent_result"),
+            "agent_execution": result.pop("agent_execution"),
+        }
+    ]
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    if usage == 0:
+        assert trial.exception_type == ("AgentTimeoutError" if root_timeout else None)
+        assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+        assert await _rows(session, trial_id) == [
+            ("reward", None, "errored", "agent_failed")
+        ]
+    else:
+        assert trial.exception_type is None
+        assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+        assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize(
+    "authority, reason",
+    [
+        ("host_attested", None),
+        ("batch_attested", None),
+        ("legacy_unverified", None),
+        ("invalid", "verifier_isolation_unproven"),
+    ],
+)
+async def test_timeout_grade_retains_existing_counted_evidence_policy(
+    session, users, authority, reason
+):
+    """Counted and legacy-compatible timeout evidence retains its grades."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority=authority, reason=reason),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize("mutation", ["secondary_only", "malformed_completion"])
+async def test_timeout_ingestion_requires_primary_grade_and_completion(
+    session, users, mutation
+):
+    """Partial grade schemas and malformed completion cannot clear timeout errors."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    if mutation == "secondary_only":
+        result["verifier_result"]["rewards"] = {"quality": 0.5}
+    else:
+        result["finished_at"] = "unknown"
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+@pytest.mark.parametrize("trials_in_job", [1, 3])
+@pytest.mark.parametrize("trusted_calls", [False, True])
+async def test_timeout_cannot_borrow_verifier_or_sibling_gateway_calls(
+    session, users, trials_in_job, trusted_calls
+):
+    """Job-wide gateway calls cannot establish a zero-usage timed-out agent's work."""
+    from ge_api.services.results import _TrialEvidence
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(4, 800, 100, 0.1),
+        _trials_in_job=trials_in_job,
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            agent_model_calls=2,
+            agent_model_calls_trusted=trusted_calls,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    if trusted_calls:
+        assert trial.exception_type is None
+        assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+        assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    else:
+        assert trial.exception_type == "AgentTimeoutError"
+        assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+        assert await _rows(session, trial_id) == [
+            ("reward", None, "errored", "agent_failed")
+        ]
+
+
+@pytest.mark.parametrize(
+    "names, dimensions",
+    [
+        (["judge"], ["judge/quality"]),
+        ([None, None], ["step[1]/quality", "step[2]/quality"]),
+        (["judge", "judge"], ["judge[1]/quality", "judge[2]/quality"]),
+        ([None, "step[1]"], ["@step[1]/quality", "step[1]/quality"]),
+    ],
+)
+async def test_timeout_ingestion_supersedes_exact_step_aggregate_errors(
+    session, users, names, dimensions
+):
+    """Timeout admission and persisted rewards use identical step namespaces."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["step_results"] = [
+        {
+            "step_name": name,
+            "agent_result": result["agent_result"],
+            "agent_execution": FINISHED,
+            "verifier_result": {"rewards": {"quality": 0.25}},
+        }
+        for name in names
+    ]
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            reward_errors={
+                dimension: {
+                    "status": "errored",
+                    "kind": "aggregate",
+                    "error": "superseded",
+                }
+                for dimension in dimensions
+            },
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert await _rows(session, trial_id) == sorted(
+        [("reward", 0.0, "scored", None)]
+        + [(dimension, 0.25, "scored", None) for dimension in dimensions]
+    )
+
+
+async def test_failed_attempt_retains_existing_conflicting_score_rewrite(
+    session, users
+):
+    """A proven failed attempt rewrites duplicate scores into the same failure row."""
+    trial_id = uuid4()
+    result = _trial_result(
+        trial_id, usage=0, rewards={"reward": 0.0, "judge/quality": 0.5}
+    )
+    result["step_results"] = [
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 0.25}}}
+    ]
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    assert await _rows(session, trial_id) == [
+        ("judge/quality", None, "errored", "agent_failed"),
+        ("reward", None, "errored", "agent_failed"),
+    ]

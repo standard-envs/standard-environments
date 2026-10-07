@@ -50,7 +50,6 @@ import json
 import logging
 import math
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -98,6 +97,7 @@ from ge_api.services.trial_artifacts import (
     project_oversized_transcript,
     projection_eligible,
 )
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -112,6 +112,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
+    graded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import (
     PhaseTree,
@@ -143,6 +144,7 @@ from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
     parse_reward_details,
 )
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     invalid_reward_errors,
@@ -1327,13 +1329,10 @@ async def ingest_trial_result(
     _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
-    """Write one `TrialResult`. Returns (rewards written, cost recorded).
-
-    *credential_source* is the durable launch snapshot of whose credential
-    paid for the model spend (SPEC 5.3c, D14). Missing provenance is unknown.
-    ``resolve_task_by_digest=False`` retains the lock digest while deliberately
-    leaving ``Trial.task_id`` unset for a non-Task execution subject.
-    """
+    """Write TrialResult; return (reward count, cost recorded).
+    Missing durable launch credential ownership is unknown (SPEC 5.3c, D14)."""
+    # Disabling digest resolution keeps the lock digest without a Task join
+    # for a non-Task execution subject.
     effective_source = _credential_source(credential_source)
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
@@ -1438,8 +1437,15 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
+    scored_timeout = timeout_grade_evidence(
+        evidence.authority, evidence.reason
+    ) and graded_agent_timeout(
+        scrubbed_trial,
+        agent_record=evidence.agent_record,
+        reward_errors=reward_errors,
+    )
     attempt_failure = (
-        classify_agent_record(evidence.agent_record)
+        (None if scored_timeout else classify_agent_record(evidence.agent_record))
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None
@@ -1450,6 +1456,8 @@ async def ingest_trial_result(
                 else None
             ),
             gateway_requests=_successful_gateway_requests(_gateway_usage),
+            gateway_requests_scope="job",
+            graded_timeout=scored_timeout,
             trajectory_model_calls=(
                 evidence.agent_model_calls
                 if evidence.agent_model_calls_trusted
@@ -1471,6 +1479,10 @@ async def ingest_trial_result(
         attempt_failure = attempt_failure._replace(
             message=scrub(attempt_failure.message)
         )
+
+    effective_exception_type = exception_info.get("exception_type")
+    if scored_timeout and attempt_failure is None:
+        effective_exception_type = None
 
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
@@ -1518,7 +1530,13 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
-        score_reason = classify_score_reason(evidence.reward_details)
+        # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
+        # graded timeout made model calls and its empty answer is known to be the agent
+        # running out of time, so it earns 0; `no_answer` voids an empty answer with no
+        # known cause, and a timeout with no model calls still fails above.
+        score_reason = (
+            None if scored_timeout else classify_score_reason(evidence.reward_details)
+        )
         if score_reason is not None:
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
@@ -1870,7 +1888,7 @@ async def ingest_trial_result(
         "evaluation_config": evaluated[0] if evaluated is not None else None,
         "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
-        "exception_type": exception_info.get("exception_type"),
+        "exception_type": effective_exception_type,
         "started_at": _timestamp(scrubbed_trial.get("started_at")),
         "finished_at": _timestamp(scrubbed_trial.get("finished_at")),
         "n_input_tokens": n_input,
@@ -1981,7 +1999,7 @@ async def ingest_trial_result(
             trial_result,
             reward_details=reward_details if details_allowed else None,
             has_sidecar=evidence.reward_details_present and details_allowed,
-            exception_type=exception_info.get("exception_type"),
+            exception_type=effective_exception_type,
             attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
@@ -2125,26 +2143,10 @@ async def _ingest_rewards(
     scrub: Callable[[str], str] = shape_scrub,
     attempt_failure: AttemptFailure | None = None,
 ) -> int:
-    """Flatten `VerifierResult.rewards` into rows.
-
-    A failed attempt's verifier numbers persist as `errored` rows (kind
-    `agent_failed`): a grader can only score what the agent produced (166).
-
-    Multi-step trials carry a verifier result per step; their rewards are
-    namespaced by step so two steps scoring the same dimension do not collide
-    into one row and silently lose a score.
-    """
+    """Persist root and step rewards, replacing authoritative prior grades.
+    A failed attempt rewrites scored dimensions into agent_failed errors."""
     rewards: dict[str, dict[str, Any]] = {}
     raw_dimensions: dict[str, str] = {}
-    authoritative = False
-
-    def numeric(value: Any) -> float:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError("reward values must be numeric")
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError("reward values must be finite")
-        return number
 
     def add(dimension: object, row: dict[str, Any]) -> None:
         if (
@@ -2169,82 +2171,22 @@ async def _ingest_rewards(
         raw_dimensions[safe_dimension] = raw_dimension
         rewards[safe_dimension] = row
 
-    verifier_result = trial_result.get("verifier_result")
-    if verifier_result is None:
-        verifier_result = {}
-    if not isinstance(verifier_result, dict):
-        raise ValueError("verifier_result must be an object")
-    root_rewards = verifier_result.get("rewards")
-    if isinstance(root_rewards, dict):
-        authoritative = True
-    elif root_rewards is None:
-        root_rewards = {}
-    else:
-        raise ValueError("verifier rewards must be an object")
-    for dimension, value in root_rewards.items():
+    # A proven failed attempt rewrites duplicate scores to the same errored row.
+    numeric_dimensions, authoritative = collect_reward_dimensions(
+        trial_result, failed_attempt_rewrite=attempt_failure is not None
+    )
+    for dimension, value in numeric_dimensions.items():
         add(
             dimension,
             {
                 "trial_id": trial_id,
-                "value": numeric(value),
+                "value": value,
                 "status": RewardStatus.SCORED.value,
                 "error": None,
                 "attempts": None,
                 "kind": None,
             },
         )
-
-    steps = trial_result.get("step_results") or []
-    if not isinstance(steps, list):
-        raise ValueError("step_results must be an array")
-    step_names: list[str | None] = []
-    for step in steps:
-        if not isinstance(step, dict):
-            raise ValueError("step_results entries must be objects")
-        step_name = step.get("step_name")
-        if step_name is not None and not isinstance(step_name, str):
-            raise ValueError("step_name must be a string")
-        step_names.append(step_name if step_name and step_name.strip() else None)
-
-    name_counts = Counter(name for name in step_names if name is not None)
-    occupied_names = {name for name in step_names if name is not None}
-    namespaces: list[str] = []
-    for ordinal, step_name in enumerate(step_names, start=1):
-        if step_name is not None and name_counts[step_name] == 1:
-            namespace = step_name
-        else:
-            namespace = f"{step_name or 'step'}[{ordinal}]"
-            while namespace in occupied_names:
-                namespace = f"@{namespace}"
-        occupied_names.add(namespace)
-        namespaces.append(namespace)
-
-    for step, step_name in zip(steps, namespaces, strict=True):
-        step_verifier = step.get("verifier_result")
-        if step_verifier is None:
-            step_verifier = {}
-        if not isinstance(step_verifier, dict):
-            raise ValueError("step verifier_result must be an object")
-        step_rewards = step_verifier.get("rewards")
-        if isinstance(step_rewards, dict):
-            authoritative = True
-        elif step_rewards is None:
-            step_rewards = {}
-        else:
-            raise ValueError("step verifier rewards must be an object")
-        for dimension, value in step_rewards.items():
-            name = f"{step_name}/{dimension}"
-            add(
-                name,
-                {
-                    "trial_id": trial_id,
-                    "value": numeric(value),
-                    "status": RewardStatus.SCORED.value,
-                    "error": None,
-                    "attempts": None,
-                    "kind": None,
-                },
-            )
 
     error_outcomes = reward_errors
     if isinstance(error_outcomes, Mapping):

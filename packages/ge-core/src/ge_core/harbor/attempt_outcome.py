@@ -10,9 +10,18 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 
+from ge_core.harbor.evidence import strip_reserved_fields
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
+from ge_core.harbor.reward_errors import (
+    InvalidRewardErrors,
+    normalize_reward_error_kind,
+    parse_reward_errors,
+)
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
@@ -67,27 +76,44 @@ def classify_agent_phase(
     *,
     final_message: str | None = None,
     gateway_requests: int | None = None,
+    gateway_requests_scope: Literal["agent", "job"] = "agent",
     trajectory_model_calls: int | None = None,
+    graded_timeout: bool = False,
 ) -> AttemptFailure | None:
-    """Prefer gateway counts, then typed ATIF calls, over Harbor usage totals.
-
-    Unknown usage cannot establish an agent failure.
-    """
-    if trial_result.get("exception_info"):
+    """Prefer gateway/ATIF calls over usage across the completed execution records.
+    Unknown usage cannot establish an agent failure."""
+    info = trial_result.get("exception_info")
+    if info and not (
+        graded_timeout
+        and isinstance(info, Mapping)
+        and info.get("exception_type") == AGENT_TIMEOUT
+    ):
         return None
-    agent_result = trial_result.get("agent_result")
-    execution = trial_result.get("agent_execution")
-    if not isinstance(agent_result, Mapping) or not isinstance(execution, Mapping):
-        return None
-    if execution.get("finished_at") is None:
-        return None
+    steps = trial_result.get("step_results")
+    records = (
+        steps
+        if graded_timeout and isinstance(steps, list) and steps
+        else [trial_result]
+    )
+    counts: list[Any] = []
+    for record in records:
+        if not isinstance(record, Mapping):
+            return None
+        agent_result = record.get("agent_result")
+        execution = record.get("agent_execution")
+        if not isinstance(agent_result, Mapping) or not isinstance(execution, Mapping):
+            return None
+        if execution.get("finished_at") is None:
+            return None
+        counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
+    if graded_timeout and gateway_requests_scope == "job" and gateway_requests != 0:
+        gateway_requests = None
     if gateway_requests is not None:
         if gateway_requests > 0:
             return None
         return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
     if trajectory_model_calls is not None and trajectory_model_calls > 0:
         return None
-    counts = [agent_result.get(field) for field in USAGE_FIELDS]
     if any(
         count is None or isinstance(count, bool) or not isinstance(count, (int, float))
         for count in counts
@@ -127,6 +153,72 @@ _IMAGE_PULL_MARKS = (
     "repository does not exist",
     "no such image",
 )
+
+
+AGENT_TIMEOUT = "AgentTimeoutError"
+
+
+def graded_agent_timeout(
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
+) -> bool:
+    """A typed agent timeout is non-fatal only after completed, successful grading."""
+    finished_at = trial_result.get("finished_at")
+    if isinstance(finished_at, str):
+        try:
+            finished_at = datetime.fromisoformat(finished_at)
+        except ValueError:
+            return False
+    if not isinstance(finished_at, datetime):
+        return False
+    records: list[Mapping[str, Any]] = []
+    for record in (trial_result, agent_record):
+        if record is None:
+            continue
+        # A separate Batch agent record's steps count like the primary record's.
+        steps = record.get("step_results", [])
+        if steps is None:
+            steps = []
+        if not isinstance(steps, list) or any(
+            not isinstance(step, Mapping) for step in steps
+        ):
+            return False
+        records.extend([record, *steps])
+    timeout = False
+    for record in records:
+        info = record.get("exception_info")
+        if not info:
+            continue
+        if not isinstance(info, Mapping) or info.get("exception_type") != AGENT_TIMEOUT:
+            return False
+        timeout = True
+    if not timeout:
+        return False
+    verifier = trial_result.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
+        return False
+    try:
+        dimensions, _ = collect_reward_dimensions(trial_result)
+    except ValueError:
+        return False
+    if reward_errors is None:
+        return True
+    if not isinstance(reward_errors, Mapping):
+        return False
+    try:
+        # Read the sidecar as ingestion stores it: too deep to sanitise is invalid.
+        sanitised = strip_reserved_fields(reward_errors)
+        errors = parse_reward_errors(dict(cast(Mapping[str, Any], sanitised)))
+    except (InvalidRewardErrors, ValueError, RecursionError):
+        return False
+    return all(
+        normalize_reward_error_kind(outcome.get("kind")) == "aggregate"
+        and dimension in dimensions
+        for dimension, outcome in errors.items()
+    )
 
 
 def classify_agent_record(

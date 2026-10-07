@@ -6607,3 +6607,44 @@ async def test_a_cache_price_that_went_away_recreates_the_login_entry(
     assert lifecycle.registered[1].cache_read_input_token_cost is None
     row = await session.get(GatewayLoginModel, alias)
     assert row is not None and row.cache_read_input_token_cost is None
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+async def test_ingested_graded_timeout_is_not_demoted(
+    session, users, ingested_task, bundle_storage, tmp_path, score
+):
+    """The worker keeps a successfully graded timeout job completed."""
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "graded-timeout",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [{}])
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    result = {
+        "id": str(trial.trial_id),
+        "trial_name": trial.trial_name,
+        "task_name": trial.task_name,
+        "started_at": "2026-10-07T12:54:00Z",
+        "finished_at": "2026-10-07T13:00:00Z",
+        "agent_result": {
+            "n_input_tokens": 100,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 10,
+        },
+        "agent_execution": {"finished_at": "2026-10-07T12:59:00Z"},
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job.job_id,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+    assert await service._demote_failed_attempts(session, job, handle) is handle

@@ -19,24 +19,29 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
     read_retained_reward_details,
     resolve_trial_artifacts,
 )
+from ge_api.services.trial_policy import completed_graded_run, timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
+    AGENT_TIMEOUT,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
     classify_agent_phase,
     classify_score_reason,
+    graded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 #: The ingest authorities whose retained evidence a backfill may read.
 ATTESTED_AUTHORITIES = frozenset({"host_attested", "batch_attested"})
@@ -48,6 +53,8 @@ GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 class AttemptOutcomeBackfillReport:
     """What one attempt-outcome backfill pass found and changed."""
 
+    graded_timeout_trial_ids: list[UUID] = field(default_factory=list)
+    repaired_job_ids: list[UUID] = field(default_factory=list)
     considered: int = 0
     reclassified: int = 0
     rewards_errored: int = 0
@@ -78,6 +85,7 @@ async def backfill_attempt_outcomes(
     dry_run: bool = False,
     after: UUID | None = None,
     include_score_reasons: bool = False,
+    include_graded_timeouts: bool = False,
     resolve: Resolve | None = None,
 ) -> AttemptOutcomeBackfillReport:
     """Classify stored trials that predate the attempt outcome (review I11); *resolve*
@@ -93,7 +101,7 @@ async def backfill_attempt_outcomes(
             )
 
     query = (
-        sa.select(Trial)
+        sa.select(Trial.trial_id)
         .where(~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY))
         .order_by(Trial.trial_id)
     )
@@ -103,7 +111,26 @@ async def backfill_attempt_outcomes(
         query = query.where(Trial.trial_id > after)
     if limit is not None:
         query = query.limit(limit)
-    trials = list(await session.scalars(query))
+    trial_ids = list(await session.scalars(query))
+    timeout_trials, repaired_jobs = (
+        await _backfill_graded_timeouts(
+            session,
+            trial_ids=trial_ids,
+            dry_run=dry_run,
+        )
+        if include_graded_timeouts
+        else ([], [])
+    )
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(
+                Trial.trial_id == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
+                ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+            )
+            .order_by(Trial.trial_id)
+        )
+    )
     reclassified: list[UUID] = []
     rewards_errored = 0
     no_answers: list[UUID] = []
@@ -174,6 +201,8 @@ async def backfill_attempt_outcomes(
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
+        graded_timeout_trial_ids=timeout_trials,
+        repaired_job_ids=repaired_jobs,
         considered=len(trials),
         reclassified=len(reclassified),
         rewards_errored=rewards_errored,
@@ -247,6 +276,7 @@ async def _retained_no_answer(
     payload = trial.harbor_payload or {}
     if (
         payload.get(SCORE_REASON_KEY) is not None
+        or graded_agent_timeout(payload)
         or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
     ):
         return None
@@ -272,3 +302,126 @@ async def _retained_no_answer(
         if details and classify_score_reason(details) == NO_ANSWER
         else None
     )
+
+
+async def _backfill_graded_timeouts(
+    session: AsyncSession,
+    *,
+    trial_ids: list[UUID],
+    dry_run: bool,
+) -> tuple[list[UUID], list[UUID]]:
+    """Clear historical timeout errors only when persisted primary grading succeeded."""
+    query = (
+        sa.select(Trial)
+        .where(
+            Trial.trial_id == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
+            sa.or_(
+                Trial.exception_type == AGENT_TIMEOUT,
+                Trial.exception_type.is_(None),
+            ),
+            ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+        )
+        .order_by(Trial.trial_id)
+    )
+    repaired: list[UUID] = []
+    jobs: list[UUID] = []
+    job_ids: set[UUID] = set()
+    async with session.begin_nested() as transaction:
+        submissions = {
+            submission.job_id: submission
+            for submission in await session.scalars(
+                sa.select(JobSubmission)
+                .where(
+                    JobSubmission.job_id.in_(
+                        sa.select(Trial.job_id).where(
+                            Trial.trial_id
+                            == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid)))
+                        )
+                    )
+                )
+                .order_by(JobSubmission.job_id)
+                .execution_options(populate_existing=True)
+                .with_for_update(of=JobSubmission)
+            )
+        }
+        # Recheck job associations after locking submissions; moved trials wait
+        # for a later repair rather than acquiring another job lock behind trials.
+        trials = list(
+            await session.scalars(
+                query.where(
+                    sa.or_(Trial.job_id.is_(None), Trial.job_id.in_(submissions))
+                )
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        )
+        for trial in trials:
+            payload = dict(trial.harbor_payload or {})
+            if (
+                trial.finished_at is None
+                or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
+                or not timeout_grade_evidence(
+                    payload.get("_ge_evidence_authority"),
+                    payload.get("_ge_evidence_reason"),
+                )
+                or not graded_agent_timeout(payload)
+                or classify_agent_phase(
+                    payload,
+                    gateway_requests=_gateway_requests(payload),
+                    gateway_requests_scope="job",
+                    graded_timeout=True,
+                )
+                is not None
+            ):
+                continue
+            rewards = list(
+                await session.scalars(
+                    sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+                )
+            )
+            if not rewards or any(
+                row.status != RewardStatus.SCORED or row.value is None
+                for row in rewards
+            ):
+                continue
+            if not any(row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards):
+                continue
+            if trial.exception_type == AGENT_TIMEOUT:
+                trial.exception_type = None
+                payload.pop(SCORE_REASON_KEY, None)
+                trial.harbor_payload = payload
+                repaired.append(trial.trial_id)
+            if trial.job_id is not None:
+                job_ids.add(trial.job_id)
+        await session.flush()
+        for identifier in sorted(job_ids):
+            submission = submissions.get(identifier)
+            if (
+                submission is None
+                or submission.kind != "harbor_run"
+                or submission.status != RunStatus.FAILED
+                or submission.last_error
+                or submission.terminal_error
+            ):
+                continue
+            complete = await session.scalar(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == identifier,
+                    completed_graded_run(status=RunStatus.FAILED),
+                )
+            )
+            if complete is None:
+                continue
+            # Job.n_* stays Harbor JobStats verbatim (D11), including its timeout
+            # exception history. Effective grade completion comes from trials;
+            # rewriting these counters would disagree with live ingest/replay.
+            submission.status = RunStatus.SUCCEEDED
+            submission.terminal_status = RunStatus.SUCCEEDED
+            submission.failure_stage = None
+            submission.failure_reason = None
+            submission.failure_retryable = None
+            jobs.append(identifier)
+        await session.flush()
+        if dry_run:
+            await transaction.rollback()
+    return repaired, jobs

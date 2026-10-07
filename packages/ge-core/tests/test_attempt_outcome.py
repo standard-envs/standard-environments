@@ -467,3 +467,338 @@ def test_generic_typed_call_reader_keeps_existing_symlink_diagnostics(tmp_path):
     target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
     (tmp_path / "agent/trajectory.json").symlink_to(target)
     assert collect_agent_model_calls(tmp_path) == 1
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_graded_timeout_requires_finished_error_free_grading(score):
+    """Typed timeout acceptance requires a real finite grade and finished trial."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    assert graded_agent_timeout(payload)
+    assert not graded_agent_timeout(
+        payload, reward_errors={"criterion": {"status": "errored"}}
+    )
+    payload["finished_at"] = None
+    assert not graded_agent_timeout(payload)
+
+
+@pytest.mark.parametrize(
+    "value", [True, None, "0", float("nan"), float("inf"), 10**1000]
+)
+def test_malformed_reward_cannot_clear_agent_timeout(value):
+    """Malformed rewards cannot establish successful grading."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"reward": value}},
+        }
+    )
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_timeout_accepts_a_superseded_aggregate_reward_error(score):
+    """A scored dimension supersedes its valid aggregate error and keeps its grade."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    errors = {
+        "reward": {
+            "status": "errored",
+            "kind": "aggregate",
+            "error": "aggregate unavailable before final grade",
+            "attempts": 0,
+        }
+    }
+    assert graded_agent_timeout(payload, reward_errors=errors)
+    assert payload["verifier_result"]["rewards"]["reward"] == score
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        {"other": {"status": "errored", "kind": "aggregate", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "verifier", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "llm", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "unknown", "error": "failed"}},
+        {"reward": {"status": "scored", "kind": "aggregate", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "aggregate", "error": ""}},
+        {
+            "reward": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "failed",
+                "attempts": -1,
+            }
+        },
+        {
+            "reward": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "failed",
+                "attempts": True,
+            }
+        },
+        {"reward": []},
+        [],
+        {
+            "reward": {"status": "errored", "kind": "aggregate", "error": "failed"},
+            "criterion": {"status": "errored", "kind": "llm", "error": "failed"},
+        },
+    ],
+)
+def test_timeout_preserves_unsuperseded_or_malformed_reward_errors(errors):
+    """Only well-formed aggregate errors for an exact scored dimension are neutral."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)
+
+
+@pytest.mark.parametrize(
+    "steps, agent_record, accepted",
+    [
+        ([], None, True),
+        ([{"exception_info": {"exception_type": "AgentTimeoutError"}}], None, True),
+        ([{"exception_info": {"exception_type": "CancelledError"}}], None, False),
+        ({}, None, False),
+        ([None], None, False),
+        ([], {"exception_info": {"exception_type": "RuntimeError"}}, False),
+        ([], {"exception_info": {"exception_type": "AgentTimeoutError"}}, True),
+    ],
+)
+def test_timeout_acceptance_checks_every_execution_record(
+    steps, agent_record, accepted
+):
+    """Mixed errors or malformed step evidence cannot become a completed timeout."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "step_results": steps,
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    assert graded_agent_timeout(payload, agent_record=agent_record) is accepted
+
+
+@pytest.mark.parametrize(
+    "exception, rewards",
+    [(None, {"reward": 0.0}), ({"exception_type": "AgentTimeoutError"}, {})],
+)
+def test_timeout_acceptance_requires_timeout_and_rewards(exception, rewards):
+    """A finished trial alone proves neither an agent timeout nor a grade."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": exception,
+            "verifier_result": {"rewards": rewards},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "usage, calls, failed",
+    [(0, None, True), (1, None, False), (0, 2, False), (None, None, False)],
+)
+def test_timeout_classification_reads_multi_step_agent_usage(usage, calls, failed):
+    """Step usage establishes no calls only when every completed step proves zero."""
+    step = {
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": FINISHED,
+    }
+    result = {
+        "step_results": [step, step],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+    }
+    failure = classify_agent_phase(
+        result, graded_timeout=True, trajectory_model_calls=calls
+    )
+    assert (failure is not None) is failed
+    if failed:
+        assert failure.code == AGENT_NO_MODEL_CALLS
+
+
+def test_timeout_step_usage_preserves_calls_from_an_earlier_step():
+    """One completed step with model usage prevents a zero-call attempt verdict."""
+    steps = [
+        {
+            "agent_result": {
+                "n_input_tokens": usage,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "agent_execution": FINISHED,
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        }
+        for usage in (1, 0)
+    ]
+    assert classify_agent_phase({"step_results": steps}, graded_timeout=True) is None
+
+
+@pytest.mark.parametrize("finished", ["unknown", 1, True, {}, None])
+def test_graded_timeout_requires_a_parseable_completion(finished):
+    """A malformed completion value cannot establish a completed timeout."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": finished,
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"reward": 0.0}},
+        }
+    )
+
+
+def test_graded_timeout_requires_the_primary_reward():
+    """A secondary-only grade cannot complete a timeout missing the primary score."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"quality": 0.5}},
+        }
+    )
+
+
+@pytest.mark.parametrize("scope, failed", [("job", True), ("agent", False)])
+def test_timeout_gateway_calls_require_agent_scope(scope, failed):
+    """Positive job-wide calls cannot rescue a timeout's proven zero agent usage."""
+    result = _result(n_input_tokens=0, n_cache_tokens=0, n_output_tokens=0)
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    failure = classify_agent_phase(
+        result, graded_timeout=True, gateway_requests=3, gateway_requests_scope=scope
+    )
+    assert (failure is not None) is failed
+
+
+@pytest.mark.parametrize(
+    "names, dimensions",
+    [
+        (["judge"], ["judge/quality"]),
+        ([None, None], ["step[1]/quality", "step[2]/quality"]),
+        (["judge", "judge"], ["judge[1]/quality", "judge[2]/quality"]),
+        ([None, "step[1]"], ["@step[1]/quality", "step[1]/quality"]),
+    ],
+)
+def test_timeout_supersedes_aggregate_errors_for_exact_step_dimensions(
+    names, dimensions
+):
+    """Step scores supersede only errors with the same persisted namespace."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        "step_results": [
+            {"step_name": name, "verifier_result": {"rewards": {"quality": 0.25}}}
+            for name in names
+        ],
+    }
+    errors = {
+        dimension: {"status": "errored", "kind": "aggregate", "error": "superseded"}
+        for dimension in dimensions
+    }
+    assert graded_agent_timeout(payload, reward_errors=errors)
+    errors["quality"] = {
+        "status": "errored",
+        "kind": "aggregate",
+        "error": "not superseded",
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": True}}},
+        {
+            "step_name": "judge",
+            "verifier_result": {"rewards": {"quality": float("inf")}},
+        },
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 10**1000}}},
+        {"step_name": "judge", "verifier_result": {"rewards": []}},
+        {"step_name": 1, "verifier_result": {"rewards": {"quality": 0.25}}},
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 0.5}}},
+    ],
+)
+def test_timeout_cannot_admit_malformed_or_conflicting_step_rewards(step):
+    """A valid root score cannot hide bad steps or a conflicting flattened dimension."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0, "judge/quality": 0.25}},
+        "step_results": [step],
+    }
+    assert not graded_agent_timeout(payload)
+
+
+@pytest.mark.parametrize(
+    "steps, accepted",
+    [
+        ([{"exception_info": {"exception_type": "AgentTimeoutError"}}], True),
+        ([{"exception_info": {"exception_type": "CancelledError"}}], False),
+        ({}, False),
+        ([None], False),
+    ],
+)
+def test_timeout_acceptance_reads_the_steps_of_a_separate_agent_record(steps, accepted):
+    """A Batch agent record whose timeout sits in a step counts like a primary one."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    agent_record = {"exception_info": None, "step_results": steps}
+    assert graded_agent_timeout(payload, agent_record=agent_record) is accepted
+
+
+def test_timeout_refuses_reward_errors_too_deep_to_sanitise():
+    """Every caller reads the sidecar as ingestion stores it: too deep is invalid."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    deep: dict = {}
+    for _ in range(200):
+        deep = {"nested": deep}
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+    }
+    errors = {
+        "reward": {
+            "status": "errored",
+            "kind": "aggregate",
+            "error": "superseded",
+            "meta": deep,
+        }
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)
