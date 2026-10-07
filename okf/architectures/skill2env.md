@@ -102,8 +102,12 @@ history shows the selected target; `project-input.json` accompanies the retained
 task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
 private without solver or quality scores. For supplied projects the validation
 phase also builds the world through the ordinary source builder, then runs an
-offline, credential-free probe without host mounts. It checks the selected HEAD
-and unchanged tracked source/modes, allowing untracked installation outputs.
+offline, credential-free probe without host mounts. Its Git checks require the
+selected HEAD, unchanged tracked source/modes, an index matching the target and
+an available comparison diff when supplied. Untracked installation outputs are
+allowed. These checks use the authored image’s tools, which can forge their output.
+They provide runtime compatibility evidence, not hostile-image attestation or
+sharing approval; sharing still requires the separate security review.
 Harbor's configured execution override is preserved. With no override, the host
 uses the built image's safe user/group setting; unusual image names normalize to
 numeric IDs only after confirming unchanged UID, GID and supplementary groups.

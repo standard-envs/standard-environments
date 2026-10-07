@@ -140,7 +140,10 @@ can request an execution user through optional `agent_user`, including an overri
 of the image default. Before retaining a supplied-project task, the validation phase
 builds its world with GE's ordinary source builder and runs a credential-free,
 offline probe without host mounts. The probe checks the selected HEAD and unchanged
-tracked files/modes, allowing untracked installation outputs. It reports the actual
+tracked files/modes and an index matching the target, allowing untracked installation
+outputs. A supplied comparison commit and its required diff objects must remain available. The
+probe uses image-owned tools, which can forge their output; it establishes runtime
+compatibility, not hostile-image attestation or sharing approval. It reports the actual
 execution UID. The host preserves an explicit user override or the built image's
 safe user/group setting as Harbor's `agent.user` for native-login ownership.
 Unusual image names use numeric IDs only after a second offline probe confirms

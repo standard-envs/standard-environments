@@ -141,9 +141,16 @@ set -euo pipefail
 cd /workspace/project
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 test "$(git -c safe.directory=/workspace/project rev-parse HEAD)" = "$1"
+if test -n "${2:-}"; then
+  git -c safe.directory=/workspace/project cat-file -e "$2^{commit}"
+  git -c safe.directory=/workspace/project -c core.fsmonitor=false \
+    diff --no-ext-diff --no-textconv --no-renames "$2" "$1" -- >/dev/null
+fi
 git -c safe.directory=/workspace/project -c core.symlinks=true \
   -c core.filemode=true -c core.fsmonitor=false \
   diff --quiet --no-ext-diff --no-textconv "$1" --
+git -c safe.directory=/workspace/project -c core.fsmonitor=false \
+  diff --cached --quiet --no-ext-diff --no-textconv "$1" --
 printf "GE_SKILL2ENV_UID=%s\n" "$(id -u)"
 """
 
@@ -158,7 +165,9 @@ def _probe_value(output: str, prefix: str) -> str:
     return values[0]
 
 
-async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
+async def verify_project_world(
+    task: Path, commit: str, audit: Path, *, comparison_commit: str | None = None
+) -> str:
     """Build the authored world and verify the checkout as its effective agent user."""
     sources = inspect_image_sources(task)
     if sources is None:
@@ -193,6 +202,8 @@ async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
         user = (
             ("--user", str(config.agent.user)) if config.agent.user is not None else ()
         )
+        # Image-owned tools check runtime compatibility, not hostile-image attestation.
+        # Sharing approval requires a separate security review.
         uid = _probe_value(
             await builder.command(
                 *launch,
@@ -204,6 +215,7 @@ async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
                 WORLD_PROBE_SCRIPT,
                 "skill2env-project-probe",
                 commit,
+                comparison_commit or "",
                 timeout=60,
             ),
             "GE_SKILL2ENV_UID=",

@@ -339,9 +339,10 @@ async def test_creation_retains_snapshot_in_cas(
     storage = LocalFileStorage(tmp_path / "cas")
     monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
 
-    async def world_probe(root, commit, audit):
+    async def world_probe(root, commit, audit, *, comparison_commit=None):
         """Return an observed world UID through the normal validation interface."""
         assert root == task and commit == options.project.commit
+        assert comparison_commit == options.project.comparison_commit
         audit.mkdir(parents=True)
         (audit / "image-build-environment.jsonl").write_text('{"status":"cleaned"}\n')
         return "1000"
@@ -358,6 +359,7 @@ async def test_creation_retains_snapshot_in_cas(
     assert await storage.get_bytes(journal) == b'{"status":"cleaned"}\n'
     assert receipt["project_world"] == {
         "commit": options.project.commit,
+        "comparison_commit": options.project.comparison_commit,
         "agent_user": "1000",
     }
     from harbor.models.task.config import TaskConfig
@@ -796,3 +798,57 @@ def test_acquisition_refuses_before_publishing_oversized_tree(
     with pytest.raises((ValueError, generator.GeneratorError)):
         acquire_fixture(tmp_path, monkeypatch, project_repository)
     assert not (tmp_path / "acquired" / "repository").exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "clean",
+        "no-comparison",
+        "missing-comparison",
+        "missing-comparison-content",
+        "staged-index",
+    ],
+)
+def test_world_checkout_checks_comparison_and_staged_index(
+    tmp_path, project_repository, change
+):
+    """The real probe refuses missing comparison objects and a staged-only change."""
+    import subprocess
+
+    from ge_core.plugins.skill2env.project import WORLD_PROBE_SCRIPT
+
+    repo, comparison, target = project_repository
+    git(repo, "checkout", "--detach", target)
+    git(repo, "update-ref", "refs/skill2env/comparison", comparison)
+    if change == "missing-comparison":
+        git(repo, "update-ref", "-d", "refs/skill2env/comparison")
+        (repo / ".git/objects" / comparison[:2] / comparison[2:]).unlink()
+    if change == "missing-comparison-content":
+        blob = git(repo, "rev-parse", f"{comparison}:review.py")
+        (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    if change == "staged-index":
+        blob = subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+            input="staged_only = True\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        git(repo, "update-index", "--cacheinfo", f"100644,{blob},review.py")
+        assert (repo / "review.py").read_text() == "original = False\n"
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            WORLD_PROBE_SCRIPT.replace("/workspace/project", str(repo)),
+            "project-world-probe",
+            target,
+            "" if change == "no-comparison" else comparison,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is (change in {"clean", "no-comparison"}), (
+        result.stderr
+    )

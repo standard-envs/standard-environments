@@ -482,6 +482,9 @@ async def validate_candidates(
                     root,
                     project_evidence["project"]["commit"],
                     work_dir / "audit" / str(variant),
+                    comparison_commit=project_evidence["project"].get(
+                        "comparison_commit"
+                    ),
                 )
                 config = TaskConfig.model_validate_toml(
                     (root / "task.toml").read_text()
@@ -490,6 +493,9 @@ async def validate_candidates(
                 _write_config(root, config)
                 world_probe = {
                     "commit": project_evidence["project"]["commit"],
+                    "comparison_commit": project_evidence["project"].get(
+                        "comparison_commit"
+                    ),
                     "agent_user": agent_user,
                 }
             report = None
