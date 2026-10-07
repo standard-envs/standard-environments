@@ -34,11 +34,76 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Past this nesting, input or result length, indenting costs more than it helps: the text stays raw. */
+const MAX_JSON_DEPTH = 64;
+const MAX_JSON_INPUT_CHARS = 1024 * 1024;
+const MAX_INDENTED_CHARS = 8 * 1024 * 1024;
+
+/** Valid JSON text indented by two spaces: strings are decoded as `JSON.stringify` shows them,
+ * every other token is kept as written. Throws a RangeError past either limit above. */
+function indentJson(text: string): string {
+  const out: string[] = [];
+  let pending: string[] = [];
+  let depth = 0;
+  let size = 0;
+  /** Appends *parts* to the result, refusing one that outgrows the length limit; small
+   * pieces are joined in batches so the pieces held at once stay few (Codex, PR 772). */
+  const emit = (...parts: string[]) => {
+    for (const part of parts) size += part.length;
+    if (size > MAX_INDENTED_CHARS) throw new RangeError("indented JSON is too long");
+    pending.push(...parts);
+    if (pending.length >= 4096) {
+      out.push(pending.join(""));
+      pending = [];
+    }
+  };
+  /** A line break indented to the current depth. */
+  const line = () => `\n${"  ".repeat(depth)}`;
+  /** The index of the first character at or after *from* that is not white space. */
+  const skipSpace = (from: number) => {
+    let at = from;
+    while (/\s/.test(text[at] ?? "")) at += 1;
+    return at;
+  };
+  for (let at = skipSpace(0); at < text.length; at = skipSpace(at + 1)) {
+    const char = text[at];
+    if (char === '"') {
+      let end = at + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      emit(JSON.stringify(JSON.parse(text.slice(at, end + 1))));
+      at = end;
+    } else if (char === "{" || char === "[") {
+      const next = skipSpace(at + 1);
+      if (text[next] === "}" || text[next] === "]") {
+        emit(char, text[next]);
+        at = next;
+      } else {
+        depth += 1;
+        if (depth > MAX_JSON_DEPTH) throw new RangeError("JSON is nested too deeply");
+        emit(char, line());
+      }
+    } else if (char === "}" || char === "]") {
+      depth -= 1;
+      emit(line(), char);
+    } else if (char === ",") {
+      emit(char, line());
+    } else if (char === ":") {
+      emit(": ");
+    } else {
+      emit(char);
+    }
+  }
+  return out.join("") + pending.join("");
+}
+
 /** JSON reads better indented; anything that does not parse stays as written. */
 export function readable(text: string, mediaType: string, truncated: boolean): string {
-  if (truncated || mediaType !== "application/json") return text;
+  if (truncated || mediaType !== "application/json" || text.length > MAX_JSON_INPUT_CHARS) {
+    return text;
+  }
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    JSON.parse(text);
+    return indentJson(text);
   } catch {
     return text;
   }
@@ -304,7 +369,8 @@ export function RunFolder({
     <div className="flex items-center gap-2 px-3 py-2.5">
       <h3 className="section-label">run folder</h3>
       <div className="flex-1" />
-      {populated ? (
+      {/* Offered before the folder is opened; hidden only once it is known empty. */}
+      {populated || !root || root.truncated ? (
         <Download
           label="download folder"
           fetchFile={() => fetchRunFolderDownload(trialId)}

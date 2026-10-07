@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ MAX_DETAILS_BYTES = 8 * 1024 * 1024
 MAX_COMPANION_BYTES = 2 * 1024 * 1024
 
 MAX_CHECK_NAME_CHARS = 120
+#: A score map's rationale is stored on every criterion, so their number is capped.
+MAX_SCORE_MAP_ENTRIES = 200
 
 Converter = Callable[[object, Mapping[str, Any] | None], dict[str, Any]]
 
@@ -196,6 +199,96 @@ def _check_list(fields: CheckListFields) -> Converter:
     return convert
 
 
+def _finite(value: object, field: str) -> float:
+    """*value* as a finite float; anything else, a number too large included, is
+    refused as invalid details, since ingest catches no other error."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidVerifierDetails(f"{field!r} must be numeric")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise InvalidVerifierDetails(f"{field!r} is out of range") from None
+    if not math.isfinite(number):
+        raise InvalidVerifierDetails(f"{field!r} must be finite")
+    return number
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreMapFields:
+    """Which fields of a grader's object carry its named scores and its total."""
+
+    #: A mapping of criterion name to a bool or a score in [0, 1].
+    scores: str
+    #: The grader's own total, kept even where it is not the criteria's mean.
+    score: str
+    #: One rationale the grader gave for all its scores.
+    reasoning: str | None = None
+    judge_agent: str | None = None
+    judge_model: str | None = None
+    dimension: str = "reward"
+
+
+def _score_map(fields: ScoreMapFields) -> Converter:
+    """A converter for any JSON object holding a map of named scores (`fields`)."""
+
+    def named(document: Mapping[str, Any], field: str | None) -> str | None:
+        """The document's text at *field*, or None when unnamed or blank."""
+        return _text(document.get(field)) if field else None
+
+    def convert(
+        document: object, _companion: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        """The grader's object as one RewardKit-shaped dimension."""
+        document = _object(document)
+        scores = document.get(fields.scores)
+        if not isinstance(scores, Mapping):
+            raise InvalidVerifierDetails(f"{fields.scores!r} must be an object")
+        if len(scores) > MAX_SCORE_MAP_ENTRIES:
+            raise InvalidVerifierDetails(f"{fields.scores!r} holds too many scores")
+        total = _finite(document.get(fields.score), fields.score)
+        reasoning = named(document, fields.reasoning)
+        # The note is copied to every criterion and ingest scrubs each copy in full,
+        # so the copies together may not outgrow the cap on the file itself.
+        if reasoning and len(reasoning) * len(scores) > MAX_DETAILS_BYTES:
+            raise InvalidVerifierDetails(f"{fields.reasoning!r} is too long to copy")
+        criteria: list[dict[str, Any]] = []
+        for name, value in scores.items():
+            # The name is the criterion's stored id, so it is refused, not cut.
+            if _text(name) is None or len(name) > MAX_CHECK_NAME_CHARS:
+                raise InvalidVerifierDetails("a score needs a short string name")
+            verdict = _verdict(value)
+            criteria.append(
+                {
+                    "id": name,
+                    "name": name,
+                    "value": verdict,
+                    "weight": 1.0,
+                    "raw": f"{verdict:g}",
+                    "reasoning": reasoning,
+                }
+            )
+        judge = {
+            "agent": named(document, fields.judge_agent),
+            "model": named(document, fields.judge_model),
+        }
+        detail: dict[str, Any] = {
+            "score": total,
+            "kind": "llm" if any(judge.values()) else "programmatic",
+            "criteria": criteria,
+        }
+        if any(judge.values()):
+            detail["judge"] = judge
+        # Review (Codex, PR 772): this note is not stored, as for every row here: ingest
+        # keeps criterion rows only. It must stay off a made-up criterion, since
+        # `classify_score_reason` labels an unjudged zero from `criteria == []` and
+        # this note. The grader's file stays readable in the run folder.
+        if reasoning and not criteria:
+            detail["note"] = reasoning
+        return {fields.dimension: detail}
+
+    return convert
+
+
 #: Order is precedence: the first file present in a verifier directory is read.
 VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
     VerifierDetailFormat("reward-details.json", None, _rewardkit),
@@ -208,6 +301,19 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
         _check_list(
             CheckListFields(
                 name="type", passed="passed", excluded="excluded", detail="params"
+            )
+        ),
+    ),
+    VerifierDetailFormat(
+        "grading_details.json",
+        None,
+        _score_map(
+            ScoreMapFields(
+                scores="breakdown",
+                score="score",
+                reasoning="notes",
+                judge_agent="judge",
+                judge_model="judge_model",
             )
         ),
     ),
@@ -291,6 +397,7 @@ __all__ = [
     "VERIFIER_DETAIL_FORMATS",
     "CheckListFields",
     "InvalidVerifierDetails",
+    "ScoreMapFields",
     "VerifierDetailFormat",
     "collect_verifier_details",
     "detail_format",

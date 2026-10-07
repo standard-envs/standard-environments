@@ -95,6 +95,40 @@ it("indents whole JSON and leaves a truncated tail as written", () => {
   expect(readable("{not json", "application/json", false)).toBe("{not json");
 });
 
+it("indents JSON without changing a number it cannot hold", () => {
+  // A nanosecond timestamp is past 2^53: parsing it as a number shows another value.
+  const text = '{"at":1759865432123456789,"n":9007199254740993,"f":1.0,"e":[],"o":{},"s":"a\\u00e9 {,:}"}';
+  expect(readable(text, "application/json", false)).toBe(
+    [
+      "{",
+      '  "at": 1759865432123456789,',
+      '  "n": 9007199254740993,',
+      '  "f": 1.0,',
+      '  "e": [],',
+      '  "o": {},',
+      '  "s": "aé {,:}"',
+      "}",
+    ].join("\n"),
+  );
+  expect(readable("[1, [2, 3]]", "application/json", false)).toBe(
+    "[\n  1,\n  [\n    2,\n    3\n  ]\n]",
+  );
+});
+
+it("leaves JSON as written when indenting it would blow up", () => {
+  // Indentation grows with depth at every delimiter: 1,000 levels is millions of spaces.
+  const deep = `${"[".repeat(1_000)}1${"]".repeat(1_000)}`;
+  expect(readable(deep, "application/json", false)).toBe(deep);
+  // Within the depth limit, many short items on deep lines still outgrow the size limit.
+  const wide = `${"[".repeat(64)}${Array(100_000).fill("1").join(",")}${"]".repeat(64)}`;
+  expect(readable(wide, "application/json", false)).toBe(wide);
+  // Text past the input limit is never tokenised, however small its indented form.
+  const flat = `[${Array(600_000).fill("0").join(",")}]`;
+  expect(readable(flat, "application/json", false)).toBe(flat);
+  const fine = `${"[".repeat(64)}1${"]".repeat(64)}`;
+  expect(readable(fine, "application/json", false)).not.toBe(fine);
+});
+
 it("fetches one directory at a time, only when it is expanded", async () => {
   const user = userEvent.setup();
   const fetchSpy = renderFolder(folder);
@@ -138,6 +172,8 @@ it("reads nothing until the folder is opened", async () => {
   const fetchSpy = renderFolder(folder, false);
 
   expect(fetchSpy).not.toHaveBeenCalled();
+  // The whole package is one click away before the folder is opened.
+  expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "show run folder" }));
 
   expect(await screen.findByText("result.json")).toBeInTheDocument();
@@ -185,4 +221,6 @@ it("never calls a cut root listing an empty folder", async () => {
     await screen.findByText(/holds more files than are listed/),
   ).toBeInTheDocument();
   expect(screen.queryByText("This run left no retained files.")).toBeNull();
+  // A cut listing is no proof the folder is empty, so the archive stays on offer.
+  expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
 });
