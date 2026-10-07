@@ -146,6 +146,18 @@ def _operator_selectable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
+    """The failed current slots an operator retry replaces. Retry-state counts and
+    prices this same set, so the panel never offers a run the retry would skip."""
+    if group.cancel_requested_at is not None:
+        return sa.false()  # a cancelled group retries nothing, finished trials included
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        _operator_selectable_clause(),
+    )
+
+
 LineageCursor = tuple[int, int, int, int]
 
 
@@ -511,7 +523,7 @@ async def read_run_group_operator_retry_state(
         _retained_retryable_clause(),
         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
     )
-    retryable = sa.and_(uncancelled, _operator_selectable_clause())
+    retryable = _operator_retry_candidates(group)
     row = (
         await session.execute(
             sa.select(
@@ -544,12 +556,7 @@ async def read_run_group_operator_retry_state(
                 JobSubmission,
                 JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
             )
-            .where(
-                RunGroupAttemptExecution.group_id == group_id,
-                retryable,
-                # The retry skips a source that holds a trial (`retained_trials`).
-                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
-            )
+            .where(RunGroupAttemptExecution.group_id == group_id, retryable)
             .group_by(JobSubmission.job_id)
         )
     }
@@ -1082,6 +1089,41 @@ def _build_frozen_grading_replacement(
     )
 
 
+_REPLACEMENT_SOURCE_LOADS = (
+    selectinload(JobSubmission.env),
+    selectinload(JobSubmission.credentials),
+    selectinload(JobSubmission.sandbox_images),
+    selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
+    selectinload(JobSubmission.gateway_route),
+)
+
+
+async def _agent_run_source(
+    session: AsyncSession, slot: RunGroupAttemptSlot, grading: JobSubmission
+) -> tuple[JobSubmission, int]:
+    """The run in this slot's lineage whose agent output *grading* regraded, with its
+    attempt number: the config an operator's rerun of a grading-only job clones."""
+    row = (
+        await session.execute(
+            sa.select(JobSubmission, RunGroupAttemptExecution.attempt_number)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.slot_id == slot.slot_id,
+                JobSubmission.job_id == grading.source_agent_job_id,
+                JobSubmission.purged_at.is_(None),
+            )
+            .options(*_REPLACEMENT_SOURCE_LOADS)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise RunGroupRefused("the run that executed the agent is no longer retained")
+    return row[0], row[1]
+
+
 def _execution_read(
     row: RunGroupAttemptExecution, current: RunGroupAttemptCurrentExecution
 ) -> AttemptExecutionRead:
@@ -1212,13 +1254,7 @@ async def _create_run_group_attempt_replacement(
     source = await session.scalar(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == current.job_id)
-        .options(
-            selectinload(JobSubmission.env),
-            selectinload(JobSubmission.credentials),
-            selectinload(JobSubmission.sandbox_images),
-            selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
-            selectinload(JobSubmission.gateway_route),
-        )
+        .options(*_REPLACEMENT_SOURCE_LOADS)
         .with_for_update(of=JobSubmission)
         .execution_options(populate_existing=True)
     )
@@ -1241,6 +1277,12 @@ async def _create_run_group_attempt_replacement(
         if operator_request_id is None
         else _operator_retry_classification(source)
     )
+    source_attempt_number = current.attempt_number
+    if operator_request_id is not None and _is_grading_replacement(
+        source.harbor_job_config
+    ):
+        # An operator's retry reruns the agent; a grading-only job has none to clone.
+        source, source_attempt_number = await _agent_run_source(session, slot, source)
     # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
     # already absolute (retained + extra at request time, below).
     absolute_ceiling_usd = spend_ceiling_usd
@@ -1284,7 +1326,8 @@ async def _create_run_group_attempt_replacement(
     )
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
-    grader_regrade = _is_grader_regrade(source)
+    # The automatic scheduler regrades a grader-stage failure; an operator reruns it.
+    grader_regrade = operator_request_id is None and _is_grader_regrade(source)
     if source.gateway_route is not None:
         if grader_regrade:
             # 182: a self-hosted alias couples agent and judge model in one
@@ -1339,7 +1382,7 @@ async def _create_run_group_attempt_replacement(
         else _build_frozen_replacement(
             source,
             slot,
-            current.attempt_number,
+            source_attempt_number,
             gateway_route_lifecycle,
             credentials,
             max_budget_usd=await run_spend_cap_usd(
@@ -1605,9 +1648,7 @@ async def retry_run_group_failures(
                     .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
                     .where(
                         RunGroupAttemptSlot.group_id == group_id,
-                        JobSubmission.status == RunStatus.FAILED,
-                        JobSubmission.cancel_requested_at.is_(None),
-                        _operator_selectable_clause(),
+                        _operator_retry_candidates(group),
                     )
                     .order_by(
                         RunGroupAttemptSlot.task_id,
@@ -1651,12 +1692,6 @@ async def retry_run_group_failures(
         for reason in sorted(reason_codes, key=lambda reason: reason.value)
     )
     await session.flush()
-    source_job_ids = tuple(rows_by_source)
-    retained_trial_jobs = set(
-        await session.scalars(
-            sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
-        )
-    )
     absolute_spend_ceiling = (
         await _retained_group_spend(session, group_id)
     ) + spend_ceiling_usd
@@ -1665,9 +1700,6 @@ async def retry_run_group_failures(
     skipped_reasons: Counter[str] = Counter()
     remaining = max_replacements
     for source_job_id, source_rows in rows_by_source.items():
-        if source_job_id in retained_trial_jobs:
-            skipped_reasons["retained_trials"] += len(source_rows)
-            continue
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue

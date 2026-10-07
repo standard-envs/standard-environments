@@ -2027,11 +2027,28 @@ async def test_the_estimate_funds_every_slot_when_the_split_is_not_exact(
     assert retried.json()["created_count"] == 3
 
 
-async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
+def _void_grading_trial(job_id: UUID, task) -> Trial:
+    """The trial row a run keeps when its agent finished and its grader failed."""
+    return Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=f"retained-void-{job_id}",
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="GraderTransportError",
+        harbor_payload={},
+    )
+
+
+async def test_an_operator_retry_reruns_a_source_that_already_holds_a_trial(
     client, session, users
 ) -> None:
-    """A retained `Trial` row (what ingest writes) keeps its source from being rerun;
-    an unlisted refusal is one fixed code, never the refusal's own text."""
+    """A grading failure keeps its void `Trial`; the operator's retry still reruns
+    the agent, and retry-state counts and prices exactly what that retry replaces."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -2043,34 +2060,23 @@ async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
     source_id = UUID(created.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
     assert source is not None
+    # The worker's terminal failure writer stores a grading failure this way.
     source.status = RunStatus.FAILED
     source.terminal_status = RunStatus.FAILED
-    source.failure_stage = "agent"
-    source.failure_reason = "image_publish_failed"
+    source.failure_stage = "grader"
+    source.failure_reason = "grader_transport"
     source.failure_retryable = False
     source.estimated_usd = 6.0
     session.add(Job(job_id=source_id, harbor_payload={}))
-    session.add(
-        Trial(
-            trial_id=uuid4(),
-            job_id=source_id,
-            trial_name="retained-success",
-            task_id=tasks[0].task_id,
-            task_name=tasks[0].name,
-            task_digest=tasks[0].digest,
-            agent_name="nop",
-            submitted_by=USER,
-            credential_source=CredentialSource.UNKNOWN,
-            harbor_payload={},
-        )
-    )
+    retained = _void_grading_trial(source_id, tasks[0])
+    session.add(retained)
     await session.flush()
 
-    # PR 452 Codex: the retry skips this source, so the estimate must not price it.
     state = await client.get(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
-    assert Decimal(state.json()["retryable_estimated_usd"]) == 0
+    assert state.json()["retryable_count"] == 4
+    assert Decimal(state.json()["retryable_estimated_usd"]) == 6
 
     response = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -2083,8 +2089,153 @@ async def test_an_operator_retry_names_a_source_that_already_holds_a_trial(
     )
 
     assert response.status_code == 202, response.text
-    assert response.json()["created_count"] == 0
-    assert response.json()["skipped_reasons"] == {"retained_trials": 4}
+    assert response.json()["affected_count"] == 4
+    assert response.json()["created_count"] == 4
+    assert response.json()["skipped_reasons"] == {}
+    replacements = list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id.in_(
+                    [UUID(job_id) for job_id in response.json()["replacement_job_ids"]]
+                )
+            )
+        )
+    )
+    assert len(replacements) == 4
+    assert all(len(job.harbor_job_config["agents"]) == 1 for job in replacements)
+    kept = await session.get(Trial, retained.trial_id)
+    assert kept is not None and kept.job_id == source_id
+
+
+async def test_an_operator_retry_reruns_grading_and_launch_failures_alike(
+    client, session, users
+) -> None:
+    """Seven runs failed at grading and hold a trial, two never launched: retry-state
+    offers all nine at nine estimates, and one retry replaces all nine."""
+    dataset_id, tasks = await _benchmark(session, count=9)
+    request = _request(dataset_id, tasks, key="operator-retry-seven-and-two")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    children = created.json()["children"]
+    assert len(children) == 9
+    for index, child in enumerate(children):
+        source_id = UUID(child["job_id"])
+        source = await session.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_retryable = False
+        source.estimated_usd = 0.5
+        if index < 7:
+            # `_record_terminal_failure`: the agent's trial exists, its grade does not.
+            source.failure_stage = "grader"
+            source.failure_reason = "grader_transport"
+            session.add(Job(job_id=source_id, harbor_payload={}))
+            session.add(_void_grading_trial(source_id, tasks[index]))
+        else:
+            # `fail_unstarted_launch` on a missing local image.
+            source.failure_stage = "agent"
+            source.failure_reason = "environment_image_unavailable"
+    await session.flush()
+
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["retryable_count"] == 9
+    assert Decimal(state.json()["retryable_estimated_usd"]) == Decimal("4.5")
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-seven-and-two-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 9
+    assert response.json()["created_count"] == 9
+    assert response.json()["skipped_reasons"] == {}
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 7
+
+
+@pytest.mark.parametrize("agent_run_purged", [False, True])
+async def test_an_operator_retry_of_a_grading_only_job_reruns_the_agent(
+    client, session, users, agent_run_purged
+) -> None:
+    """A grading-only job has no agent to clone, so its rerun takes the config of the
+    run whose output it graded; without that run the retry creates nothing."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="operator-rerun-of-a-regrade")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "0"}
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    agent_run_id = UUID(created.json()["children"][0]["job_id"])
+    agent_run = await session.get(JobSubmission, agent_run_id)
+    assert agent_run is not None
+    agents = agent_run.harbor_job_config["agents"]
+    agent_run.status = RunStatus.FAILED
+    agent_run.failure_stage = "grader"
+    agent_run.failure_reason = "capacity_unavailable"
+    agent_run.failure_retryable = True
+    agent_run.retained_output_ref = "cas:" + "a" * 64
+    scheduled = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert scheduled.created == 1
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None
+    grading = await session.get(JobSubmission, current.job_id)
+    assert grading is not None and "agents" not in grading.harbor_job_config
+    grading.status = RunStatus.FAILED
+    grading.terminal_status = RunStatus.FAILED
+    grading.failure_stage = "grader"
+    grading.failure_reason = "grader_transport"
+    grading.failure_retryable = False
+    await session.flush()
+    if agent_run_purged:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == agent_run_id)
+            .values(purged_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-rerun-of-a-regrade-1",
+            "max_replacements": 256,
+            "spend_ceiling_usd": "100.00",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 1
+    if agent_run_purged:
+        assert response.json()["created_count"] == 0
+        assert response.json()["skipped_reasons"] == {"refused": 1}
+        return
+    assert response.json()["created_count"] == 1
+    rerun = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert rerun is not None
+    assert rerun.harbor_job_config["agents"] == agents
+    assert "source_jobs" not in rerun.harbor_job_config
+    assert rerun.source_agent_job_id is None
+    assert rerun.retained_output_ref is None
 
 
 def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:

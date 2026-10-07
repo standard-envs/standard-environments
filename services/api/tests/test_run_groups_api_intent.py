@@ -702,14 +702,14 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
 
 
 @pytest.mark.parametrize("automatic_budget", [0, 1])
-@pytest.mark.parametrize("grader_regrade", [False, True])
+@pytest.mark.parametrize("grader_stage", [False, True])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     client,
     api_app,
     session,
     users,
     automatic_budget,
-    grader_regrade,
+    grader_stage,
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
@@ -734,20 +734,12 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
         JobCredential(role=CredentialRole.JUDGE, credential_id=original_id)
     )
     source.status = RunStatus.FAILED
-    source.failure_stage = "grader" if grader_regrade else "agent"
+    source.failure_stage = "grader" if grader_stage else "agent"
     source.failure_reason = (
-        "capacity_unavailable" if grader_regrade else "runner_transport"
+        "capacity_unavailable" if grader_stage else "runner_transport"
     )
-    if grader_regrade:
+    if grader_stage:
         source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source_id}"
-        unused_agent = _oauth_credential(label="Unused revoked agent", revoked=True)
-        session.add(unused_agent)
-        await session.flush()
-        source.credentials.append(
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=unused_agent.credential_id
-            )
-        )
     source.failure_retryable = True
     automatic = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
@@ -805,7 +797,7 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                         "idempotency_key": "same-credential-recovery",
                         "reason_codes": [
                             "capacity_unavailable"
-                            if grader_regrade
+                            if grader_stage
                             else "sandbox_startup_loss"
                         ],
                         "max_replacements": 1,
@@ -864,14 +856,9 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                     ).all()
                     assert bindings == [(CredentialRole.JUDGE, original_id)]
                     replacement = await session.get(JobSubmission, replacement_id)
-                    if grader_regrade:
-                        assert "agents" not in replacement.harbor_job_config
-                        assert (
-                            replacement.harbor_job_config["source_jobs"][0]["action"]
-                            == "regrade"
-                        )
-                    else:
-                        assert replacement.harbor_job_config["agents"]
+                    # An operator's retry reruns the agent, retained output or not.
+                    assert replacement.harbor_job_config["agents"]
+                    assert "source_jobs" not in replacement.harbor_job_config
                     replay = await client.post(
                         f"/run-groups/{group_id}/retry",
                         json=retry_request,

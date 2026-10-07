@@ -413,6 +413,10 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     source.failure_retryable = False
     await session.flush()
 
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert state.json()["retryable_count"] == 0
     retried = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -424,8 +428,10 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     )
 
     assert retried.status_code == 202, retried.text
+    # Retry-state offers none of a cancelled group's runs, so the retry selects none.
+    assert retried.json()["affected_count"] == 0
     assert retried.json()["created_count"] == 0
-    assert retried.json()["skipped_reasons"] == {"refused": 4}
+    assert retried.json()["skipped_reasons"] == {}
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
     )
