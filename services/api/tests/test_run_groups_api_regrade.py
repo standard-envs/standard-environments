@@ -500,3 +500,33 @@ async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_tr
     state = await _state(client, group_id)
 
     assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_one_press_regrades_two_slots_of_the_same_task(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """Two single-slot runs of one task both failed at grading: one Regrade queues
+    both, because a regrade a slot already holds is not the task's one active run."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-same-task",
+        n_attempts=2,
+        archive=stored_bundle,
+    )
+    _fail(jobs[0], stage="agent", reason="runner_transport")
+    await session.flush()
+    rerun = await _regrade(client, group_id, "regrade-same-task-rerun", action="rerun")
+    assert rerun.json()["created_count"] == 2, rerun.text
+    for job_id in rerun.json()["replacement_job_ids"]:
+        replacement = await session.get(JobSubmission, UUID(job_id))
+        _fail(replacement, stage="grader", reason="grader_transport")
+        _keep_trial(session, replacement, tasks[0], tmp_path)
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 2
+    response = await _regrade(client, group_id, "regrade-same-task-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 2, response.text

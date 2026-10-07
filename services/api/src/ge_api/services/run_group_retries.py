@@ -1253,6 +1253,10 @@ async def _trial_regrade_job(
             raise RunGroupRefused(
                 "a regrade of this run's trial is already queued or running"
             )
+        # Review note: the task-wide active-job gate inside does not block a second
+        # slot of the same task. `active_task_job` ignores a job that backs a run-group
+        # execution, and each regrade is registered on its slot before the next call
+        # (test_one_press_regrades_two_slots_of_the_same_task).
         return await retry_grading_job(
             session,
             trial_id,
