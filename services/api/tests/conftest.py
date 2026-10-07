@@ -39,6 +39,37 @@ def _ready_local_docker(monkeypatch) -> None:
     monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
 
 
+@pytest.fixture
+def give_compaction_setting(monkeypatch):
+    """A function that puts a compaction setting on one registry row, entered the
+    way a real row enters one: its `compaction` field, beside the channel."""
+    from dataclasses import replace
+
+    from ge_core.harbor import provider_support
+    from ge_core.harbor.compaction import CompactionSetting
+
+    def give(harness: str, **fields) -> None:
+        """Replace *harness*'s row with one that states a compaction setting."""
+        row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT[harness]
+        setting = CompactionSetting(
+            **(fields or {"env": {"FIXTURE_COMPACT_AT": "{compact_at}"}})
+        )
+        monkeypatch.setitem(
+            provider_support.PINNED_HARNESS_PROVIDER_SUPPORT,
+            harness,
+            replace(row, compaction=setting),
+        )
+
+    return give
+
+
+@pytest.fixture
+def compacting_goose(give_compaction_setting) -> str:
+    """Goose with a compaction setting on its registry row."""
+    give_compaction_setting("goose")
+    return "goose"
+
+
 def fake_live_catalog_service(**slugs_by_provider: list):
     """Hermetic live catalogs by provider id (191): CI has no keys. An entry is
     a slug, or `(slug, efforts)`; stored CLI lists use `seed_cli_listing`."""

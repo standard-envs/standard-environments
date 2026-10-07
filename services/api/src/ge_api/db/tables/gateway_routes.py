@@ -103,6 +103,11 @@ class JobGatewayRoute(Base):
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The self-hosted model's context window as its server ran it at submission.
     model_context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    #: Whether this run's agents were told to compact against that window; false
+    #: for every route that sent no compaction setting, older ones included.
+    compaction: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: The self-hosted model's reasoning facts, frozen with its quantization.
     model_supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
     model_default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)

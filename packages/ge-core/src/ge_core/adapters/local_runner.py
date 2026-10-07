@@ -54,6 +54,7 @@ from harbor.environments.docker.utils import default_docker_platform
 
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
@@ -850,6 +851,7 @@ class LocalHarborRunner:
         Harbor's persisted config, scrubber, or downstream consumer.
         """
         agent_kwargs: dict[str, Any] = {}
+        per_agent: dict[str, dict[str, Any]] = {}
         if spec.gateway_runtime is not None:
             if spec.credential is not None:
                 raise UnsafeModelRoute(
@@ -866,6 +868,7 @@ class LocalHarborRunner:
                     base_url=spec.gateway_runtime.base_url,
                     gateway_model=gateway_model,
                 )
+                per_agent = self._compaction_values(spec, channel, gateway_model)
         elif spec.litellm_key:
             platform_env = {
                 "OPENAI_API_KEY": spec.litellm_key,
@@ -917,10 +920,44 @@ class LocalHarborRunner:
             verifier_unset = spec.judge_credential.unset
         return (
             RoleCredentialChannel(
-                env=agent_env, unset=agent_unset, kwargs=agent_kwargs
+                env=agent_env,
+                unset=agent_unset,
+                kwargs=agent_kwargs,
+                per_agent=per_agent,
             ),
             RoleCredentialChannel(env=verifier_env, unset=verifier_unset),
         )
+
+    @staticmethod
+    def _compaction_values(
+        spec: JobSpec, channel: GatewayChannel, gateway_model: str
+    ) -> dict[str, dict[str, Any]]:
+        """Each agent entry's own compaction env and kwargs, filled from the frozen
+        ``gateway_compaction`` settings; none when the runtime carries no window."""
+        runtime = spec.gateway_runtime
+        frozen = spec.harbor_job_config.get("gateway_compaction")
+        if runtime is None or runtime.context_length is None or frozen is None:
+            return {}
+        if not isinstance(frozen, dict):
+            raise UnsafeModelRoute("frozen gateway compaction is not a mapping")
+        values: dict[str, dict[str, Any]] = {}
+        for name, setting in frozen.items():
+            if not isinstance(setting, dict):
+                raise UnsafeModelRoute(
+                    f"frozen gateway compaction for {name} is invalid"
+                )
+            try:
+                env, kwargs = CompactionSetting.from_mapping(setting).filled(
+                    runtime.context_length,
+                    base_url=channel.endpoint(runtime.base_url),
+                    gateway_model=gateway_model,
+                )
+            except (TypeError, ValueError) as exc:
+                raise UnsafeModelRoute(
+                    f"frozen gateway compaction for {name} is invalid: {exc}"
+                ) from exc
+            values[name] = {"env": env, "kwargs": kwargs}
+        return values
 
     @staticmethod
     def _gateway_delivery(spec: JobSpec) -> tuple[GatewayChannel | None, str | None]:

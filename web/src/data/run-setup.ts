@@ -17,6 +17,7 @@ import {
   agentUsesGatewayRoute,
   gatewayModelId,
 } from "@/lib/harness-routing";
+import { offersCompaction } from "@/lib/launch-options";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -171,6 +172,9 @@ export interface RunLaunchRequest {
   gateway?: "litellm";
   /** An explicit continuation pick; absent takes the task's default. */
   continueUntilBudget?: boolean;
+  /** Harness -> false for each card that offers the compaction switch and has
+   *  it off; a card left out is on. */
+  compaction?: Readonly<Record<string, false>>;
 }
 
 type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;
@@ -286,6 +290,14 @@ export function configuredRunRequest({
     judgeModel,
     judgeEffort,
   );
+  // Each card's switch stands alone; only a card that offers it can be off.
+  const compactionOff: Record<string, false> = Object.fromEntries(
+    selectedTargets.flatMap((target, index) =>
+      target.compaction === false && offersCompaction(selectedAgents[index], target)
+        ? [[target.harness, false as const]]
+        : [],
+    ),
+  );
   return gatewayRouted
     ? {
         selection: selectedTargets,
@@ -295,6 +307,9 @@ export function configuredRunRequest({
         sandbox: sandboxProvider,
         ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         gateway: "litellm",
+        ...(Object.keys(compactionOff).length > 0
+          ? { compaction: compactionOff }
+          : {}),
       }
     : routed
       ? {
