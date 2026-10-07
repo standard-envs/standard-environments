@@ -234,6 +234,47 @@ describe("StudioLoadForm submit", () => {
     });
   });
 
+  it("follows a refreshed report for the same model, but never over an unsent edit", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    const base = model();
+    const reporting = (kv: string, contextLength = 40553) =>
+      model({
+        loadOptions: {
+          ...base.loadOptions!,
+          contextLength,
+          settings: { cache_type_kv: kv, speculative_type: "auto" },
+        },
+      });
+    const form = (reported: EndpointModel) => (
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={reported}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />
+    );
+    const { rerender } = render(form(reporting("q8_0")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q8_0");
+
+    // The model was reloaded in Studio's own screen and the endpoint refreshed.
+    rerender(form(reporting("q4_0", 32768)));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q4_0");
+    expect(screen.getByLabelText(/context length/i)).toHaveValue(32768);
+
+    // What the owner is typing is theirs until they send it.
+    fireEvent.change(screen.getByLabelText(/kv cache type/i), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("f16");
+
+    // Once sent, the next report is the truth again, e.g. a value the server normalized.
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    rerender(form(reporting("f16_normalized")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("f16_normalized");
+  });
+
   it("labels the button Reload when the model is already loaded", () => {
     render(
       <StudioLoadForm
