@@ -11,15 +11,15 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-10-03T00:57:05Z"
+timestamp: "2026-10-07T11:55:37Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/model_providers.py"
 verified:
-  by: "claude/self-hosted-reasoning"
-  at: "2026-10-06T20:36:46Z"
-  details: "Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; the launcher still renders a self-hosted target's fields from the model's sampling_fields, which now may include reasoning. Earlier: Attestation only (sampling save button, 2026-10-06): one warning's wording; no claim in this note moves. Earlier: Attestation only (round completion spend limit, 2026-10-06): one function renamed, behaviour unchanged. Earlier: Self-hosted sampling (2026-10-04): the launch-options passage names the sampling kwargs group the runner splits off, and that the launcher's sampling fields come from the model."
-  method: "Attestation only (self-hosted reasoning, 2026-10-06): read the sentence on sampling_fields against agent-selector.tsx, where only a type widened; the body was not otherwise re-read. Earlier: Attestation only (sampling save button, 2026-10-06): harness-routing.ts changes the wording of the launch warning for an unsaved sampling edit; read this note's sentence on where the launcher's sampling fields come from (the model's sampling_fields): it does not quote the warning, so no claim moves. Earlier: Attestation only (round completion spend limit, 2026-10-06): services/agents.py makes _gateway_selection_id public as gateway_selection_id with the same body, so round completion can name a gateway target the way the roster does; read the sentence on OpenRouter's bare selection ids and the gateway_models paragraphs against the function: no claim moves. Earlier: Self-hosted sampling (2026-10-04): read against adapters/local_runner.py _render_config, harbor/sampling_kwargs.py, harbor/custom_agents.py run_sampling_fields and web components/agent-selector.tsx (the model-sampling launch step). Earlier: Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: OKF sweep (2026-10-02): read the routing, direct-API catalog, self-hosted route and harness versions passages against harness-routing.ts, model_catalogs.py, provider_http_catalogs.py, model_providers.py, routers/settings.py, models/self_hosted.py, harness_registry.py and harness_releases.py. Earlier: agy review fixes (2026-10-02): launch_options_for marks a bound efforts option required from the row's effort_required, so only agy's base is held to a tier; read against launch_options.launch_options_for and model_providers (the agy row's effort_required)."
+  by: "claude/agent-compaction-switch"
+  at: "2026-10-07T11:55:37Z"
+  details: "Compaction switch (2026-10-07): per-agent compaction settings, sent only as each agent's own setting and never as a context size. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; the launcher still renders a self-hosted target's fields from the model's sampling_fields, which now may include reasoning. Earlier: Attestation only (sampling save button, 2026-10-06): one warning's wording; no claim in this note moves. Earlier: Attestation only (round completion spend limit, 2026-10-06): one function renamed, behaviour unchanged. Earlier: Self-hosted sampling (2026-10-04): the launch-options passage names the sampling kwargs group the runner splits off, and that the launcher's sampling fields come from the model."
+  method: "Compaction switch (2026-10-07): read this note's compaction text against ge_core/harbor/compaction.py, the nine registry rows, jobs.py, local_runner.py, harbor_process.py and evaluation_config.py at this branch's head; the rest of the body was not re-read. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): read the sentence on sampling_fields against agent-selector.tsx, where only a type widened; the body was not otherwise re-read. Earlier: Attestation only (sampling save button, 2026-10-06): harness-routing.ts changes the wording of the launch warning for an unsaved sampling edit; read this note's sentence on where the launcher's sampling fields come from (the model's sampling_fields): it does not quote the warning, so no claim moves. Earlier: Attestation only (round completion spend limit, 2026-10-06): services/agents.py makes _gateway_selection_id public as gateway_selection_id with the same body, so round completion can name a gateway target the way the roster does; read the sentence on OpenRouter's bare selection ids and the gateway_models paragraphs against the function: no claim moves. Earlier: Self-hosted sampling (2026-10-04): read against adapters/local_runner.py _render_config, harbor/sampling_kwargs.py, harbor/custom_agents.py run_sampling_fields and web components/agent-selector.tsx (the model-sampling launch step). Earlier: Docs folded into okf (2026-10-03): attestation only for the body. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Compared the legacy file's section outline with this note before deleting it; no legacy text was ported. Earlier: OKF sweep (2026-10-02): read the routing, direct-API catalog, self-hosted route and harness versions passages against harness-routing.ts, model_catalogs.py, provider_http_catalogs.py, model_providers.py, routers/settings.py, models/self_hosted.py, harness_registry.py and harness_releases.py. Earlier: agy review fixes (2026-10-02): launch_options_for marks a bound efforts option required from the row's effort_required, so only agy's base is held to a tier; read against launch_options.launch_options_for and model_providers (the agy row's effort_required)."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -487,20 +487,42 @@ sends nothing for that agent, and the run's record states no `compact_at`.
 
 | Agent | Sent | Why it lands on N | Lands for C | Read in |
 | --- | --- | --- | --- | --- |
-| claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200` | it compacts 33,000 below that variable (20,000 held for output, 13,000 buffer); the variable has a floor of 100,000 and is capped by the 200,000 it assumes | 74,445 to 185,555 | Claude Code 2.1.292 package and its settings docs; the variable compacted in a live probe at 2.1.291 |
-| codex | kwarg `config.model_auto_compact_token_limit=115200` | its own token trigger, which Codex caps at 90% of the 272,000 it assumes | up to 272,000 | `openai/codex` `rust-v0.160.1`, `protocol/src/openai_models.rs` (`auto_compact_token_limit`) |
+| claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200` | it compacts 33,000 below that variable (20,000 held for output, 13,000 buffer); the variable has a floor of 100,000 and is capped by the 200,000 it assumes | 74,445 to 185,555 | Claude Code 2.1.292 package and its settings docs |
+| codex | kwarg `config.model_auto_compact_token_limit=115200` | its own token trigger, which Codex caps at 90% of the 272,000 it assumes | up to 272,000 | `openai/codex` `rust-v0.160.1`, `protocol/src/openai_models.rs` |
 | goose | env `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` (N / 128,000) | it compacts once usage passes that share of the 128,000 it assumes; a share of 1 or more turns compaction off | up to 142,222 | `block/goose` `v1.53.0`, `crates/goose/src/context_mgmt/mod.rs` |
 | terminus-2 | kwarg `proactive_summarization_threshold=884800` (1,000,000 - N) | it summarizes once fewer than that many tokens are free of the 1,000,000 Harbor assumes | up to 1,111,111 | Harbor 0.22.0 `agents/terminus_2/terminus_2.py`, `llms/lite_llm.py` |
+| vibe | env `VIBE_AUTO_COMPACT_THRESHOLD=115200` | its own token trigger | any | `mistralai/mistral-vibe` `v2.26.0`, `auto_compact_threshold` |
+| aider | env `AIDER_MAX_CHAT_HISTORY_TOKENS=115200` | it summarizes chat history above that count; the system prompt, repo map and files are on top, so the whole prompt is past N when it fires | any | `Aider-AI/aider` `v0.86.0`, `args.py` |
+| mimo | env `MIMOCODE_COMPACTION_TRIGGER_RATIO=0.1152` (N / 1,000,000) | a share of the 1,000,000 it assumes | up to 1,111,111 | mimo 0.1.15 package, read 2026-10-07 |
+| copilot-cli | env `COPILOT_BACKGROUND_COMPACTION_THRESHOLD=0.9` (N / 128,000) | a share of the 128,000 prompt tokens it assumes; it must stay under its 0.95 blocking point | up to 135,111 | copilot-cli 1.0.91 binary; the variable is undocumented |
+| grok-build | env `GROK_AUTO_COMPACT_THRESHOLD_PERCENT=57` (whole percent of 200,000) | a whole percent of the 200,000 it assumes, so the trigger is up to 2,000 tokens before N | up to 222,222 | Grok CLI 1.0.46 docs (`auto_compact_threshold_percent`); the variable name is read in the binary |
 
-Agents with a compaction setting the launch cannot deliver yet, and what each needs:
+Agents with a compaction setting the launch cannot deliver yet. Each keeps the setting in
+a file or an argument Harbor's adapter does not write, so each needs a Harbor patch:
 
-| Agent | Its own setting | Why no row |
+| Agent | Its own setting | What Harbor's adapter does today |
 | --- | --- | --- |
-| kimi-cli | `loop_control.compaction_trigger_ratio` and `loop_control.reserved_context_size` in its config file (kimi-cli 1.52.0) | Harbor's adapter writes only `providers` and `models` there; it needs a Harbor patch |
-| kimi-code | the same two keys in `$KIMI_CODE_HOME/config.toml` (@moonshot-ai/kimi-code 2.1.1) | Harbor's adapter writes only `mcp.json`; it needs a Harbor patch |
-| opencode | `compaction.reserved` in `opencode.json` (opencode v1.18.35) | with no `limit.context` for the model its compaction is off, and that is a context size |
-| copilot-cli | env `COPILOT_BACKGROUND_COMPACTION_THRESHOLD`, a share of its window (read in the 1.0.91 binary, undocumented) | the window it assumes for an unknown model was not found, so no value can be computed |
-| computer-1 | none: it compacts once fewer than a fixed 8,000 tokens are free | Harbor `computer_1.py` has no setting for it |
+| kimi-cli | `loop_control.compaction_trigger_ratio`, `loop_control.reserved_context_size` (kimi-cli 1.52.0) | writes only `providers` and `models` |
+| kimi-code | the same two keys in `$KIMI_CODE_HOME/config.toml` (2.1.1) | writes only `mcp.json` |
+| hermes | `compression.threshold_tokens` in `config.yaml` | hard-codes `threshold: 0.85` |
+| pi | `compaction.reserveTokens` in `settings.json`, against the 128,000 it assumes (`v1.0.4`) | writes `models.json` only |
+| qwen-coder | `context.autoCompactThreshold` in `settings.json`, a share of the 200,000 it assumes (`v0.25.0`) | overwrites `settings.json` without it |
+| openhands-sdk | `LLMSummarizingCondenser(max_tokens=...)` (`v1.53.0`) | its runner builds no condenser |
+| deerflow | `summarization.trigger` `{type: tokens, value}` in `config.yaml` (v2.1.0) | writes a fraction trigger only |
+| openclaw | `compaction.reserveTokens` in `settings.json`, against the 200,000 it assumes (v2026.9.8) | its config argument reaches `openclaw.json` only |
+
+Agents whose compaction cannot be set without a context size, or is fixed in the agent:
+
+| Agent | What it does | Why no row |
+| --- | --- | --- |
+| opencode | compacts at `limit.input` less `compaction.reserved` (v1.18.35) | with no `limit.context` for the model its compaction is off, and that is a context size |
+| cline-cli | compacts at a fixed 0.9 of the 128,000 it assumes | no setting; it lands on N only at C = 128,000 |
+| mcode | compacts at fixed constants of the 200,000 it assumes, about 174,435 | no setting |
+| computer-1 | compacts once fewer than a fixed 8,000 tokens are free | no setting in Harbor's `computer_1.py` |
+
+Agents with no token-based compaction at all: swe-agent (ends the run at the limit),
+mini-swe-agent (the run aborts), openhands (condenses by event count, or after the server
+refuses), trae-agent, dspy-rlm and nemo-agent (history grows until the provider refuses).
 
 The switch is per agent and applies on both lanes, docker and gcpbatch: both launch
 through `LocalRunner`, and the gcpbatch lane ships the frozen settings in its phase
@@ -508,13 +530,12 @@ manifest and the context length in its secret payload (`run-submission.md`, "Com
 switch").
 
 Limits of what was read. Each value above was read in the vendor's source or package at the
-version named, on 2026-10-06, and Harbor installs these agents at their newest release
-unless a version is pinned. Only Claude Code's variable has compacted in a live run. A
-card's compaction checkbox still shows when the model's context length is outside the
-row's range; nothing is sent there.
+version named, on 2026-10-06 and 2026-10-07, and Harbor installs these agents at their
+newest release unless a version is pinned. Claude Code's row was run live on 2026-10-07
+(2.1.292, a 128,000 model, 14 files of about 10,000 tokens): it compacted at 122,470 and
+123,520 tokens and finished with no overflow. No other row has been run live. A card's
+compaction checkbox still shows when the model's context length is outside the row's
+range; nothing is sent there.
 
-Not yet read in their own repositories: hermes, pi, qwen-coder, vibe, deerflow, cline-cli,
-swe-agent, mini-swe-agent, openhands, openhands-sdk, aider, openclaw, mcode, trae-agent,
-dspy-rlm, nemo-agent, mimo and grok-build. The next agent costs one `compaction` entry on
-its row and one live run, with no code, when Harbor already hands that agent an env value
-or an argument.
+The next agent costs one `compaction` entry on its row and one live run, with no code,
+when Harbor already hands that agent an env value or an argument.

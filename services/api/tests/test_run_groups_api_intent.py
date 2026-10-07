@@ -1847,7 +1847,7 @@ _GATEWAY_ORDER = {
     "agents": [],
     "targets": [
         {"harness": name, "provider_model_id": "sh-0123abcd-qwen"}
-        for name in ("goose", "codex", "aider")
+        for name in ("goose", "codex", "opencode")
     ],
     "gateway": "litellm",
 }
@@ -1874,9 +1874,9 @@ def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
 @pytest.mark.parametrize(
     ("run", "compaction"),
     [
-        # aider's row states no setting; opencode is not in the order.
-        (_GATEWAY_ORDER, {"aider": False}),
+        # opencode's row states no setting; swe-agent is not in the order.
         (_GATEWAY_ORDER, {"opencode": False}),
+        (_GATEWAY_ORDER, {"swe-agent": False}),
         # A native run has no gateway route, so nothing is ever sent.
         ({"agents": ["goose"], "models": ["openai/gpt-5.5"]}, {"goose": False}),
     ],

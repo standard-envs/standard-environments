@@ -33,13 +33,14 @@ def compaction_values(
     if assumed_window is not None:
         # For a setting measured against the window the agent assumes by itself.
         values["compact_share"] = compact_at / assumed_window
+        values["compact_percent"] = 100 * compact_at // assumed_window
         values["compact_free"] = assumed_window - compact_at
     return values
 
 
-#: Every blank a setting may name; the last two need the row's `assumed_window`.
-_BLANKS = frozenset({"compact_at", "compact_window", "compact_share", "compact_free"})
-_ASSUMED_BLANKS = frozenset({"compact_share", "compact_free"})
+#: Blanks that need the row's `assumed_window`, and every blank a setting may name.
+_ASSUMED_BLANKS = frozenset({"compact_share", "compact_percent", "compact_free"})
+_BLANKS = frozenset({"compact_at", "compact_window"}) | _ASSUMED_BLANKS
 
 
 def _named(template: Any) -> set[str]:

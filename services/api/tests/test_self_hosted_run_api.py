@@ -802,15 +802,15 @@ async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
 async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
-    """Aider's row names no compaction blank, so on is asked and nothing applies."""
+    """opencode's row states no compaction setting, so on is asked and nothing applies."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
-    _registry(api_app, self_hosted_harness="aider")
+    _registry(api_app, self_hosted_harness="opencode")
 
     created = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "aider", "provider_model_id": alias}],
+            "targets": [{"harness": "opencode", "provider_model_id": alias}],
             "gateway": "litellm",
         },
         headers=as_user("dev-contributor"),
@@ -975,7 +975,7 @@ async def test_roster_flags_agents_that_take_a_compaction_setting(
     assert roster.status_code == 200, roster.text
     rows = {row["name"]: row for row in roster.json()["items"]}
     assert rows["goose"]["compaction"] is True
-    assert rows["aider"]["compaction"] is False
+    assert rows["swe-agent"]["compaction"] is False
     assert rows["oracle"]["compaction"] is False
 
 

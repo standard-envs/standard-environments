@@ -1205,6 +1205,11 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
         ("codex", {}, {"config": {"model_auto_compact_token_limit": 115200}}),
         ("terminus-2", {}, {"proactive_summarization_threshold": 884800}),
         ("goose", {"GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}, {}),
+        ("vibe", {"VIBE_AUTO_COMPACT_THRESHOLD": "115200"}, {}),
+        ("aider", {"AIDER_MAX_CHAT_HISTORY_TOKENS": "115200"}, {}),
+        ("mimo", {"MIMOCODE_COMPACTION_TRIGGER_RATIO": "0.1152"}, {}),
+        ("copilot-cli", {"COPILOT_BACKGROUND_COMPACTION_THRESHOLD": "0.9"}, {}),
+        ("grok-build", {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"}, {}),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(

@@ -892,6 +892,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "COPILOT_OFFLINE": "true",
                 },
             ),
+            # Its own compaction variable: a share of the 128,000 prompt tokens it
+            # assumes, which must stay under its 0.95 blocking point.
+            compaction=CompactionSetting(
+                env={"COPILOT_BACKGROUND_COMPACTION_THRESHOLD": "{compact_share}"},
+                assumed_window=128_000,
+                most_context=135_111,
+            ),
         ),
         _row(
             "aider",
@@ -916,6 +923,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_channel=_openai_channel(
                 harbor_model_prefix="openai/openai",
                 extra_env={"OPENAI_API_BASE": "{base_url}"},
+            ),
+            # aider's own variable; it counts chat history only, so the whole prompt
+            # is that plus its system prompt, repo map and files when it summarizes.
+            compaction=CompactionSetting(
+                env={"AIDER_MAX_CHAT_HISTORY_TOKENS": "{compact_at}"},
             ),
         ),
         _row(
@@ -1157,6 +1169,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                         }
                     }
                 }
+            ),
+            # Its own compaction variable: a whole percent of the 200,000 it assumes,
+            # so the trigger is up to 2,000 tokens before 90%.
+            compaction=CompactionSetting(
+                env={"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "{compact_percent}"},
+                assumed_window=200_000,
+                most_context=222_222,
             ),
         ),
         _row(
@@ -1453,6 +1472,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
                 'provider_config.setdefault("npm", "@ai-sdk/openai-compatible")',
+            ),
+            # Its own compaction variable: a share of the 1,000,000 it assumes for
+            # a model it does not know.
+            compaction=CompactionSetting(
+                env={"MIMOCODE_COMPACTION_TRIGGER_RATIO": "{compact_share}"},
+                assumed_window=1_000_000,
+                most_context=1_111_111,
             ),
         ),
         _row(
@@ -1760,6 +1786,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'return self.model_name.split("/", 1)[-1]',
             ),
             gateway_channel=_openai_channel(extra_env={"VIBE_BACKEND": "generic"}),
+            # Vibe's own compaction variable, a token count; its 200,000 is only
+            # the default when unset.
+            compaction=CompactionSetting(
+                env={"VIBE_AUTO_COMPACT_THRESHOLD": "{compact_at}"},
+            ),
         ),
     )
 }

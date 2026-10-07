@@ -38,6 +38,8 @@ def test_compaction_values_are_ninety_percent_of_the_window(
         (64_000, 0, 128_000, {"compact_share": 0.45}),
         # terminus-2: free tokens left at N of the 1,000,000 Harbor assumes.
         (128_000, 0, 1_000_000, {"compact_free": 884_800}),
+        # grok-build: a whole percent of the 200,000 it assumes, rounded down.
+        (128_000, 0, 200_000, {"compact_percent": 57}),
     ],
 )
 def test_the_agents_own_numbers_put_its_trigger_on_n(
@@ -146,7 +148,7 @@ def test_a_setting_lands_only_inside_its_rows_range(
     assert setting.lands(context_length) is lands
     assert provider_support.compaction_lands("claude-code", context_length) is lands
     assert not provider_support.compaction_lands("claude-code", None)
-    assert not provider_support.compaction_lands("aider", context_length)
+    assert not provider_support.compaction_lands("opencode", context_length)
 
 
 def test_harness_takes_compaction_reads_the_registry_row(
@@ -154,21 +156,21 @@ def test_harness_takes_compaction_reads_the_registry_row(
 ) -> None:
     """A row with a `compaction` setting takes compaction; a row without one, a
     credentialless agent and an unknown name do not."""
-    row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT["aider"]
+    row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT["kimi-code"]
     assert row.compaction is None
-    assert not provider_support.harness_takes_compaction("aider")
+    assert not provider_support.harness_takes_compaction("kimi-code")
     assert not provider_support.harness_takes_compaction("oracle")
     assert not provider_support.harness_takes_compaction("no-such-agent")
     assert provider_support.compaction_setting_for("no-such-agent") is None
 
-    setting = CompactionSetting(env={"AIDER_WINDOW": "{compact_at}"})
+    setting = CompactionSetting(env={"KIMI_COMPACT_AT": "{compact_at}"})
     monkeypatch.setitem(
         provider_support.PINNED_HARNESS_PROVIDER_SUPPORT,
-        "aider",
+        "kimi-code",
         replace(row, compaction=setting),
     )
 
-    assert provider_support.harness_takes_compaction("aider")
-    assert provider_support.compaction_setting_for("aider") == setting
+    assert provider_support.harness_takes_compaction("kimi-code")
+    assert provider_support.compaction_setting_for("kimi-code") == setting
     # The setting is not part of the channel, so the job's shared channel stands.
-    assert provider_support.gateway_channel_for("aider") == row.gateway_channel
+    assert provider_support.gateway_channel_for("kimi-code") == row.gateway_channel
