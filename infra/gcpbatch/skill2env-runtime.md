@@ -22,7 +22,7 @@ The production image resolver accepts Artifact Registry hosts and refuses other 
 The phase host authenticates Docker to the configured Artifact Registry host before pulling the private sidecar and Codex images.
 
 Hosted provisioning is deferred to the infrastructure owners; this feature ships no Terraform resources.
-If they later provision isolated phase identities, assign them to `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` after hosted acceptance.
+Configure `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` with identities supplied by the infrastructure owners before a hosted acceptance run. Conversion does not create or change these identities.
 Both settings validate service-account email syntax during configuration loading, before a runner can write credentials or launch work. Valid email syntax does not attest IAM permissions or job-scoped access.
 The generation identity can read inputs and write generation objects; the validation identity writes validation objects and accepted CAS bundles, and receives no user credential.
 Neither phase can overwrite control state or the other phase's result receipt; the worker owns that journal.
