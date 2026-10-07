@@ -37,7 +37,7 @@ from ge_core.adapters.studio_control import StudioLoadOptions
 from ge_core.adapters.studio_control import status as fetch_status
 from ge_core.config import Settings
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.models.load_settings import LOAD_SETTINGS
+from ge_core.models.load_settings import LOAD_SETTINGS, configuration_settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
@@ -354,6 +354,43 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
     )
 
 
+async def _record_held_speed_settings(session: AsyncSession, job_id: UUID) -> None:
+    """Stamp an admitted route with the speed-only settings and lanes its model holds
+    now: the run starts on those, whatever the model held when it was queued."""
+    route = await session.get(JobGatewayRoute, job_id)
+    if route is None:
+        return
+    model = (
+        (
+            await session.execute(
+                sa.select(EndpointModel).where(
+                    sa.or_(
+                        EndpointModel.gateway_alias == route.entry_model,
+                        EndpointModel.legacy_gateway_alias == route.entry_model,
+                    ),
+                    EndpointModel.disappeared_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if model is None:
+        return
+    held = model.load_settings
+    speed = {
+        setting.name: held[setting.name]
+        for setting in LOAD_SETTINGS
+        if not setting.configuration and setting.name in held
+    }
+    route.model_load_settings = {
+        **configuration_settings(route.model_load_settings),
+        **speed,
+    }
+    route.model_parallel_slots = model.parallel_slots
+    await session.flush()
+
+
 async def _studio_load_outcome(
     session: AsyncSession,
     *,
@@ -655,6 +692,8 @@ async def studio_admission_for_tick(
             if refusal is not None:
                 result.load_failures[job_id] = (refusal, False)
                 continue
+        if endpoints:
+            await _record_held_speed_settings(session, job_id)
         config = configs[job_id]
         trial_count = _trial_count(config)
         requested = config.get(LANE_RESERVATION_KEY) or trial_count

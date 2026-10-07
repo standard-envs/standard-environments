@@ -194,7 +194,8 @@ class EndpointModel(Base):
             "(load_gpu_memory_mode IS NULL OR "
             "length(load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
             "(load_llama_extra_args IS NULL OR "
-            f"cardinality(load_llama_extra_args) <= {MAX_ARGUMENT_CHARACTERS})",
+            "length(array_to_string(load_llama_extra_args, '')) <= "
+            f"{MAX_ARGUMENT_CHARACTERS})",
             name="load_settings_bounded",
         ),
     )

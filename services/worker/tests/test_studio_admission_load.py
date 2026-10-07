@@ -17,10 +17,12 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
 
 from ge_api.db.tables.endpoints import ModelEndpoint
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
@@ -584,6 +586,76 @@ async def test_a_stored_argument_studio_refuses_fails_the_job_with_its_message(
     assert [body.get("llama_extra_args") for body in server.load_bodies] == [
         ["--port", "9"]
     ]
+
+
+_KEY = "hunter2-hunter2-xyz"
+
+
+async def test_a_failed_loads_stored_error_masks_an_argument_studio_echoes(
+    session, users
+) -> None:
+    """The error lands on the run, which anyone who sees the run reads, and Studio
+    words it: an argument value it repeats is masked as the endpoint's key is."""
+    alias = "sh-00000146-model"
+    private_path = "/Users/owner/private/adapter-v7.gguf"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-echo",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {
+        "llama_extra_args": ("--lora-scaled", private_path, f"--api-key={_KEY}")
+    }
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = (
+        f"llama-server exited: --lora-scaled cannot open {private_path} "
+        f"(--api-key={_KEY})"
+    )
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    reason, _retryable = second.load_failures[job.job_id]
+    # A flag's name is not private and says what failed; only values are masked.
+    assert "llama-server exited: --lora-scaled cannot open" in reason
+    assert "--api-key=" in reason
+    assert private_path not in reason
+    assert _KEY not in reason
+
+
+async def test_the_argument_columns_bound_total_characters_not_elements(
+    session, users
+) -> None:
+    """Two arguments over the parser's 32,768-character bound are refused by the
+    table too, where a count of elements would have let them in."""
+    _endpoint_row, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-bound",
+        alias="sh-00000147-model",
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_384)}
+    await session.flush()
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_385)}
+            await session.flush()
 
 
 async def test_a_hung_load_times_out_and_fails_the_job(session, users) -> None:
@@ -1244,6 +1316,17 @@ async def test_admission_refuses_a_route_whose_round_defining_load_setting_chang
 
     if refusal is None:
         assert job_id in second.reservations
+        # The run starts on what the model holds now, so the route records that for
+        # the speed-only settings and lanes, and keeps its round-defining ones.
+        route = await session.get(JobGatewayRoute, job_id)
+        await session.refresh(route)
+        await session.refresh(model)
+        assert route.model_load_settings == {
+            "cache_type_kv": "q4_0",
+            "speculative_type": "auto",
+            "gpu_memory_mode": "auto",
+        }
+        assert route.model_parallel_slots == model.parallel_slots
     else:
         assert job_id not in second.reservations
         assert second.load_failures[job_id] == (

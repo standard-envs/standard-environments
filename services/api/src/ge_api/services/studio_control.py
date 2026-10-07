@@ -240,7 +240,17 @@ async def begin_load(
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
-    sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
+    # The worker keeps a failed load's error on the run, which anyone who sees the
+    # run reads, and Studio may repeat an argument's value; a flag's name stays.
+    arguments = [
+        token.partition("=")[2] if token.startswith("-") else token
+        for value in options.settings.values()
+        if not isinstance(value, str)
+        for token in value
+    ]
+    sent_secrets = tuple(
+        secret for secret in (getattr(target, "api_key", None), *arguments) if secret
+    )
 
     async def run() -> None:
         load_sent = False

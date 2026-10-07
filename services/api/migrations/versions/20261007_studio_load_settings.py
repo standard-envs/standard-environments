@@ -16,7 +16,7 @@ _MODEL_CHECK = "ck_endpoint_models_load_settings_bounded"
 _ROUTE_CHECK = "ck_job_gateway_routes_model_load_settings_bounded"
 _TEXT = ("cache_type_kv", "speculative_type", "gpu_memory_mode")
 _ARGUMENTS = "llama_extra_args"
-_MAX_ARGUMENTS = 32768
+_MAX_ARGUMENT_CHARACTERS = 32768
 
 
 def _bounds(prefix: str) -> str:
@@ -27,7 +27,7 @@ def _bounds(prefix: str) -> str:
     ]
     arguments = (
         f"({prefix}{_ARGUMENTS} IS NULL OR "
-        f"cardinality({prefix}{_ARGUMENTS}) <= {_MAX_ARGUMENTS})"
+        f"length(array_to_string({prefix}{_ARGUMENTS}, '')) <= {_MAX_ARGUMENT_CHARACTERS})"
     )
     return " AND ".join([*text, arguments])
 

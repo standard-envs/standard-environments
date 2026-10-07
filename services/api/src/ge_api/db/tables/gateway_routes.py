@@ -76,7 +76,7 @@ class JobGatewayRoute(Base):
             "(model_load_gpu_memory_mode IS NULL OR "
             "length(model_load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
             "(model_load_llama_extra_args IS NULL OR "
-            "cardinality(model_load_llama_extra_args) <= "
+            "length(array_to_string(model_load_llama_extra_args, '')) <= "
             f"{MAX_ARGUMENT_CHARACTERS}) AND "
             "(model_parallel_slots IS NULL OR model_parallel_slots > 0)",
             name="model_load_settings_bounded",
