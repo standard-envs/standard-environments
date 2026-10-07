@@ -815,6 +815,7 @@ def _default_build_allowed_hosts() -> list[str]:
         "pypi.org",
         "files.pythonhosted.org",
         "registry.npmjs.org",
+        "snapshot.debian.org",
     ]
 
 
@@ -832,7 +833,7 @@ class Skill2EnvSettings(BaseModel):
     validation_service_account: str | None = Field(
         default=None, pattern=SERVICE_ACCOUNT_EMAIL_PATTERN
     )
-    isolation_policy_version: str | None = None
+    isolation_policy_version: str | None = "1"
     machine_type: str = "n2-custom-8-16384"
     cpus: int = Field(default=8, ge=1, le=32)
     memory_mb: int = Field(default=16384, ge=1024, le=131072)
@@ -849,6 +850,7 @@ class Skill2EnvSettings(BaseModel):
         *,
         egress_sidecar_image: str | None = None,
         runner_image: str | None = None,
+        runner_service_account: str | None = None,
     ) -> list[str]:
         """Explain incomplete deployment authority before admitting any conversion."""
         from ge_core.harbor.image_sources import ImageSourceError
@@ -876,7 +878,7 @@ class Skill2EnvSettings(BaseModel):
                 r"[^\s]+@sha256:[a-f0-9]{64}", egress_sidecar_image
             ):
                 missing.append("egress_sidecar_image")
-            if not self.codex_image or not re.fullmatch(
+            if self.codex_image and not re.fullmatch(
                 r"(?:[^\s]+@)?sha256:[a-f0-9]{64}", self.codex_image
             ):
                 missing.append("codex_image")
@@ -902,15 +904,15 @@ class Skill2EnvSettings(BaseModel):
             missing.append("creator_memory")
         for name in ("generator_image", "validation_image", "codex_image"):
             value = getattr(self, name)
+            if name == "codex_image" and not value:
+                continue
             if name != "codex_image" and not value and runner_image:
                 continue
             if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
                 missing.append(name)
         for name in ("generation_service_account", "validation_service_account"):
-            if not getattr(self, name):
+            if not getattr(self, name) and not runner_service_account:
                 missing.append(name)
-        if self.generation_service_account == self.validation_service_account:
-            missing.append("distinct_service_accounts")
         if self.isolation_policy_version != "1":
             missing.append("isolation_policy_version")
         return missing
@@ -1034,6 +1036,7 @@ class Settings(BaseSettings):
         missing = self.skill2env.missing(
             egress_sidecar_image=self.gcpbatch.egress_sidecar_image,
             runner_image=self.gcpbatch.runner_image,
+            runner_service_account=self.gcpbatch.runner_service_account,
         )
         if self.skill2env.backend == "gcpbatch":
             missing.extend(self.gcpbatch.missing())
@@ -1060,6 +1063,15 @@ class Settings(BaseSettings):
             if self.storage.backend is not StorageBackend.LOCAL:
                 missing.append("local task storage")
         return missing
+
+    def skill2env_service_account(
+        self, phase: Literal["generation", "validation"]
+    ) -> str | None:
+        """Use the ordinary runner identity unless the operator overrides a phase."""
+        return (
+            getattr(self.skill2env, f"{phase}_service_account")
+            or self.gcpbatch.runner_service_account
+        )
 
     @property
     def deployment(self) -> str:

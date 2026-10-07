@@ -206,19 +206,23 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
                 )
             }
         )
-    elif missing in {
-        "enabled",
-        "isolation_policy_version",
-        "identities",
-    }:
-        field = "generation_service_account" if missing == "identities" else missing
-        value = (
-            settings.skill2env.validation_service_account
-            if missing == "identities"
-            else False
-            if missing == "enabled"
-            else None
+    elif missing == "identities":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={
+                        "generation_service_account": None,
+                        "validation_service_account": None,
+                    }
+                ),
+                "gcpbatch": settings.gcpbatch.model_copy(
+                    update={"runner_service_account": None}
+                ),
+            }
         )
+    elif missing in {"enabled", "isolation_policy_version"}:
+        field = missing
+        value = False if missing == "enabled" else None
         settings = settings.model_copy(
             update={"skill2env": settings.skill2env.model_copy(update={field: value})}
         )
@@ -424,6 +428,7 @@ def test_upload_openapi_declares_required_binary_zip(document):
         ("gcpbatch", "overrides"),
         ("gcpbatch", None),
         ("gcpbatch", ""),
+        ("gcpbatch", "ordinary"),
     ],
 )
 async def test_configured_zip_uses_real_preview_cas_and_owner_rows(
@@ -440,7 +445,9 @@ async def test_configured_zip_uses_real_preview_cas_and_owner_rows(
     """Both backends preserve real parsing, private snapshots and owner rows."""
     configure = _configure_gcp if backend == "gcpbatch" else _configure
     services = configure(api_app, tmp_path)
-    if backend == "gcpbatch" and phase_images != "overrides":
+    if backend == "gcpbatch" and phase_images == "ordinary":
+        services.settings.skill2env = Skill2EnvSettings(enabled=True)
+    elif backend == "gcpbatch" and phase_images != "overrides":
         services.settings.skill2env.generator_image = phase_images
         services.settings.skill2env.validation_image = phase_images
     monkeypatch.setattr(sources, "get_settings", lambda: services.settings)

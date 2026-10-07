@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import tarfile
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -421,6 +422,7 @@ async def _generation_rotation_probe(
     phase="generation",
     failure=None,
     credential=True,
+    default_image=False,
 ):
     """Execute the phase adapter with mocked cloud and creator channels."""
     from types import SimpleNamespace
@@ -458,7 +460,7 @@ async def _generation_rotation_probe(
                 "cpus": 8,
                 "memory_mb": 16384,
                 "max_parallel_workers": 4,
-                "codex_image": "codex",
+                "codex_image": None if default_image else "codex",
             }
         ),
     }.items():
@@ -544,8 +546,21 @@ async def _generation_rotation_probe(
             return json.dumps({name: {"IPAddress": "172.18.0.2"}})
         return ""
 
+    @asynccontextmanager
+    async def image(work, override, **kwargs):
+        """Keep the source-builder output alive across the native authoring call."""
+        assert override is None
+        assert kwargs == {"cpus": 8, "memory_mb": 16384, "build_allowed_hosts": []}
+        try:
+            yield "ge-task-build-owned:environment-main"
+        finally:
+            closed.add("image")
+
     def create(request, auth, work, *args, **kwargs):
         """Simulate the native creator changing only its private login file."""
+        if default_image:
+            assert kwargs["generator_image"] == "ge-task-build-owned:environment-main"
+            assert "image" not in closed
         auth.write_text(rotated)
         if failure == "creator":
             raise RuntimeError("creator failed")
@@ -591,6 +606,10 @@ async def _generation_rotation_probe(
     monkeypatch.setattr(runtime, "docker_command", docker)
     monkeypatch.setattr(engine, "generate_candidates", create)
     monkeypatch.setattr(engine, "validate_candidates", validate)
+    if default_image:
+        from ge_core.plugins.skill2env import creator_image
+
+        monkeypatch.setattr(creator_image, "creator_image", image)
     monkeypatch.setattr(
         secretmanager,
         "SecretManagerServiceClient",
@@ -629,8 +648,19 @@ async def _generation_rotation_probe(
             )
     assert not (tmp_path / "work" / str(request.job_id) / "credential").exists()
     assert {"named", "storage"} <= closed
+    if default_image:
+        assert "image" in closed
     if failure in {"creator", "rotation", "network"}:
         assert "network" in closed
+
+
+async def test_hosted_phase_builds_default_image_before_authoring(
+    harness, tmp_path, monkeypatch
+):
+    """The phase passes its built image to authoring and cleans it afterward."""
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, "{}", default_image=True
+    )
 
 
 @pytest.mark.asyncio

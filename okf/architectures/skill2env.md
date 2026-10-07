@@ -11,8 +11,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
   by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T00:54:08Z"
-  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. A fresh real Codex solver built and ran locally but ended with a provider safety refusal and three metrics at 1, project_preserved at 0; original files were unchanged but pip generated extra packaging files. Hosted conversion and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  at: "2026-10-07T01:17:00Z"
+  method: "Scoped default-authoring correction: read the changed runner account fallback, optional image settings, on-demand builder and cleanup passages against config.py, creator_image.py and both phase runtimes. The affected core/API/worker suite passes 1,457 checks with two deselected; scoped Ruff and five-file mypy pass. The real default helper build and Codex 0.146.0 fake-login startup probe pass with owned-resource cleanup, no model call and no cloud job. A fresh native-login local creation and actual-result portfolio/benchmark import passed. Its requested normal trial failed an authored Dockerfile test-count assertion before solver execution; no reward was produced. Read the newly added evidence passages against the retained receipts and actual task recipes. Hosted and browser acceptance remain pending. Earlier evidence: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. A fresh real Codex solver built and ran locally but ended with a provider safety refusal and three metrics at 1, project_preserved at 0; original files were unchanged but pip generated extra packaging files. Hosted conversion and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -204,6 +204,9 @@ common bootstrap; each phase still receives the launching worker's wheels from
 shared CAS. Optional phase image overrides retain their own converter entrypoint
 and signed publication checks. The runner image hosts the build tools; task
 agent/world and grader images are built on demand from the retained Dockerfiles.
+The same source builder builds the bundled authoring helper when no Codex image
+override is provided. Only its trusted Dockerfile and two npm manifests enter that
+build context; the image remains alive throughout authoring and is cleaned afterward.
 
 The existing durable worker workflow handles admission, cancellation, restart,
 and terminalization. A generation Batch VM runs creator containers without a
@@ -213,7 +216,9 @@ escalation. A fake-login startup probe refuses hosts that cannot enforce the pol
 placing auth outside the writable workspace alone does not deny reads.
 Rotated login state returns only through
 Secret Manager and a vault compare-and-swap. Generation must terminate and clear
-its secret before a fresh validation VM starts under a distinct service account.
+its secret before a fresh validation VM starts without a user login. Both phases
+default to the ordinary runner account; existing phase-account overrides remain
+optional and shared accounts do not assert phase-scoped IAM.
 Malformed, too-short, or foreign-account rotation never replaces saved auth or
 blocks terminal cleanup. The native refresh sweep excludes credentials attached
 to active conversions. Reconciliation retains foreign deployment jobs and secrets.
@@ -324,9 +329,12 @@ still lacks a saved Codex credential. Normal browser conversion and standalone
 portfolio execution remain unvalidated. The README links the local evidence and
 distinguishes these checks from hosted enablement.
 
-Hosted generation is disabled by default. The ordinary Batch runner image, a pinned
-Codex child image, distinct service accounts, and explicit egress policies are
-required configuration. Separate outer phase images are optional overrides. Unit and database tests are implementation evidence;
+Hosted generation is disabled by default. On a configured Batch stack,
+`GE_SKILL2ENV__ENABLED=true` uses its ordinary runner image and account. The
+execution host builds the bundled authoring Dockerfile and pinned dependencies
+through GE's source builder. The authoring image, phase images and phase accounts
+are optional overrides; isolation policy version 1 is the default. Existing egress
+and job admission requirements remain enforced. Unit and database tests are implementation evidence;
 they do not certify VM isolation or deployed IAM. Enablement requires actual GCP
 proof of metadata/private-network refusal, creator socket isolation, credential
 cleanup and rotation, credential-free validation, cancellation, crash recovery,
@@ -436,3 +444,12 @@ records both conversions and the focused project-suite scope. These local checks
 do not establish hosted execution, security approval or skill benefit.
 
 A running worker does not reload Python modules after a Git update. If its start time precedes #756 and logs repeat `shared Batch phase admission`, restart it through the stack's normal worker lifecycle after accounting for active work. The corrected worker binds phase admission before its readiness probe; changing the feature flag cannot update an already imported module.
+
+The default-authoring follow-up completed a fresh local creation without a
+preconfigured creator image, then imported its actual CAS result through the
+production portfolio and benchmark services on an isolated database. It retained
+a generated Sentry-style fixture, not a user-selected real repository commit.
+The task has separate agent and grader Dockerfiles and no runtime-validation
+stamp. Its requested Harbor trial failed at an incorrect generated test-count
+assertion before solver execution, producing no reward. The README records the
+exact task digest and failed outcome. Hosted and browser acceptance remain pending.

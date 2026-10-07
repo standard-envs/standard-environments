@@ -136,3 +136,38 @@ def test_blank_phase_override_uses_the_ordinary_image(harness, phase):
     )
     assert selected.runner_image_reference == runner.settings.gcpbatch.runner_image
     assert selected.runner_image_provider == "gcpbatch"
+
+
+@pytest.mark.parametrize("phase", ["generation", "validation"])
+async def test_enabled_conversion_reuses_normal_runner_identity(harness, phase):
+    """Enabling the tool needs no separate phase images, accounts or CLI image."""
+    import json
+
+    from ge_core.config import Skill2EnvSettings
+
+    runner, batch, secrets, _, request, spec = harness
+    runner.settings.skill2env = Skill2EnvSettings(enabled=True)
+    images = (await runner._clients()).images
+    images.entrypoint = expected_entrypoint("gcpbatch")
+    assert runner.settings.skill2env_missing() == []
+    if phase == "generation":
+        await runner.submit(spec)
+        assert set(secrets.accessors.values()) == {
+            runner.settings.gcpbatch.runner_service_account
+        }
+    else:
+        await runner._launch(
+            ConversionHandle(
+                job_id=request.job_id,
+                phase=phase,
+                created_at=datetime.now(UTC),
+                batch_name=runner._batch_name(request.job_id, phase),
+                secret_id="unused-validation-login",
+            )
+        )
+        assert not secrets.accessors
+    launch = batch.requests[0]
+    assert launch.service_account == runner.settings.gcpbatch.runner_service_account
+    assert launch.image == runner.settings.gcpbatch.runner_image
+    assert json.loads(launch.plain_env["GE_SKILL2ENV_POLICY"])["codex_image"] is None
+    assert bool(launch.secret_env) == (phase == "generation")

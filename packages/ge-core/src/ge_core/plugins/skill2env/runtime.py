@@ -211,6 +211,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
     """Read a frozen request, run one isolated phase, and publish its bound receipt."""
     from ge_core.gcp_batch.runner import _docker_login_artifact_registry
     from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditor
+    from ge_core.plugins.skill2env.creator_image import creator_image
     from ge_core.plugins.skill2env.engine import (
         generate_candidates,
         validate_candidates,
@@ -322,16 +323,23 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 )
                 future.result(timeout=60)
 
-            candidate_root = await asyncio.to_thread(
-                generate_candidates,
-                request,
-                auth,
+            async with creator_image(
                 work,
-                progress,
-                container_args=tuple(flags),
-                generator_image=policy["codex_image"],
-                max_parallel_workers=policy["max_parallel_workers"],
-            )
+                policy.get("codex_image"),
+                cpus=policy["cpus"],
+                memory_mb=policy["memory_mb"],
+                build_allowed_hosts=policy["build_allowed_hosts"],
+            ) as image:
+                candidate_root = await asyncio.to_thread(
+                    generate_candidates,
+                    request,
+                    auth,
+                    work,
+                    progress,
+                    container_args=tuple(flags),
+                    generator_image=image,
+                    max_parallel_workers=policy["max_parallel_workers"],
+                )
             # No credential or rotated login state accompanies candidate handoff.
             await named.write(
                 object_name(job_id, phase, "candidates.tar.gz"),

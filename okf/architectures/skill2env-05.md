@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
   by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T00:54:08Z"
-  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  at: "2026-10-07T01:17:00Z"
+  method: "Scoped default-authoring correction: read the changed runner account fallback, optional image settings, on-demand builder and cleanup passages against config.py, creator_image.py and both phase runtimes. The affected core/API/worker suite passes 1,457 checks with two deselected; scoped Ruff and five-file mypy pass. The real default helper build and Codex 0.146.0 fake-login startup probe pass with owned-resource cleanup, no model call and no cloud job. A fresh native-login local creation and actual-result portfolio/benchmark import passed. Its requested normal trial failed an authored Dockerfile test-count assertion before solver execution; no reward was produced. Read the newly added evidence passages against the retained receipts and actual task recipes. Hosted and browser acceptance remain pending. Earlier evidence: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -39,7 +39,7 @@ covers:
   - "packages/ge-core/tests/test_config_factory.py"
 ---
 
-Explicit Docker conversion requires a local development deployment, local storage, immutable Codex and egress sidecar image references, and the isolation policy. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze its digest and include it in a trusted copy of Harbor's sidecar context inside the dedicated phase process. They stage pin-specific names for GE's creator network and the daemon's native platform before network use; different pins do not overwrite each other's aliases. The original process context is restored after the phase. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
+Explicit Docker conversion requires a local development deployment, local storage and an immutable egress sidecar. Isolation policy version 1 is the default. The execution host builds the bundled authoring Dockerfile and locked CLI dependencies through GE's source builder unless an immutable Codex image override is configured. Only the helper recipe and npm manifests enter that build context; cleanup removes its owned build state and image after authoring. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze its digest and include it in a trusted copy of Harbor's sidecar context inside the dedicated phase process. They stage pin-specific names for GE's creator network and the daemon's native platform before network use; different pins do not overwrite each other's aliases. The original process context is restored after the phase. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
 
 The local packaging phase saves new private creations without launching Oracle/NOP. It requests those trials only for explicit revalidation; creation receipts cannot set a runtime-validation timestamp. The task still defines its own agent/world and separate grader Dockerfiles for later ordinary execution.
 
@@ -65,3 +65,15 @@ A teardown failure persists the intended terminal outcome as `cleanup_status` wh
 The sandbox probe inherits the creator job label and mounts only `NOT_A_CREDENTIAL` canary bytes. A mocked command inspection verifies both facts; native login is never used by the probe.
 
 The package configuration test supplies an immutable sidecar reference to `Skill2EnvSettings.missing`, matching the deployment setting used by local readiness. It also asserts that omitting the sidecar reports `egress_sidecar_image`; local execution still requires no cloud identity.
+
+Local staging selects `linux/amd64` for the trusted egress helper, matching GE's
+source-builder helper contract, even when the Docker daemon is ARM64. Task and
+authoring image platform selection remain their normal Docker build behavior.
+The before-fix local conversion stopped at sidecar pull with no matching ARM64
+manifest; its credential copy was cleaned and the user's login file was unchanged.
+
+The retry completed fresh planner/creator execution and packaging with the
+default built image. The original login file was unchanged and owned credential
+copies were removed. The retained Sentry-style task is a generated fixture; its
+later explicitly requested trial failed an authored Dockerfile assertion before
+a solver ran. The README records both the successful creation and failed trial.

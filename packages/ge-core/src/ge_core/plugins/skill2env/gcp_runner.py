@@ -320,8 +320,7 @@ class Skill2EnvGcpRunner:
         ):
             raise ValueError("Skill2Env sidecar requires a matching registry host")
         codex = self.settings.skill2env.codex_image
-        assert codex is not None
-        codex_host = codex.split("/", 1)[0]
+        codex_host = (codex or "").split("/", 1)[0]
         if codex_host.endswith("-docker.pkg.dev") and (
             self.settings.gcpbatch.registry_host != codex_host
         ):
@@ -523,7 +522,7 @@ class Skill2EnvGcpRunner:
         ):
             raise ValueError("Skill2Env credential creation stopped")
         c = await self._clients()
-        account = self.settings.skill2env.generation_service_account
+        account = self.settings.skill2env_service_account("generation")
         assert account is not None
         version = await c.secrets.ensure_secret(
             state.secret_id,
@@ -590,9 +589,7 @@ class Skill2EnvGcpRunner:
                 raise RunnerPreparationFailed(
                     "phase image refused: " + "; ".join(reasons)
                 )
-        account = (
-            s.generation_service_account if generation else s.validation_service_account
-        )
+        account = self.settings.skill2env_service_account(state.phase)
         assert image and account and g.region and g.bucket
         assert c.tree_cas is not None, "no client for the shared CAS"
         environment = await self._code.env(

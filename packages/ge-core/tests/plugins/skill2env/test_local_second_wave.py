@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from uuid import uuid4
 import pytest
 from test_local_conversion import login, settings, spec
 
-from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.egress import VM_PLATFORM, sidecar_local_name
 from ge_core.plugins.skill2env import local_runner, local_runtime
 from ge_core.plugins.skill2env.contracts import MAX_AUTH_BYTES, GenerationInput
 from ge_core.plugins.skill2env.local_runner import (
@@ -254,13 +255,16 @@ async def test_sidecar_readiness_requires_immutable_reference(tmp_path, referenc
 
 @pytest.mark.parametrize("phase", ["generation", "validation"])
 @pytest.mark.parametrize("daemon_platform", ["linux/amd64", "linux/arm64"])
+@pytest.mark.parametrize("default_image", [False, True])
 async def test_local_phases_stage_pinned_sidecar(
-    tmp_path, monkeypatch, phase, daemon_platform
+    tmp_path, monkeypatch, phase, daemon_platform, default_image
 ):
     """Stage the pinned sidecar before either creator or validation networks."""
     import ge_core.plugins.skill2env.engine as engine
 
     runner, job = Skill2EnvLocalRunner(configured(tmp_path)), spec()
+    if default_image:
+        runner.settings.skill2env.codex_image = None
     request = GenerationInput.model_validate(job.harbor_job_config["skill2env"])
     if phase == "validation":
         request = request.model_copy(
@@ -305,15 +309,39 @@ async def test_local_phases_stage_pinned_sidecar(
         """Require immutable staging before admitting a clean network namespace."""
         aliases = {sidecar_local_name(), sidecar_local_name(daemon_platform)}
         assert calls == [
-            ("pull", PIN),
+            ("pull", "--platform", VM_PLATFORM, PIN),
             *(("tag", PIN, alias) for alias in sorted(aliases)),
         ]
 
     async def close(network, command):
         """Close the mocked namespace without contacting a daemon."""
 
+    image_state = []
+
+    @asynccontextmanager
+    async def image(work, override, **kwargs):
+        """Keep the ordinary builder output live until the creator exits."""
+        assert override is None
+        assert (
+            kwargs["build_allowed_hosts"]
+            == runner.settings.skill2env.build_allowed_hosts
+        )
+        image_state.append("built")
+        try:
+            yield "ge-task-build-owned:environment-main"
+        finally:
+            image_state.append("closed")
+
+    if default_image:
+        from ge_core.plugins.skill2env import creator_image
+
+        monkeypatch.setattr(creator_image, "creator_image", image)
+
     def create(*args, **kwargs):
         """Produce bounded real candidate files at the creator boundary."""
+        if default_image:
+            assert image_state == ["built"]
+            assert kwargs["generator_image"] == "ge-task-build-owned:environment-main"
         candidates = root / "generation/candidates"
         candidates.mkdir()
         (candidates / "inventory.json").write_text("{}")
@@ -334,7 +362,7 @@ async def test_local_phases_stage_pinned_sidecar(
 
         aliases = {sidecar_local_name(), sidecar_local_name(daemon_platform)}
         assert calls == [
-            ("pull", PIN),
+            ("pull", "--platform", VM_PLATFORM, PIN),
             *(("tag", PIN, alias) for alias in sorted(aliases)),
         ]
         return GenerationResult(
@@ -348,6 +376,9 @@ async def test_local_phases_stage_pinned_sidecar(
     monkeypatch.setattr(engine, "validate_candidates", validate)
     shared_alias = sidecar_local_name()
     await local_runtime.run_phase(root, phase)
+    assert image_state == (
+        ["built", "closed"] if default_image and phase == "generation" else []
+    )
     assert calls[1][-1] != shared_alias
     assert sidecar_local_name() == shared_alias
     assert (

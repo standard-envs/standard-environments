@@ -71,8 +71,10 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
 The tile starts collapsed. Closing it preserves your inputs and continues polling
 active conversions; it does not cancel a job.
 
-Conversion is disabled by default. Hosted generation uses the configured Batch runner image and requires phase
-service accounts, the Codex child image, and isolation controls. The local results
+Conversion is disabled by default. Hosted generation uses the configured Batch
+runner image and runner account. The execution host builds the bundled authoring
+Dockerfile on demand; separate creator images and phase accounts are optional
+overrides. Existing run isolation remains enforced. The local results
 below do not prove the hosted worker or browser workflow works. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
 
@@ -84,15 +86,14 @@ that stack's repository `.env`:
 ```dotenv
 GE_SKILL2ENV__ENABLED=true
 GE_SKILL2ENV__BACKEND=docker
-GE_SKILL2ENV__CODEX_IMAGE=<Docker image ID or repository@sha256:digest>
-GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1
 GE_SKILL2ENV__MAX_PARALLEL_WORKERS=1
 GE_SKILL2ENV__CPUS=2
 GE_SKILL2ENV__MEMORY_MB=4096
 ```
 
-Use an immutable Codex image built from `_upstream/generator.Dockerfile`, with
-the explicit `CODEX_VERSION` build argument, and stage GE's trusted egress
+The local execution host builds `_upstream/generator.Dockerfile` with the bundled
+Codex pin and npm lockfile through GE's source builder. An existing immutable
+`GE_SKILL2ENV__CODEX_IMAGE` is an optional override. Stage GE's trusted egress
 sidecar locally. Startup tests native command isolation before mounting a usable
 login. The worker must include the registered `skill2env_generate` kind if its
 kind list is explicitly configured. Restart the local API and worker after
@@ -105,6 +106,36 @@ after that mount has been removed. Cancellation removes this job's containers,
 build state and egress network. A stopped runtime without a completion receipt
 fails rather than launching another creator. This local backend is restricted to
 the local development environment; it does not establish hosted isolation.
+
+
+### Default authoring acceptance, 2026-10-07 UTC
+
+A fresh local supervisor converted `~/.agents/skills/code-review/SKILL.md` with
+one candidate, the default model, and no creator-image override. It built the
+bundled authoring Dockerfile, ran the real planner and creator, and retained a
+Sentry-style offline SDK review fixture with separate agent/world and grader
+Dockerfiles. This fixture is generated starting material, not a snapshot of the
+real Sentry repository. No Oracle/NOP ran during creation.
+
+Creation job `0a0a06ac-8422-406a-b444-ca78c1e831da` retained task digest
+`sha256:dd7fdc902c8672f3b28fb8b055642909192f0bfb5f436bc0dd14914b9efb6489`.
+The production importer and benchmark services accepted that actual CAS result
+on an isolated migrated PostgreSQL database: private draft, no runtime-validation
+or security-approval timestamp, idempotent import, first-trial eligibility and
+exact owner-benchmark membership. This is service-level acceptance, not browser
+or GCS acceptance. The native login file was unchanged and job copies were removed.
+
+An explicitly requested normal Harbor trial then failed while building the
+unaltered task. Its Dockerfile requires at least four discovered public tests,
+but the fixture contains three. The solver did not execute and no reward was
+produced. The original task and failed trial remain retained; saving a draft does
+not certify that its recipes build. Fixing this authored task, explicit app
+project/commit input and hosted acceptance remain pending.
+
+Evidence is under `~/.cache/skill2env/default-authoring-20261007/fresh-conversion-v2`:
+`receipt.json`, `task-inspection.json`, `portfolio-receipt.json` and
+`solver-outcome.json`. The earlier failed local job is preserved beside it;
+selecting GE's trusted helper platform corrected its ARM64 sidecar-pull failure.
 
 An earlier conversion's **Use this skill again** button selects its retained
 source snapshot. It does not download a newer GitHub revision or upload files again.

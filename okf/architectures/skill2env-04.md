@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T00:54:08Z"
-  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  at: "2026-10-07T01:17:00Z"
+  method: "Scoped default-authoring correction: read the changed runner account fallback, optional image settings, on-demand builder and cleanup passages against config.py, creator_image.py and both phase runtimes. The affected core/API/worker suite passes 1,457 checks with two deselected; scoped Ruff and five-file mypy pass. The real default helper build and Codex 0.146.0 fake-login startup probe pass with owned-resource cleanup, no model call and no cloud job. A fresh native-login local creation and actual-result portfolio/benchmark import passed. Its requested normal trial failed an authored Dockerfile test-count assertion before solver execution; no reward was produced. Read the newly added evidence passages against the retained receipts and actual task recipes. Hosted and browser acceptance remain pending. Earlier evidence: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -92,3 +92,16 @@ Polls waiting on a running VM or owner-login reconciliation return progress with
 Owner intake, generation, revalidation and tool configuration share the runner's static readiness settings through `Settings.skill2env_missing()`. Hosted settings require both the private Batch network and subnetwork and matching Artifact Registry sidecar and Codex image hosts before source I/O or quota admission. Docker intake keeps the local runner's exact lowercase environment boundary. Dynamic image inspection and the trusted phase-admission callback remain runner checks.
 
 Generation and validation default to the ordinary configured Batch runner image. Optional phase overrides retain converter-specific publication authority; the default uses the ordinary GCP Batch publication. The worker keeps a separate image policy for each phase and checks the selected immutable image before Batch creation. A trusted Batch entrypoint override selects the registered conversion module through the common bootstrap. Disabled conversions publish no phase policies. Wheel staging uses shared task CAS; task Dockerfiles build on the execution VM.
+
+The configured normal runner account supplies both phases unless an existing phase
+account is explicitly selected. Enabling Skill2Env on a configured stack needs no
+separate phase identities or published Codex image. The execution host builds the
+bundled authoring Dockerfile and lockfiles through `TaskImageBuilder`, retaining
+the image until authoring finishes and cleaning only its owned build resources.
+The default build allowlist includes `snapshot.debian.org` for that pinned recipe.
+Task agent/world and grader recipes remain separate task-owned definitions.
+
+Fresh local default authoring completed with no creator-image override or cloud
+job. The generated task's separate recipes and structural evidence were retained;
+a requested ordinary trial exposed an incorrect authored test-count assertion
+before solver execution. No runtime-validation success or reward is claimed.
