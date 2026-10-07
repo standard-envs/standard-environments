@@ -163,6 +163,15 @@ output replay, not an automatic full-score conversion or another solver trial.
 The original task, trial and scores remain intact. A retained creation alone is
 therefore insufficient evidence of rubric quality.
 
+A separate browser acceptance at `localhost:3037` previewed the public Sentry
+skill at `d18b7aa8ba878354e5c348310230e652f7690f9c`, submitted those project
+commits through the form, and completed creation job
+`7533a068-2558-4a24-8c9c-31359759632e`. It retained private task
+`9dadf4b5-776a-40e3-9111-aea9cba89d28` and appended it through the UI to owned
+benchmark `96825339-7234-487c-9465-d3efdb0c787f`. This is a second automatic
+conversion using the public skill revision, separate from the installed-skill
+conversion and manual grader correction above.
+
 Receipts, image-build journals, original output, diagnostics and manual changes
 are under `~/.cache/skill2env/project-input-20261007/real-project-conversion-v2/`
 in this development checkout. Hosted acceptance is still pending: the configured
