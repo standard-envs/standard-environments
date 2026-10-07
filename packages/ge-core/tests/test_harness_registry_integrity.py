@@ -1196,3 +1196,41 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
     recorded = (context.metadata or {})["direct_port_source"]
     assert recorded["harbor_source"] == from_git
     assert recorded["finalized"] is True
+
+
+@pytest.mark.parametrize(
+    ("harness", "env", "kwargs"),
+    [
+        (
+            "claude-code",
+            {
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200",
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "148200",
+            },
+            {},
+        ),
+    ],
+)
+def test_row_tells_its_agent_when_to_compact(
+    harness: str, env: dict[str, str], kwargs: dict[str, object]
+) -> None:
+    """What each row sends for a 128,000-token model, where N is 115,200: a real
+    trigger setting gets N, a window-only agent gets N plus its own reserve."""
+    setting = provider_support.compaction_setting_for(harness)
+
+    assert setting is not None
+    assert setting.filled(
+        128_000, base_url="https://gw.test/v1", gateway_model="self-hosted/lab/model"
+    ) == (env, kwargs)
+
+
+def test_no_compaction_setting_collides_with_its_rows_channel() -> None:
+    """An entry's own values are applied after the shared channel's, so a shared
+    name would silently replace the route; every row with a setting has a route."""
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        if row.compaction is None:
+            continue
+        channel = provider_support.gateway_channel_for(harness)
+        route_env = {channel.api_key_env, channel.base_url_env, *channel.extra_env}
+        assert not set(row.compaction.env) & route_env, harness
+        assert not set(row.compaction.kwargs) & set(channel.agent_kwargs), harness

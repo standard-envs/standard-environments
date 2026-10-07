@@ -833,6 +833,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "access.configured_base_url)",
                 'if "ANTHROPIC_BASE_URL" in env and "ANTHROPIC_MODEL" in env:',
             ),
+            # It compacts 33,000 below its window (20,000 held for output, 13,000
+            # buffer); the second variable is the window of a model it does not know.
+            compaction=CompactionSetting(
+                env={
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}",
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "{compact_window}",
+                },
+                reserve=33_000,
+            ),
         ),
         _row(
             "copilot-cli",
