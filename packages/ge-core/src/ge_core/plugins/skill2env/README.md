@@ -187,6 +187,16 @@ benchmark `96825339-7234-487c-9465-d3efdb0c787f`. This is a second automatic
 conversion using the public skill revision, separate from the installed-skill
 conversion and manual grader correction above.
 
+The first browser standalone trial, job `37ec5932-76d2-465e-acee-1feaefdfa0c8`,
+failed authentication under Codex 0.160.1 despite receiving the saved native login.
+Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
+trial remains retained as a failed attempt; it is not successful acceptance. A Codex 0.160.0 comparison failed the same way, ruling out a version-only cause.
+The generated Dockerfile used `USER solver` without a corresponding Harbor
+`agent.user`, so the root-owned login upload was unreadable by the solver. The
+host task settings now carry that user and install the project collection hook.
+Fresh functional validation is required before publication.
+
+
 Receipts, image-build journals, original output, diagnostics and manual changes
 are under `~/.cache/skill2env/project-input-20261007/real-project-conversion-v2/`
 in this development checkout. Hosted acceptance is still pending: the configured
@@ -825,12 +835,3 @@ stored no fabricated Harbor reward. Evidence is under
 existing-task packaging, without fresh authoring, credentials, model calls or
 cloud jobs. Extra authoring-image deployment requirements remain unresolved;
 this check does not establish a working hosted creation flow.
-
-The first browser standalone trial, job `37ec5932-76d2-465e-acee-1feaefdfa0c8`,
-failed authentication under Codex 0.160.1 despite receiving the saved native login.
-Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
-trial remains retained as a failed attempt; it is not successful acceptance. A Codex 0.160.0 comparison failed the same way, ruling out a version-only cause.
-The generated Dockerfile used `USER solver` without a corresponding Harbor
-`agent.user`, so the root-owned login upload was unreadable by the solver. The
-host task settings now carry that user and install the project collection hook.
-Fresh functional validation is required before publication.

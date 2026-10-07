@@ -358,6 +358,13 @@ async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio
             for key, value in generation.options.items()
             if key not in {"project", "assignment"}
         }
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "skill2env": {
+                **job.harbor_job_config["skill2env"],
+                "options": generation.options,
+            },
+        }
         await session.flush()
     imported = await complete_generation(session, bundle_storage, job, result)
     repeated = await complete_generation(session, bundle_storage, job, result)
