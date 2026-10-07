@@ -694,3 +694,67 @@ def test_timeout_gateway_calls_require_agent_scope(scope, failed):
         result, graded_timeout=True, gateway_requests=3, gateway_requests_scope=scope
     )
     assert (failure is not None) is failed
+
+
+@pytest.mark.parametrize(
+    "names, dimensions",
+    [
+        (["judge"], ["judge/quality"]),
+        ([None, None], ["step[1]/quality", "step[2]/quality"]),
+        (["judge", "judge"], ["judge[1]/quality", "judge[2]/quality"]),
+        ([None, "step[1]"], ["@step[1]/quality", "step[1]/quality"]),
+    ],
+)
+def test_timeout_supersedes_aggregate_errors_for_exact_step_dimensions(
+    names, dimensions
+):
+    """Step scores supersede only errors with the same persisted namespace."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        "step_results": [
+            {"step_name": name, "verifier_result": {"rewards": {"quality": 0.25}}}
+            for name in names
+        ],
+    }
+    errors = {
+        dimension: {"status": "errored", "kind": "aggregate", "error": "superseded"}
+        for dimension in dimensions
+    }
+    assert graded_agent_timeout(payload, reward_errors=errors)
+    errors["quality"] = {
+        "status": "errored",
+        "kind": "aggregate",
+        "error": "not superseded",
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": True}}},
+        {
+            "step_name": "judge",
+            "verifier_result": {"rewards": {"quality": float("inf")}},
+        },
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 10**1000}}},
+        {"step_name": "judge", "verifier_result": {"rewards": []}},
+        {"step_name": 1, "verifier_result": {"rewards": {"quality": 0.25}}},
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 0.5}}},
+    ],
+)
+def test_timeout_cannot_admit_malformed_or_conflicting_step_rewards(step):
+    """A valid root score cannot hide bad steps or a conflicting flattened dimension."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0, "judge/quality": 0.25}},
+        "step_results": [step],
+    }
+    assert not graded_agent_timeout(payload)

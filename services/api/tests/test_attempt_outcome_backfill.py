@@ -3,11 +3,13 @@ the classification is applied to the stored documents."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
@@ -914,4 +916,177 @@ async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
     assert report.graded_timeout_trial_ids == []
+
+
+async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trials(
+    isolated_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent live ingest and timeout repair acquire submission locks first."""
+    from ge_api.db.tables import Job, JobSubmission, User
+    from ge_api.services.results import (
+        _TrialCandidate,
+        _TrialEvidence,
+        ingest_job_result,
+    )
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    job_ids = [UUID(int=1), UUID(int=2)]
+    trial_ids = [UUID(int=101), UUID(int=102)]
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    payloads = {}
+    async with factory() as setup:
+        setup.add(User(user_id="dev-admin", role="admin", display_name="Repair race"))
+        await setup.flush()
+        for job_id, trial_id in zip(reversed(job_ids), trial_ids, strict=True):
+            setup.add(
+                JobSubmission(
+                    job_id=job_id,
+                    kind="harbor_run",
+                    status="failed",
+                    terminal_status="failed",
+                    submitted_by="dev-admin",
+                    harbor_job_config={},
+                    finished_at=finished,
+                )
+            )
+            await setup.flush()
+            setup.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+            await setup.flush()
+            trial = _trial(
+                412,
+                trial_id=trial_id,
+                payload_extra={
+                    "finished_at": finished.isoformat(),
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                    "_ge_evidence_authority": "host_attested",
+                },
+            )
+            trial.job_id = job_id
+            trial.finished_at = finished
+            trial.exception_type = "AgentTimeoutError"
+            setup.add(trial)
+            await setup.flush()
+            setup.add(
+                TrialReward(
+                    trial_id=trial_id, dimension="reward", value=0.0, status="scored"
+                )
+            )
+            payloads[trial_id] = {
+                **trial.harbor_payload,
+                "id": str(trial_id),
+                "trial_name": trial.trial_name,
+                "task_name": trial.task_name,
+                "agent_info": {
+                    "name": "goose",
+                    "model_info": {"name": "openrouter/x:free", "provider": "openai"},
+                },
+            }
+        await setup.commit()
+
+    ingest_job_locked = asyncio.Event()
+    repair_lock_attempted = asyncio.Event()
+    ingest_trial_attempted = asyncio.Event()
+    repair_locks = []
+
+    def lock_target(statement):
+        """Identify the primary locked table, excluding tables in subqueries."""
+        if getattr(statement, "_for_update_arg", None) is None:
+            return None
+        return statement.get_final_froms()[0].name
+
+    async with factory() as ingestion, factory() as repair:
+        cached_submissions = list(await repair.scalars(sa.select(JobSubmission)))
+        cached_trials = list(
+            await repair.scalars(sa.select(Trial).order_by(Trial.trial_id))
+        )
+        ingest_scalar = ingestion.scalar
+        repair_scalars = repair.scalars
+
+        async def synchronize_ingest(statement, *args, **kwargs):
+            """Hold ingest's submission lock until repair tries its first lock."""
+            target = lock_target(statement)
+            if target == "trials":
+                ingest_trial_attempted.set()
+            value = await ingest_scalar(statement, *args, **kwargs)
+            if target == "job_submissions" and not ingest_job_locked.is_set():
+                ingest_job_locked.set()
+                await asyncio.wait_for(repair_lock_attempted.wait(), timeout=5)
+            return value
+
+        async def synchronize_repair(statement, *args, **kwargs):
+            """Expose the old inversion without preventing submission-first repair."""
+            target = lock_target(statement)
+            if target is not None:
+                repair_locks.append((target, str(statement)))
+            if target == "job_submissions":
+                repair_lock_attempted.set()
+            value = await repair_scalars(statement, *args, **kwargs)
+            if target == "trials" and not repair_lock_attempted.is_set():
+                repair_lock_attempted.set()
+                await asyncio.wait_for(ingest_trial_attempted.wait(), timeout=5)
+            return value
+
+        monkeypatch.setattr(ingestion, "scalar", synchronize_ingest)
+        monkeypatch.setattr(repair, "scalars", synchronize_repair)
+
+        async def ingest_and_commit():
+            """Replay one real graded timeout through the live ingest transaction."""
+            summary = await ingest_job_result(
+                ingestion,
+                job_ids[1],
+                {"n_total_trials": 1, "stats": {"n_errored_trials": 1}},
+                submitted_by="dev-admin",
+                credential_source=CredentialSource.UNKNOWN,
+                resolve_task_by_digest=False,
+                _trial_candidates=[
+                    _TrialCandidate(
+                        result=payloads[trial_ids[0]],
+                        evidence=_TrialEvidence(authority="host_attested"),
+                    )
+                ],
+                _record_harbor_job_id=False,
+            )
+            await ingestion.commit()
+            return summary
+
+        async def repair_and_commit():
+            """Repair exactly the selected page while the live ingest is active."""
+            report = await backfill_attempt_outcomes(
+                repair, limit=2, include_graded_timeouts=True
+            )
+            await repair.commit()
+            return report
+
+        ingest_task = asyncio.create_task(ingest_and_commit())
+        repair_task = None
+        try:
+            await asyncio.wait_for(ingest_job_locked.wait(), timeout=5)
+            repair_task = asyncio.create_task(repair_and_commit())
+            summary, report = await asyncio.wait_for(
+                asyncio.gather(ingest_task, repair_task), timeout=15
+            )
+        finally:
+            for task in (ingest_task, repair_task):
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+    assert summary.n_trials == 1
+    assert report.considered == 2
+    assert report.last_trial_id == trial_ids[1]
+    assert report.graded_timeout_trial_ids == [trial_ids[1]]
+    assert report.repaired_job_ids == job_ids
+    assert [submission.status for submission in cached_submissions] == [
+        "succeeded",
+        "succeeded",
+    ]
+    assert cached_trials[0].harbor_payload["id"] == str(trial_ids[0])
+    assert [target for target, _ in repair_locks] == ["job_submissions", "trials"]
+    assert "ORDER BY job_submissions.job_id" in repair_locks[0][1]
+    async with factory() as verify:
+        for job_id in job_ids:
+            submission = await verify.get(JobSubmission, job_id)
+            stats = await verify.get(Job, job_id)
+            assert submission.status == "succeeded"
+            assert stats.n_errored_trials == 1
     assert trial.exception_type == "AgentTimeoutError"

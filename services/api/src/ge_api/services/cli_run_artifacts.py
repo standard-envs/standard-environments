@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -34,6 +33,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_verifier_phase,
     graded_agent_timeout,
 )
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -1282,20 +1282,9 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial has no graded rewards")
     if "reward" not in rewards:
         raise ValueError("trial lacks the primary reward dimension")
-    for key, value in rewards.items():
-        if (
-            not isinstance(key, str)
-            or not key
-            or isinstance(value, bool)
-            or not isinstance(value, (int, float))
-        ):
-            raise ValueError("trial reward is not numeric")
-        try:
-            finite = math.isfinite(value)
-        except OverflowError:
-            finite = False
-        if not finite:
-            raise ValueError("trial reward is not finite")
+    if any(not isinstance(key, str) or not key for key in rewards):
+        raise ValueError("trial reward is not numeric")
+    dimensions, _ = collect_reward_dimensions(payload)
 
     errors = candidate.evidence.reward_errors
     if errors is not None and not isinstance(errors, Mapping):
@@ -1321,7 +1310,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         # scored value for that exact dimension. Other errors remain errored.
         if (
             normalize_reward_error_kind(outcome.get("kind")) != "aggregate"
-            or dimension not in rewards
+            or dimension not in dimensions
         ):
             raise ValueError("trial has an errored reward dimension")
 

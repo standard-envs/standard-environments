@@ -50,7 +50,6 @@ import json
 import logging
 import math
 import re
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -145,6 +144,7 @@ from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
     parse_reward_details,
 )
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     invalid_reward_errors,
@@ -2139,26 +2139,10 @@ async def _ingest_rewards(
     scrub: Callable[[str], str] = shape_scrub,
     attempt_failure: AttemptFailure | None = None,
 ) -> int:
-    """Flatten `VerifierResult.rewards` into rows.
-
-    A failed attempt's verifier numbers persist as `errored` rows (kind
-    `agent_failed`): a grader can only score what the agent produced (166).
-
-    Multi-step trials carry a verifier result per step; their rewards are
-    namespaced by step so two steps scoring the same dimension do not collide
-    into one row and silently lose a score.
-    """
+    """Persist root and step rewards, replacing authoritative prior grades.
+    A failed attempt rewrites scored dimensions into agent_failed errors."""
     rewards: dict[str, dict[str, Any]] = {}
     raw_dimensions: dict[str, str] = {}
-    authoritative = False
-
-    def numeric(value: Any) -> float:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError("reward values must be numeric")
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError("reward values must be finite")
-        return number
 
     def add(dimension: object, row: dict[str, Any]) -> None:
         if (
@@ -2183,82 +2167,22 @@ async def _ingest_rewards(
         raw_dimensions[safe_dimension] = raw_dimension
         rewards[safe_dimension] = row
 
-    verifier_result = trial_result.get("verifier_result")
-    if verifier_result is None:
-        verifier_result = {}
-    if not isinstance(verifier_result, dict):
-        raise ValueError("verifier_result must be an object")
-    root_rewards = verifier_result.get("rewards")
-    if isinstance(root_rewards, dict):
-        authoritative = True
-    elif root_rewards is None:
-        root_rewards = {}
-    else:
-        raise ValueError("verifier rewards must be an object")
-    for dimension, value in root_rewards.items():
+    # A proven failed attempt rewrites duplicate scores to the same errored row.
+    numeric_dimensions, authoritative = collect_reward_dimensions(
+        trial_result, failed_attempt_rewrite=attempt_failure is not None
+    )
+    for dimension, value in numeric_dimensions.items():
         add(
             dimension,
             {
                 "trial_id": trial_id,
-                "value": numeric(value),
+                "value": value,
                 "status": RewardStatus.SCORED.value,
                 "error": None,
                 "attempts": None,
                 "kind": None,
             },
         )
-
-    steps = trial_result.get("step_results") or []
-    if not isinstance(steps, list):
-        raise ValueError("step_results must be an array")
-    step_names: list[str | None] = []
-    for step in steps:
-        if not isinstance(step, dict):
-            raise ValueError("step_results entries must be objects")
-        step_name = step.get("step_name")
-        if step_name is not None and not isinstance(step_name, str):
-            raise ValueError("step_name must be a string")
-        step_names.append(step_name if step_name and step_name.strip() else None)
-
-    name_counts = Counter(name for name in step_names if name is not None)
-    occupied_names = {name for name in step_names if name is not None}
-    namespaces: list[str] = []
-    for ordinal, step_name in enumerate(step_names, start=1):
-        if step_name is not None and name_counts[step_name] == 1:
-            namespace = step_name
-        else:
-            namespace = f"{step_name or 'step'}[{ordinal}]"
-            while namespace in occupied_names:
-                namespace = f"@{namespace}"
-        occupied_names.add(namespace)
-        namespaces.append(namespace)
-
-    for step, step_name in zip(steps, namespaces, strict=True):
-        step_verifier = step.get("verifier_result")
-        if step_verifier is None:
-            step_verifier = {}
-        if not isinstance(step_verifier, dict):
-            raise ValueError("step verifier_result must be an object")
-        step_rewards = step_verifier.get("rewards")
-        if isinstance(step_rewards, dict):
-            authoritative = True
-        elif step_rewards is None:
-            step_rewards = {}
-        else:
-            raise ValueError("step verifier rewards must be an object")
-        for dimension, value in step_rewards.items():
-            name = f"{step_name}/{dimension}"
-            add(
-                name,
-                {
-                    "trial_id": trial_id,
-                    "value": numeric(value),
-                    "status": RewardStatus.SCORED.value,
-                    "error": None,
-                    "attempts": None,
-                    "kind": None,
-                },
-            )
 
     error_outcomes = reward_errors
     if isinstance(error_outcomes, Mapping):

@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
     InvalidRewardErrors,
     normalize_reward_error_kind,
@@ -197,15 +198,8 @@ def graded_agent_timeout(
     if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
         return False
     try:
-        finite_rewards = all(
-            not isinstance(value, bool)
-            and isinstance(value, (int, float))
-            and math.isfinite(value)
-            for value in rewards.values()
-        )
-    except OverflowError:
-        return False
-    if not finite_rewards:
+        dimensions, _ = collect_reward_dimensions(trial_result)
+    except ValueError:
         return False
     if reward_errors is None:
         return True
@@ -217,7 +211,7 @@ def graded_agent_timeout(
         return False
     return all(
         normalize_reward_error_kind(outcome.get("kind")) == "aggregate"
-        and dimension in rewards
+        and dimension in dimensions
         for dimension, outcome in errors.items()
     )
 

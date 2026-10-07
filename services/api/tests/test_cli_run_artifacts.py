@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -2757,6 +2758,35 @@ def test_typed_subscription_calls_preserve_graded_timeout_policy(
             for issue in _publication_inventory(catalog, jobs).issues
         )
         is not accepted
+    )
+
+
+def test_completed_grade_accepts_a_superseded_step_aggregate_error(tmp_path):
+    """Protected publication validates the same step grades that ingestion persists."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    candidate = (
+        _publication_inventory(catalog, jobs).datasets[0].trials[0].trial_candidate
+    )
+    result = dict(candidate.result)
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["step_results"] = [
+        {
+            "step_name": "judge",
+            "verifier_result": {"rewards": {"quality": 0.25}},
+        }
+    ]
+    evidence = replace(
+        candidate.evidence,
+        reward_errors={
+            "judge/quality": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "superseded",
+            }
+        },
+    )
+    cli_run_artifacts._validate_completed_grade(
+        replace(candidate, result=result, evidence=evidence)
     )
 
 

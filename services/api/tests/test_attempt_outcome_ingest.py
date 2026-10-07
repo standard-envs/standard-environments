@@ -1607,3 +1607,72 @@ async def test_timeout_cannot_borrow_verifier_or_sibling_gateway_calls(
         assert await _rows(session, trial_id) == [
             ("reward", None, "errored", "agent_failed")
         ]
+
+
+@pytest.mark.parametrize(
+    "names, dimensions",
+    [
+        (["judge"], ["judge/quality"]),
+        ([None, None], ["step[1]/quality", "step[2]/quality"]),
+        (["judge", "judge"], ["judge[1]/quality", "judge[2]/quality"]),
+        ([None, "step[1]"], ["@step[1]/quality", "step[1]/quality"]),
+    ],
+)
+async def test_timeout_ingestion_supersedes_exact_step_aggregate_errors(
+    session, users, names, dimensions
+):
+    """Timeout admission and persisted rewards use identical step namespaces."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["step_results"] = [
+        {
+            "step_name": name,
+            "agent_result": result["agent_result"],
+            "agent_execution": FINISHED,
+            "verifier_result": {"rewards": {"quality": 0.25}},
+        }
+        for name in names
+    ]
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            reward_errors={
+                dimension: {
+                    "status": "errored",
+                    "kind": "aggregate",
+                    "error": "superseded",
+                }
+                for dimension in dimensions
+            },
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert await _rows(session, trial_id) == sorted(
+        [("reward", 0.0, "scored", None)]
+        + [(dimension, 0.25, "scored", None) for dimension in dimensions]
+    )
+
+
+async def test_failed_attempt_retains_existing_conflicting_score_rewrite(
+    session, users
+):
+    """A proven failed attempt rewrites duplicate scores into the same failure row."""
+    trial_id = uuid4()
+    result = _trial_result(
+        trial_id, usage=0, rewards={"reward": 0.0, "judge/quality": 0.5}
+    )
+    result["step_results"] = [
+        {"step_name": "judge", "verifier_result": {"rewards": {"quality": 0.25}}}
+    ]
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    assert await _rows(session, trial_id) == [
+        ("judge/quality", None, "errored", "agent_failed"),
+        ("reward", None, "errored", "agent_failed"),
+    ]

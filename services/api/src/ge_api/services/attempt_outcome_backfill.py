@@ -327,7 +327,34 @@ async def _backfill_graded_timeouts(
     jobs: list[UUID] = []
     job_ids: set[UUID] = set()
     async with session.begin_nested() as transaction:
-        trials = list(await session.scalars(query.with_for_update()))
+        submissions = {
+            submission.job_id: submission
+            for submission in await session.scalars(
+                sa.select(JobSubmission)
+                .where(
+                    JobSubmission.job_id.in_(
+                        sa.select(Trial.job_id).where(
+                            Trial.trial_id
+                            == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid)))
+                        )
+                    )
+                )
+                .order_by(JobSubmission.job_id)
+                .execution_options(populate_existing=True)
+                .with_for_update(of=JobSubmission)
+            )
+        }
+        # Recheck job associations after locking submissions; moved trials wait
+        # for a later repair rather than acquiring another job lock behind trials.
+        trials = list(
+            await session.scalars(
+                query.where(
+                    sa.or_(Trial.job_id.is_(None), Trial.job_id.in_(submissions))
+                )
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+        )
         for trial in trials:
             payload = dict(trial.harbor_payload or {})
             if (
@@ -368,11 +395,7 @@ async def _backfill_graded_timeouts(
                 job_ids.add(trial.job_id)
         await session.flush()
         for identifier in sorted(job_ids):
-            submission = await session.scalar(
-                sa.select(JobSubmission)
-                .where(JobSubmission.job_id == identifier)
-                .with_for_update()
-            )
+            submission = submissions.get(identifier)
             if (
                 submission is None
                 or submission.kind != "harbor_run"
