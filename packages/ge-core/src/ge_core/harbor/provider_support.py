@@ -1697,6 +1697,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
+            # Window only: it compacts once fewer than a fixed 8,000 tokens are
+            # free in the window litellm is told for the model.
+            compaction=CompactionSetting(
+                kwargs={"model_info": {"max_input_tokens": "{compact_window}"}},
+                reserve=8_000,
+            ),
         ),
         _row(
             "eve",
