@@ -56,22 +56,32 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     ([name]) => name !== "reward" && !detailedNames.has(name),
   );
   const graded = verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0;
+  // A score with no details file is still a graded trial; only the details are missing.
+  const scoreOnly = !graded && !voided && verdict.reward !== null;
 
   return (
     <div>
       <Provenance
-        state={graded && gateRan ? "measured" : graded ? "partial" : "awaiting"}
+        state={
+          graded && gateRan ? "measured" : graded || scoreOnly ? "partial" : "awaiting"
+        }
         measured={
           verdict.hasDetails
             ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · server validity-gate row" : ""}`
             : verdict.foreignDetails
               ? `reward-details.json · task-specific report${gateRan ? " · server validity-gate row" : ""}`
-              : reportedDimensions.length > 0 ? "reward.json · reported dimensions" : undefined
+              : reportedDimensions.length > 0
+                ? "reward.json · reported dimensions"
+                : scoreOnly
+                  ? "reward.json · one score"
+                  : undefined
         }
         awaiting={
-          !graded
-            ? "a graded trial for this run"
-            : gateRan
+          scoreOnly
+            ? "per-criterion details"
+            : !graded
+              ? "a graded trial for this run"
+              : gateRan
               ? undefined
               : "a validity-gate run for this task"
         }
@@ -212,7 +222,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
             ? "task-specific reward details (download reward-details.json)"
             : reportedDimensions.length > 0
               ? "The verifier reported dimension scores without per-criterion explanations."
-            : "No reward-details.json for this trial — a score with nothing to explain it."}
+              : verdict.reward !== null
+                ? "No per-criterion details are recorded for this score. Any files the grader wrote are in the run folder."
+                : "This trial has no score yet."}
         </p>
       ) : null}
     </div>

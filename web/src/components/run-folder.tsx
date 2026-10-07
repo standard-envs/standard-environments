@@ -304,7 +304,8 @@ export function RunFolder({
     <div className="flex items-center gap-2 px-3 py-2.5">
       <h3 className="section-label">run folder</h3>
       <div className="flex-1" />
-      {populated ? (
+      {/* Offered before the folder is opened; hidden only once it is known empty. */}
+      {populated || !root ? (
         <Download
           label="download folder"
           fetchFile={() => fetchRunFolderDownload(trialId)}

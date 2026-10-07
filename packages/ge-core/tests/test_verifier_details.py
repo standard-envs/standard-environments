@@ -396,3 +396,79 @@ def test_a_top_level_array_is_refused_by_the_object_formats(
 
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(verifier, task_dir=None)
+
+
+# As PinchBench's grader writes it (`pb_grade.py` `write_reward`, image
+# pinchbench-grader:0.1.0): trial e3e9887a, task pinchbench/humanizer, reward 0.9.
+_PINCHBENCH = (
+    Path(__file__).parent / "fixtures/pinchbench-grading-details-2026-10-07.json"
+)
+
+
+def test_pinchbench_scores_become_criteria_with_the_judges_notes(
+    tmp_path: Path,
+) -> None:
+    """The grader's named scores are the criteria, its notes their reasoning, and
+    its own total the dimension's score: 0.9 here, not the criteria's mean."""
+    document = json.loads(_PINCHBENCH.read_text())
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    row = detail_format(verifier)
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert row is not None and row.filename == "grading_details.json"
+    assert details is not None and details["reward"]["score"] == 0.9
+    rows = parse_reward_details(details)
+    assert {r.criterion_id: r.score for r in rows} == {
+        "skill_usage_or_manual_rewrite": 0.85,
+        "output_quality_natural_voice": 0.9,
+        "content_preservation": 0.95,
+        "task_completion": 1.0,
+    }
+    assert {r.dimension for r in rows} == {"reward"}
+    assert all(r.reasoning == document["notes"] for r in rows)
+    assert {(r.kind, r.judge_agent, r.judge_model) for r in rows} == {
+        ("llm", "claude-code", "claude-haiku-4-5-20251001")
+    }
+
+
+def test_a_score_map_without_a_judge_is_programmatic_and_keeps_its_note(
+    tmp_path: Path,
+) -> None:
+    """An automated PinchBench task names no judge; with no scores at all, the
+    grader's note is the dimension's."""
+    document = {
+        "score": 0.0,
+        "breakdown": {},
+        "notes": "No automated grading code found",
+    }
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details == {
+        "reward": {
+            "score": 0.0,
+            "kind": "programmatic",
+            "note": "No automated grading code found",
+            "criteria": [],
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"score": "high", "breakdown": {}},
+        {"score": 0.5, "breakdown": {"quality": 1.4}},
+        {"score": 0.5, "breakdown": ["quality"]},
+        {"score": 0.5},
+    ],
+)
+def test_a_score_map_of_another_shape_is_refused(
+    tmp_path: Path, document: dict
+) -> None:
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)

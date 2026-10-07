@@ -196,6 +196,73 @@ def _check_list(fields: CheckListFields) -> Converter:
     return convert
 
 
+@dataclass(frozen=True, slots=True)
+class ScoreMapFields:
+    """Which fields of a grader's object carry its named scores and its total."""
+
+    #: A mapping of criterion name to a bool or a score in [0, 1].
+    scores: str
+    #: The grader's own total, kept even where it is not the criteria's mean.
+    score: str
+    #: One rationale the grader gave for all its scores.
+    reasoning: str | None = None
+    judge_agent: str | None = None
+    judge_model: str | None = None
+    dimension: str = "reward"
+
+
+def _score_map(fields: ScoreMapFields) -> Converter:
+    """A converter for any JSON object holding a map of named scores (`fields`)."""
+
+    def named(document: Mapping[str, Any], field: str | None) -> str | None:
+        """The document's text at *field*, or None when unnamed or blank."""
+        return _text(document.get(field)) if field else None
+
+    def convert(
+        document: object, _companion: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        """The grader's object as one RewardKit-shaped dimension."""
+        document = _object(document)
+        scores = document.get(fields.scores)
+        if not isinstance(scores, Mapping):
+            raise InvalidVerifierDetails(f"{fields.scores!r} must be an object")
+        total = document.get(fields.score)
+        if isinstance(total, bool) or not isinstance(total, (int, float)):
+            raise InvalidVerifierDetails(f"{fields.score!r} must be numeric")
+        reasoning = named(document, fields.reasoning)
+        criteria: list[dict[str, Any]] = []
+        for name, value in scores.items():
+            if _text(name) is None:
+                raise InvalidVerifierDetails("a score needs a string name")
+            verdict = _verdict(value)
+            criteria.append(
+                {
+                    "id": name,
+                    "name": name[:MAX_CHECK_NAME_CHARS],
+                    "value": verdict,
+                    "weight": 1.0,
+                    "raw": f"{verdict:g}",
+                    "reasoning": reasoning,
+                }
+            )
+        judge = {
+            "agent": named(document, fields.judge_agent),
+            "model": named(document, fields.judge_model),
+        }
+        detail: dict[str, Any] = {
+            "score": float(total),
+            "kind": "llm" if any(judge.values()) else "programmatic",
+            "criteria": criteria,
+        }
+        if any(judge.values()):
+            detail["judge"] = judge
+        if reasoning and not criteria:
+            detail["note"] = reasoning
+        return {fields.dimension: detail}
+
+    return convert
+
+
 #: Order is precedence: the first file present in a verifier directory is read.
 VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
     VerifierDetailFormat("reward-details.json", None, _rewardkit),
@@ -208,6 +275,19 @@ VERIFIER_DETAIL_FORMATS: tuple[VerifierDetailFormat, ...] = (
         _check_list(
             CheckListFields(
                 name="type", passed="passed", excluded="excluded", detail="params"
+            )
+        ),
+    ),
+    VerifierDetailFormat(
+        "grading_details.json",
+        None,
+        _score_map(
+            ScoreMapFields(
+                scores="breakdown",
+                score="score",
+                reasoning="notes",
+                judge_agent="judge",
+                judge_model="judge_model",
             )
         ),
     ),
@@ -291,6 +371,7 @@ __all__ = [
     "VERIFIER_DETAIL_FORMATS",
     "CheckListFields",
     "InvalidVerifierDetails",
+    "ScoreMapFields",
     "VerifierDetailFormat",
     "collect_verifier_details",
     "detail_format",

@@ -43,6 +43,10 @@ verified:
     at: "2026-10-07T11:55:55Z"
     method: "Compaction switch (2026-10-07): searched this note for local_runner.py, test_local_runner.py, test_run_groups_api.py and for compaction, channel kwargs and intent-digest wording; it states nothing the change alters; the body was not re-read."
     status: pass
+  - by: "claude/trial-page-grader-details"
+    at: "2026-10-07T16:55:19Z"
+    method: "Attestation only (trial page wording, 2026-10-07): read the one sentence about the workbench's reward-only dimensions against verifier-panel/module.tsx; the change adds a state for a single score with no details and rewords two lines, and the tests for reward-only dimensions, mean_score and the reported aggregate pass unchanged; the rest of the body was not re-read."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"

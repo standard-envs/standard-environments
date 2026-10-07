@@ -138,6 +138,8 @@ it("reads nothing until the folder is opened", async () => {
   const fetchSpy = renderFolder(folder, false);
 
   expect(fetchSpy).not.toHaveBeenCalled();
+  // The whole package is one click away before the folder is opened.
+  expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "show run folder" }));
 
   expect(await screen.findByText("result.json")).toBeInTheDocument();

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { readable } from "@/components/run-folder";
 import { Markdown } from "@/components/ui/markdown";
 import {
   fetchTrialOutput,
@@ -19,6 +20,16 @@ import { cn } from "@/lib/utils";
 interface SelectedOutput {
   readonly archive: string | null;
   readonly member: TrialOutputMember;
+}
+
+/** The media types `/trials/{id}/outputs/content` serves as text
+ *  (`trial_artifacts._readable_output`); anything else is download-only. */
+export function readableOutput(mediaType: string): boolean {
+  return (
+    mediaType.startsWith("text/") ||
+    mediaType === "application/json" ||
+    mediaType === "application/xml"
+  );
 }
 
 function outputAnchor(archive: string | null, member: string): string {
@@ -210,6 +221,7 @@ export function TrialOutputs({
       {visibleItems.map(({ archive, member }) => {
           const selected = open?.archive === archive && open.member.name === member.name;
           const markdown = member.mediaType === "text/markdown";
+          const opens = readableOutput(member.mediaType);
           return (
             <div
               id={outputAnchor(archive, member.name)}
@@ -217,7 +229,7 @@ export function TrialOutputs({
               className="scroll-mt-2 border-t border-border-soft"
             >
               <div className="flex items-baseline gap-2.5 px-3 py-2 hover:bg-elev">
-                {markdown ? (
+                {opens ? (
                   <button
                     type="button"
                     aria-expanded={selected}
@@ -259,7 +271,17 @@ export function TrialOutputs({
                           Showing the first 4 MB. Download for the complete file.
                         </p>
                       ) : null}
-                      <Markdown>{content.data.text}</Markdown>
+                      {markdown ? (
+                        <Markdown>{content.data.text}</Markdown>
+                      ) : (
+                        <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed">
+                          {readable(
+                            content.data.text,
+                            content.data.mediaType,
+                            content.data.truncated,
+                          )}
+                        </pre>
+                      )}
                     </>
                   ) : (
                     <p className="text-[12px] text-faint">This output is no longer available.</p>
