@@ -122,6 +122,9 @@ it("leaves JSON as written when indenting it would blow up", () => {
   // Within the depth limit, many short items on deep lines still outgrow the size limit.
   const wide = `${"[".repeat(64)}${Array(100_000).fill("1").join(",")}${"]".repeat(64)}`;
   expect(readable(wide, "application/json", false)).toBe(wide);
+  // Text past the input limit is never tokenised, however small its indented form.
+  const flat = `[${Array(600_000).fill("0").join(",")}]`;
+  expect(readable(flat, "application/json", false)).toBe(flat);
   const fine = `${"[".repeat(64)}1${"]".repeat(64)}`;
   expect(readable(fine, "application/json", false)).not.toBe(fine);
 });

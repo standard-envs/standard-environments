@@ -34,21 +34,28 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Past this nesting or this length, indenting costs more than it helps: the text stays raw. */
+/** Past this nesting, input or result length, indenting costs more than it helps: the text stays raw. */
 const MAX_JSON_DEPTH = 64;
+const MAX_JSON_INPUT_CHARS = 1024 * 1024;
 const MAX_INDENTED_CHARS = 8 * 1024 * 1024;
 
 /** Valid JSON text indented by two spaces: strings are decoded as `JSON.stringify` shows them,
  * every other token is kept as written. Throws a RangeError past either limit above. */
 function indentJson(text: string): string {
   const out: string[] = [];
+  let pending: string[] = [];
   let depth = 0;
   let size = 0;
-  /** Appends *parts* to the result, refusing one that outgrows the length limit. */
+  /** Appends *parts* to the result, refusing one that outgrows the length limit; small
+   * pieces are joined in batches so the pieces held at once stay few (Codex, PR 772). */
   const emit = (...parts: string[]) => {
     for (const part of parts) size += part.length;
     if (size > MAX_INDENTED_CHARS) throw new RangeError("indented JSON is too long");
-    out.push(...parts);
+    pending.push(...parts);
+    if (pending.length >= 4096) {
+      out.push(pending.join(""));
+      pending = [];
+    }
   };
   /** A line break indented to the current depth. */
   const line = () => `\n${"  ".repeat(depth)}`;
@@ -86,12 +93,14 @@ function indentJson(text: string): string {
       emit(char);
     }
   }
-  return out.join("");
+  return out.join("") + pending.join("");
 }
 
 /** JSON reads better indented; anything that does not parse stays as written. */
 export function readable(text: string, mediaType: string, truncated: boolean): string {
-  if (truncated || mediaType !== "application/json") return text;
+  if (truncated || mediaType !== "application/json" || text.length > MAX_JSON_INPUT_CHARS) {
+    return text;
+  }
   try {
     JSON.parse(text);
     return indentJson(text);
