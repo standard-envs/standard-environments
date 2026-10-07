@@ -802,7 +802,7 @@ async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
 async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
-    """opencode's row states no compaction setting, so on is asked and nothing applies."""
+    """opencode's row states no compaction setting: on is asked, nothing applies."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
     _registry(api_app, self_hosted_harness="opencode")
 
