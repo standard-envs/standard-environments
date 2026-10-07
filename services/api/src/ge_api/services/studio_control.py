@@ -295,6 +295,10 @@ def verify_loaded_settings(
                 409,
                 f"Studio {label} differ from the request. Settings were not applied.",
             )
+        # Review (Codex, PR 766): a text setting's value is shown, being the owner's own
+        # Studio choice that Studio itself echoes in /v1/status; a key would have to be
+        # pasted into a field such as KV cache type. Argument text, which can hold a
+        # key, is named only (above).
         raise StudioControlError(
             409,
             f"Studio {label}: requested {requested}, "
@@ -730,18 +734,12 @@ async def progress(
     except Exception as exc:
         raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
+        # Only saved intent is verified: stored facts are an observation, and a
+        # reload from Studio's own UI does not make a model nobody configured fail.
         options = (
             saved_load_options(model.requested_load_options)
             if model.requested_load_options
-            else (
-                StudioLoadOptions(
-                    model.context_length,
-                    model.parallel_slots,
-                    model.effective_quantization,
-                )
-                if model.context_length is not None and model.parallel_slots is not None
-                else None
-            )
+            else None
         )
         if options is not None:
             try:

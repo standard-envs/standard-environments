@@ -1111,6 +1111,47 @@ async def test_load_progress_with_no_job_derives_loading_from_the_live_phase(
     assert progress.json()["state"] == "loading"
 
 
+async def test_progress_never_fails_a_model_nobody_saved_settings_for(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Reloaded from Studio's own UI at another context, with no saved request: the
+    stored facts are an observation, not a request, so the model reads loaded."""
+    headers = as_user(users["contributor"])
+    loaded = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, loaded),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, {**loaded, "context_length": 131072}),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+        }
+    )
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load-progress",
+        headers=headers,
+    )
+
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "loaded"
+
+
 async def test_unload_clears_the_job_registry_entry(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

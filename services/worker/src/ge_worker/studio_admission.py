@@ -312,6 +312,9 @@ def _status_superseded(model: EndpointModel, live: StudioStatus) -> bool:
             live.gguf_variant is not None
             and live.gguf_variant != model.effective_quantization
         )
+        or (
+            live.load_settings is not None and live.load_settings != model.load_settings
+        )
     )
 
 

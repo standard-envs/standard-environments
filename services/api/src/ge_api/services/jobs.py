@@ -304,6 +304,9 @@ class PlatformGatewayIntent:
     model_sampling: SamplingValues | None = None
     judge_model_sampling: SamplingValues | None = None
     #: The Studio model's last-load settings and lanes, frozen beside its sampling.
+    #: Review (Codex, PR 766): the judge's load settings are not frozen, by design. A
+    #: judge reloaded while a run is queued grades with what it serves; refusing that
+    #: run would be one more internal-match refusal the owner asked to dial back.
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     credential_id: UUID | None = None
