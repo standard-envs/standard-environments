@@ -895,10 +895,12 @@ def _recorded_status(active: str, quant: str, **reported: Any) -> dict[str, Any]
 async def test_a_refresh_stores_the_load_settings_studio_reports_and_later_clears_them(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
+    """A refresh stores the active model's reported settings and follows later ones."""
     headers = as_user(users["contributor"])
     flash, qwen = "unsloth/Qwen3.8-Flash-Next-GGUF", "unsloth/Qwen3.5-4B-GGUF"
 
     async def refreshed(status: dict[str, Any]) -> dict[str, Any]:
+        """Each model's settings after a refresh against a server reporting `status`."""
         api_app.state.endpoint_transport = FakeServer(
             {
                 ("GET", "/v1/status"): (200, status),
@@ -940,6 +942,19 @@ async def test_a_refresh_stores_the_load_settings_studio_reports_and_later_clear
     assert settings[flash]["llama_extra_args"] == ["--top-k", "1"]
     assert settings[qwen] == {"speculative_type": "auto", "gpu_memory_mode": "auto"}
 
+    # An argument Postgres cannot store makes the report unusable: the refresh
+    # still succeeds and the row keeps what it had.
+    kept = settings[flash]
+    settings = await refreshed(
+        _recorded_status(
+            flash,
+            "UD-IQ1_M",
+            cache_type_kv="q4_0",
+            requested_llama_extra_args=["--top-k", "1\x00"],
+        )
+    )
+    assert settings[flash] == kept
+
     # Reloaded with both removed: the row follows the server's report.
     settings = await refreshed(_recorded_status(flash, "UD-IQ1_M"))
     assert settings[flash] == {"speculative_type": "auto", "gpu_memory_mode": "auto"}
@@ -954,6 +969,7 @@ async def test_a_changed_load_setting_does_not_void_a_judge_certification(
     flash = "unsloth/Qwen3.8-Flash-Next-GGUF"
 
     def serve(status: dict[str, Any]) -> None:
+        """Serve `status` to the next probe."""
         api_app.state.endpoint_transport = FakeServer(
             {
                 ("GET", "/v1/status"): (200, status),

@@ -836,6 +836,7 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
 
 
 async def test_unsloth_studio_status_reports_the_active_models_load_settings() -> None:
+    """The probe gives the active model its reported settings and other models none."""
     # Recorded 2026-10-04 from a load that sent llama_extra_args ["--top-k", "1"].
     status = json.loads(
         (

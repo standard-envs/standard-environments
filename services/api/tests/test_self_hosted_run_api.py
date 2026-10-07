@@ -589,6 +589,7 @@ _LAST_LOAD = {
 async def test_submission_freezes_the_load_settings_and_lanes_and_a_retry_keeps_them(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """A route freezes the model's settings and lanes, and a retry copies them."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     headers = as_user("dev-contributor")
@@ -614,6 +615,7 @@ async def test_submission_freezes_the_load_settings_and_lanes_and_a_retry_keeps_
 async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache_type(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
+    """A retry passes after a speed-only change and not after a KV change."""
     endpoint = await _connected_endpoint(client, api_app)
     alias = endpoint["models"][0]["gateway_alias"]
     headers = as_user("dev-contributor")

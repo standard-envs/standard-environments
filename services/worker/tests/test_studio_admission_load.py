@@ -14,6 +14,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
@@ -459,6 +460,7 @@ async def test_a_failed_load_fails_the_job(session, users) -> None:
 async def test_the_automatic_load_sends_the_settings_the_model_was_last_loaded_with(
     session, users
 ) -> None:
+    """The worker's own load sends the model's remembered settings to Studio."""
     alias = "sh-00000120-model"
     endpoint, model = await _endpoint(
         session,
@@ -546,6 +548,7 @@ async def test_the_automatic_load_of_a_model_with_no_settings_clears_arguments(
 async def test_a_stored_argument_studio_refuses_fails_the_job_with_its_message(
     session, users
 ) -> None:
+    """A remembered argument Studio refuses fails the job with Studio's message."""
     alias = "sh-00000122-model"
     endpoint, model = await _endpoint(
         session,
@@ -1178,6 +1181,106 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
         "UD-Q4_K_XL; submit a new run",
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("frozen", "refusal"),
+    [
+        (
+            {"cache_type_kv": "q8_0"},
+            "KV cache type changed from q8_0 to q4_0; submit a new run",
+        ),
+        # Speculative decoding changes speed only, so the run is admitted.
+        ({"cache_type_kv": "q4_0", "speculative_type": "off"}, None),
+    ],
+)
+async def test_admission_refuses_a_route_whose_round_defining_load_setting_changed(
+    session, users, frozen: dict[str, str], refusal: str | None
+) -> None:
+    """The worker reads the route's load settings itself, apart from the API's retry
+    path: a changed KV cache type fails the job and a changed speed mode does not."""
+    alias = "sh-00000144-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-settings",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    # The model was reloaded with another KV cache type after the run was queued.
+    model.load_settings = {"cache_type_kv": "q4_0"}
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_load_settings = frozen
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    session.expire_all()
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    if refusal is None:
+        assert job_id in second.reservations
+    else:
+        assert job_id not in second.reservations
+        assert second.load_failures[job_id] == (
+            f"self-hosted model {alias}: {refusal}",
+            False,
+        )
+
+
+async def test_an_unusable_live_report_keeps_the_models_stored_settings(
+    session, users
+) -> None:
+    """A control character in a reported argument must not reach the row, which the
+    worker writes inside a tick every user's jobs share."""
+    alias = "sh-00000145-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-unusable",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    # The server now reports an argument Postgres cannot store.
+    server.loaded_with = {
+        **server.loaded_with,
+        "llama_extra_args": ["--top-k", "1\x00"],
+    }
+    session.expire_all()
+    await _tick(session, sessionmaker=sessionmaker, load_jobs={}, transport=server)
+
+    await session.refresh(model)
+    assert model.load_settings == {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+        "llama_extra_args": ("--top-k", "1"),
+    }
 
 
 async def test_a_recovered_studio_endpoint_still_marked_disconnected_admits(

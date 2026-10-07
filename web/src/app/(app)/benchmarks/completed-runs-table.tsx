@@ -68,9 +68,8 @@ export function frozenValuesLabel(
   );
 }
 
-/** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6";
-    its recorded parameters when it has them, else the route's sampling, then its
-    load settings and lanes. */
+/** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6": its
+    recorded parameters, else the route's sampling, then load settings and lanes. */
 export function runSamplingLabel(run: Run): string | null {
   const recorded = (run.evaluationConfigurations ?? []).find(
     (configuration) => configuration.modelParameters,

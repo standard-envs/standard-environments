@@ -214,6 +214,7 @@ async def test_status_parses_loaded_model() -> None:
 
 
 async def test_status_reports_the_active_models_load_settings() -> None:
+    """A live status read carries the active model's reported load settings."""
     transport = FakeTransport(200, _fixture("v1_status_loaded_extra_args.json"))
     result = await status(transport, TARGET)
     assert result.active_model == "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
@@ -225,6 +226,7 @@ async def test_status_reports_the_active_models_load_settings() -> None:
 
 
 async def test_status_with_no_active_model_reports_no_load_settings() -> None:
+    """With no model loaded the live status has no load settings to report."""
     transport = FakeTransport(200, _fixture("v1_status_idle.json"))
     result = await status(transport, TARGET)
     assert result.active_model is None

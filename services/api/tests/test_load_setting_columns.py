@@ -11,6 +11,7 @@ from ge_core.models.load_settings import LOAD_SETTINGS
 
 
 def test_every_registry_row_has_its_columns_and_its_request_field() -> None:
+    """Each registry row has a column on both tables and a load request field."""
     for setting in LOAD_SETTINGS:
         assert f"load_{setting.name}" in EndpointModel.__table__.columns
         assert f"model_load_{setting.name}" in JobGatewayRoute.__table__.columns
@@ -18,6 +19,7 @@ def test_every_registry_row_has_its_columns_and_its_request_field() -> None:
 
 
 def test_a_models_settings_round_trip_through_its_columns() -> None:
+    """Settings written to a model row read back equal, and an absent one clears."""
     model = EndpointModel()
     model.load_settings = {
         "cache_type_kv": "q8_0",
@@ -36,6 +38,7 @@ def test_a_models_settings_round_trip_through_its_columns() -> None:
 
 
 def test_the_load_request_names_only_the_settings_it_was_given() -> None:
+    """The request body's settings are the ones given, by registry name."""
     request = StudioLoadRequest(
         context_length=4096, lanes=1, cache_type_kv="q8_0", llama_extra_args=["-x"]
     )
