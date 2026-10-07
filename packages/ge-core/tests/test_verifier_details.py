@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.verifier_details import (
+    MAX_DETAILS_BYTES,
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
     VerifierDetailFormat,
@@ -396,3 +397,167 @@ def test_a_top_level_array_is_refused_by_the_object_formats(
 
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(verifier, task_dir=None)
+
+
+# As PinchBench's grader writes it (`pb_grade.py` `write_reward`, image
+# pinchbench-grader:0.1.0): trial e3e9887a, task pinchbench/humanizer, reward 0.9.
+_PINCHBENCH = (
+    Path(__file__).parent / "fixtures/pinchbench-grading-details-2026-10-07.json"
+)
+
+
+def test_pinchbench_scores_become_criteria_with_the_judges_notes(
+    tmp_path: Path,
+) -> None:
+    """The grader's named scores are the criteria, its notes their reasoning, and
+    its own total the dimension's score: 0.9 here, not the criteria's mean."""
+    document = json.loads(_PINCHBENCH.read_text())
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    row = detail_format(verifier)
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert row is not None and row.filename == "grading_details.json"
+    assert details is not None and details["reward"]["score"] == 0.9
+    rows = parse_reward_details(details)
+    assert {r.criterion_id: r.score for r in rows} == {
+        "skill_usage_or_manual_rewrite": 0.85,
+        "output_quality_natural_voice": 0.9,
+        "content_preservation": 0.95,
+        "task_completion": 1.0,
+    }
+    assert {r.dimension for r in rows} == {"reward"}
+    assert all(r.reasoning == document["notes"] for r in rows)
+    assert {(r.kind, r.judge_agent, r.judge_model) for r in rows} == {
+        ("llm", "claude-code", "claude-haiku-4-5-20251001")
+    }
+
+
+def test_a_score_map_without_a_judge_is_programmatic_and_keeps_its_note(
+    tmp_path: Path,
+) -> None:
+    """An automated PinchBench task names no judge; with no scores at all, the
+    grader's note is the dimension's."""
+    document = {
+        "score": 0.0,
+        "breakdown": {},
+        "notes": "No automated grading code found",
+    }
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details == {
+        "reward": {
+            "score": 0.0,
+            "kind": "programmatic",
+            "note": "No automated grading code found",
+            "criteria": [],
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"score": "high", "breakdown": {}},
+        {"score": 0.5, "breakdown": {"quality": 1.4}},
+        {"score": 0.5, "breakdown": ["quality"]},
+        {"score": 0.5},
+        # Ingest catches only InvalidVerifierDetails: a total no float can hold,
+        # or one that is not a number at all, must be refused, never raised.
+        {"score": 10**400, "breakdown": {}},
+        {"score": float("nan"), "breakdown": {}},
+        {"score": float("inf"), "breakdown": {}},
+        # The one rationale is stored on every criterion, so their number is capped,
+        # and a name is the criterion's stored id, so its length is too.
+        {"score": 0.5, "notes": "why", "breakdown": {f"c{n}": 1.0 for n in range(201)}},
+        {"score": 0.5, "breakdown": {"n" * 121: 1.0}},
+    ],
+)
+def test_a_score_map_of_another_shape_is_refused(
+    tmp_path: Path, document: dict
+) -> None:
+    """A total, score or name ingest could not store is refused as invalid details."""
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(verifier, task_dir=None)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        '"notes": "cut \\ud83d off"',
+        '"notes": "a\\u0000b"',
+        '"judge": "claude\\u0000-code"',
+        # A NUL inside a key would hide it from the scrubber, then be stored whole
+        # if the text were cleaned up afterwards: it is refused, never rewritten.
+        '"notes": "key sk-ant-api03\\u0000-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
+    ],
+)
+def test_grader_text_no_store_can_hold_is_refused_never_rewritten(
+    tmp_path: Path, field: str
+) -> None:
+    """A NUL or a lone surrogate (a judge's emoji cut in half) would fail the
+    insert or the UTF-8 bound; rewriting it could change meaning or undo a scrub."""
+    document = json.loads(f'{{"score": 0.5, {field}, "breakdown": {{"quality": 1.0}}}}')
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+
+    assert details is not None
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
+
+
+def test_an_error_of_unstorable_text_never_reads_as_no_error() -> None:
+    """Dropping a NUL would turn this error into an empty one, and the criterion
+    into a scored one: the document is refused instead."""
+    details = json.loads(
+        '{"reward": {"score": 0.0, "criteria": [{"id": "quality", "name": "quality",'
+        ' "value": 1.0, "weight": 1.0, "error": "\\u0000"}]}}'
+    )
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
+
+
+@pytest.mark.parametrize("name", ["qual\\u0000ity", "qual\\ud800ity"])
+def test_a_criterion_id_no_store_can_hold_is_refused_as_invalid_details(
+    name: str,
+) -> None:
+    """An id is identity, so it is never rewritten: ingest refuses the document
+    with the one error it catches."""
+    details = json.loads(
+        '{"reward": {"score": 0.5, "criteria":'
+        f' [{{"id": "{name}", "name": "quality", "value": 1.0, "weight": 1.0}}]}}}}'
+    )
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details({json.loads(f'"{name}"'): details["reward"]})
+
+
+def test_a_score_maps_note_is_bounded_across_the_criteria_it_is_copied_to(
+    tmp_path: Path,
+) -> None:
+    """The one note lands on every criterion and ingest scrubs each copy in full, so
+    the copies together may not outgrow the cap on the file itself."""
+    scores = {f"c{n}": 1.0 for n in range(200)}
+    fits = MAX_DETAILS_BYTES // len(scores)
+    kept = _trial(
+        tmp_path / "kept",
+        "grading_details.json",
+        {"score": 1.0, "notes": "n" * fits, "breakdown": scores},
+    )
+    refused = _trial(
+        tmp_path / "refused",
+        "grading_details.json",
+        {"score": 1.0, "notes": "n" * (fits + 1), "breakdown": scores},
+    )
+
+    details = collect_verifier_details(kept, task_dir=None)
+
+    assert len(details["reward"]["criteria"]) == 200
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(refused, task_dir=None)

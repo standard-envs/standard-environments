@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,12 +13,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-const mocks = vi.hoisted(() => ({ useProfile: vi.fn() }));
-vi.mock("@/data/profile-hooks", () => ({ useProfile: mocks.useProfile }));
-
-const PROFILE_PENDING = { data: undefined, isSuccess: false };
-const PROFILE_FAILED = { data: undefined, isSuccess: false, error: new Error("HTTP 503") };
-const profileNamed = (displayName: string | null) => ({ data: { displayName }, isSuccess: true });
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
 /** The shell in fixture sign-in, or under a WorkOS-verified identity. */
@@ -29,46 +23,14 @@ function renderShell(verified?: Identity) {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  mocks.useProfile.mockReset().mockReturnValue(PROFILE_PENDING);
 });
 
 describe("AppShell own name", () => {
-  it.each([
-    ["fixture sign-in", undefined],
-    ["WorkOS sign-in", NO_NAME],
-  ])("asks for a name with %s when the profile has none, and shows it once saved", (_mode, verified) => {
-    mocks.useProfile.mockReturnValue(profileNamed(null));
-    renderShell(verified);
-    expect(screen.getByRole("link", { name: "Add your name" })).toHaveAttribute(
-      "href",
-      "/settings?section=profile",
-    );
-
-    cleanup();
-    mocks.useProfile.mockReturnValue(profileNamed("Ada Lovelace"));
-    renderShell(verified);
-    expect(screen.getByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
-      "href",
-      "/settings?section=profile",
-    );
-    expect(screen.queryByText("Add your name")).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ["is pending", PROFILE_PENDING],
-    ["failed", PROFILE_FAILED],
-  ])("does not ask for a name while the profile read %s", (_state, profile) => {
-    mocks.useProfile.mockReturnValue(profile);
-    renderShell(NO_NAME);
+  it("shows no name and no name prompt in the header, even for a named verified identity", () => {
+    renderShell({ ...NO_NAME, displayName: "Ada Lovelace" });
 
     expect(screen.queryByText("Add your name")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /name/i })).not.toBeInTheDocument();
-  });
-
-  it("never prints the account id", () => {
-    mocks.useProfile.mockReturnValue(profileNamed(null));
-    renderShell(NO_NAME);
-
+    expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("ge-alice");
   });
 });
@@ -139,6 +101,7 @@ describe("AppShell narrow-screen controls", () => {
 
     expect(screen.queryByText("contributor")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Switch identity role/)).not.toBeInTheDocument();
-    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
 });
