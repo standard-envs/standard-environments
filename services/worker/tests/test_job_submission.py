@@ -5007,6 +5007,37 @@ async def test_docker_gateway_job_keeps_the_docker_host_address(
     assert runtime.base_url == "http://host.docker.internal:4000"
 
 
+@pytest.mark.parametrize(("compaction", "expected"), [(True, 128_000), (False, None)])
+async def test_gateway_runtime_carries_the_context_length_only_with_compaction_on(
+    session, users, ingested_task, bundle_storage, tmp_path, compaction, expected
+) -> None:
+    """The route row `PlatformGatewayIntent.route_row` wrote, with its two frozen
+    facts set as a self-hosted submission sets them."""
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / f"gateway-compaction-{compaction}",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "docker"
+    )
+    assert job.gateway_route is not None
+    job.gateway_route.model_context_length = 128_000
+    job.gateway_route.compaction = compaction
+    await session.flush()
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.context_length == expected
+
+
 async def _harbor_job_with_trials(session, ingested_task, service, payloads):
     """A harbor job whose trials carry *payloads*."""
     from ge_api.db.tables import Job

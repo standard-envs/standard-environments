@@ -788,7 +788,12 @@ class JobService:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:
             raise RuntimeError("gateway route protocol is unsupported") from None
-        return replace(runtime, protocol=protocol)
+        return replace(
+            runtime,
+            protocol=protocol,
+            # Compaction off carries no window, so the launch sends no setting.
+            context_length=row.model_context_length if row.compaction else None,
+        )
 
     async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
         """What the gateway logged for this job's key; None never blocks ingest."""
