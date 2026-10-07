@@ -414,7 +414,9 @@ def test_both_prompts_require_the_same_project(tmp_path):
         assert PROJECT["commit"] in prompt and PROJECT["comparison_commit"] in prompt
         assert "Review the actual diff." in prompt
         assert "Do not replace it with a synthetic fixture" in prompt
-        assert "git -c core.symlinks=true reset --hard HEAD" in prompt
+        assert (
+            "git config --local core.symlinks true && git reset --hard HEAD" in prompt
+        )
 
 
 @pytest.mark.parametrize(
@@ -807,20 +809,50 @@ def test_acquisition_refuses_before_publishing_oversized_tree(
         "no-comparison",
         "missing-comparison",
         "missing-comparison-content",
+        "missing-shared-blob",
+        "missing-shared-blob-no-comparison",
+        "symlinks-false",
+        "symlinks-global-false",
+        "symlinks-unset",
+        "no-links-symlinks-false",
+        "shallow",
         "staged-index",
     ],
 )
 def test_world_checkout_checks_comparison_and_staged_index(
-    tmp_path, project_repository, change
+    tmp_path, monkeypatch, project_repository, change
 ):
-    """The real probe refuses missing comparison objects and a staged-only change."""
+    """The world keeps reachable objects, persistent link support and a clean index."""
+    import os
     import subprocess
+    import time
 
     from ge_core.plugins.skill2env.project import WORLD_PROBE_SCRIPT
 
     repo, comparison, target = project_repository
     git(repo, "checkout", "--detach", target)
     git(repo, "update-ref", "refs/skill2env/comparison", comparison)
+    if change.startswith("missing-shared-blob"):
+        for name in ("LICENSE", "review.py", "check.sh"):
+            os.utime(repo / name, (time.time() - 5, time.time() - 5))
+        git(repo, "update-index", "--refresh")
+        blob = git(repo, "rev-parse", f"{target}:LICENSE")
+        assert blob == git(repo, "rev-parse", f"{comparison}:LICENSE")
+        (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    if change == "shallow":
+        (repo / ".git/shallow").write_text(f"{target}\n{comparison}\n")
+    if change == "no-links-symlinks-false":
+        git(repo, "rm", "license-link")
+        git(repo, "commit", "-m", "No target links")
+        target = git(repo, "rev-parse", "HEAD")
+    if change in {"symlinks-false", "no-links-symlinks-false"}:
+        git(repo, "config", "--local", "core.symlinks", "false")
+        git(repo, "-c", "core.symlinks=true", "reset", "--hard", "HEAD")
+    if change == "symlinks-global-false":
+        global_config = tmp_path / "runtime.gitconfig"
+        global_config.write_text("[core]\nsymlinks = false\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    before_config = (repo / ".git/config").read_bytes()
     if change == "missing-comparison":
         git(repo, "update-ref", "-d", "refs/skill2env/comparison")
         (repo / ".git/objects" / comparison[:2] / comparison[2:]).unlink()
@@ -844,11 +876,21 @@ def test_world_checkout_checks_comparison_and_staged_index(
             WORLD_PROBE_SCRIPT.replace("/workspace/project", str(repo)),
             "project-world-probe",
             target,
-            "" if change == "no-comparison" else comparison,
+            ""
+            if change in {"no-comparison", "missing-shared-blob-no-comparison"}
+            else comparison,
         ],
         capture_output=True,
         text=True,
     )
-    assert (result.returncode == 0) is (change in {"clean", "no-comparison"}), (
-        result.stderr
-    )
+    assert (result.returncode == 0) is (
+        change
+        in {
+            "clean",
+            "no-comparison",
+            "symlinks-unset",
+            "no-links-symlinks-false",
+            "shallow",
+        }
+    ), result.stderr
+    assert (repo / ".git/config").read_bytes() == before_config

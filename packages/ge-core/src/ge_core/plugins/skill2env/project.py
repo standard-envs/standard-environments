@@ -139,8 +139,16 @@ def initial_project_digest(root: Path) -> str:
 WORLD_PROBE_SCRIPT = r"""
 set -euo pipefail
 cd /workspace/project
+if git -c safe.directory=/workspace/project ls-tree -r "$1" |
+  grep '^120000 ' >/dev/null; then
+  symlinks=$(git -c safe.directory=/workspace/project config --bool \
+    --get core.symlinks) || test "$?" -eq 1
+  test "${symlinks:-true}" = true
+fi
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 test "$(git -c safe.directory=/workspace/project rev-parse HEAD)" = "$1"
+git -c safe.directory=/workspace/project fsck --connectivity-only \
+  --no-dangling "$1" ${2:+"$2"}
 if test -n "${2:-}"; then
   git -c safe.directory=/workspace/project cat-file -e "$2^{commit}"
   git -c safe.directory=/workspace/project -c core.fsmonitor=false \

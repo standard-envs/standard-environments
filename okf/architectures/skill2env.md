@@ -91,7 +91,8 @@ The candidate keeps the initial checkout under `environment/project`, including
 Git objects, public tests and license files. Its world Dockerfile copies that
 tree to `/workspace/project`; the separate grader owns private answers and checks.
 Regular-file CAS transport uses `core.symlinks=false`: link blobs remain files,
-and the world Dockerfile restores links inside its container. The engine checks
+and the world Dockerfile persists `core.symlinks=true` before restoring links
+inside its container. The engine checks
 source bytes, executable modes and original objects/refs before retention.
 Git configuration, hooks and attributes are bound too; only `.git/index`,
 `.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` are mutable bookkeeping.
@@ -104,7 +105,10 @@ private without solver or quality scores. For supplied projects the validation
 phase also builds the world through the ordinary source builder, then runs an
 offline, credential-free probe without host mounts. Its Git checks require the
 selected HEAD, unchanged tracked source/modes, an index matching the target and
-an available comparison diff when supplied. Untracked installation outputs are
+reachable objects from both supplied commits within the acquired shallow history,
+and an available comparison diff when supplied. Connectivity verifies object presence,
+not blob integrity. Link-bearing targets must keep effective symlink support for later
+solver checkouts; unset true defaults remain valid. Untracked installation outputs are
 allowed. These checks use the authored image’s tools, which can forge their output.
 They provide runtime compatibility evidence, not hostile-image attestation or
 sharing approval; sharing still requires the separate security review.

@@ -120,8 +120,8 @@ This project input does not introduce another platform or creator-image setting.
 
 GE's CAS stores regular files. Git link blobs therefore travel as regular files
 with `core.symlinks=false`, while the original Git tree keeps their symlink modes.
-The world Dockerfile restores links with `git -c core.symlinks=true reset --hard HEAD`
-inside the container. Source bytes, executable modes, Git objects and original
+The world Dockerfile persists link support with
+`git config --local core.symlinks true && git reset --hard HEAD` inside the container. Source bytes, executable modes, Git objects and original
 refs, Git configuration, hooks and attributes are checked before retaining a candidate.
 Only `.git/index`, `.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` may change during inspection. The task includes `project-input.json`, and its private
 creation receipt references the original snapshot in shared CAS. No project
@@ -141,7 +141,10 @@ of the image default. Before retaining a supplied-project task, the validation p
 builds its world with GE's ordinary source builder and runs a credential-free,
 offline probe without host mounts. The probe checks the selected HEAD and unchanged
 tracked files/modes and an index matching the target, allowing untracked installation
-outputs. A supplied comparison commit and its required diff objects must remain available. The
+outputs. Reachable objects from the target and supplied comparison must remain available,
+respecting the acquired shallow-history boundary. Connectivity checks verify object
+presence, not blob integrity. Link-bearing targets must retain symlink support for
+later solver checkouts; an unset true default is allowed. The
 probe uses image-owned tools, which can forge their output; it establishes runtime
 compatibility, not hostile-image attestation or sharing approval. It reports the actual
 execution UID. The host preserves an explicit user override or the built image's

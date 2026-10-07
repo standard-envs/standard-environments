@@ -139,8 +139,9 @@ For review, compare the supplied comparison commit to the target; original objec
 The creator's task already contains the same checkout at environment/project. Preserve it
 byte for byte, including licenses, public tests, executable modes and .git. Git symlinks
 are stored as regular link-blob files (core.symlinks=false) for CAS transport. Keep that
-representation during authoring; restore links only inside the world container with
-git -c core.symlinks=true reset --hard HEAD. Never resolve them on the execution host. The world Dockerfile
+representation during authoring. The world Dockerfile must enable links for later solver
+Git commands with git config --local core.symlinks true && git reset --hard HEAD.
+Never resolve them on the execution host. The world Dockerfile
 must COPY project /workspace/project and use /workspace/project as the solver's working checkout.
 GE retains run artifacts as regular CAS files. If the live checkout contains symlinks,
 the host captures it as /workspace/output/project.tar using verifier.collect after the
