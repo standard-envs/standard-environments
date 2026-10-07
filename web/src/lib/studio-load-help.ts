@@ -54,6 +54,6 @@ export const STUDIO_LOAD_HELP = {
     label: "Extra arguments",
     what: "Other llama-server flags to start the model with. Sampling flags such as --temp have no effect on runs here; set Sampling on the model instead.",
     enter: "one per line: the flag on one line and its value on the next, such as --seed then 42",
-    note: "Flags Studio manages itself (model, port, context length, GPU placement) are refused. What you enter is recorded on each run. You see it on your own runs; everyone else sees only a fingerprint that tells one set of arguments from another.",
+    note: "Flags Studio manages itself (model, port, context length, GPU placement) are refused. What you enter is recorded on each run. You and the platform's admins see it on your runs; everyone else sees only a fingerprint that tells one set of arguments from another.",
   },
 } as const satisfies Record<string, LoadFieldHelp>;
