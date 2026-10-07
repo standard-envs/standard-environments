@@ -11,25 +11,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_core.harbor.compaction import compaction_values
 from ge_core.models.model_shapes import self_hosted_canonical_model
 
-#: What a route froze for its model: the context window and each set field, the
-#: reasoning literal among them.
+#: What a route froze for its model: the context window, the token count its
+#: agents were told to compact at, and each set field, the reasoning literal among them.
 type ModelParameters = dict[str, float | int | str]
 
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
+    JobGatewayRoute.compaction,
     *sampling_columns(JobGatewayRoute, "model_sampling_"),
 )
 
 
 def _parameters(
-    context_length: int | None, sampling: tuple[float | int | str | None, ...]
+    context_length: int | None,
+    compaction: bool,
+    sampling: tuple[float | int | str | None, ...],
 ) -> ModelParameters | None:
-    """The set values as one mapping; None when the route froze none."""
+    """The set values as one mapping; None when the route froze none. `compact_at`
+    is present only when the route applied compaction."""
     values: ModelParameters = dict(sampling_from(sampling) or {})
     if context_length is not None:
         values["context_length"] = context_length
+        if compaction:
+            values["compact_at"] = compaction_values(context_length)["compact_at"]
     return values or None
 
 
@@ -42,7 +49,7 @@ async def route_model_parameters(
             sa.select(*_PARAMETER_COLUMNS).where(JobGatewayRoute.job_id == job_id)
         )
     ).one_or_none()
-    return None if row is None else _parameters(row[0], tuple(row[1:]))
+    return None if row is None else _parameters(row[0], row[1], tuple(row[2:]))
 
 
 async def self_hosted_route_facts(
@@ -66,9 +73,9 @@ async def self_hosted_route_facts(
     return {
         job_id: (
             self_hosted_canonical_model(model_id) if model_id is not None else None,
-            _parameters(context_length, tuple(sampling)),
+            _parameters(context_length, bool(compaction), tuple(sampling)),
         )
-        for job_id, model_id, context_length, *sampling in rows
+        for job_id, model_id, context_length, compaction, *sampling in rows
     }
 
 
@@ -116,5 +123,5 @@ async def source_agent_quantization(
     return SourceAgentQuantization(
         proven=True,
         value=row.model_quantization,
-        parameters=_parameters(row[2], tuple(row[3:])),
+        parameters=_parameters(row[2], bool(row[3]), tuple(row[4:])),
     )

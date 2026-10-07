@@ -1271,6 +1271,143 @@ def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() 
         assert other is not None and other[1] != base[1]
 
 
+_COMPACTED = {"context_length": 128000, "compact_at": 115200}
+_CLAUDE_WINDOW = {
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "148200",
+}
+
+
+def _claude_run(own_env: dict[str, str], parameters: dict | None):
+    """`_named_run` with the agent's own env as `harbor_process._inject_channels`
+    writes it beside the channel's, from `LocalRunner._credential_channels`."""
+    trial = _self_hosted_trial(
+        "claude-code",
+        "2.1.291",
+        {"name": f"self-hosted/{_NEMOTRON}", "provider": "self-hosted"},
+        {
+            "model_name": f"self-hosted/{_NEMOTRON}",
+            "kwargs": {"version": "2.1.291"},
+            "env": {
+                "ANTHROPIC_API_KEY": "[redacted:credential]",
+                "ANTHROPIC_BASE_URL": "https://gateway.example",
+                **own_env,
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=f"self-hosted/{_NEMOTRON}",
+        uses_gateway_route=True,
+        model_quantization="UD-Q4_K_XL",
+        model_parameters=parameters,
+    )
+
+
+def test_a_trial_with_its_agents_compaction_values_resolves_and_states_compact_at() -> (
+    None
+):
+    resolved = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+
+    assert resolved is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    # The agent's own values are checked, not recorded as options.
+    assert resolved[0]["agent_options"] == {}
+
+
+def test_compaction_off_is_a_different_configuration() -> None:
+    """Off is also every run from before the switch: no values, no `compact_at`."""
+    on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+    off = _claude_run({}, {"context_length": 128000})
+    before = _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters={"context_length": 128000}
+    )
+
+    assert on is not None and off is not None and before is not None
+    assert off == before
+    assert on[1] != off[1]
+    assert "compact_at" not in off[0]["model_parameters"]
+
+
+@pytest.mark.parametrize(
+    ("own_env", "parameters"),
+    [
+        # The route applied compaction and the trial shows another value, or none.
+        ({**_CLAUDE_WINDOW, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"}, _COMPACTED),
+        ({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}, _COMPACTED),
+        ({}, _COMPACTED),
+        # The route applied none and the trial shows values anyway.
+        (_CLAUDE_WINDOW, {"context_length": 128000}),
+        (_CLAUDE_WINDOW, None),
+    ],
+)
+def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
+    own_env: dict[str, str], parameters: dict | None
+) -> None:
+    assert _claude_run(own_env, parameters) is None
+
+
+def _opencode_run(kwargs: dict, parameters: dict | None):
+    """The opencode trial of job cb94b2ff, stored under its gateway alias, with
+    the agent's own kwargs beside it."""
+    trial = _self_hosted_trial(
+        "opencode",
+        "1.18.31",
+        {"name": _QWEN_ALIAS, "provider": "openai"},
+        {
+            "model_name": f"openai/{_QWEN_ALIAS}",
+            "kwargs": kwargs,
+            "env": {
+                "OPENAI_API_KEY": "[redacted:credential]",
+                "OPENAI_BASE_URL": "https://gateway.example/v1",
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        uses_gateway_route=True,
+        self_hosted_model="self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF",
+        model_parameters=parameters,
+    )
+
+
+def _opencode_limits(reserved: int) -> dict:
+    """What opencode's row sends at 128,000 tokens, with the reserve given."""
+    limit = {"context": 128000, "input": 128000, "output": 0}
+    return {
+        "opencode_config": {
+            "provider": {"openai": {"models": {_QWEN_ALIAS: {"limit": limit}}}},
+            "compaction": {"reserved": reserved},
+        }
+    }
+
+
+def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
+    resolved = _opencode_run(_opencode_limits(12800), _COMPACTED)
+    off = _opencode_run({}, {"context_length": 128000})
+
+    assert resolved is not None and off is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    assert resolved[0]["agent_options"] == {}
+    assert resolved[1] != off[1]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "parameters"),
+    [
+        (_opencode_limits(20000), _COMPACTED),
+        ({}, _COMPACTED),
+        (_opencode_limits(12800), {"context_length": 128000}),
+    ],
+)
+def test_a_trial_whose_compaction_kwargs_differ_from_its_route_is_unresolved(
+    kwargs: dict, parameters: dict
+) -> None:
+    assert _opencode_run(kwargs, parameters) is None
+
+
 def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:
     """The route's reasoning literal replaces `provider_default`, is stated once,
     and two runs that differ only in it are two configurations."""

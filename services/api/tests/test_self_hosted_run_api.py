@@ -678,6 +678,36 @@ async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_settin
     assert route is not None and route.compaction is True
 
 
+@pytest.mark.parametrize(
+    ("compaction", "parameters"),
+    [
+        (True, {"context_length": 32768, "compact_at": 29491}),
+        (False, {"context_length": 32768}),
+    ],
+)
+async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
+    client: httpx.AsyncClient,
+    session,
+    task,
+    api_app,
+    compacting_goose,
+    compaction: bool,
+    parameters: dict[str, int],
+) -> None:
+    """The record reads the route `_platform_gateway_intent` froze at submit."""
+    from ge_api.services.evaluation_config_lineage import (
+        route_model_parameters,
+        self_hosted_route_facts,
+    )
+
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    route = await _submitted_route(client, session, task, alias, compaction=compaction)
+
+    assert await route_model_parameters(session, route.job_id) == parameters
+    facts = await self_hosted_route_facts(session, [route.job_id])
+    assert facts[route.job_id][1] == parameters
+
+
 async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:
