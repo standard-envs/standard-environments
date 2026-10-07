@@ -14249,6 +14249,23 @@
             ],
             "title": "Server Build"
           },
+          "settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Settings",
+            "type": "object"
+          },
           "speculative_decoding": {
             "anyOf": [
               {

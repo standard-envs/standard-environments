@@ -67,6 +67,13 @@ function parseExtraArgs(raw: string): readonly string[] {
     .filter((line) => line.length > 0);
 }
 
+/** One reported load setting as the form holds it: a list is one entry per line. */
+function reportedText(options: EndpointModel["loadOptions"], name: string): string {
+  const value = options?.settings?.[name];
+  if (value === undefined) return "";
+  return typeof value === "string" ? value : value.join("\n");
+}
+
 function blankToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
@@ -116,10 +123,15 @@ export function StudioLoadForm({
     options?.parallelSlots != null ? String(options.parallelSlots) : "",
   );
   const [ggufVariant, setGgufVariant] = useState(options?.ggufVariant ?? "");
-  const [cacheTypeKv, setCacheTypeKv] = useState("");
-  const [speculativeType, setSpeculativeType] = useState("");
-  const [gpuMemoryMode, setGpuMemoryMode] = useState("");
-  const [extraArgs, setExtraArgs] = useState("");
+  // The model's last load as the server reported it; empty where it set nothing.
+  const [cacheTypeKv, setCacheTypeKv] = useState(reportedText(options, "cache_type_kv"));
+  const [speculativeType, setSpeculativeType] = useState(
+    reportedText(options, "speculative_type"),
+  );
+  const [gpuMemoryMode, setGpuMemoryMode] = useState(
+    reportedText(options, "gpu_memory_mode"),
+  );
+  const [extraArgs, setExtraArgs] = useState(reportedText(options, "llama_extra_args"));
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);

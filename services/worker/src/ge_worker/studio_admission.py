@@ -241,6 +241,8 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                if live.load_settings is not None:
+                    model.load_settings = live.load_settings
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
@@ -263,6 +265,7 @@ def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
         context_length=context_length,
         lanes=model.parallel_slots or 1,
         gguf_variant=model.effective_quantization,
+        settings=model.load_settings,
     )
 
 

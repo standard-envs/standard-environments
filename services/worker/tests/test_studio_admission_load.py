@@ -48,6 +48,9 @@ class _StudioServer:
         #: not the HTTP client's own timeout.
         self.hang_load: asyncio.Event | None = None
         self.calls: list[tuple[str, str]] = []
+        #: Every `/v1/load` body, and the body of the last load that was accepted.
+        self.load_bodies: list[dict] = []
+        self.loaded_with: dict = {}
 
     async def request(
         self,
@@ -63,6 +66,7 @@ class _StudioServer:
         path = f"/{raw_path}"
         self.calls.append((method, path))
         if method == "POST" and path == "/v1/load":
+            self.load_bodies.append(dict(json_body))
             if self.hang_load is not None:
                 await self.hang_load.wait()
             if self.fail_load:
@@ -71,6 +75,7 @@ class _StudioServer:
                     500, json.dumps({"error": {"message": message}}).encode()
                 )
             self.active_model = json_body["model_path"]
+            self.loaded_with = dict(json_body)
             body = {
                 "model": self.active_model,
                 "display_name": self.display_name,
@@ -89,6 +94,12 @@ class _StudioServer:
                 "gguf_variant": self.quant if self.active_model else None,
                 "llama_cpp_installed_tag": "b10909",
                 "parallel_slots": self.parallel_slots if self.active_model else None,
+                # As recorded 2026-10-04 and 2026-10-07: the two modes read "auto"
+                # when unset, the KV cache type and the argument list read null.
+                "cache_type_kv": self.loaded_with.get("cache_type_kv"),
+                "speculative_type": self.loaded_with.get("speculative_type", "auto"),
+                "gpu_memory_mode": self.loaded_with.get("gpu_memory_mode", "auto"),
+                "requested_llama_extra_args": self.loaded_with.get("llama_extra_args"),
             }
             return HttpResponse(200, json.dumps(body).encode())
         if method == "GET" and path == "/v1/models":
@@ -443,6 +454,127 @@ async def test_a_failed_load_fails_the_job(session, users) -> None:
     assert retryable is True
     # The failed job entry is forgotten, so a retried submission can load again.
     assert endpoint.endpoint_id not in load_jobs
+
+
+async def test_the_automatic_load_sends_the_settings_the_model_was_last_loaded_with(
+    session, users
+) -> None:
+    alias = "sh-00000120-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-settings",
+        alias=alias,
+        parallel_slots=2,
+        loaded=False,
+    )
+    model.context_length = 32768
+    model.quantization = "UD-IQ1_M"
+    model.load_settings = {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "off",
+        "gpu_memory_mode": "manual",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias, parallel_slots=2)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    await load_jobs[endpoint.endpoint_id].task
+
+    (sent,) = server.load_bodies
+    assert sent["max_seq_length"] == 32768
+    assert sent["n_parallel"] == 2
+    assert sent["gguf_variant"] == "UD-IQ1_M"
+    assert sent["cache_type_kv"] == "q8_0"
+    assert sent["speculative_type"] == "off"
+    assert sent["gpu_memory_mode"] == "manual"
+    assert sent["llama_extra_args"] == ["--top-k", "1"]
+    # The post-load refresh read the same settings back from the server's status.
+    await session.refresh(model)
+    assert model.load_settings["cache_type_kv"] == "q8_0"
+    assert model.load_settings["llama_extra_args"] == ("--top-k", "1")
+
+
+async def test_the_automatic_load_of_a_model_with_no_settings_sends_none(
+    session, users
+) -> None:
+    alias = "sh-00000121-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-plain",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    await load_jobs[endpoint.endpoint_id].task
+
+    (sent,) = server.load_bodies
+    assert set(sent) == {
+        "model_path",
+        "max_seq_length",
+        "n_parallel",
+        "force_cancel_active",
+        "load_request_id",
+    }
+
+
+async def test_a_stored_argument_studio_refuses_fails_the_job_with_its_message(
+    session, users
+) -> None:
+    alias = "sh-00000122-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-refused",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {"llama_extra_args": ("--port", "9")}
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = "llama_extra_args: --port is managed by Unsloth"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    reason, _retryable = second.load_failures[job.job_id]
+    assert "--port is managed by Unsloth" in reason
+    # One load, with the argument: no silent second try without it.
+    assert [body.get("llama_extra_args") for body in server.load_bodies] == [
+        ["--port", "9"]
+    ]
 
 
 async def test_a_hung_load_times_out_and_fails_the_job(session, users) -> None:

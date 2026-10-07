@@ -176,6 +176,10 @@ def load_options_for(
         gguf_variant=model.effective_quantization,
         speculative_decoding=model.speculative_decoding,
         server_build=model.server_build,
+        settings={
+            name: value if isinstance(value, str) else list(value)
+            for name, value in model.load_settings.items()
+        },
     )
 
 

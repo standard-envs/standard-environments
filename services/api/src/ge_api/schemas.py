@@ -2210,6 +2210,9 @@ class StudioLoadOptionsRead(BaseModel):
     gguf_variant: str | None
     speculative_decoding: bool | None
     server_build: str | None
+    #: What the model's last load reported, by `LOAD_SETTINGS` name; a setting
+    #: that is absent was not set.
+    settings: dict[str, str | list[str]] = Field(default_factory=dict)
 
 
 class SamplingFieldRead(BaseModel):

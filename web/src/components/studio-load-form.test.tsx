@@ -197,6 +197,43 @@ describe("StudioLoadForm submit", () => {
     );
   });
 
+  it("mounts with the last load's settings and submits them unchanged", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    const base = model();
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({
+          loadOptions: {
+            ...base.loadOptions!,
+            settings: {
+              cache_type_kv: "q8_0",
+              speculative_type: "off",
+              gpu_memory_mode: "manual",
+              llama_extra_args: ["--top-k", "1"],
+            },
+          },
+        })}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q8_0");
+    expect(screen.getByLabelText(/speculative decoding/i)).toHaveValue("off");
+    expect(screen.getByLabelText(/gpu memory mode/i)).toHaveValue("manual");
+    expect(screen.getByLabelText(/extra arguments/i)).toHaveValue("--top-k\n1");
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(onLoad.mock.calls[0][2]).toMatchObject({
+      cacheTypeKv: "q8_0",
+      speculativeType: "off",
+      gpuMemoryMode: "manual",
+      llamaExtraArgs: ["--top-k", "1"],
+    });
+  });
+
   it("labels the button Reload when the model is already loaded", () => {
     render(
       <StudioLoadForm

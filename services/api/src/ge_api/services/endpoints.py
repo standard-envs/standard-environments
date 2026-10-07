@@ -1168,6 +1168,10 @@ async def refresh_endpoint(
         row.parallel_slots = parallel_slots
         row.speculative_decoding = speculative_decoding
         row.server_build = server_build
+        # Only the active model reports settings; they change speed or a run's
+        # configuration, never what is served, so they sit outside `facts`.
+        if probed.load_settings is not None:
+            row.load_settings = probed.load_settings
         if existed:
             rename = _realias(
                 row,

@@ -6,13 +6,16 @@ import asyncio
 import dataclasses
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.tables import EndpointModel
 from ge_api.services.endpoints import EndpointRefused
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -288,6 +291,7 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
         "gguf_variant": "UD-IQ1_M",
         "speculative_decoding": None,
         "server_build": None,
+        "settings": {},
     }
 
     status_after_load = {
@@ -875,6 +879,104 @@ async def test_load_options_present_on_studio_read_and_null_on_lmstudio(
     lmstudio_body = await _refresh(client, headers, lmstudio_id)
     (lmstudio_model,) = lmstudio_body["models"]
     assert lmstudio_model["load_options"] is None
+
+
+def _recorded_status(active: str, quant: str, **reported: Any) -> dict[str, Any]:
+    """The 2026-10-07 recorded loaded `/v1/status` body, with `active` as its model."""
+    return {
+        **_load_response("v1_status_loaded_no_settings.json"),
+        "active_model": active,
+        "model_identifier": active,
+        "gguf_variant": quant,
+        **reported,
+    }
+
+
+async def test_a_refresh_stores_the_load_settings_studio_reports_and_later_clears_them(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    flash, qwen = "unsloth/Qwen3.8-Flash-Next-GGUF", "unsloth/Qwen3.5-4B-GGUF"
+
+    async def refreshed(status: dict[str, Any]) -> dict[str, Any]:
+        api_app.state.endpoint_transport = FakeServer(
+            {
+                ("GET", "/v1/status"): (200, status),
+                ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+                ("POST", "/v1/messages"): (400, {}),
+            }
+        )
+        body = await _refresh(client, headers, endpoint_id)
+        return {m["model_id"]: m["load_options"]["settings"] for m in body["models"]}
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_TWO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+
+    settings = await refreshed(
+        _recorded_status(
+            flash,
+            "UD-IQ1_M",
+            cache_type_kv="q8_0",
+            requested_llama_extra_args=["--top-k", "1"],
+        )
+    )
+    assert settings[flash] == {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    assert settings[qwen] == {}
+
+    # Another model is active now: the first keeps what its last load reported.
+    settings = await refreshed(_recorded_status(qwen, "UD-Q4_K_XL"))
+    assert settings[flash]["cache_type_kv"] == "q8_0"
+    assert settings[flash]["llama_extra_args"] == ["--top-k", "1"]
+    assert settings[qwen] == {"speculative_type": "auto", "gpu_memory_mode": "auto"}
+
+    # Reloaded with both removed: the row follows the server's report.
+    settings = await refreshed(_recorded_status(flash, "UD-IQ1_M"))
+    assert settings[flash] == {"speculative_type": "auto", "gpu_memory_mode": "auto"}
+
+
+async def test_a_changed_load_setting_does_not_void_a_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session: AsyncSession
+) -> None:
+    """Load settings sit outside the served facts, whose change voids a certification
+    and re-registers the gateway entry."""
+    headers = as_user(users["contributor"])
+    flash = "unsloth/Qwen3.8-Flash-Next-GGUF"
+
+    def serve(status: dict[str, Any]) -> None:
+        api_app.state.endpoint_transport = FakeServer(
+            {
+                ("GET", "/v1/status"): (200, status),
+                ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+                ("POST", "/v1/messages"): (400, {}),
+            }
+        )
+
+    serve(_recorded_status(flash, "UD-IQ1_M"))
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    await _refresh(client, headers, endpoint_id)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.model_id == flash)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+
+    serve(_recorded_status(flash, "UD-IQ1_M", cache_type_kv="q8_0"))
+    body = await _refresh(client, headers, endpoint_id)
+
+    (model,) = body["models"]
+    assert model["load_options"]["settings"]["cache_type_kv"] == "q8_0"
+    assert model["judge_certified"] is True
 
 
 async def test_a_transport_exception_during_load_fails_the_job_and_unblocks_next(

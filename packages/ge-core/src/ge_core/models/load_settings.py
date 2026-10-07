@@ -101,7 +101,9 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
                 values[setting.name] = text
             continue
         tokens = _tokens(reported)
-        if tokens and sum(len(token) for token in tokens) > MAX_ARGUMENT_CHARACTERS:
+        # Each token counts one more than its text, so an empty one is not free.
+        size = sum(len(token) + 1 for token in tokens or ())
+        if size > MAX_ARGUMENT_CHARACTERS:
             return None
         if tokens:
             values[setting.name] = tokens
