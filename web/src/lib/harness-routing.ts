@@ -374,6 +374,8 @@ export function gatewayPickPastPage(
   gateway?: "litellm",
 ): boolean {
   if (!agent || !providerModelId || gateway !== "litellm") return false;
+  // A self-hosted alias is the endpoint list's to offer, never this page's.
+  if (isSelfHostedAlias(providerModelId)) return false;
   const catalog = agent.gatewayModels;
   if (!catalog || catalog.freshness === "unavailable" || catalog.truncated !== true) return false;
   const listed = catalog.models

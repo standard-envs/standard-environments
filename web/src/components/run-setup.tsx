@@ -518,7 +518,9 @@ export function useDelistedTargetConfirmation(
       // This stops holding if registrations ever pass the page size.
       const pastGatewayPage =
         gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
-        // The route's retained smoke model is proven by the route, not by the list.
+        // Code review, 2026-10-07: the retained smoke model is not looked up. Its proof
+        // is the route's, not the list's, the rule the picker keeps for it (193); it is
+        // offered whether or not the page lists it, so this only keeps that rule.
         gatewayModelId(agent) !== target.providerModelId;
       const liveModels = agent.modelCatalog.models;
       const pastNativePage =

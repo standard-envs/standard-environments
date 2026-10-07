@@ -125,6 +125,7 @@ describe("configuredRunRequest and the compaction switch", () => {
 });
 
 describe("configuredRunRequest for a gateway pick past the roster's embedded page", () => {
+  /** One available catalog row, shaped as `agentRosterFromWire` builds it. */
   const row = (id: string, harbor: string) => ({
     providerModelId: id,
     harborModelName: harbor,

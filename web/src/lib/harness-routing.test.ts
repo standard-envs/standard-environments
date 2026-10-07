@@ -411,7 +411,7 @@ describe("a gateway pick past the roster's embedded page", () => {
     isFree: false,
     available: true,
   };
-  // claude-code as production lists it: a subscription plus 200 of 440 gateway rows.
+  /** claude-code as production lists it: a subscription plus 200 of 440 gateway rows. */
   const claudeCode = (gatewayModels: Partial<AgentRosterEntry["gatewayModels"]> = {}) =>
     agent({
       name: "claude-code",
@@ -463,6 +463,12 @@ describe("a gateway pick past the roster's embedded page", () => {
     expect(agentOffersGatewayModel(delisted, PAST_PAGE, "litellm")).toBe(false);
     const down = claudeCode({ freshness: "unavailable" });
     expect(agentOffersGatewayModel(down, PAST_PAGE, "litellm")).toBe(false);
+  });
+
+  it("never stands in for a self-hosted alias its endpoint no longer serves", () => {
+    // The alias is the self-hosted list's to offer; the OpenRouter page says nothing.
+    expect(agentOffersGatewayModel(claudeCode(), ALIAS, "litellm")).toBe(false);
+    expect(agentUsesGatewayRoute(claudeCode(), ALIAS, "litellm")).toBe(false);
   });
 });
 

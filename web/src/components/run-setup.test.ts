@@ -820,7 +820,7 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
 });
 
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {
-  // claude-code as production lists it: a subscription plus 200 of 440 gateway rows.
+  /** claude-code as production lists it: a subscription plus a cut-short gateway page. */
   const claudeCode = (truncated: boolean) =>
     agent({
       name: "claude-code",
