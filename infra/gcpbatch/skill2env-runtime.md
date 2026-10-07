@@ -22,6 +22,17 @@ The production image resolver accepts Artifact Registry hosts and refuses other 
 The phase host authenticates Docker to the configured Artifact Registry host before pulling the private sidecar and Codex images.
 
 Hosted provisioning is deferred to the infrastructure owners; this feature ships no Terraform resources.
+For an estate with `GE_GCPBATCH__*` and `GE_STORAGE__*` already configured, the conversion settings are:
+
+```dotenv
+GE_SKILL2ENV__ENABLED=true
+GE_SKILL2ENV__CODEX_IMAGE=<creator-repository>@sha256:<64-hex-digest>
+GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT=<generation-account-email>
+GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT=<validation-account-email>
+GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1
+```
+
+Use existing phase identities supplied by the infrastructure owners. The accounts must be distinct. Leave the optional generator and validation image overrides unset to reuse `GE_GCPBATCH__RUNNER_IMAGE`. Restart the API and worker after changing their settings; the flag alone does not supply image or identity values.
 Configure `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` with identities supplied by the infrastructure owners before a hosted acceptance run. Conversion does not create or change these identities.
 Both settings validate service-account email syntax during configuration loading, before a runner can write credentials or launch work. Valid email syntax does not attest IAM permissions or job-scoped access.
 The generation identity can read inputs and write generation objects; the validation identity writes validation objects and accepted CAS bundles, and receives no user credential.
@@ -68,3 +79,5 @@ Verify creator IAM cannot write a validation receipt and validator IAM cannot ac
 Local Docker and Harbor validation needs no cloud resources; do not apply feature-branch Terraform to the shared backend for development testing.
 On 2026-10-02, a branch apply created phase identities and IAM bindings before merge; the user took over GCP cleanup and further validation was restricted to local execution.
 Published phase and child images do not establish cloud acceptance. The recorded local controls below do not prove a hosted Skill2Env conversion or attest the current operator enablement setting.
+
+On 2026-10-07 UTC, the configured ordinary Batch image `batch-runner@sha256:c68304ddc3915a0078112102c076779cffd3cf20fcf68b3ea49cdc60739f9f27` installed this branch's real workspace wheels and reached the Skill2Env CLI locally. Its production bootstrap checked wheel hashes and installed without dependency resolution; only the GCS download transport was replaced by a read-only local wheel mount. The container had no network, Docker socket or login. The existing Codex creator image also passed its real startup probe using fake login bytes and no network. These checks prove packaging, launch and local creator startup; they do not prove GCS access, conversion or hosted execution.
