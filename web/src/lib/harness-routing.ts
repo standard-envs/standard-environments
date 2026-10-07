@@ -272,7 +272,7 @@ export function agentOffersModel(
   if (agent.state !== "available") return false;
   if (agentOffersByokModel(agent, providerModelId, credentialId)) return true;
   if (
-    agentOffersGatewayModel(agent, providerModelId) &&
+    agentOffersGatewayModel(agent, providerModelId, gateway) &&
     (gateway === "litellm" || !agent?.satisfyingCredentialId)
   )
     return true;
@@ -350,18 +350,37 @@ export function agentOffersAnyByokModel(
   });
 }
 
+/** The roster embeds one page of the gateway list (`truncated`): a pick the
+ *  picker marked `gateway` that the page has no row for is the server's to admit. */
 export function agentOffersGatewayModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
+  gateway?: "litellm",
 ): boolean {
   if (!agent || !providerModelId || agent.state !== "available") return false;
   const catalog = agent.gatewayModels;
   if (!catalog || catalog.freshness === "unavailable") return false;
-  return catalog.models
-    ? catalog.models.some(
-        (model) => model.providerModelId === providerModelId && model.available,
-      )
+  const row = catalog.models?.find((model) => model.providerModelId === providerModelId);
+  if (row) return row.available;
+  if (!catalog.models && catalog.choices.includes(providerModelId)) return true;
+  return gatewayPickPastPage(agent, providerModelId, gateway);
+}
+
+/** A `gateway`-marked pick only a cut-short page vouches for: it has no row in
+ *  the page and no own-key route lists it. The launch gate confirms it upstream. */
+export function gatewayPickPastPage(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+  gateway?: "litellm",
+): boolean {
+  if (!agent || !providerModelId || gateway !== "litellm") return false;
+  const catalog = agent.gatewayModels;
+  if (!catalog || catalog.freshness === "unavailable" || catalog.truncated !== true) return false;
+  const listed = catalog.models
+    ? catalog.models.some((model) => model.providerModelId === providerModelId)
     : catalog.choices.includes(providerModelId);
+  // An own-key route's model is that route's to offer, never assumed here.
+  return !listed && !agentOffersAnyByokModel(agent, providerModelId);
 }
 
 export function agentUsesOrderedRoute(
@@ -404,7 +423,7 @@ export function agentUsesGatewayRoute(
   // is picking the platform gateway, whatever `gateway` says.
   if (agentOffersSelfHostedModel(agent, providerModelId)) return true;
   if (
-    agentOffersGatewayModel(agent, providerModelId) &&
+    agentOffersGatewayModel(agent, providerModelId, gateway) &&
     (gateway === "litellm" || !agent?.satisfyingCredentialId)
   )
     return true;
