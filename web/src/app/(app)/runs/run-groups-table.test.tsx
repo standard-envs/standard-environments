@@ -1172,14 +1172,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       String(input).includes("cursor=retry-page-two"),
     ),
   ).toBe(false);
-  const spendInput = screen.getByRole("spinbutton", { name: /Retry spend limit/ });
-  fireEvent.change(spendInput, { target: { value: "1000000000000" } });
-  expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
-  fireEvent.change(spendInput, { target: { value: "0.123456789" } });
-  expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
-  fireEvent.change(spendInput, {
-    target: { value: "2.50" },
-  });
+  expect(screen.queryByRole("spinbutton")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("network response lost");
 
@@ -1205,8 +1198,10 @@ it("retries only current typed failures and reports affected, created, and skipp
   expect(retryCalls[0]?.[1]?.body).toBe(retryCalls[1]?.[1]?.body);
   expect(JSON.parse(String(retryCalls[2]?.[1]?.body))).toMatchObject({
     max_replacements: 256,
-    spend_ceiling_usd: "2.50",
   });
+  expect(JSON.parse(String(retryCalls[2]?.[1]?.body))).not.toHaveProperty(
+    "spend_ceiling_usd",
+  );
   expect(JSON.parse(String(retryCalls[2]?.[1]?.body)).idempotency_key).not.toBe(
     JSON.parse(String(retryCalls[1]?.[1]?.body)).idempotency_key,
   );
@@ -1220,7 +1215,6 @@ it("retries only current typed failures and reports affected, created, and skipp
       "platform_failure",
     ],
     max_replacements: 256,
-    spend_ceiling_usd: "2.50",
   });
 });
 
@@ -1313,8 +1307,62 @@ it("removes retry controls after the eligible failed set is exhausted", async ()
   ).toHaveLength(1);
 });
 
-it("prices the retry from the retry-state and says why a retry created nothing", async () => {
-  // 458, run group 8f46380b: 50 slots at $1.50 were retried with the box's old "0".
+it("shows a finished group the cohort does not count as a state, and a failed read as an error", async () => {
+  const reason = "Not comparable: every run must finish with a receipt-attested result.";
+  const finished = groupWire({
+    comparison_fingerprint: {
+      version: "ge.comparison-fingerprint/v1",
+      digest: `sha256:${"c".repeat(64)}`,
+    },
+    children: [
+      {
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+        status: "failed",
+        error: null,
+      },
+    ],
+    progress: {
+      queued_count: 0,
+      running_count: 0,
+      terminal_count: 1,
+      succeeded_count: 0,
+      failed_count: 1,
+      cancelled_count: 0,
+    },
+  });
+  let cohortStatus = 409;
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/cohort?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ detail: cohortStatus === 409 ? reason : "database unavailable" }),
+          { status: cohortStatus, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(finished));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  renderTable(queryClient, GROUP_ID);
+
+  const state = await screen.findByText(reason);
+  expect(state).toBeVisible();
+  expect(state).not.toHaveAttribute("role", "alert");
+  expect(state).not.toHaveClass("text-err");
+
+  cohortStatus = 500;
+  await queryClient.invalidateQueries({ queryKey: ["run-group-cohort"] });
+  const failure = await screen.findByText("database unavailable");
+  expect(failure).toHaveAttribute("role", "alert");
+});
+
+it("prices the retry from the retry-state and shows each refusal in its own words", async () => {
+  // Run group d9157dab: nothing was created and the panel pointed at the API log.
   const retryBodies: string[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -1352,7 +1400,11 @@ it("prices the retry from the retry-state and says why a retry created nothing",
             skipped_count: 50,
             replacement_job_ids: [],
             replayed: false,
-            skipped_reasons: { spend_ceiling_exceeded: 50 },
+            skipped_reasons: { refused: 50 },
+            skipped_details: {
+              "docker refused at retry: image(s) 'env:1' no longer live in the registry": 30,
+              "retry replacement gateway route is unavailable": 20,
+            },
           }),
           { status: 202, headers: { "content-type": "application/json" } },
         ),
@@ -1363,18 +1415,21 @@ it("prices the retry from the retry-state and says why a retry created nothing",
   vi.stubGlobal("fetch", fetchMock);
   renderTable(undefined, GROUP_ID);
 
-  const spendInput = await screen.findByRole("spinbutton", {
-    name: /Retry spend limit/,
-  });
-  await waitFor(() => expect(spendInput).toHaveValue(75));
-  expect(screen.getByText(/estimated \$75\.00 for 50 runs/)).toBeInTheDocument();
+  expect(await screen.findByText(/estimated \$75\.00 for 50 runs/)).toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "50 affected · 0 created · 50 skipped: 50 over the spend limit",
+  const result = await screen.findByRole("alert");
+  expect(result).toHaveTextContent(
+    "50 affected · 0 created · 50 skipped: 50 refused by the platform",
   );
-  expect(JSON.parse(retryBodies[0] ?? "{}").spend_ceiling_usd).toBe("75.00");
+  expect(result).toHaveTextContent(
+    "30 × docker refused at retry: image(s) 'env:1' no longer live in the registry",
+  );
+  expect(result).toHaveTextContent("20 × retry replacement gateway route is unavailable");
+  expect(result).not.toHaveTextContent("API log");
+  expect(JSON.parse(retryBodies[0] ?? "{}")).not.toHaveProperty("spend_ceiling_usd");
 });
 
 it("rounds a retry estimate up to the next cent, never down", async () => {
@@ -1409,86 +1464,7 @@ it("rounds a retry estimate up to the next cent, never down", async () => {
   vi.stubGlobal("fetch", fetchMock);
   renderTable(undefined, GROUP_ID);
 
-  const spendInput = await screen.findByRole("spinbutton", {
-    name: /Retry spend limit/,
-  });
-  await waitFor(() => expect(spendInput).toHaveValue(1.01));
-});
-
-it("sends the limit the box shows, not the one a failed attempt froze", async () => {
-  // Review 5: a retry that errored kept its intent, and its old spend, for the next click.
-  let estimate = "75.0";
-  let attempts = 0;
-  const retryBodies: string[] = [];
-  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.endsWith("/retry-state")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            active_count: 0,
-            pending_count: 0,
-            retryable_count: 50,
-            unavailable_count: 0,
-            recoverable_count: 0,
-            retryable_estimated_usd: estimate,
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }
-    if (url.includes("/lineage?")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }
-    if (init?.method === "POST" && url.endsWith("/retry")) {
-      attempts += 1;
-      retryBodies.push(String(init.body));
-      if (attempts === 1) {
-        estimate = "90.0";
-        return Promise.resolve(new Response("{}", { status: 503 }));
-      }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            group_id: GROUP_ID,
-            affected_count: 50,
-            created_count: 50,
-            skipped_count: 0,
-            replacement_job_ids: [],
-            replayed: false,
-          }),
-          { status: 202, headers: { "content-type": "application/json" } },
-        ),
-      );
-    }
-    return Promise.resolve(pageResponse(groupWire()));
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  renderTable(queryClient, GROUP_ID);
-
-  const spendInput = await screen.findByRole("spinbutton", {
-    name: /Retry spend limit/,
-  });
-  await waitFor(() => expect(spendInput).toHaveValue(75));
-  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
-  await screen.findByRole("alert");
-  await queryClient.invalidateQueries({ queryKey: ["run-group-retry-state"] });
-  await waitFor(() => expect(spendInput).toHaveValue(90));
-
-  fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
-  await screen.findByRole("status");
-
-  const sent = retryBodies.map((body) => JSON.parse(body));
-  expect(sent.map((body) => body.spend_ceiling_usd)).toEqual(["75.00", "90.00"]);
-  expect(sent[0].idempotency_key).not.toBe(sent[1].idempotency_key);
+  expect(await screen.findByText(/estimated \$1\.01 for 1 runs/)).toBeInTheDocument();
 });
 
 it("exposes retained Harbor metrics only for a terminal group", async () => {

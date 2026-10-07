@@ -235,6 +235,7 @@ const operatorRetryWireSchema = z.object({
   replacement_job_ids: z.array(z.string().uuid()),
   // 458: optional so an API one release behind still parses.
   skipped_reasons: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
+  skipped_details: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
 });
 
 const operatorRetryStateWireSchema = z.object({
@@ -454,6 +455,11 @@ export interface RunGroupLane {
   readonly reason: string | null;
 }
 
+/** A finished group the cohort does not count, with the API's reason. */
+export interface RunGroupCohortIneligible {
+  readonly ineligibleReason: string;
+}
+
 export interface RunGroupLaneReadiness {
   readonly lanes: readonly RunGroupLane[];
 }
@@ -495,6 +501,8 @@ export interface RunGroupOperatorRetryResult {
   readonly replacementJobIds: readonly string[];
   /** 458: refusal reason to slot count; empty on an idempotent replay. */
   readonly skippedReasons: Readonly<Record<string, number>>;
+  /** Each refusal's own text to its slot count; empty on an idempotent replay. */
+  readonly skippedDetails: Readonly<Record<string, number>>;
 }
 
 export interface RunGroupOperatorRetryState {
@@ -511,7 +519,6 @@ export interface RetryRunGroupFailuresInput {
   readonly idempotencyKey: string;
   readonly reasonCodes: readonly OperatorRunGroupRetryReason[];
   readonly maxReplacements: number;
-  readonly spendCeilingUsd: string;
 }
 
 export interface SubmitRunGroupInput {
@@ -723,7 +730,7 @@ export async function fetchRunGroupCohort(
   groupId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
-): Promise<RunGroupCohort> {
+): Promise<RunGroupCohort | RunGroupCohortIneligible> {
   const params = new URLSearchParams({
     limit: String(Math.min(page.limit ?? 50, 200)),
     offset: String(page.offset ?? 0),
@@ -733,6 +740,10 @@ export async function fetchRunGroupCohort(
     { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
+  // 409 is the API's answer for a finished group with failed runs: a state, not a fault.
+  if (response.status === 409) {
+    return { ineligibleReason: requestErrorDetail(payload, 409, "Run group") };
+  }
   if (!response.ok) {
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
@@ -983,7 +994,6 @@ export async function retryRunGroupFailures(
       idempotency_key: input.idempotencyKey,
       reason_codes: input.reasonCodes,
       max_replacements: input.maxReplacements,
-      spend_ceiling_usd: input.spendCeilingUsd,
     }),
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -999,5 +1009,6 @@ export async function retryRunGroupFailures(
     replayed: wire.replayed,
     replacementJobIds: wire.replacement_job_ids,
     skippedReasons: wire.skipped_reasons,
+    skippedDetails: wire.skipped_details,
   };
 }

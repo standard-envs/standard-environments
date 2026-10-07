@@ -151,6 +151,30 @@ it("reads receipt-eligible pooled cohort membership through the owner boundary",
   );
 });
 
+it("reads a finished group the cohort does not count as a state, and throws on a failure", async () => {
+  const reason = "Not comparable: every run must finish with a receipt-attested result.";
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: reason }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "database unavailable" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchRunGroupCohort(GROUP_ID)).resolves.toEqual({
+    ineligibleReason: reason,
+  });
+  await expect(fetchRunGroupCohort(GROUP_ID)).rejects.toThrow("database unavailable");
+});
+
 it("reads the compact server-owned retry state without walking lineage", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
@@ -972,7 +996,8 @@ it("retries failed group slots through the operator boundary and retains respons
         skipped_count: 1,
         replayed: false,
         replacement_job_ids: [replacementJobId],
-        skipped_reasons: { spend_ceiling_exceeded: 1 },
+        skipped_reasons: { refused: 1 },
+        skipped_details: { "docker refused at retry: image(s) 'env:1'": 1 },
       }),
       { status: 202, headers: { "content-type": "application/json" } },
     ),
@@ -985,7 +1010,6 @@ it("retries failed group slots through the operator boundary and retains respons
       idempotencyKey: "stable-retry-intent",
       reasonCodes: ["sandbox_startup_loss", "rate_limit"],
       maxReplacements: 3,
-      spendCeilingUsd: "2.50",
     },
   );
 
@@ -998,7 +1022,6 @@ it("retries failed group slots through the operator boundary and retains respons
         idempotency_key: "stable-retry-intent",
         reason_codes: ["sandbox_startup_loss", "rate_limit"],
         max_replacements: 3,
-        spend_ceiling_usd: "2.50",
       }),
     },
   );
@@ -1009,7 +1032,8 @@ it("retries failed group slots through the operator boundary and retains respons
     skippedCount: 1,
     replayed: false,
     replacementJobIds: [replacementJobId],
-    skippedReasons: { spend_ceiling_exceeded: 1 },
+    skippedReasons: { refused: 1 },
+    skippedDetails: { "docker refused at retry: image(s) 'env:1'": 1 },
   });
 });
 
