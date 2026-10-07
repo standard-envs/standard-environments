@@ -1979,7 +1979,8 @@ export function AgentSelector({
                       endpoints,
                       target.providerModelId,
                     );
-                    if (!found) return null;
+                    if (!found || targets.slice(0, index).some((previous) =>
+                      previous.providerModelId === found.model.gatewayAlias)) return null;
                     return (
                       <div
                         data-launch-step="studio-load"
@@ -1989,7 +1990,7 @@ export function AgentSelector({
                           key={`${found.endpointId}:${found.model.gatewayAlias}`}
                           endpointId={found.endpointId} model={found.model}
                           onSave={onSetModelSampling}
-                          onSaveReady={(save) => onModelSettingsReady?.(`${index}:${found.endpointId}:${found.model.gatewayAlias}`, save)}
+                          onSaveReady={(save) => onModelSettingsReady?.(`${found.endpointId}:${found.model.gatewayAlias}`, save)}
                           onLoad={onLoadStudioModel} onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
                           onLoaded={() => onStudioLoadSettled(found.endpointId)}

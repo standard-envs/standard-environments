@@ -59,3 +59,59 @@ def test_registry_cap_evicts_the_oldest_terminal_jobs_first() -> None:
     assert len(jobs) == _MAX_JOBS
     assert oldest_id not in jobs
     assert live_id in jobs
+
+
+async def test_load_reservation_never_waits_on_endpoint_or_target(monkeypatch) -> None:
+    """Global admission is held only for nonblocking endpoint and database work."""
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import studio_control as control
+    from ge_core.adapters.studio_control import StudioLoadOptions
+    from ge_core.models.self_hosted import ServerKind
+
+    session = AsyncMock()
+    session.scalar.return_value = None
+    endpoint = MagicMock(
+        endpoint_id=uuid4(), revoked_at=None, server_kind=ServerKind.UNSLOTH_STUDIO
+    )
+    model = MagicMock(gateway_alias="alias", disappeared_at=None, model_id="muse")
+    endpoint.models = [model]
+    lock = AsyncMock()
+    target = AsyncMock()
+    monkeypatch.setattr(control, "_lock", lock)
+    monkeypatch.setattr(control, "_target", target)
+    monkeypatch.setattr(control, "probe_target_for_url", target)
+    monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=False))
+
+    def defer_task(coroutine):
+        """Keep network execution out of this reservation-only test."""
+        coroutine.close()
+        return MagicMock()
+
+    monkeypatch.setattr(control.asyncio, "create_task", defer_task)
+    await control.begin_load(
+        session,
+        MagicMock(),
+        MagicMock(),
+        None,
+        None,
+        None,
+        endpoint,
+        "alias",
+        StudioLoadOptions(128000, 1),
+        jobs={},
+        sessionmaker=MagicMock(),
+    )
+    lock.assert_awaited_once_with(session, endpoint, wait=False)
+    target.assert_not_awaited()
+
+
+def test_saved_options_restore_tuple_extra_arguments() -> None:
+    """JSONB arrays rehydrate into the adapter's immutable option shape."""
+    from ge_api.services import studio_control as control
+
+    options = control.saved_load_options(
+        {"context_length": 128000, "lanes": 1, "llama_extra_args": ["--flash-attn"]}
+    )
+    assert options.llama_extra_args == ("--flash-attn",)

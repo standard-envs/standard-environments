@@ -305,12 +305,13 @@ export function StudioLoadForm({
   /** Apply this editor's values and wait until the API verifies the loaded configuration. */
   async function applySettings() {
     if (!canSubmit) throw new Error("Enter valid context length and lanes before saving settings.");
-    if (!dirty) return;
     stopPolling();
     const token = pollTokenRef.current;
     setSubmitting(true);
     try {
-      let next = await onLoad(endpointId, model.gatewayAlias, request);
+      let next = dirty
+        ? await onLoad(endpointId, model.gatewayAlias, request)
+        : await onLoadProgress(endpointId, model.gatewayAlias);
       // The server owns the wait and load deadlines; keep tracking its outcome.
       let failures = 0;
       while (next?.state === "loading") {

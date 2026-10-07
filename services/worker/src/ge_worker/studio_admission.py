@@ -29,7 +29,12 @@ from ge_api.services.endpoints import (
     _probe_target,
     self_hosted_route_refusal,
 )
-from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
+from ge_api.services.studio_control import (
+    StudioLoadJob,
+    begin_load,
+    evict_job,
+    saved_load_options,
+)
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
 from ge_core.adapters.studio_control import StudioLoadOptions
@@ -241,8 +246,10 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
-                model.context_length = live.context_length
-                model.training_context_length = live.native_context_length
+                if live.context_length is not None:
+                    model.context_length = live.context_length
+                if live.native_context_length is not None:
+                    model.training_context_length = live.native_context_length
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
@@ -260,7 +267,7 @@ async def _refresh_lane_facts(
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
     """Use the saved request, otherwise the observed form prefill."""
     if model.requested_load_options:
-        return StudioLoadOptions(**model.requested_load_options)
+        return saved_load_options(model.requested_load_options)
     context_length = model.context_length or model.training_context_length or 4096
     return StudioLoadOptions(
         context_length=context_length,
@@ -592,13 +599,13 @@ async def studio_admission_for_tick(
             label,
             server_kind,
         ) in endpoints:
+            in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
             if endpoint_id in applying and (
-                load_jobs is None or endpoint_id not in load_jobs
+                in_flight is None or in_flight.state != "loading"
             ):
                 wait_reason = f"waiting for the load on {label} to finish"
                 remaining = None
                 break
-            in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
             if (
                 loaded
                 and parallel_slots

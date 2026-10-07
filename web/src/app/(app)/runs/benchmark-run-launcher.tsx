@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useModelSettings } from "@/lib/use-model-settings";
+import { ModelSettingsForm } from "@/components/model-settings-form";
+import { findStudioLoadModel } from "@/lib/self-hosted";
 import { AgentSelector } from "@/components/agent-selector";
 import {
   JudgeControls,
@@ -15,7 +17,7 @@ import {
   withRosterCredentials,
 } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
-import type { RunTargetSelection } from "@/contracts";
+import type { ModelEndpoint, RunTargetSelection } from "@/contracts";
 import {
   cardRow,
   harnessVersionsFor,
@@ -24,7 +26,7 @@ import {
   siblingRunGroups,
 } from "@/lib/harness-versions";
 import { ApiRequestError, type CredentialModelListing } from "@/data/client";
-import { useCorpusTasks, usePickerRoster, useVault } from "@/data/hooks";
+import { queryKeys, useCorpusTasks, usePickerRoster, useVault } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,
@@ -174,6 +176,7 @@ function BenchmarkRunLauncherIntent({
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
   const endpoints = vault.resources.endpoints ?? [];
+
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -433,6 +436,34 @@ function BenchmarkRunLauncherIntent({
     });
   }
 
+  const settingsRekeyed = useRef(false);
+
+  /** Keep selections attached to the same model when a variant changes its alias. */
+  async function refreshStudioSettings(endpointId: string) {
+    await vault.actions["endpoints.refresh"]?.(endpointId);
+    const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
+    const current = queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId))
+      ?.find((endpoint) => endpoint.id === endpointId);
+    const aliases = new Map(previous?.models.flatMap((model) => {
+      const next = current?.models.find((candidate) => candidate.modelId === model.modelId);
+      return next && next.gatewayAlias !== model.gatewayAlias ? [[model.gatewayAlias, next.gatewayAlias]] : [];
+    }));
+    if (!aliases.size) return;
+    if (targets.some((target) => target.providerModelId && aliases.has(target.providerModelId))) {
+      settingsRekeyed.current = true;
+    }
+    setTargets((previousTargets) => previousTargets.map((target) => {
+      const alias = target.providerModelId && aliases.get(target.providerModelId);
+      if (!alias) return target;
+      return {...target, providerModelId: alias};
+    }));
+    const judgeAlias = aliases.get(judge.judgeModel);
+    if (judgeAlias) {
+      settingsRekeyed.current = true;
+      judge.pickJudgeModel(judgeAlias);
+    }
+  }
+
   async function launch() {
     if (!runLane || laneRefusal || maxConcurrencyRefusal || maxSpendRefusal) return;
     const groups = siblingRunGroups(targets);
@@ -527,7 +558,9 @@ function BenchmarkRunLauncherIntent({
     setError(null);
     let created: readonly RunGroup[] = [];
     try {
+      settingsRekeyed.current = false;
       await modelSettings.save();
+      if (settingsRekeyed.current) throw new Error("Model variant updated. Review the refreshed selection and retry launch.");
       if (stale()) return;
       // Another tab deciding the same request waits here, then reuses this key.
       const key =
@@ -720,7 +753,7 @@ function BenchmarkRunLauncherIntent({
           onLoadStudioModel={vault.actions["endpoints.load"]}
           onUnloadStudioModel={vault.actions["endpoints.unload"]}
           onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
-          onStudioLoadSettled={vault.actions["endpoints.refresh"]}
+          onStudioLoadSettled={refreshStudioSettings}
           onSetModelSampling={vault.actions["endpoints.setSampling"]}
           onModelSamplingPending={onModelSamplingPending}
           onModelSettingsReady={modelSettings.register}
@@ -758,6 +791,29 @@ function BenchmarkRunLauncherIntent({
             onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
             disabled={isSubmitting}
           />
+
+          {(() => {
+            const onSave = vault.actions["endpoints.setSampling"];
+            const onLoad = vault.actions["endpoints.load"];
+            const onUnload = vault.actions["endpoints.unload"];
+            const onLoadProgress = vault.actions["endpoints.loadProgress"];
+            const onRefresh = vault.actions["endpoints.refresh"];
+            if (!onSave || !onLoad || !onUnload || !onLoadProgress || !onRefresh) return null;
+            const found = findStudioLoadModel(endpoints, judge.judgeModel);
+            if (!judge.judgeBackend || !found || targets.some((target) =>
+              target.providerModelId === found.model.gatewayAlias)) return null;
+            return <ModelSettingsForm
+              key={`${found.endpointId}:${found.model.gatewayAlias}`}
+              endpointId={found.endpointId} model={found.model}
+              onSave={onSave}
+              onSaveReady={(save) => modelSettings.register(`${found.endpointId}:${found.model.gatewayAlias}`, save)}
+              onLoad={onLoad}
+              onUnload={onUnload}
+              onLoadProgress={onLoadProgress}
+              onLoaded={() => refreshStudioSettings(found.endpointId)}
+              onActiveChange={(active) => onStudioLoadActive(found.model.gatewayAlias, active)}
+            />;
+          })()}
         </div>
         <div data-launch-step="rounds" className="grid justify-items-start gap-1">
           <label className="grid gap-1 font-mono text-[11px] text-faint">

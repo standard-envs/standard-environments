@@ -74,6 +74,19 @@ describe("Save settings", () => {
     expect(screen.queryByRole("button", {name: "Load"})).toBeNull();
   });
 
+  it("live-verifies unchanged settings before launch without reloading", async () => {
+    let save: SettingsSave | null = null;
+    const onLoad = vi.fn();
+    const onProgress = vi.fn().mockResolvedValue({...idleStatus("failed"), error: "requested 40553, actual 4096"});
+    render(<ModelSettingsForm endpointId={ENDPOINT_ID} model={model({loaded: true})}
+      onSaveReady={(next) => {save = next;}} onSave={vi.fn().mockResolvedValue(undefined)}
+      onLoad={onLoad} onUnload={vi.fn()} onLoadProgress={onProgress} onLoaded={vi.fn()} />);
+    await act(async () => { expect(await save!()).toBe(false); });
+    expect(onProgress).toHaveBeenCalledOnce();
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(screen.getAllByText(/actual 4096/).length).toBeGreaterThan(0);
+  });
+
   it("keeps edits and refuses launch when the server reports a context mismatch", async () => {
     let save: SettingsSave | null = null;
     render(<ModelSettingsForm endpointId={ENDPOINT_ID} model={model()}

@@ -1247,6 +1247,7 @@ def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> 
     assert options.context_length == 128000
     assert options.lanes == 2
     assert options.cache_type_kv == "q8_0"
+    assert options.llama_extra_args == ("--flash-attn", "on")
     assert options.to_request("muse", "request")["llama_extra_args"] == [
         "--flash-attn",
         "on",

@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     JobSubmission,
     ModelEndpoint,
 )
+from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RunnerSettings, Settings
 from ge_core.lanes import VM_LANES
@@ -538,8 +539,9 @@ async def test_admission_matches_a_route_frozen_on_the_legacy_alias(
     assert admission.reservations.get(job.job_id) == 1
 
 
+@pytest.mark.parametrize("local_state", [None, "loaded", "failed"])
 async def test_manual_settings_hold_blocks_new_admissions_until_released(
-    session, users
+    session, users, local_state
 ) -> None:
     """An API load reservation is visible even to a different worker process."""
     endpoint, _ = await _endpoint(
@@ -549,7 +551,15 @@ async def test_manual_settings_hold_blocks_new_admissions_until_released(
     pending = _job(status=RunStatus.PENDING, alias="sh-00000099-settings")
     session.add(pending)
     await session.flush()
-    admission = await studio_admission_for_tick(session)
+    load_jobs = {}
+    if local_state is not None:
+        load_jobs[endpoint.endpoint_id] = StudioLoadJob(
+            load_request_id="previous-load",
+            gateway_alias="sh-00000099-settings",
+            started_at=datetime.now(UTC) - timedelta(minutes=1),
+            state=local_state,
+        )
+    admission = await studio_admission_for_tick(session, load_jobs=load_jobs)
     assert admission.blocked_job_ids == [pending.job_id]
     assert admission.reservations == {}
     endpoint.studio_load_expires_at = None
@@ -580,3 +590,32 @@ async def test_settings_wait_counts_running_model_and_judge_routes(
     job.status = RunStatus.SUCCEEDED
     await session.flush()
     assert not await _endpoint_in_use(session, endpoint.endpoint_id)
+
+
+async def test_status_omitting_context_preserves_known_context_facts(
+    session, users
+) -> None:
+    """Older status responses must not erase context discovered by the full probe."""
+    alias = "sh-00000200-context"
+    _, model = await _endpoint(
+        session, users, label="studio-context", alias=alias, parallel_slots=4
+    )
+    model.context_length = 128000
+    model.training_context_length = 131072
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(pending)
+    await session.flush()
+
+    admission = await studio_admission_for_tick(
+        session,
+        store=_UnusedStore(),
+        settings=Settings(),
+        resolver=_FakeResolver(),
+        transport=_FakeStudioTransport(active_model=model.model_id, parallel_slots=2),
+        refresh_cache={},
+    )
+
+    assert pending.job_id in admission.reservations
+    assert model.parallel_slots == 2
+    assert model.context_length == 128000
+    assert model.training_context_length == 131072

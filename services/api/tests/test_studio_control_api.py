@@ -1937,3 +1937,71 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
     )
     assert progress.status_code == 200
     assert progress.json()["state"] == "loaded"
+
+
+@pytest.mark.parametrize("changed_variant", [False, True])
+async def test_terminal_load_progress_verifies_live_settings_after_alias_change(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, changed_variant: bool
+) -> None:
+    """Saved settings stay verifiable after a build rename and detect later drift."""
+    from uuid import UUID
+
+    headers = as_user(users["contributor"])
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    before = await _refresh(client, headers, endpoint_id)
+    alias = before["models"][0]["gateway_alias"]
+    variant = "Q4_K_M" if changed_variant else "UD-IQ1_M"
+    live = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": variant,
+        "context_length": 128000,
+        "parallel_slots": 1,
+    }
+    fake.routes.update(
+        {
+            ("GET", "/v1/status"): (200, live),
+            ("GET", "/v1/models"): (
+                200,
+                {
+                    "data": [
+                        {
+                            **UNSLOTH_STUDIO_MODELS["data"][0],
+                            "quant": variant,
+                            "loaded": True,
+                        }
+                    ]
+                },
+            ),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+            ("POST", "/v1/load"): (200, {"model": live["active_model"]}),
+        }
+    )
+    loaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        headers=headers,
+        json={"context_length": 128000, "lanes": 1, "gguf_variant": variant},
+    )
+    assert loaded.status_code == 202, loaded.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    assert job.state == "loaded", job.error
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
+    verified = await client.get(url, headers=headers)
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["state"] == "loaded"
+    live["context_length"] = 4096
+    drifted = await client.get(url, headers=headers)
+    assert drifted.status_code == 200, drifted.text
+    assert drifted.json()["state"] == "failed"
+    assert "requested 128000, actual 4096" in drifted.json()["error"]

@@ -29,7 +29,9 @@ from ge_api.services.endpoints import (
     Resolver,
     _lock,
     _probe_target,
+    base_url_for,
     edit_still_current,
+    probe_target_for_url,
     refresh_endpoint,
     routing_snapshot,
 )
@@ -91,6 +93,7 @@ class StudioLoadJob:
     error: str | None = None
     task: asyncio.Task[None] | None = field(default=None, repr=False)
     phase: str | None = None
+    model_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -193,6 +196,15 @@ def load_options_for(
     )
 
 
+def saved_load_options(raw: dict) -> StudioLoadOptions:
+    """Validate stored request data and restore the adapter's immutable arguments."""
+    request = StudioLoadRequest.model_validate(raw)
+    return StudioLoadOptions(
+        **request.model_dump(exclude={"llama_extra_args"}),
+        llama_extra_args=tuple(request.llama_extra_args),
+    )
+
+
 async def _clear_loaded_flags(
     sessionmaker: async_sessionmaker[AsyncSession], endpoint_id: UUID
 ) -> None:
@@ -291,13 +303,15 @@ async def begin_load(
     remember: bool = True,
 ) -> StudioLoadJob:
     """Guard, then fire the load in a background task the process tracks."""
+    # Share the worker admission key, but never wait on endpoint/network work
+    # while holding it: a per-endpoint key would reopen the count-and-claim race.
     await session.execute(
         sa.text(
             "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
         ),
         {"lock_key": 0x474521},
     )
-    await _lock(session, endpoint)
+    await _lock(session, endpoint, wait=False)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
     existing = jobs.get(endpoint.endpoint_id)
@@ -316,7 +330,6 @@ async def begin_load(
     if lease is not None and lease > datetime.now(UTC):
         raise EndpointRefused("a load is already in progress for this endpoint")
     endpoint_in_use = await _endpoint_in_use(session, endpoint.endpoint_id)
-    target = await _target(session, store, settings, resolver, endpoint)
     options.to_request(model.model_id, "validate")
     # Keep explicit intent on failure: reverting to observed defaults would silently
     # shrink the next load again. Only a user request establishes this preference.
@@ -332,18 +345,30 @@ async def begin_load(
         load_request_id=load_request_id,
         gateway_alias=gateway_alias,
         started_at=datetime.now(UTC),
+        model_id=model.model_id,
     )
     jobs[endpoint.endpoint_id] = job
     _enforce_registry_cap(jobs)
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
-
-    sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
+    base_url = base_url_for(endpoint, settings)
+    access = endpoint.access
+    secret_ref = endpoint.upstream_key_secret_ref
 
     async def run() -> None:
+        """Resolve the captured destination, then load and verify outside admission."""
         load_sent = False
+        sent_secrets: tuple[str, ...] = ()
         try:
             try:
+                target = await probe_target_for_url(
+                    base_url, access, secret_ref, store, resolver or Resolver()
+                )
+                if isinstance(target, CatalogUnavailableReason):
+                    raise EndpointRefused(
+                        f"the endpoint is unreachable ({target.value})"
+                    )
+                sent_secrets = (target.api_key,) if target.api_key else ()
                 # Validate before marking sent: after the request goes out, any
                 # failure may follow a swap Studio already made (440).
                 options.to_request(model_id, load_request_id)
@@ -537,25 +562,6 @@ async def _best_effort_progress(
         return None
 
 
-async def _no_longer_resident(
-    session: AsyncSession,
-    store: SecretStore,
-    settings: Settings,
-    resolver: Resolver | None,
-    transport: EndpointTransport | None,
-    endpoint: ModelEndpoint,
-    model_id: str,
-) -> bool:
-    """True only when Studio answers and names a different (or no) active
-    model; an unreachable server keeps the stored state."""
-    try:
-        target = await _target(session, store, settings, resolver, endpoint)
-        live_status = await fetch_status(transport or HttpxEndpointTransport(), target)
-    except Exception:
-        return False
-    return live_status.active_model != model_id
-
-
 async def progress(
     session: AsyncSession,
     store: SecretStore,
@@ -570,24 +576,27 @@ async def progress(
     """The process-local job when it matches this alias, else a state
     derived from Studio's own live status and progress."""
     _guard_studio(endpoint)
-    model = _model_row(endpoint, gateway_alias)
     tracked = jobs.get(endpoint.endpoint_id)
     job = (
         tracked
         if tracked is not None and tracked.gateway_alias == gateway_alias
         else None
     )
-    if job is not None:
+    model = next(
+        (
+            row
+            for row in endpoint.models
+            if job is not None
+            and job.model_id is not None
+            and row.model_id == job.model_id
+            and row.disappeared_at is None
+        ),
+        None,
+    ) or _model_row(endpoint, gateway_alias)
+    if job is not None and job.state != "loaded":
         live = await _best_effort_progress(
             session, store, settings, resolver, transport, endpoint
         )
-        if job.state == "loaded" and await _no_longer_resident(
-            session, store, settings, resolver, transport, endpoint, model.model_id
-        ):
-            # Studio restarted or the owner swapped models behind the API.
-            jobs.pop(endpoint.endpoint_id, None)
-            stale: _State = "loading" if live and live.phase is not None else "idle"
-            return StudioProgressView(state=stale, job=None, progress=live)
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its
@@ -603,11 +612,24 @@ async def progress(
     except Exception as exc:
         raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
-        if model.requested_load_options:
+        options = (
+            saved_load_options(model.requested_load_options)
+            if model.requested_load_options
+            else (
+                StudioLoadOptions(
+                    model.context_length,
+                    model.parallel_slots,
+                    model.effective_quantization,
+                )
+                if model.context_length is not None and model.parallel_slots is not None
+                else None
+            )
+        )
+        if options is not None:
             try:
                 verify_loaded_settings(
                     model.model_id,
-                    StudioLoadOptions(**model.requested_load_options),
+                    options,
                     live_status,
                 )
             except StudioControlError as exc:
@@ -621,7 +643,13 @@ async def progress(
                 return StudioProgressView(state="failed", job=failed, progress=live)
         state: _State = "loaded"
     elif live.phase is not None:
+        if job is not None:
+            jobs.pop(endpoint.endpoint_id, None)
         state = "loading"
     else:
+        if job is not None:
+            jobs.pop(endpoint.endpoint_id, None)
         state = "idle"
-    return StudioProgressView(state=state, job=None, progress=live)
+    return StudioProgressView(
+        state=state, job=job if state == "loaded" else None, progress=live
+    )
