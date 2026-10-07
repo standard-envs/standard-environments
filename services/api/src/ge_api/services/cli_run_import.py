@@ -59,6 +59,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
@@ -382,7 +383,9 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             )
         return (
             RunStatus.FAILED
-            if failure or evidence and evidence.authority == "absent"
+            if failure
+            or evidence
+            and not timeout_grade_evidence(evidence.authority, evidence.reason)
             else RunStatus.SUCCEEDED
         )
     exception = payload.get("exception_info")

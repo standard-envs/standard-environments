@@ -2352,8 +2352,15 @@ def test_import_status_does_not_hide_timeout_with_errored_grading():
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
 
 
-@pytest.mark.parametrize("authority, usage", [("absent", 412), ("host_attested", 0)])
-def test_import_status_preserves_incomplete_timeout_evidence(authority, usage):
+@pytest.mark.parametrize(
+    "authority, usage, reason",
+    [
+        ("absent", 412, "trial_cancelled"),
+        ("host_attested", 0, None),
+        ("invalid", 412, "artifact_hmac_mismatch"),
+    ],
+)
+def test_import_status_preserves_incomplete_timeout_evidence(authority, usage, reason):
     """An unproven or model-free agent timeout remains a failed imported run."""
     payload = {
         "finished_at": "2026-10-07T13:00:00Z",
@@ -2367,7 +2374,9 @@ def test_import_status_preserves_incomplete_timeout_evidence(authority, usage):
         "agent_execution": {"finished_at": "2026-10-07T12:59:59Z"},
     }
     assert (
-        cli_run_import._status(payload, evidence=_TrialEvidence(authority=authority))
+        cli_run_import._status(
+            payload, evidence=_TrialEvidence(authority=authority, reason=reason)
+        )
         == RunStatus.FAILED
     )
 

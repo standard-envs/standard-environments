@@ -98,6 +98,7 @@ from ge_api.services.trial_artifacts import (
     project_oversized_transcript,
     projection_eligible,
 )
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -1328,13 +1329,10 @@ async def ingest_trial_result(
     _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
-    """Write one `TrialResult`. Returns (rewards written, cost recorded).
-
-    *credential_source* is the durable launch snapshot of whose credential
-    paid for the model spend (SPEC 5.3c, D14). Missing provenance is unknown.
-    ``resolve_task_by_digest=False`` retains the lock digest while deliberately
-    leaving ``Trial.task_id`` unset for a non-Task execution subject.
-    """
+    """Write TrialResult; return (reward count, cost recorded).
+    Missing durable launch credential ownership is unknown (SPEC 5.3c, D14)."""
+    # Disabling digest resolution keeps the lock digest without a Task join
+    # for a non-Task execution subject.
     effective_source = _credential_source(credential_source)
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
@@ -1439,7 +1437,9 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
-    scored_timeout = graded_agent_timeout(
+    scored_timeout = timeout_grade_evidence(
+        evidence.authority, evidence.reason
+    ) and graded_agent_timeout(
         scrubbed_trial,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
@@ -1480,7 +1480,7 @@ async def ingest_trial_result(
         )
 
     effective_exception_type = exception_info.get("exception_type")
-    if scored_timeout and attempt_failure is None and evidence.authority != "absent":
+    if scored_timeout and attempt_failure is None:
         effective_exception_type = None
 
     agent_id = await _intern_agent(session, agent_info)

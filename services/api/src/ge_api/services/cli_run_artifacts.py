@@ -26,6 +26,7 @@ from ge_api.services.dataset_catalog import (
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
 from ge_core.harbor.attempt_outcome import (
+    AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
@@ -852,14 +853,20 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> tuple[datetime, bool] |
 def _newest_non_errored_candidate(
     candidates: tuple[tuple[str, str, _TrialCandidate], ...],
 ) -> tuple[str, str, _TrialCandidate]:
+    """Select the newest usable analyzer, retaining failed-attempt timeout guards."""
     viable: list[tuple[datetime | None, bool | None, str, str, _TrialCandidate]] = []
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        if candidate.result.get("exception_info") and not graded_agent_timeout(
+        scored_timeout = graded_agent_timeout(
             candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
+        )
+        if candidate.result.get("exception_info") and not scored_timeout:
+            continue
+        if scored_timeout and _completed_grade_attempt_failure(
+            candidate, graded_timeout=True
         ):
             continue
         completion = _analysis_finished_at(candidate)
@@ -1207,6 +1214,27 @@ def _inventory_dataset(
     )
 
 
+def _completed_grade_attempt_failure(
+    candidate: _TrialCandidate, *, graded_timeout: bool
+) -> AttemptFailure | None:
+    """Share retained agent and grader failure checks for completed grade admission."""
+    payload = cast(Mapping[str, Any], candidate.result)
+    evidence = candidate.evidence
+    return (
+        (None if graded_timeout else classify_agent_record(evidence.agent_record))
+        or classify_agent_phase(
+            evidence.agent_record if evidence.agent_record is not None else payload,
+            final_message=evidence.agent_final_message,
+            # Explicit admin ingestion binds retained typed ATIF bytes before
+            # admitting the same model-call count used by this inventory.
+            trajectory_model_calls=evidence.agent_model_calls,
+            graded_timeout=graded_timeout,
+        )
+        or classify_verifier_phase(payload, evidence.verifier_stdout)
+        or classify_grader_attestation(evidence.reason)
+    )
+
+
 def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
     payload = candidate.result
@@ -1224,21 +1252,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial has no valid completion timestamp")
     if candidate.evidence.authority in {"absent", "invalid"}:
         raise ValueError("trial evidence is unavailable or invalid")
-    if (
-        (None if scored_timeout else classify_agent_record(evidence.agent_record))
-        or classify_agent_phase(
-            evidence.agent_record if evidence.agent_record is not None else payload,
-            final_message=evidence.agent_final_message,
-            # This explicit admin inventory uses the same retained typed ATIF
-            # evidence as _ingest_run after its immutable source/publication
-            # checks. Authority and recorded usage remain unchanged; ordinary
-            # filesystem ingestion still does not trust this diagnostic count.
-            trajectory_model_calls=evidence.agent_model_calls,
-            graded_timeout=scored_timeout,
-        )
-        or classify_verifier_phase(payload, evidence.verifier_stdout)
-        or classify_grader_attestation(evidence.reason)
-    ) is not None:
+    if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None

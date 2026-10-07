@@ -2990,3 +2990,84 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
         result["exception_info"] = {"exception_type": "AgentTimeoutError"}
         path.write_text(json.dumps(result))
     assert not _publication_inventory(catalog, jobs).issues
+
+
+@pytest.mark.parametrize("sidecar", [False, True])
+@pytest.mark.parametrize("typed_calls", [False, True])
+def test_analysis_selection_excludes_no_call_graded_timeout(
+    tmp_path: Path, sidecar: bool, typed_calls: bool
+) -> None:
+    """An invalid newer timeout cannot displace a valid older analyzer attempt."""
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    if not sidecar:
+        (jobs / ref / "task-a__trial/analysis.json").unlink()
+    analysis_dir = jobs / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    report = aggregate["results"][0]
+    _write_analysis_candidate(
+        analysis_dir,
+        trial_name="analysis-newer-timeout",
+        target_trial_name="task-a__trial",
+        report=report,
+        marker="d",
+        finished_at="2026-09-15T12:01:00Z",
+        exception_info={"exception_type": "AgentTimeoutError"},
+    )
+    result_path = analysis_dir / "analysis-newer-timeout/result.json"
+    result = json.loads(result_path.read_text())
+    result["agent_execution"] = {"finished_at": "2026-09-15T12:00:59Z"}
+    result["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    result_path.write_text(json.dumps(result))
+    if typed_calls:
+        trajectory = result_path.parent / "agent/trajectory.json"
+        trajectory.parent.mkdir()
+        trajectory.write_text(
+            json.dumps({"steps": [{"source": "agent", "model_name": "model"}]})
+        )
+    aggregate["results"].append(report)
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    inventory = _publication_inventory(catalog, jobs)
+
+    assert not inventory.issues
+    retained = next(
+        trial
+        for trial in inventory.datasets[0].trials
+        if trial.trial_name == "task-a__trial"
+    )
+    assert retained.analysis.source_trial_dir.name == (
+        "analysis-newer-timeout" if typed_calls else "analysis-0"
+    )
+
+
+def test_ordinary_analysis_selection_preserves_existing_no_call_behavior(
+    tmp_path: Path,
+) -> None:
+    """The timeout selection guard leaves ordinary analyzer selection unchanged."""
+    from dataclasses import replace
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    older = _publication_inventory(catalog, jobs).datasets[0].trials[0].analysis
+    newer = replace(
+        older.trial_candidate,
+        result={
+            **older.trial_candidate.result,
+            "finished_at": "2026-09-15T12:01:00Z",
+            "agent_execution": {"finished_at": "2026-09-15T12:00:59Z"},
+            "agent_result": {
+                "n_input_tokens": 0,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+        },
+    )
+    assert cli_run_artifacts._newest_non_errored_candidate(
+        (("older", "analysis-0", older.trial_candidate), ("newer", "analysis-1", newer))
+    ) == ("newer", "analysis-1", newer)
+    with pytest.raises(ValueError, match="failed attempt"):
+        cli_run_artifacts._validate_completed_grade(newer)

@@ -1402,7 +1402,13 @@ async def test_graded_timeout_without_model_calls_remains_failed(session, users)
 
 @pytest.mark.parametrize(
     "authority, reason",
-    [("absent", "trial_cancelled"), ("invalid", "batch_grader_incomplete")],
+    [
+        ("absent", "trial_cancelled"),
+        ("invalid", "batch_grader_incomplete"),
+        ("invalid", "artifact_hmac_mismatch"),
+        ("invalid", "result_identity_mismatch"),
+        ("invalid", "batch_phase_not_succeeded"),
+    ],
 )
 async def test_timeout_grade_cannot_hide_missing_or_incomplete_evidence(
     session, users, authority, reason
@@ -1473,3 +1479,65 @@ async def test_timeout_keeps_primary_grade_and_scored_criteria(
     )
     assert len(rows) == len(criteria)
     assert all(row.status == "scored" and row.score == 0.0 for row in rows)
+
+
+@pytest.mark.parametrize("usage", [0, 412])
+@pytest.mark.parametrize("root_timeout", [False, True])
+async def test_timeout_steps_cannot_hide_proven_zero_model_calls(
+    session, users, usage, root_timeout
+):
+    """A stepped timeout completes only when its agent usage is not proven empty."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=usage, rewards={"reward": 0.0})
+    result["exception_info"] = (
+        {"exception_type": "AgentTimeoutError"} if root_timeout else None
+    )
+    result["step_results"] = [
+        {
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "agent_result": result.pop("agent_result"),
+            "agent_execution": result.pop("agent_execution"),
+        }
+    ]
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    if usage == 0:
+        assert trial.exception_type == ("AgentTimeoutError" if root_timeout else None)
+        assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+        assert await _rows(session, trial_id) == [
+            ("reward", None, "errored", "agent_failed")
+        ]
+    else:
+        assert trial.exception_type is None
+        assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+        assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize(
+    "authority, reason",
+    [
+        ("host_attested", None),
+        ("batch_attested", None),
+        ("legacy_unverified", None),
+        ("invalid", "verifier_isolation_unproven"),
+    ],
+)
+async def test_timeout_grade_retains_existing_counted_evidence_policy(
+    session, users, authority, reason
+):
+    """Counted and legacy-compatible timeout evidence retains its grades."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority=authority, reason=reason),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]

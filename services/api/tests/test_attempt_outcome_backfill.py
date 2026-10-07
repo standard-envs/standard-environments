@@ -485,6 +485,7 @@ async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
         payload_extra={
             "finished_at": FINISHED["finished_at"],
             "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
         },
     )
     trial.exception_type = "AgentTimeoutError"
@@ -517,6 +518,7 @@ async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
         payload_extra={
             "finished_at": FINISHED["finished_at"],
             "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
         },
     )
     failed = _trial(
@@ -525,6 +527,7 @@ async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
         payload_extra={
             "finished_at": FINISHED["finished_at"],
             "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
             ATTEMPT_OUTCOME_KEY: "failed",
         },
     )
@@ -673,6 +676,7 @@ async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
             payload_extra={
                 "finished_at": FINISHED["finished_at"],
                 "exception_info": {"exception_type": "AgentTimeoutError"},
+                "_ge_evidence_authority": "host_attested",
             },
         )
         trial.exception_type = "AgentTimeoutError"
@@ -696,3 +700,110 @@ async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
     )
     assert second.graded_timeout_trial_ids == [UUID(int=202)]
     assert second.last_trial_id == UUID(int=202)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_timeout_repairs_stay_within_interleaved_outcome_pages(
+    session, users, dry_run
+):
+    """Each timeout repair must belong to the reported page, including dry runs."""
+    for identifier in (301, 302, 303, 304):
+        timeout = identifier % 2 == 0
+        trial = _trial(
+            412,
+            trial_id=UUID(int=identifier),
+            payload_extra={
+                "finished_at": FINISHED["finished_at"],
+                "_ge_evidence_authority": "host_attested",
+                **(
+                    {"exception_info": {"exception_type": "AgentTimeoutError"}}
+                    if timeout
+                    else {}
+                ),
+            },
+        )
+        trial.exception_type = "AgentTimeoutError" if timeout else None
+        trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+        session.add(trial)
+    await session.flush()
+    for identifier in (301, 302, 303, 304):
+        session.add(
+            TrialReward(
+                trial_id=UUID(int=identifier),
+                dimension="reward",
+                value=0.0,
+                status="scored",
+            )
+        )
+    await session.flush()
+
+    after = None
+    for identifier in (301, 302, 303, 304):
+        report = await backfill_attempt_outcomes(
+            session,
+            include_graded_timeouts=True,
+            limit=1,
+            after=after,
+            dry_run=dry_run,
+        )
+        assert report.considered == 1
+        assert report.last_trial_id == UUID(int=identifier)
+        assert report.graded_timeout_trial_ids == (
+            [UUID(int=identifier)] if identifier % 2 == 0 else []
+        )
+        assert not report.page_exhausted
+        remaining_timeouts = list(
+            await session.scalars(
+                sa.select(Trial.trial_id)
+                .where(Trial.exception_type == "AgentTimeoutError")
+                .order_by(Trial.trial_id)
+            )
+        )
+        assert remaining_timeouts == [
+            UUID(int=value) for value in (302, 304) if dry_run or value > identifier
+        ]
+        after = report.last_trial_id
+
+
+@pytest.mark.parametrize(
+    ("authority", "reason", "repairable"),
+    [
+        ("host_attested", None, True),
+        ("batch_attested", None, True),
+        ("legacy_unverified", None, True),
+        ("invalid", "verifier_isolation_unproven", True),
+        ("invalid", "artifact_hmac_mismatch", False),
+        ("invalid", "typed_model_calls_changed", False),
+        ("invalid", "phase_attestation_missing", False),
+        ("absent", "retained_evidence_missing", False),
+        ("unexpected", None, False),
+        (None, None, False),
+    ],
+)
+async def test_timeout_repair_requires_counted_evidence(
+    session, users, authority, reason, repairable
+):
+    """Only counted or explicit legacy evidence may clear a graded timeout error."""
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": authority,
+            "_ge_evidence_reason": reason,
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == ([trial.trial_id] if repairable else [])
+    assert trial.exception_type == (None if repairable else "AgentTimeoutError")
+    assert await _reward_rows(session, trial.trial_id) == [(0.0, "scored", None)]

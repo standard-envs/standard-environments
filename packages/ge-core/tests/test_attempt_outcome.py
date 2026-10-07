@@ -543,3 +543,47 @@ def test_timeout_acceptance_requires_timeout_and_rewards(exception, rewards):
             "verifier_result": {"rewards": rewards},
         }
     )
+
+
+@pytest.mark.parametrize(
+    "usage, calls, failed",
+    [(0, None, True), (1, None, False), (0, 2, False), (None, None, False)],
+)
+def test_timeout_classification_reads_multi_step_agent_usage(usage, calls, failed):
+    """Step usage establishes no calls only when every completed step proves zero."""
+    step = {
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": FINISHED,
+    }
+    result = {
+        "step_results": [step, step],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+    }
+    failure = classify_agent_phase(
+        result, graded_timeout=True, trajectory_model_calls=calls
+    )
+    assert (failure is not None) is failed
+    if failed:
+        assert failure.code == AGENT_NO_MODEL_CALLS
+
+
+def test_timeout_step_usage_preserves_calls_from_an_earlier_step():
+    """One completed step with model usage prevents a zero-call attempt verdict."""
+    steps = [
+        {
+            "agent_result": {
+                "n_input_tokens": usage,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "agent_execution": FINISHED,
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        }
+        for usage in (1, 0)
+    ]
+    assert classify_agent_phase({"step_results": steps}, graded_timeout=True) is None

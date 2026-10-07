@@ -70,10 +70,8 @@ def classify_agent_phase(
     trajectory_model_calls: int | None = None,
     graded_timeout: bool = False,
 ) -> AttemptFailure | None:
-    """Prefer gateway counts, then typed ATIF calls, over Harbor usage totals.
-
-    Unknown usage cannot establish an agent failure.
-    """
+    """Prefer gateway/ATIF calls over usage across the completed execution records.
+    Unknown usage cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
         graded_timeout
@@ -81,19 +79,29 @@ def classify_agent_phase(
         and info.get("exception_type") == AGENT_TIMEOUT
     ):
         return None
-    agent_result = trial_result.get("agent_result")
-    execution = trial_result.get("agent_execution")
-    if not isinstance(agent_result, Mapping) or not isinstance(execution, Mapping):
-        return None
-    if execution.get("finished_at") is None:
-        return None
+    steps = trial_result.get("step_results")
+    records = (
+        steps
+        if graded_timeout and isinstance(steps, list) and steps
+        else [trial_result]
+    )
+    counts = []
+    for record in records:
+        if not isinstance(record, Mapping):
+            return None
+        agent_result = record.get("agent_result")
+        execution = record.get("agent_execution")
+        if not isinstance(agent_result, Mapping) or not isinstance(execution, Mapping):
+            return None
+        if execution.get("finished_at") is None:
+            return None
+        counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
     if gateway_requests is not None:
         if gateway_requests > 0:
             return None
         return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
     if trajectory_model_calls is not None and trajectory_model_calls > 0:
         return None
-    counts = [agent_result.get(field) for field in USAGE_FIELDS]
     if any(
         count is None or isinstance(count, bool) or not isinstance(count, (int, float))
         for count in counts

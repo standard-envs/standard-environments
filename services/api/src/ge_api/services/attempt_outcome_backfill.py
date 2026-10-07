@@ -26,7 +26,7 @@ from ge_api.services.trial_artifacts import (
     read_retained_reward_details,
     resolve_trial_artifacts,
 )
-from ge_api.services.trial_policy import completed_graded_run
+from ge_api.services.trial_policy import completed_graded_run, timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
     AGENT_TIMEOUT,
     ATTEMPT_FAILURE_KEY,
@@ -101,7 +101,7 @@ async def backfill_attempt_outcomes(
             )
 
     query = (
-        sa.select(Trial)
+        sa.select(Trial.trial_id)
         .where(~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY))
         .order_by(Trial.trial_id)
     )
@@ -111,18 +111,26 @@ async def backfill_attempt_outcomes(
         query = query.where(Trial.trial_id > after)
     if limit is not None:
         query = query.limit(limit)
+    trial_ids = list(await session.scalars(query))
     timeout_trials, repaired_jobs = (
         await _backfill_graded_timeouts(
             session,
-            job_id=job_id,
+            trial_ids=trial_ids,
             dry_run=dry_run,
-            limit=limit,
-            after=after,
         )
         if include_graded_timeouts
         else ([], [])
     )
-    trials = list(await session.scalars(query))
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(
+                Trial.trial_id == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
+                ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+            )
+            .order_by(Trial.trial_id)
+        )
+    )
     reclassified: list[UUID] = []
     rewards_errored = 0
     no_answers: list[UUID] = []
@@ -299,28 +307,19 @@ async def _retained_no_answer(
 async def _backfill_graded_timeouts(
     session: AsyncSession,
     *,
-    job_id: UUID | None,
+    trial_ids: list[UUID],
     dry_run: bool,
-    limit: int | None,
-    after: UUID | None,
 ) -> tuple[list[UUID], list[UUID]]:
     """Clear historical timeout errors only when persisted primary grading succeeded."""
-    # Timeout candidates are a subset of the outcome page; its cursor covers
-    # skipped timeout rows too, including rows that cannot be repaired.
     query = (
         sa.select(Trial)
         .where(
+            Trial.trial_id == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
             Trial.exception_type == AGENT_TIMEOUT,
             ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
         )
         .order_by(Trial.trial_id)
     )
-    if job_id is not None:
-        query = query.where(Trial.job_id == job_id)
-    if after is not None:
-        query = query.where(Trial.trial_id > after)
-    if limit is not None:
-        query = query.limit(limit)
     repaired: list[UUID] = []
     jobs: list[UUID] = []
     async with session.begin_nested() as transaction:
@@ -330,7 +329,10 @@ async def _backfill_graded_timeouts(
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
-                or payload.get("_ge_evidence_authority") == "absent"
+                or not timeout_grade_evidence(
+                    payload.get("_ge_evidence_authority"),
+                    payload.get("_ge_evidence_reason"),
+                )
                 or not graded_agent_timeout(payload)
                 or classify_agent_phase(
                     payload,
