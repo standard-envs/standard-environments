@@ -313,6 +313,13 @@ describe("StudioLoadForm submit", () => {
     rerender(form(reporting("f16")));
     rerender(form(reporting("q8_0")));
     expect(field()).toHaveValue("q8_0");
+
+    // Nor do fields typed to match a report that arrived during the edit.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    fireEvent.change(field(), { target: { value: "q5_1" } });
+    rerender(form(reporting("q4_k")));
+    expect(field()).toHaveValue("q4_k");
   });
 
   it("labels the button Reload when the model is already loaded", () => {

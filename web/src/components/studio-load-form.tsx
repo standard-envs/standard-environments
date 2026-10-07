@@ -161,8 +161,9 @@ export function StudioLoadForm({
   const [settled, setSettled] = useState(report);
   if (report !== seenReport) {
     setSeenReport(report);
-    // A report saying what the fields already hold leaves nothing unsent either.
-    if (fields === settled || fields === report) {
+    // Nothing is unsent when the fields hold what they were filled from or sent, or
+    // what the server reports, before this refresh or in it.
+    if ([settled, seenReport, report].includes(fields)) {
       setSettled(report);
       setContextLength(reported.contextLength);
       setLanes(reported.lanes);
