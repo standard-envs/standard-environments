@@ -38,7 +38,8 @@ export type KnownCredentialProvider =
   | "openrouter"
   | "antigravity"
   | "cheaperinference"
-  | "deepseek";
+  | "deepseek"
+  | "huggingface";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
@@ -48,6 +49,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "antigravity",
   "cheaperinference",
   "deepseek",
+  "huggingface",
 ];
 
 /**
@@ -278,6 +280,8 @@ export interface StudioLoadOptions {
   readonly ggufVariant: string | null;
   readonly speculativeDecoding: boolean | null;
   readonly serverBuild: string | null;
+  /** What the model's last load reported, by the API's load-setting names. */
+  readonly settings?: Readonly<Record<string, string | readonly string[]>>;
 }
 
 /** ``POST .../models/{gatewayAlias}/load`` body. Lanes and context length are
@@ -490,6 +494,8 @@ export interface RunTargetSelection {
   readonly modelFreshness?: CatalogFreshness;
   /** The picked harness CLI release; absent freezes the newest at launch. */
   readonly harnessVersion?: string;
+  /** False switches compaction off for this card's agent alone; absent is on. */
+  readonly compaction?: boolean;
 }
 
 /** The releases a harness card may pick, newest first (roster `harness_versions`). */
@@ -569,6 +575,12 @@ export interface AgentVerdict {
   /** The pinned agent's user-facing tunables from Harbor's own declarations;
    *  the launcher renders one control per row (launch-options layer 3). */
   readonly launchOptions?: readonly LaunchOption[];
+  /** The agent's registry row names a compaction setting, so a run on a model
+   *  with a context window may be told to compact against it. */
+  readonly compaction?: boolean;
+  /** The context lengths that setting lands on; outside them nothing is sent. */
+  readonly compactionLeastContext?: number;
+  readonly compactionMostContext?: number | null;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

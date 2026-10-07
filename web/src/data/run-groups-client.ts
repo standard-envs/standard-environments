@@ -235,6 +235,7 @@ const operatorRetryWireSchema = z.object({
   replacement_job_ids: z.array(z.string().uuid()),
   // 458: optional so an API one release behind still parses.
   skipped_reasons: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
+  skipped_details: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
 });
 
 const operatorRetryStateWireSchema = z.object({
@@ -244,6 +245,7 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
   // 445: optional so an API one release behind still parses.
   recoverable_count: z.number().int().nonnegative().optional().default(0),
+  regradable_count: z.number().int().nonnegative().optional().default(0),
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -454,6 +456,11 @@ export interface RunGroupLane {
   readonly reason: string | null;
 }
 
+/** A finished group the cohort does not count, with the API's reason. */
+export interface RunGroupCohortIneligible {
+  readonly ineligibleReason: string;
+}
+
 export interface RunGroupLaneReadiness {
   readonly lanes: readonly RunGroupLane[];
 }
@@ -495,6 +502,8 @@ export interface RunGroupOperatorRetryResult {
   readonly replacementJobIds: readonly string[];
   /** 458: refusal reason to slot count; empty on an idempotent replay. */
   readonly skippedReasons: Readonly<Record<string, number>>;
+  /** Each refusal's own text to its slot count; empty on an idempotent replay. */
+  readonly skippedDetails: Readonly<Record<string, number>>;
 }
 
 export interface RunGroupOperatorRetryState {
@@ -505,13 +514,16 @@ export interface RunGroupOperatorRetryState {
   readonly recoverableCount: number;
   /** 458: the estimated cost of replacing every retryable slot. */
   readonly retryableEstimatedUsd: string;
+  /** The retryable runs a regrade would grade again without running the agent. */
+  readonly regradableCount: number;
 }
 
 export interface RetryRunGroupFailuresInput {
   readonly idempotencyKey: string;
   readonly reasonCodes: readonly OperatorRunGroupRetryReason[];
   readonly maxReplacements: number;
-  readonly spendCeilingUsd: string;
+  /** Omitted for a rerun; `regrade` grades the retained agent output again. */
+  readonly action?: "regrade";
 }
 
 export interface SubmitRunGroupInput {
@@ -541,6 +553,8 @@ export interface SubmitRunGroupInput {
     readonly maxSpendPerRunUsd?: number;
     /** Continue until budget on every task; absent keeps each task's default. */
     readonly continueUntilBudget?: boolean;
+    /** Harness -> false sends that agent no compaction setting; left out is on. */
+    readonly compaction?: Readonly<Record<string, false>>;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
@@ -721,7 +735,7 @@ export async function fetchRunGroupCohort(
   groupId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
-): Promise<RunGroupCohort> {
+): Promise<RunGroupCohort | RunGroupCohortIneligible> {
   const params = new URLSearchParams({
     limit: String(Math.min(page.limit ?? 50, 200)),
     offset: String(page.offset ?? 0),
@@ -731,6 +745,10 @@ export async function fetchRunGroupCohort(
     { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
+  // The API answers 409 for a finished group with failed runs; the panel shows it as a state.
+  if (response.status === 409) {
+    return { ineligibleReason: requestErrorDetail(payload, 409, "Run group") };
+  }
   if (!response.ok) {
     throw new Error(requestErrorDetail(payload, response.status, "Run group"));
   }
@@ -816,6 +834,7 @@ export async function fetchRunGroupRetryState(
     unavailableCount: wire.unavailable_count,
     recoverableCount: wire.recoverable_count,
     retryableEstimatedUsd: wire.retryable_estimated_usd,
+    regradableCount: wire.regradable_count,
   };
 }
 
@@ -849,6 +868,9 @@ function runBody(run: SubmitRunGroupInput["run"]) {
       : {}),
     ...(run.continueUntilBudget !== undefined
       ? { continue_until_budget: run.continueUntilBudget }
+      : {}),
+    ...(run.compaction && Object.keys(run.compaction).length > 0
+      ? { compaction: run.compaction }
       : {}),
     automatic_retry: {
       max_retries: run.automaticRetryMaxRetries ?? 1,
@@ -978,7 +1000,7 @@ export async function retryRunGroupFailures(
       idempotency_key: input.idempotencyKey,
       reason_codes: input.reasonCodes,
       max_replacements: input.maxReplacements,
-      spend_ceiling_usd: input.spendCeilingUsd,
+      action: input.action,
     }),
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -994,5 +1016,6 @@ export async function retryRunGroupFailures(
     replayed: wire.replayed,
     replacementJobIds: wire.replacement_job_ids,
     skippedReasons: wire.skipped_reasons,
+    skippedDetails: wire.skipped_details,
   };
 }

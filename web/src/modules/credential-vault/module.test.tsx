@@ -263,6 +263,40 @@ describe("adding a credential", () => {
     expect(screen.getByText("sk-…", { exact: false })).toBeVisible();
   });
 
+  it("offers the server-authored compute provider as a token paste entry", async () => {
+    const user = userEvent.setup();
+    renderVault([], {}, {}, [
+      {
+        provider: "huggingface",
+        label: "Hugging Face",
+        kinds: ["api_key"],
+        delivery: "compute",
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(screen.getByLabelText("provider")).toHaveValue("huggingface");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+    expect(
+      screen.getByText("Access token (hf_…) that can start Jobs", { exact: false }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/used to start a run's machines on your own account/),
+    ).toBeVisible();
+    expect(screen.queryByText(/injected into runs/)).toBeNull();
+    expect(
+      screen.getByText(/A compute credential is the exception/),
+    ).toBeVisible();
+  });
+
+  it("keeps the funding notice to model credentials when no compute provider is offered", () => {
+    renderVault([]);
+
+    expect(screen.getByText(/Your credential funds the model calls/)).toBeVisible();
+    expect(screen.queryByText(/A compute credential is the exception/)).toBeNull();
+  });
+
   it("refuses a short secret before it travels, naming the scrubber", async () => {
     const user = userEvent.setup();
     const { add } = renderVault([]);

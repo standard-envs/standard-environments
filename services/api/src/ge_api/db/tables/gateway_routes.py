@@ -7,13 +7,16 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_api.db.gateway_routes_sql import render_funding_route_check
+from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS, LoadSettingValues
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.gateway_route import GatewayProtocol
 
@@ -66,6 +69,19 @@ class JobGatewayRoute(Base):
             name="sampling_reasoning_bounded",
         ),
         sa.CheckConstraint(
+            "(model_load_cache_type_kv IS NULL OR "
+            "length(model_load_cache_type_kv) BETWEEN 1 AND 100) AND "
+            "(model_load_speculative_type IS NULL OR "
+            "length(model_load_speculative_type) BETWEEN 1 AND 100) AND "
+            "(model_load_gpu_memory_mode IS NULL OR "
+            "length(model_load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
+            "(model_load_llama_extra_args IS NULL OR "
+            "length(array_to_string(model_load_llama_extra_args, '')) <= "
+            f"{MAX_ARGUMENT_CHARACTERS}) AND "
+            "(model_parallel_slots IS NULL OR model_parallel_slots > 0)",
+            name="model_load_settings_bounded",
+        ),
+        sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
@@ -103,6 +119,11 @@ class JobGatewayRoute(Base):
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The self-hosted model's context window as its server ran it at submission.
     model_context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    #: Whether this run's agents were told to compact against that window; false
+    #: for every route that sent no compaction setting, older ones included.
+    compaction: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
     #: The self-hosted model's reasoning facts, frozen with its quantization.
     model_supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
     model_default_reasoning_effort: Mapped[str | None] = mapped_column(sa.Text)
@@ -112,6 +133,15 @@ class JobGatewayRoute(Base):
     model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
     model_sampling_top_k: Mapped[int | None] = mapped_column(sa.Integer)
     model_sampling_reasoning: Mapped[str | None] = mapped_column(sa.Text)
+    #: The Studio model's load settings and lanes at submission, one column per
+    #: `LOAD_SETTINGS` row; NULL is a setting the load did not set.
+    model_load_cache_type_kv: Mapped[str | None] = mapped_column(sa.Text)
+    model_load_speculative_type: Mapped[str | None] = mapped_column(sa.Text)
+    model_load_gpu_memory_mode: Mapped[str | None] = mapped_column(sa.Text)
+    model_load_llama_extra_args: Mapped[list[str] | None] = mapped_column(
+        ARRAY(sa.Text)
+    )
+    model_parallel_slots: Mapped[int | None] = mapped_column(sa.Integer)
     #: The same, for a self-hosted judge whose deployment samples the grading calls.
     judge_model_sampling_temperature: Mapped[float | None] = mapped_column(sa.Float)
     judge_model_sampling_top_p: Mapped[float | None] = mapped_column(sa.Float)
@@ -177,6 +207,16 @@ class JobGatewayRoute(Base):
     def model_sampling(self, values: SamplingValues | None) -> None:
         """Freeze the whole of the model's sampling on this route."""
         write_sampling(self, "model_sampling_", values)
+
+    @property
+    def model_load_settings(self) -> LoadSettingValues:
+        """The load settings frozen at submission; empty when the model had none."""
+        return read_load_settings(self, "model_load_")
+
+    @model_load_settings.setter
+    def model_load_settings(self, values: LoadSettingValues | None) -> None:
+        """Freeze the whole of the model's load settings on this route."""
+        write_load_settings(self, "model_load_", values)
 
     @property
     def judge_model_sampling(self) -> SamplingValues | None:

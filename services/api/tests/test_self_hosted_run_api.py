@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,6 +36,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     installed_source_sha256,
 )
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
@@ -111,7 +113,13 @@ class RecordingLifecycle:
         raise AssertionError("a successful submission must retain its route")
 
 
-def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
+def _registry(api_app, *, self_hosted_harness: str | tuple[str, ...] = "goose") -> None:
+    """Give the app a registry with each named agent proven on a self-hosted route."""
+    proven = (
+        {self_hosted_harness}
+        if isinstance(self_hosted_harness, str)
+        else set(self_hosted_harness)
+    )
     rows = tuple(
         HarnessRegistryRow(
             name=support.harness,
@@ -125,9 +133,9 @@ def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
             gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=False,
             gateway_smoke_model=None,
-            self_hosted_smoke_proven=support.harness == self_hosted_harness,
+            self_hosted_smoke_proven=support.harness in proven,
             self_hosted_smoke_model=(
-                "sh-00000000-proof" if support.harness == self_hosted_harness else None
+                "sh-00000000-proof" if support.harness in proven else None
             ),
         )
         for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
@@ -426,6 +434,7 @@ def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> N
     from ge_api.services.run_groups import _frozen_build
 
     def route(model: str, **facts: object) -> JobGatewayRoute:
+        """A self-hosted route row with the given facts."""
         return JobGatewayRoute(
             gateway_id="https://gateway.example",
             key_alias="ge-job-x",
@@ -442,6 +451,23 @@ def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> N
     )
     assert _frozen_build(named) == (
         ("context_length", 32768),
+        ("quantization", "UD-IQ1_M"),
+    )
+    # The two load settings that define a round join it; the speed-only ones do not.
+    loaded = route(
+        "self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_quantization="UD-IQ1_M",
+        model_load_settings={
+            "cache_type_kv": "q8_0",
+            "speculative_type": "off",
+            "llama_extra_args": ("--top-k", "1"),
+        },
+        model_parallel_slots=4,
+    )
+    assert _frozen_build(loaded) == (
+        ("cache_type_kv", "q8_0"),
+        ("llama_extra_args", ("--top-k", "1")),
         ("quantization", "UD-IQ1_M"),
     )
     # A group launched under the alias, or on a hosted model, keeps its digest.
@@ -547,6 +573,526 @@ async def test_a_retry_keeps_the_frozen_context_window_and_refuses_once_it_chang
     assert "context window changed from 32768 to 8192" in refused.text
 
 
+async def _state_last_load(
+    session, alias: str, *, lanes: int | None = None, **settings: object
+) -> None:
+    """Write what a Studio refresh stores for a model's last load (its reported
+    settings and lanes), replacing whatever the row held."""
+    model = await session.scalar(
+        sa.select(EndpointModel).where(EndpointModel.gateway_alias == alias)
+    )
+    model.load_settings = settings
+    if lanes is not None:
+        model.parallel_slots = lanes
+    await session.commit()
+
+
+_LAST_LOAD = {
+    "cache_type_kv": "q8_0",
+    "speculative_type": "off",
+    "gpu_memory_mode": "manual",
+    "llama_extra_args": ("--top-k", "1"),
+}
+
+
+async def test_submission_freezes_the_load_settings_and_lanes_and_a_retry_keeps_them(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route freezes the model's settings and lanes, and a retry copies them."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await _state_last_load(session, alias, lanes=2, **_LAST_LOAD)
+
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    assert source.gateway_route.model_load_settings == _LAST_LOAD
+    assert source.gateway_route.model_parallel_slots == 2
+    read = (await client.get(f"/jobs/{source.job_id}", headers=headers)).json()
+    assert read["model_load_settings"] == {
+        **_LAST_LOAD,
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    assert read["model_parallel_slots"] == 2
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert clone is not None and clone.model_load_settings == _LAST_LOAD
+    assert clone.model_parallel_slots == 2
+
+
+async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache_type(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A retry passes after a speed-only change and not after a KV change."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    await _state_last_load(session, alias, lanes=2, **_LAST_LOAD)
+    source = await _failed_self_hosted_job(client, session, task, alias)
+
+    # Speculative decoding, GPU memory mode and lanes change speed, not answers.
+    await _state_last_load(
+        session,
+        alias,
+        lanes=4,
+        **{**_LAST_LOAD, "speculative_type": "auto", "gpu_memory_mode": "auto"},
+    )
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+
+    again = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(session, alias, **{**_LAST_LOAD, "cache_type_kv": "q4_0"})
+    refused = await client.post(f"/jobs/{again.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert "KV cache type changed from q8_0 to q4_0" in refused.text
+
+    changed = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(
+        session,
+        alias,
+        **{**_LAST_LOAD, "cache_type_kv": "q4_0", "llama_extra_args": ()},
+    )
+    refused = await client.post(f"/jobs/{changed.job_id}/retry-agent", headers=headers)
+    assert refused.status_code == 409, refused.text
+    # The same text is stored on a queued run anyone may read, so it names the
+    # arguments by fingerprint.
+    was = published_load_settings(_LAST_LOAD)["llama_extra_args"]
+    assert f"Extra arguments changed from {was} to none" in refused.text
+    assert "--top-k" not in refused.text
+
+
+async def test_a_run_frozen_with_no_load_setting_refuses_a_retry_once_the_model_has_one(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """A route that recorded none ran with none, a route from before the columns
+    included; on a model still holding neither it retries."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    headers = as_user("dev-contributor")
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_load_settings == {}
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+    assert retried.status_code == 202, retried.text
+
+    unrecorded = await _failed_self_hosted_job(client, session, task, alias)
+    await _state_last_load(session, alias, cache_type_kv="q8_0")
+    refused = await client.post(
+        f"/jobs/{unrecorded.job_id}/retry-agent", headers=headers
+    )
+    assert refused.status_code == 409, refused.text
+    assert "KV cache type changed from none to q8_0" in refused.text
+
+
+async def _self_hosted_alias_with_window(
+    client: httpx.AsyncClient, session, api_app, context_length: int | None
+) -> str:
+    """One connected model's alias, its window set as a server refresh sets it."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=context_length)
+    )
+    await session.commit()
+    return alias
+
+
+async def _submitted_route(
+    client: httpx.AsyncClient, session, task, alias: str, **body: Any
+) -> JobGatewayRoute:
+    """Submit one goose run on *alias* and return the route it froze."""
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            **body,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    route = await session.get(JobGatewayRoute, UUID(created.json()["job_id"]))
+    assert route is not None
+    return route
+
+
+async def test_self_hosted_run_freezes_compaction_on_by_default(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    """With nothing asked, a model with a window freezes its agent's setting."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+
+    route = await _submitted_route(client, session, task, alias)
+
+    assert route.model_context_length == 32768
+    assert route.compaction is True
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None
+    # The row's setting is frozen as templates; the launch fills the numbers.
+    assert job.harbor_job_config["gateway_compaction"] == {
+        "goose": {
+            "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+            "kwargs": {},
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        }
+    }
+
+
+async def test_self_hosted_run_freezes_compaction_off_when_asked(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    """A card switched off freezes no setting and leaves the route off."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+
+    route = await _submitted_route(
+        client, session, task, alias, compaction={"goose": False}
+    )
+
+    assert route.model_context_length == 32768
+    assert route.compaction is False
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None and "gateway_compaction" not in job.harbor_job_config
+
+
+async def test_a_run_group_passes_each_cards_compaction_choice_to_its_child_jobs(
+    client: httpx.AsyncClient, session, users: dict[str, str], api_app, compacting_goose
+) -> None:
+    """The run-group launch path forwards `run.compaction`: goose switched off on a
+    model with a window leaves every child job's route off and freezes no setting."""
+    from run_groups_api_support import _benchmark
+
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    dataset_id, _tasks = await _benchmark(session, count=2)
+    await session.commit()
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "compaction-off-group",
+            "run": {
+                "sandbox": {"provider": "docker"},
+                "targets": [{"harness": "goose", "provider_model_id": alias}],
+                "gateway": "litellm",
+                "compaction": {"goose": False},
+            },
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    routes = (await session.scalars(sa.select(JobGatewayRoute))).all()
+    assert len(routes) == 2
+    for route in routes:
+        assert route.model_context_length == 32768
+        assert route.compaction is False
+        job = await session.get(JobSubmission, route.job_id)
+        assert job is not None and "gateway_compaction" not in job.harbor_job_config
+
+
+async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_setting(
+    client: httpx.AsyncClient,
+    session,
+    task,
+    api_app,
+    give_compaction_setting,
+    monkeypatch,
+) -> None:
+    """Three agents on one self-hosted model share one job and one channel; the
+    config freezes a setting only under the name of an agent whose row has one."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    agents = ["goose", "opencode", "terminus-2"]
+    _registry(api_app, self_hosted_harness=tuple(agents))
+    # The one without: its row states no setting, whatever the registry ships.
+    monkeypatch.setitem(
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        "opencode",
+        replace(PINNED_HARNESS_PROVIDER_SUPPORT["opencode"], compaction=None),
+    )
+    give_compaction_setting("goose")
+    threshold = {"proactive_summarization_threshold": "{compact_at}"}
+    give_compaction_setting("terminus-2", kwargs=threshold)
+
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": name, "provider_model_id": alias} for name in agents
+            ],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    job = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert job is not None
+    config = job.harbor_job_config
+    assert [entry["name"] for entry in config["agents"]] == agents
+    assert len({entry["model_name"] for entry in config["agents"]}) == 1
+    assert config["gateway_channel"]["api_key_env"] == "OPENAI_API_KEY"
+    assert config["gateway_compaction"] == {
+        "goose": {
+            "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+            "kwargs": {},
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        },
+        "terminus-2": {
+            "env": {},
+            "kwargs": threshold,
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        },
+    }
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route is not None and route.compaction is True
+
+
+async def _two_agent_order(
+    client: httpx.AsyncClient, task, alias: str, compaction: dict[str, bool]
+) -> httpx.Response:
+    """Post goose and terminus-2 on one self-hosted model with each card's choice."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": name, "provider_model_id": alias}
+                for name in ("goose", "terminus-2")
+            ],
+            "gateway": "litellm",
+            "compaction": compaction,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_one_agent_switched_off_in_an_order_leaves_the_other_on(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Each card's switch stands alone: the job freezes a setting only for the
+    agent left on, and the route says some agent had one applied. Real rows."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness=("goose", "terminus-2"))
+
+    created = await _two_agent_order(client, task, alias, {"terminus-2": False})
+
+    assert created.status_code == 202, created.text
+    job = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert job is not None
+    assert [entry["name"] for entry in job.harbor_job_config["agents"]] == [
+        "goose",
+        "terminus-2",
+    ]
+    assert set(job.harbor_job_config["gateway_compaction"]) == {"goose"}
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route is not None and route.compaction is True
+
+    # Every card off: nothing frozen, and the route carries no window to the launch.
+    both_off = await _two_agent_order(
+        client, task, alias, {"goose": False, "terminus-2": False}
+    )
+    assert both_off.status_code == 409, both_off.text
+    assert both_off.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+
+
+@pytest.mark.parametrize(
+    "other", [{}, {"goose": False}, {"goose": False, "terminus-2": False}]
+)
+async def test_an_active_job_with_another_agents_choice_is_incompatible(
+    client: httpx.AsyncClient, session, task, api_app, other: dict[str, bool]
+) -> None:
+    """The comparison is per agent: two orders that both apply compaction to some
+    agent still differ when they apply it to different agents."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness=("goose", "terminus-2"))
+    first = await _two_agent_order(client, task, alias, {"terminus-2": False})
+    assert first.status_code == 202, first.text
+
+    second = await _two_agent_order(client, task, alias, other)
+
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+    # A choice that cannot apply (an agent with no setting, or not in the order)
+    # is no difference: the same order replays the active job.
+    same = await _two_agent_order(
+        client, task, alias, {"terminus-2": False, "aider": False}
+    )
+    assert same.status_code == 202, same.text
+    assert same.json()["job_id"] == first.json()["job_id"]
+
+
+@pytest.mark.parametrize(
+    ("compaction", "parameters"),
+    [
+        ({}, {"context_length": 32768, "compact_at": 29491}),
+        ({"goose": False}, {"context_length": 32768}),
+    ],
+)
+async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
+    client: httpx.AsyncClient,
+    session,
+    task,
+    api_app,
+    compacting_goose,
+    compaction: dict[str, bool],
+    parameters: dict[str, int],
+) -> None:
+    """The record reads the route `_platform_gateway_intent` froze at submit."""
+    from ge_api.services.evaluation_config_lineage import (
+        route_frozen_compaction,
+        route_model_parameters,
+        self_hosted_route_facts,
+    )
+
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    route = await _submitted_route(client, session, task, alias, compaction=compaction)
+
+    assert await route_model_parameters(session, route.job_id) == parameters
+    facts = await self_hosted_route_facts(session, [route.job_id])
+    assert facts[route.job_id][1] == parameters
+    # The record checks a trial against this copy, never today's registry row.
+    frozen = await route_frozen_compaction(session, route.job_id)
+    assert set(frozen or {}) == ({"goose"} if "compact_at" in parameters else set())
+
+
+async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """opencode's row states no compaction setting: on is asked, nothing applies."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness="opencode")
+
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "opencode", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    route = await session.get(JobGatewayRoute, UUID(created.json()["job_id"]))
+    assert route is not None and route.model_context_length == 32768
+    assert route.compaction is False
+
+
+async def test_self_hosted_run_without_a_frozen_window_freezes_compaction_off(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    """A model that states no context length gets no setting, whatever is asked."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, None)
+
+    route = await _submitted_route(client, session, task, alias)
+
+    assert route.model_context_length is None
+    assert route.compaction is False
+
+
+async def test_active_job_with_the_other_compaction_choice_is_incompatible(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    """A second request with another choice is refused while the first job is active."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    await _submitted_route(client, session, task, alias)
+
+    other = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "compaction": {"goose": False},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert other.status_code == 409, other.text
+    assert other.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+
+
+@pytest.mark.parametrize("compaction", [{}, {"goose": False}])
+async def test_a_retry_keeps_the_source_route_compaction(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose, compaction
+) -> None:
+    """A retry copies the source route's column and its frozen settings."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    created = await _submitted_route(
+        client, session, task, alias, compaction=compaction
+    )
+    source = await session.get(JobSubmission, created.job_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.commit()
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert clone is not None and clone.compaction is (compaction == {})
+    # The per-agent settings ride the copied job config.
+    retry = await session.get(JobSubmission, clone.job_id)
+    assert retry is not None
+    assert retry.harbor_job_config.get("gateway_compaction") == (
+        source.harbor_job_config.get("gateway_compaction")
+    )
+    assert ("gateway_compaction" in retry.harbor_job_config) is (compaction == {})
+
+
+def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
+    """The group comparison names the agents compaction was applied to."""
+    from ge_api.services.run_groups import _frozen_build
+
+    def route(**facts: object) -> JobGatewayRoute:
+        """A self-hosted route row with the given facts."""
+        return JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model="self-hosted/qwen/qwen3.8-27b",
+            deployment_alias="sh-1a2b3c4d-qwen",
+            secret_ref="secret://gateway/x",
+            model_context_length=32768,
+            **facts,
+        )
+
+    # The agents that had a setting applied, as the job config's frozen names.
+    assert _frozen_build(route(compaction=True), ["terminus-2", "goose"]) == (
+        ("compaction", "goose,terminus-2"),
+        ("context_length", 32768),
+    )
+    # None applied reads as a route from before the switch: those digests stay.
+    assert _frozen_build(route(compaction=False)) == (("context_length", 32768),)
+    assert _frozen_build(route()) == (("context_length", 32768),)
+
+
 def test_replacement_routes_keep_the_judge_alias() -> None:
     from decimal import Decimal
 
@@ -576,6 +1122,104 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone.model_context_length == 32768
     assert clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
+
+
+@pytest.mark.parametrize("compaction", [True, False])
+def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None:
+    """A run group's retry clones the route; the columns are a self-hosted route's
+    as `PlatformGatewayIntent.route_row` writes them."""
+    from ge_api.services.run_group_retries import _clone_gateway_route
+
+    source = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias="ge-job-x",
+        model="self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_context_length=32768,
+        compaction=compaction,
+        protocol="openai_compatible",
+        token_id=None,
+        secret_ref="secret://gateway/x",
+    )
+
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
+
+    assert clone is not None and clone.compaction is compaction
+
+
+@pytest.mark.parametrize(
+    ("target_ordinal", "kept"), [(0, {"goose"}), (1, set()), (2, {"terminus-2"})]
+)
+def test_a_retry_of_one_agent_keeps_only_that_agents_compaction(
+    target_ordinal: int, kept: set[str]
+) -> None:
+    """A retry narrows a mixed job to one agent, so its config and route state that
+    agent's compaction alone: `task_job_config` froze goose and terminus-2 here."""
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.services.run_group_retries import (
+        HARBOR_RUN_KIND,
+        _build_frozen_replacement,
+    )
+
+    setting = {
+        "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+        "kwargs": {},
+        "reserve": 0,
+        "assumed_window": None,
+        "least_context": 0,
+        "most_context": None,
+    }
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="docker",
+        harbor_job_config={
+            "agents": [{"name": "goose"}, {"name": "opencode"}, {"name": "terminus-2"}],
+            "gateway_compaction": {"goose": setting, "terminus-2": setting},
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model="self-hosted/qwen/qwen3.8-27b",
+            deployment_alias="sh-1a2b3c4d-qwen",
+            model_context_length=32768,
+            compaction=True,
+            protocol="openai_compatible",
+            token_id=None,
+            secret_ref="secret://gateway/x",
+        ),
+    )
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=target_ordinal)
+
+    retry = _build_frozen_replacement(source, slot, 0, RecordingLifecycle())
+
+    assert set(retry.harbor_job_config.get("gateway_compaction", {})) == kept
+    assert ("gateway_compaction" in retry.harbor_job_config) is bool(kept)
+    assert retry.gateway_route is not None
+    assert retry.gateway_route.compaction is bool(kept)
+    # The source job is left as it was frozen.
+    assert set(source.harbor_job_config["gateway_compaction"]) == {
+        "goose",
+        "terminus-2",
+    }
+
+
+async def test_roster_flags_agents_that_take_a_compaction_setting(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, compacting_goose
+) -> None:
+    """The roster says which agents take a setting and the range it lands on."""
+    roster = await client.get("/agents", headers=as_user("dev-contributor"))
+
+    assert roster.status_code == 200, roster.text
+    rows = {row["name"]: row for row in roster.json()["items"]}
+    assert rows["goose"]["compaction"] is True
+    # The real Claude Code row: the form offers its switch only inside this range.
+    assert rows["claude-code"]["compaction_least_context"] == 74_445
+    assert rows["claude-code"]["compaction_most_context"] == 185_555
+    assert rows["swe-agent"].get("compaction_most_context") is None
+    assert rows["swe-agent"]["compaction"] is False
+    assert rows["oracle"]["compaction"] is False
 
 
 async def test_unknown_gguf_quantization_is_visible_but_cannot_run(
@@ -1652,6 +2296,50 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
         judge_model=route.judge_model,
         model_sampling=route.model_sampling,
         judge_model_sampling=route.judge_model_sampling,
+        protocol=route.protocol,
+        require_snapshot_match=True,
+    )
+    assert refusal is None
+
+
+async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_load_settings(
+    client: httpx.AsyncClient, session, task, api_app, wired
+) -> None:
+    """The judge-only route names the judge as its model, so it must freeze the
+    judge's load settings or admission would refuse it as changed."""
+    from ge_api.services.endpoints import self_hosted_route_refusal
+    from ge_api.services.jobs import _regrade_judge_route
+
+    endpoint = await _connected_endpoint(client, api_app)
+    judge_alias = endpoint["models"][0]["gateway_alias"]
+    await _state_last_load(session, judge_alias, lanes=2, **_LAST_LOAD)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+    route = await _regrade_judge_route(
+        session,
+        None,
+        wired,
+        uuid4(),
+        user_id="dev-contributor",
+        judge_selector=f"openai/{judge_alias}",
+    )
+
+    assert route is not None and route.model == judge_alias
+    assert route.model_load_settings == _LAST_LOAD
+    assert route.model_parallel_slots == 2
+    refusal = await self_hosted_route_refusal(
+        session,
+        user_id="dev-contributor",
+        model=route.model,
+        judge_model=route.judge_model,
+        model_sampling=route.model_sampling,
+        judge_model_sampling=route.judge_model_sampling,
+        model_load_settings=route.model_load_settings,
         protocol=route.protocol,
         require_snapshot_match=True,
     )

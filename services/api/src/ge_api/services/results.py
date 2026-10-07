@@ -85,7 +85,9 @@ from ge_api.services.evaluation_config import (
     judge_model_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_lineage import (
+    FrozenCompaction,
     ModelParameters,
+    route_frozen_compaction,
     route_model_parameters,
     source_agent_quantization,
 )
@@ -1618,6 +1620,7 @@ async def ingest_trial_result(
     source_quantization_proven = True
     source_agent_job_id: UUID | None = None
     model_parameters: ModelParameters | None = None
+    compaction_settings: FrozenCompaction | None = None
     if job_id is not None:
         lineage = (
             await session.execute(
@@ -1638,6 +1641,7 @@ async def ingest_trial_result(
             )
             source_quantization_proven = source_quantization.proven
             model_parameters = source_quantization.parameters
+            compaction_settings = source_quantization.compaction
             _, judge_model_quantization = gateway_quantizations or (None, None)
             gateway_quantizations = (
                 source_quantization.value,
@@ -1645,6 +1649,8 @@ async def ingest_trial_result(
             )
         elif uses_gateway_route:
             model_parameters = await route_model_parameters(session, job_id)
+            if "compact_at" in (model_parameters or {}):
+                compaction_settings = await route_frozen_compaction(session, job_id)
     if (
         not agent_credential_provider_loaded
         or not judge_credential_source_loaded
@@ -1830,6 +1836,7 @@ async def ingest_trial_result(
             model_quantization=model_quantization,
             judge_model_quantization=judge_model_quantization,
             model_parameters=model_parameters,
+            compaction_settings=compaction_settings,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
             agent_credential_provider=agent_credential_provider,
@@ -1903,6 +1910,7 @@ async def ingest_trial_result(
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
                 model_parameters=model_parameters,
+                compaction_settings=compaction_settings,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
                 agent_credential_provider=agent_credential_provider,

@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { UNNAMED } from "@/components/person-name";
 import { Chip } from "@/components/ui/chip";
 import type { DeletionSync, Person } from "@/data/people-client";
 import {
@@ -12,6 +13,7 @@ import {
   useSendInvitation,
   useSetPersonRole,
 } from "@/data/people-hooks";
+import { roleLabel } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 
 /** The owner's list of accounts: grant or remove Dev, and watch the deletion sync. */
@@ -46,14 +48,17 @@ export function People() {
             {people.data?.people.map((person) => (
               <tr key={person.userId} className="border-t border-border">
                 <td className="px-3 py-2">
-                  <div>{person.displayName ?? person.userId}</div>
-                  <div className="font-mono text-[10.5px] text-faint">
-                    {person.email ?? person.userId}
+                  <div className={person.displayName ? undefined : "text-faint"}>
+                    {person.displayName ?? UNNAMED}
                   </div>
+                  <div className="font-mono text-[10.5px] text-faint">
+                    {person.email ?? "no email"}
+                  </div>
+                  <PersonLinks person={person} />
                 </td>
                 <td className="px-3 py-2">
                   <Chip tone={person.role === "dev" ? "accent" : "neutral"}>
-                    {person.role === "admin" ? "owner" : person.role}
+                    {roleLabel(person.role)}
                   </Chip>
                   {person.isActive ? null : <Chip tone="warn">inactive</Chip>}
                 </td>
@@ -81,6 +86,25 @@ export function People() {
           {(setRole.error ?? people.error)?.message}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** The links an account saved in its profile; the API stores only `https` ones. */
+function PersonLinks({ person }: { person: Person }) {
+  const links = [
+    ["GitHub", person.githubUsername && `https://github.com/${person.githubUsername}`],
+    ["LinkedIn", person.linkedinUrl],
+    ["Website", person.websiteUrl],
+  ].filter((link): link is [string, string] => Boolean(link[1]));
+  if (links.length === 0) return null;
+  return (
+    <div className="flex gap-2 text-[10.5px]">
+      {links.map(([label, href]) => (
+        <a key={label} href={href} target="_blank" rel="noopener noreferrer" className="text-accent">
+          {label}
+        </a>
+      ))}
     </div>
   );
 }

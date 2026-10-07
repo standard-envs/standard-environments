@@ -160,6 +160,21 @@ async def _read(
             gateway_route.judge_model_quantization if gateway_route else None
         ),
         model_sampling=gateway_route.model_sampling if gateway_route else None,
+        # Review (argument text on an admin's read): every route that returns this
+        # read admits the job's submitter or an admin, the same pair `viewer_owns`
+        # gives a run's owner-only fields to. An admin operates the platform and reads
+        # what an owner reads; anyone else gets no job read at all.
+        model_load_settings=(
+            {
+                name: value if isinstance(value, str) else list(value)
+                for name, value in gateway_route.model_load_settings.items()
+            }
+            if gateway_route
+            else {}
+        ),
+        model_parallel_slots=(
+            gateway_route.model_parallel_slots if gateway_route else None
+        ),
         judge_model_sampling=(
             gateway_route.judge_model_sampling if gateway_route else None
         ),
@@ -371,6 +386,7 @@ async def create_job(
             may_spend_platform=may_spend_platform(principal, services.settings),
             task_continuation=continuation,
             continue_until_budget=body.continue_until_budget,
+            compaction=body.compaction,
         )
     except SpendRefused as exc:
         raise HTTPException(

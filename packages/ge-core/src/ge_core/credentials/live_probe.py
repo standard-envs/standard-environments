@@ -11,6 +11,7 @@ from enum import StrEnum
 
 import httpx
 
+from ge_core.models.compute_providers import COMPUTE_PROVIDERS, ComputeProvider
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -117,9 +118,22 @@ def _byok_catalog_probes(
     return probes
 
 
+def _compute_identity_probes(
+    providers: Iterable[ComputeProvider] | None = None,
+) -> dict[tuple[CredentialProvider, CredentialKind], Probe]:
+    """One probe per compute provider kind, on the row's own identity endpoint."""
+    rows = providers if providers is not None else COMPUTE_PROVIDERS.values()
+    return {
+        (row.credential_provider, kind): _bearer_catalog_probe(row.identity_url)
+        for row in rows
+        for kind in row.credential_kinds
+    }
+
+
 #: The registry: add a row here, never a branch at the call site.
 LIVE_PROBES: dict[tuple[CredentialProvider, CredentialKind], Probe] = {
     **_byok_catalog_probes(),
+    **_compute_identity_probes(),
     (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): probe_anthropic_api_key,
     (
         CredentialProvider.ANTHROPIC,

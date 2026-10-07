@@ -72,6 +72,7 @@ from ge_core.models.job_env import (
     is_codex_judge_model,
     is_openrouter_judge_route,
 )
+from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import (
     CODEX_MODEL_EFFORTS,
@@ -556,6 +557,13 @@ HarnessVersionPicks = dict[
 ]
 
 
+#: Harness -> whether that agent is told to compact against the model's frozen
+#: context window; an agent left out is on, so a request states only what is off.
+CompactionChoices = dict[
+    Annotated[str, StringConstraints(min_length=1, max_length=200)], bool
+]
+
+
 class ModelTargetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -662,6 +670,9 @@ class JobSubmitRequest(BaseModel):
     #: Keep each supporting agent working until its time budget; None takes the
     #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
     continue_until_budget: bool | None = None
+    #: Per agent: false sends that agent no compaction setting, which is a
+    #: different configuration; an agent left out is told to compact.
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -790,6 +801,8 @@ class RunGroupLaunchRequest(BaseModel):
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
+    #: Same as `JobSubmitRequest`, applied to every child job.
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
@@ -1115,7 +1128,8 @@ class RunGroupOperatorRetryRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
     max_replacements: int = Field(ge=1, le=256)
-    spend_ceiling_usd: RetrySpendCeiling
+    #: `rerun` runs the agent again; `regrade` grades the retained agent output again.
+    action: Literal["rerun", "regrade"] = "rerun"
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1137,13 +1151,6 @@ class RunGroupOperatorRetryRequest(BaseModel):
             raise ValueError("reason_codes must be unique")
         return value
 
-    @field_validator("spend_ceiling_usd")
-    @classmethod
-    def spend_is_finite(cls, value: Decimal) -> Decimal:
-        if not value.is_finite():
-            raise ValueError("spend_ceiling_usd must be finite")
-        return value
-
 
 class RunGroupOperatorRetryRead(BaseModel):
     group_id: UUID
@@ -1154,6 +1161,8 @@ class RunGroupOperatorRetryRead(BaseModel):
     replacement_job_ids: list[UUID]
     #: 458: refusal reason to slot count, so a retry that created nothing says why.
     skipped_reasons: dict[str, int] = Field(default_factory=dict)
+    #: Each refusal's own text to its slot count, for the owner who pressed retry.
+    skipped_details: dict[str, int] = Field(default_factory=dict)
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
@@ -1163,8 +1172,10 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     unavailable_count: int = Field(ge=0)
     #: 445: failed runs whose finished result can be read again at no cost.
     recoverable_count: int = Field(default=0, ge=0)
-    #: 458: the estimated cost of replacing every retryable slot, the ceiling it needs.
+    #: 458: the estimated cost of replacing every retryable slot.
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
+    #: The retryable runs a regrade would grade again without running the agent.
+    regradable_count: int = Field(default=0, ge=0)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:
@@ -1259,6 +1270,10 @@ class JobSubmissionRead(BaseModel):
     model_sampling: dict[str, float | int | str] | None = None
     #: The same for a self-hosted judge; null when it had none or the judge is not one.
     judge_model_sampling: dict[str, float | int | str] | None = None
+    #: The Studio model's load settings and lanes frozen at submission, by
+    #: `LOAD_SETTINGS` name; a setting that is absent was not set.
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+    model_parallel_slots: int | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store
@@ -2209,6 +2224,9 @@ class StudioLoadOptionsRead(BaseModel):
     gguf_variant: str | None
     speculative_decoding: bool | None
     server_build: str | None
+    #: What the model's last load reported, by `LOAD_SETTINGS` name; a setting
+    #: that is absent was not set.
+    settings: dict[str, str | list[str]] = Field(default_factory=dict)
 
 
 class SamplingFieldRead(BaseModel):
@@ -2366,6 +2384,17 @@ class StudioLoadRequest(BaseModel):
                 "each llama_extra_args entry must be 200 characters or fewer"
             )
         return value
+
+    def settings(self) -> LoadSettingValues:
+        """The set optional settings, by `LOAD_SETTINGS` name."""
+        values = {
+            setting.name: getattr(self, setting.name) for setting in LOAD_SETTINGS
+        }
+        return {
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in values.items()
+            if value
+        }
 
 
 class StudioLoadStatus(BaseModel):
@@ -2704,6 +2733,13 @@ class AgentRosterRead(BaseModel):
     launch_options: list[LaunchOptionRead] = Field(default_factory=list)
     #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.
     accepts_model_effort: bool = False
+    #: The agent's registry row names a compaction setting, so a run on a model
+    #: with a context window may ask for it (`compaction` on the launch request).
+    compaction: bool = False
+    #: The context lengths that setting lands on 90% for; outside them a launch
+    #: sends the agent nothing, so the form offers no switch there.
+    compaction_least_context: int = 0
+    compaction_most_context: int | None = None
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None
@@ -2792,6 +2828,8 @@ class EvaluationConfigurationRead(BaseModel):
     model_quantization: str | None = None
     #: A self-hosted model's frozen sampling and context window, by name.
     model_parameters: dict[str, float | int] | None = None
+    #: A Studio model's KV cache type and extra arguments, when its load set either.
+    model_load_settings: dict[str, str | list[str]] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -2823,6 +2861,8 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     model_quantization: str | None = None
     #: A self-hosted model's frozen sampling and context window, by name.
     model_parameters: dict[str, float | int] | None = None
+    #: A Studio model's KV cache type and extra arguments, when its load set either.
+    model_load_settings: dict[str, str | list[str]] | None = None
     harness: str
     harness_version: str
     reasoning_effort: str
@@ -2989,6 +3029,10 @@ class RunRead(BaseModel):
     model_reasoning: SelfHostedReasoningRead | None = None
     #: The self-hosted model's sampling frozen at submission; null is its default.
     model_sampling: dict[str, float | int | str] | None = None
+    #: The Studio model's load settings and lanes frozen at submission, by
+    #: `LOAD_SETTINGS` name; a setting that is absent was not set.
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+    model_parallel_slots: int | None = None
     #: Set when the run asked to continue until budget; None is single-turn.
     continuation: RunContinuationRead | None = None
 
@@ -3159,6 +3203,9 @@ class PersonRead(BaseModel):
     user_id: str
     display_name: str | None
     email: str | None
+    github_username: str | None
+    linkedin_url: str | None
+    website_url: str | None
     role: Role
     is_active: bool
     created_at: datetime

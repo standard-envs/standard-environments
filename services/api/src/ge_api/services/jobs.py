@@ -75,6 +75,7 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    assert_usable_for_run,
     credential_health,
     credential_requirements_for_agents,
     list_credentials,
@@ -125,6 +126,7 @@ from ge_core.bundle import (
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -134,6 +136,10 @@ from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOptionRefused,
     admit_launch_options,
+)
+from ge_core.harbor.provider_support import (
+    compaction_lands,
+    compaction_setting_for,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -147,6 +153,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.job_env import judge_provider_for_selector
+from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.model_providers import (
     CatalogSource,
     ModelProvider,
@@ -289,10 +296,15 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
+    #: The agents told to compact against that window, sorted: applied, not asked.
+    compaction: tuple[str, ...] = ()
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
     judge_model_sampling: SamplingValues | None = None
+    #: The Studio model's last-load settings and lanes, frozen beside its sampling.
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -320,6 +332,8 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            configuration_settings(self.model_load_settings),
+            self.compaction,
         )
 
     def route_row(
@@ -338,10 +352,17 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
+            compaction=bool(self.compaction),
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
             judge_model_sampling=self.judge_model_sampling,
+            # Review (argument text copied onto every route of a run group): each job
+            # keeps its own frozen values so a retry or regrade reads them without its
+            # group, as with sampling. A list at the 32,768-character bound on every
+            # task of the largest benchmark is one owner's deliberate act.
+            model_load_settings=self.model_load_settings,
+            model_parallel_slots=self.model_parallel_slots,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -434,6 +455,7 @@ def _platform_gateway_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
+    compaction: Mapping[str, bool] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
@@ -487,6 +509,8 @@ def _platform_gateway_intent(
     model_quantization: str | None = None
     model_context_length: int | None = None
     model_sampling: SamplingValues | None = None
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     reasoning: tuple[bool | None, str | None] = (None, None)
     deployment_alias: str | None = None
     try:
@@ -506,6 +530,8 @@ def _platform_gateway_intent(
                 )
             model_quantization = facts[model].quantization
             model_context_length = facts[model].context_length
+            model_load_settings = facts[model].load_settings
+            model_parallel_slots = facts[model].parallel_slots
             reasoning = (
                 facts[model].supports_reasoning,
                 facts[model].default_reasoning_effort,
@@ -541,10 +567,28 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
+        # Applied per agent, only where its card is not switched off and its row's
+        # setting lands on 90% of the window the route froze. A name this launch does
+        # not run is not refused: on is the default, so a stray key switches nothing
+        # off, and a new refusal needs the owner's yes (review, 2026-10-07).
+        compaction=tuple(
+            sorted(
+                harness
+                for harness in set(harnesses)
+                if (compaction or {}).get(harness, True)
+                and compaction_lands(harness, model_context_length)
+            )
+        ),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
         judge_model_sampling=judge_sampling(facts, judge_model),
+        # Review (no load settings frozen for a self-hosted judge): a run graded by a
+        # self-hosted judge joins no round, so nothing would compare a judge's KV cache
+        # type or arguments; the route has one set of these columns, the agent
+        # model's. Recording a judge's would be four more columns and a second check.
+        model_load_settings=model_load_settings,
+        model_parallel_slots=model_parallel_slots,
         deployment_alias=deployment_alias,
     )
 
@@ -862,6 +906,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         model_context_length=source.model_context_length,
+        model_load_settings=source.model_load_settings,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -909,10 +954,13 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        compaction=source.compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=source.model_load_settings,
+        model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),
@@ -966,6 +1014,8 @@ async def _regrade_judge_route(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
     assert judge_model is not None
+    # Only a self-hosted judge has a model row; a hosted one froze no load.
+    judge_facts = facts.get(judge_model)
     return JobGatewayRoute(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -974,9 +1024,12 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
-        # `model` is the judge here, so admission compares both to its sampling.
+        # `model` is the judge here, so admission compares both to its sampling, and
+        # the model's load settings to the judge's.
         model_sampling=judge_sampling(facts, judge_model),
         judge_model_sampling=judge_sampling(facts, judge_model),
+        model_load_settings=judge_facts.load_settings if judge_facts else None,
+        model_parallel_slots=judge_facts.parallel_slots if judge_facts else None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
@@ -1022,8 +1075,8 @@ async def dead_sandbox_image_reason(
     )
     named = ", ".join(repr(ref) for ref in refs)
     return (
-        f"gcpbatch refused at retry: image(s) {named} no longer live in the "
-        f"registry; {hint}"
+        f"{source.environment} refused at retry: image(s) {named} no longer live "
+        f"in the registry; {hint}"
     )
 
 
@@ -2367,7 +2420,7 @@ def _fanout_config(
     normalized = {
         key: value
         for key, value in config.items()
-        if key not in ("gateway_channel", "n_concurrent_trials")
+        if key not in ("gateway_channel", "gateway_compaction", "n_concurrent_trials")
     }
     if gateway_model is None or upstream_model is None:
         return normalized
@@ -2460,6 +2513,8 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            configuration_settings(active.gateway_route.model_load_settings),
+            tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
         if active.gateway_route is not None
         else None
@@ -2573,6 +2628,7 @@ def task_job_config(
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
+    gateway_compaction: Mapping[str, CompactionSetting] | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
@@ -2608,6 +2664,9 @@ def task_job_config(
     `gateway_channel` (233b): the route this submit proved, frozen beside `agents`
 
     so a runner never re-derives it; Harbor drops the unknown key.
+
+    `gateway_compaction`: each agent's own compaction setting by agent name, frozen
+    the same way; the launch fills its blanks for that agent's entry only.
     """
     entries: list[dict[str, Any]] = (
         [
@@ -2656,6 +2715,10 @@ def task_job_config(
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
+    if gateway_compaction:
+        config["gateway_compaction"] = {
+            name: setting.as_mapping() for name, setting in gateway_compaction.items()
+        }
     if continuation is not None and (record := continuation.record()) is not None:
         config[CONTINUATION_CONFIG_KEY] = record
     return config
@@ -2693,6 +2756,19 @@ def stored_sandbox_kwargs(
         **sandbox_columns(environment_kwargs),
     )
     return row.environment_kwargs
+
+
+async def _named_judge_credential(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """The judge credential a route names by id, refused by the same check
+    role selection uses, so no path admits one a judge cannot run on."""
+    try:
+        return await assert_usable_for_run(
+            session, credential_id=credential_id, user_id=user_id
+        )
+    except CredentialUnusable as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
 
 
 async def submit_task_job(
@@ -2735,6 +2811,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     continue_until_budget: bool | None = None,
     max_spend_per_run_usd: float | None = None,
+    compaction: Mapping[str, bool] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2858,6 +2935,7 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            compaction=compaction,
         )
     if (
         not may_spend_platform
@@ -2959,14 +3037,9 @@ async def submit_task_job(
                 )
             selected[CredentialRole.AGENT] = runnable[0]
             if judge_credential_id is not None:
-                judge = await read_credential(
-                    session,
-                    credential_id=judge_credential_id,
-                    user_id=submitted_by,
+                selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                    session, credential_id=judge_credential_id, user_id=submitted_by
                 )
-                if credential_health(judge) not in RUNNABLE_HEALTH:
-                    raise JobSubmissionRefused("judge credential is not runnable")
-                selected[CredentialRole.JUDGE] = judge
         elif gateway_model is None:
             selected = await select_credentials_for_job(
                 session,
@@ -2976,14 +3049,9 @@ async def submit_task_job(
                 judge_credential_id=judge_credential_id,
             )
         elif judge_credential_id is not None:
-            judge = await read_credential(
-                session,
-                credential_id=judge_credential_id,
-                user_id=submitted_by,
+            selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                session, credential_id=judge_credential_id, user_id=submitted_by
             )
-            if credential_health(judge) not in RUNNABLE_HEALTH:
-                raise JobSubmissionRefused("judge credential is not runnable")
-            selected[CredentialRole.JUDGE] = judge
         bindings = {role: c.credential_id for role, c in selected.items()}
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
@@ -3208,6 +3276,12 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+        # Frozen only for an agent the route applies compaction to; off sends nothing.
+        gateway_compaction={
+            harness: setting
+            for harness in (gateway_intent.compaction if gateway_intent else ())
+            if (setting := compaction_setting_for(harness)) is not None
+        },
         agent_kwargs=agent_kwargs,
         model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,

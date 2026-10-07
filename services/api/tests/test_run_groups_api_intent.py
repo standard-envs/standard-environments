@@ -702,15 +702,17 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
 
 
 @pytest.mark.parametrize("automatic_budget", [0, 1])
-@pytest.mark.parametrize("grader_regrade", [False, True])
+@pytest.mark.parametrize("grader_stage", [False, True])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     client,
     api_app,
     session,
     users,
     automatic_budget,
-    grader_regrade,
+    grader_stage,
 ) -> None:
+    """An expired judge credential refuses the retry by name; once it is valid again
+    the same request reruns the agent on the original binding and replays by key."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
     request["run"]["n_attempts"] = 1
@@ -734,20 +736,12 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
         JobCredential(role=CredentialRole.JUDGE, credential_id=original_id)
     )
     source.status = RunStatus.FAILED
-    source.failure_stage = "grader" if grader_regrade else "agent"
+    source.failure_stage = "grader" if grader_stage else "agent"
     source.failure_reason = (
-        "capacity_unavailable" if grader_regrade else "runner_transport"
+        "capacity_unavailable" if grader_stage else "runner_transport"
     )
-    if grader_regrade:
+    if grader_stage:
         source.retained_output_ref = "cas:sha256:" + "a" * 64 + f":{source_id}"
-        unused_agent = _oauth_credential(label="Unused revoked agent", revoked=True)
-        session.add(unused_agent)
-        await session.flush()
-        source.credentials.append(
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=unused_agent.credential_id
-            )
-        )
     source.failure_retryable = True
     automatic = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
@@ -805,11 +799,10 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                         "idempotency_key": "same-credential-recovery",
                         "reason_codes": [
                             "capacity_unavailable"
-                            if grader_regrade
+                            if grader_stage
                             else "sandbox_startup_loss"
                         ],
                         "max_replacements": 1,
-                        "spend_ceiling_usd": "0",
                     }
                     if infer_reasons:
                         retry_request.pop("reason_codes")
@@ -864,14 +857,9 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                     ).all()
                     assert bindings == [(CredentialRole.JUDGE, original_id)]
                     replacement = await session.get(JobSubmission, replacement_id)
-                    if grader_regrade:
-                        assert "agents" not in replacement.harbor_job_config
-                        assert (
-                            replacement.harbor_job_config["source_jobs"][0]["action"]
-                            == "regrade"
-                        )
-                    else:
-                        assert replacement.harbor_job_config["agents"]
+                    # An operator's retry reruns the agent, retained output or not.
+                    assert replacement.harbor_job_config["agents"]
+                    assert "source_jobs" not in replacement.harbor_job_config
                     replay = await client.post(
                         f"/run-groups/{group_id}/retry",
                         json=retry_request,
@@ -930,7 +918,6 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
             "idempotency_key": "partial-retry",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 2,
-            "spend_ceiling_usd": "0",
         },
         headers=as_user(USER),
     )
@@ -1302,7 +1289,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1318,7 +1304,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1349,7 +1334,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
         json={
             "idempotency_key": "operator-retry-one-click-empty",
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1828,6 +1812,67 @@ def test_an_unset_max_concurrency_keeps_the_pre_upgrade_intent_digest() -> None:
     )
     assert (
         run_groups_service._canonical_run_intent(capped)["run"]["max_concurrency"] == 2
+    )
+
+
+def _compaction_group(run: dict, compaction: dict[str, bool]) -> RunGroupSubmitRequest:
+    """A run group request with each card's compaction choice."""
+    return RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": "5f0c1c0e-3f52-4c58-9d5e-3b1a2f0a7c11",
+            "selection": {"mode": "all"},
+            "idempotency_key": "compaction-digest",
+            "run": {"sandbox": {"provider": "docker"}, **run, "compaction": compaction},
+        }
+    )
+
+
+_GATEWAY_ORDER = {
+    "agents": [],
+    "targets": [
+        {"harness": name, "provider_model_id": "sh-0123abcd-qwen"}
+        for name in ("goose", "codex", "opencode")
+    ],
+    "gateway": "litellm",
+}
+
+
+def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
+    """Every card on is the default and stays out of the digest; a card off is intent,
+    and which card is off matters."""
+    default = _compaction_group(_GATEWAY_ORDER, {})
+    digest = run_groups_service.request_intent_digest
+
+    assert default.run.compaction == {}
+    assert "compaction" not in run_groups_service._canonical_run_intent(default)["run"]
+    # An explicit on is the default said aloud.
+    assert digest(_compaction_group(_GATEWAY_ORDER, {"goose": True})) == digest(default)
+    goose_off = _compaction_group(_GATEWAY_ORDER, {"goose": False})
+    codex_off = _compaction_group(_GATEWAY_ORDER, {"codex": False})
+    assert run_groups_service._canonical_run_intent(goose_off)["run"]["compaction"] == {
+        "goose": False
+    }
+    assert len({digest(default), digest(goose_off), digest(codex_off)}) == 3
+
+
+@pytest.mark.parametrize(
+    ("run", "compaction"),
+    [
+        # opencode's row states no setting; swe-agent is not in the order.
+        (_GATEWAY_ORDER, {"opencode": False}),
+        (_GATEWAY_ORDER, {"swe-agent": False}),
+        # A native run has no gateway route, so nothing is ever sent.
+        ({"agents": ["goose"], "models": ["openai/gpt-5.5"]}, {"goose": False}),
+    ],
+)
+def test_a_compaction_choice_that_cannot_apply_never_moves_the_digest(
+    run: dict, compaction: dict[str, bool]
+) -> None:
+    """A card switched off that could never compact leaves the digest unchanged."""
+    digest = run_groups_service.request_intent_digest
+
+    assert digest(_compaction_group(run, compaction)) == digest(
+        _compaction_group(run, {})
     )
 
 
@@ -2822,7 +2867,6 @@ async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_la
             "idempotency_key": "operator-retry-docker-lane",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-admin"),
     )
@@ -2868,7 +2912,6 @@ async def test_a_dev_cannot_retry_a_group_another_user_launched_when_hosted(
             "idempotency_key": "operator-retry-cross-user-dev",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-dev"),
     )

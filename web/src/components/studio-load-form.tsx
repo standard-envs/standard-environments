@@ -67,6 +67,36 @@ function parseExtraArgs(raw: string): readonly string[] {
     .filter((line) => line.length > 0);
 }
 
+/** One reported load setting as the form holds it: a list is one entry per line. */
+// Review (an empty or space-padded argument is lost on a manual reload): the field is
+// one argument per line, so it cannot hold either, and the form never sends one. Such
+// a list comes only from a load made outside this form; pressing Load here replaces
+// it with what the field shows, which the next report and the round then state.
+function reportedText(options: EndpointModel["loadOptions"], name: string): string {
+  const value = options?.settings?.[name];
+  if (value === undefined) return "";
+  return typeof value === "string" ? value : value.join("\n");
+}
+
+/** The reported options as the form's field values; empty where nothing is reported. */
+function reportedFields(options: EndpointModel["loadOptions"]) {
+  return {
+    contextLength:
+      options?.contextLength != null
+        ? String(options.contextLength)
+        : options?.nativeContextLength != null
+          ? String(options.nativeContextLength)
+          : "",
+    // Never a literal default: empty when the server reports nothing loaded.
+    lanes: options?.parallelSlots != null ? String(options.parallelSlots) : "",
+    ggufVariant: options?.ggufVariant ?? "",
+    cacheTypeKv: reportedText(options, "cache_type_kv"),
+    speculativeType: reportedText(options, "speculative_type"),
+    gpuMemoryMode: reportedText(options, "gpu_memory_mode"),
+    extraArgs: reportedText(options, "llama_extra_args"),
+  };
+}
+
 function blankToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
@@ -104,22 +134,51 @@ export function StudioLoadForm({
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
   const listId = useId();
-  const [contextLength, setContextLength] = useState(
-    options?.contextLength != null
-      ? String(options.contextLength)
-      : options?.nativeContextLength != null
-        ? String(options.nativeContextLength)
-        : "",
-  );
-  // Never a literal default: empty when the server reports nothing loaded.
-  const [lanes, setLanes] = useState(
-    options?.parallelSlots != null ? String(options.parallelSlots) : "",
-  );
-  const [ggufVariant, setGgufVariant] = useState(options?.ggufVariant ?? "");
-  const [cacheTypeKv, setCacheTypeKv] = useState("");
-  const [speculativeType, setSpeculativeType] = useState("");
-  const [gpuMemoryMode, setGpuMemoryMode] = useState("");
-  const [extraArgs, setExtraArgs] = useState("");
+  // The model's last load as the server reported it.
+  const reported = reportedFields(options);
+  const [contextLength, setContextLength] = useState(reported.contextLength);
+  const [lanes, setLanes] = useState(reported.lanes);
+  const [ggufVariant, setGgufVariant] = useState(reported.ggufVariant);
+  const [cacheTypeKv, setCacheTypeKv] = useState(reported.cacheTypeKv);
+  const [speculativeType, setSpeculativeType] = useState(reported.speculativeType);
+  const [gpuMemoryMode, setGpuMemoryMode] = useState(reported.gpuMemoryMode);
+  const [extraArgs, setExtraArgs] = useState(reported.extraArgs);
+  // A refresh can report other values for the same model (a reload in Studio's own
+  // screen, a value the server normalized): follow it, but never over an unsent edit.
+  const report = JSON.stringify(reported);
+  const fields = JSON.stringify({
+    contextLength,
+    lanes,
+    ggufVariant,
+    cacheTypeKv,
+    speculativeType,
+    gpuMemoryMode,
+    extraArgs,
+  } satisfies typeof reported);
+  const [seenReport, setSeenReport] = useState(report);
+  // What the fields held when last filled from a report or sent; fields that differ
+  // from it are an unsent edit, and putting them back ends it.
+  const [settled, setSettled] = useState(report);
+  if (report !== seenReport) {
+    setSeenReport(report);
+    // Nothing is unsent when the fields hold what they were filled from or sent, or
+    // what the server reports, before this refresh or in it.
+    if ([settled, seenReport, report].includes(fields)) {
+      setSettled(report);
+      setContextLength(reported.contextLength);
+      setLanes(reported.lanes);
+      setGgufVariant(reported.ggufVariant);
+      setCacheTypeKv(reported.cacheTypeKv);
+      setSpeculativeType(reported.speculativeType);
+      setGpuMemoryMode(reported.gpuMemoryMode);
+      setExtraArgs(reported.extraArgs);
+    }
+  }
+  /** A field's change handler. */
+  const edit =
+    (set: (value: string) => void) =>
+    (event: { target: { value: string } }) =>
+      set(event.target.value);
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -229,6 +288,7 @@ export function StudioLoadForm({
       llamaExtraArgs: extraArgsList,
     };
     setSubmitting(true);
+    setSettled(fields);
     // An unload or unmount bumps the token; a load reply landing after that
     // must not start polling for a model the user just let go of.
     const token = pollTokenRef.current;
@@ -287,7 +347,7 @@ export function StudioLoadForm({
             min={1024}
             step={1}
             value={contextLength}
-            onChange={(event) => setContextLength(event.target.value)}
+            onChange={edit(setContextLength)}
             disabled={loading}
           />
           {options?.nativeContextLength != null ? (
@@ -305,7 +365,7 @@ export function StudioLoadForm({
             max={64}
             step={1}
             value={lanes}
-            onChange={(event) => setLanes(event.target.value)}
+            onChange={edit(setLanes)}
             disabled={loading}
           />
         </div>
@@ -318,7 +378,7 @@ export function StudioLoadForm({
             aria-label={STUDIO_LOAD_HELP.ggufVariant.label}
             className={FIELD}
             value={ggufVariant}
-            onChange={(event) => setGgufVariant(event.target.value)}
+            onChange={edit(setGgufVariant)}
             disabled={loading}
           />
         </div>
@@ -330,7 +390,7 @@ export function StudioLoadForm({
             className={FIELD}
             list={`${listId}-cacheTypeKv`}
             value={cacheTypeKv}
-            onChange={(event) => setCacheTypeKv(event.target.value)}
+            onChange={edit(setCacheTypeKv)}
             disabled={loading}
           />
           <datalist id={`${listId}-cacheTypeKv`}>
@@ -347,7 +407,7 @@ export function StudioLoadForm({
             className={FIELD}
             list={`${listId}-speculativeType`}
             value={speculativeType}
-            onChange={(event) => setSpeculativeType(event.target.value)}
+            onChange={edit(setSpeculativeType)}
             disabled={loading}
           />
           <datalist id={`${listId}-speculativeType`}>
@@ -364,7 +424,7 @@ export function StudioLoadForm({
             className={FIELD}
             list={`${listId}-gpuMemoryMode`}
             value={gpuMemoryMode}
-            onChange={(event) => setGpuMemoryMode(event.target.value)}
+            onChange={edit(setGpuMemoryMode)}
             disabled={loading}
           />
           <datalist id={`${listId}-gpuMemoryMode`}>
@@ -385,7 +445,7 @@ export function StudioLoadForm({
           aria-label={STUDIO_LOAD_HELP.extraArgs.label}
           className={`${FIELD} h-14 resize-none`}
           value={extraArgs}
-          onChange={(event) => setExtraArgs(event.target.value)}
+          onChange={edit(setExtraArgs)}
           disabled={loading}
         />
         {!extraArgsValid ? (

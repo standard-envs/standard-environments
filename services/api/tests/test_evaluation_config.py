@@ -1271,6 +1271,266 @@ def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() 
         assert other is not None and other[1] != base[1]
 
 
+_COMPACTED = {"context_length": 128000, "compact_at": 115200}
+_CLAUDE_WINDOW = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}
+
+
+def _frozen(harness: str) -> dict:
+    """A job's `gateway_compaction` as `task_job_config` freezes it for one agent:
+    that agent's registry row at submit, through `CompactionSetting.as_mapping`."""
+    from ge_core.harbor.provider_support import compaction_setting_for
+
+    setting = compaction_setting_for(harness)
+    assert setting is not None
+    return {harness: setting.as_mapping()}
+
+
+def _claude_run(
+    own_env: dict[str, str], parameters: dict | None, frozen: dict | None = None
+):
+    """`_named_run` with the agent's own env as `harbor_process._inject_channels`
+    writes it beside the channel's, from `LocalRunner._credential_channels`."""
+    trial = _self_hosted_trial(
+        "claude-code",
+        "2.1.291",
+        {"name": f"self-hosted/{_NEMOTRON}", "provider": "self-hosted"},
+        {
+            "model_name": f"self-hosted/{_NEMOTRON}",
+            "kwargs": {"version": "2.1.291"},
+            "env": {
+                "ANTHROPIC_API_KEY": "[redacted:credential]",
+                "ANTHROPIC_BASE_URL": "https://gateway.example",
+                **own_env,
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=f"self-hosted/{_NEMOTRON}",
+        uses_gateway_route=True,
+        model_quantization="UD-Q4_K_XL",
+        model_parameters=parameters,
+        compaction_settings=_frozen("claude-code") if frozen is None else frozen,
+    )
+
+
+def test_a_trial_with_its_agents_compaction_values_resolves_and_states_compact_at() -> (
+    None
+):
+    """A trial holding its agent's filled env resolves and keeps `compact_at`."""
+    resolved = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+
+    assert resolved is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    # The agent's own values are checked, not recorded as options.
+    assert resolved[0]["agent_options"] == {}
+
+
+def test_compaction_off_is_a_different_configuration() -> None:
+    """Off is also every run from before the switch: no values, no `compact_at`."""
+    on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+    off = _claude_run({}, {"context_length": 128000})
+    before = _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters={"context_length": 128000}
+    )
+
+    assert on is not None and off is not None and before is not None
+    assert off == before
+    assert on[1] != off[1]
+    assert "compact_at" not in off[0]["model_parameters"]
+
+
+def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration() -> (
+    None
+):
+    """The route says some agent in the job was told to compact; the job froze no
+    setting for this one (`task_job_config` freezes only applied agents): it ran off."""
+    off_in_job = _claude_run({}, _COMPACTED, {"goose": _frozen("goose")["goose"]})
+    off = _claude_run({}, {"context_length": 128000})
+    on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+
+    assert off_in_job is not None and off_in_job == off
+    assert on is not None and on[1] != off_in_job[1]
+    assert "compact_at" not in off_in_job[0]["model_parameters"]
+    assert _terminus_run({}, _COMPACTED, {}) == _terminus_run(
+        {}, {"context_length": 128000}
+    )
+
+
+def test_an_agent_the_job_froze_a_setting_for_must_hold_its_values() -> None:
+    """A frozen setting means the launch applied it, so an entry holding none of its
+    values is unresolved, never the off configuration."""
+    assert _claude_run({}, _COMPACTED) is None
+    assert _terminus_run({}, _COMPACTED) is None
+
+
+@pytest.mark.parametrize(
+    ("own_env", "parameters"),
+    [
+        # The route applied compaction and the trial shows another value.
+        ({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"}, _COMPACTED),
+        # The route applied none and the trial shows values anyway.
+        (_CLAUDE_WINDOW, {"context_length": 128000}),
+        (_CLAUDE_WINDOW, None),
+    ],
+)
+def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
+    own_env: dict[str, str], parameters: dict | None
+) -> None:
+    """Another value, or values on a route that applied none, are unresolved."""
+    assert _claude_run(own_env, parameters) is None
+
+
+_QWEN = "self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF"
+
+
+def _terminus_run(kwargs: dict, parameters: dict | None, frozen: dict | None = None):
+    """A terminus-2 run as ingest stores it since 2026-10-06: `model_name` is the
+    model's own name, with no `openai/` prefix (`_canonical_model_name`)."""
+    trial = _self_hosted_trial(
+        "terminus-2",
+        "2.0.0",
+        {"name": _QWEN, "provider": "self-hosted"},
+        {
+            "model_name": _QWEN,
+            "kwargs": kwargs,
+            "env": {
+                "OPENAI_API_KEY": "[redacted:credential]",
+                "OPENAI_BASE_URL": "https://gateway.example/v1",
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=_QWEN,
+        uses_gateway_route=True,
+        model_parameters=parameters,
+        compaction_settings=_frozen("terminus-2") if frozen is None else frozen,
+    )
+
+
+def _summarize_below(free: int) -> dict:
+    """What terminus-2's row sends: the free tokens below which it summarizes."""
+    return {"proactive_summarization_threshold": free}
+
+
+def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
+    """A trial holding its agent's filled kwarg resolves and differs from off."""
+    resolved = _terminus_run(_summarize_below(884800), _COMPACTED)
+    off = _terminus_run({}, {"context_length": 128000})
+
+    assert resolved is not None and off is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    assert resolved[0]["agent_options"] == {}
+    assert resolved[1] != off[1]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "parameters"),
+    [
+        (_summarize_below(8000), _COMPACTED),
+        (_summarize_below(884800), {"context_length": 128000}),
+    ],
+)
+def test_a_trial_whose_compaction_kwargs_differ_from_its_route_is_unresolved(
+    kwargs: dict, parameters: dict
+) -> None:
+    """Another kwarg value, or one on a route that applied none, is unresolved."""
+    assert _terminus_run(kwargs, parameters) is None
+
+
+def test_a_trial_is_checked_against_the_setting_its_job_froze() -> None:
+    """The record reads the job's frozen setting, so a trial from before a registry
+    row changed still resolves; today's row value against that copy does not."""
+    earlier_row = {
+        "terminus-2": {
+            "env": {},
+            "kwargs": {"proactive_summarization_threshold": "{compact_at}"},
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        }
+    }
+    resolved = _terminus_run(_summarize_below(115200), _COMPACTED, earlier_row)
+
+    assert resolved is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    assert _terminus_run(_summarize_below(884800), _COMPACTED, earlier_row) is None
+    # A job that froze no setting for this agent told it nothing.
+    assert _terminus_run(_summarize_below(884800), _COMPACTED, {}) is None
+
+
+def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dict):
+    """A self-hosted run of an agent on the OpenAI channel, stored under the model's
+    own name; `agent` adds that agent's own env and kwargs to the entry."""
+    trial = _self_hosted_trial(
+        harness,
+        version,
+        {"name": _QWEN, "provider": "self-hosted"},
+        {
+            "model_name": _QWEN,
+            **{name: value for name, value in agent.items() if name != "env"},
+            "env": {
+                "OPENAI_API_KEY": "[redacted:credential]",
+                "OPENAI_BASE_URL": "https://gateway.example/v1",
+                **agent.get("env", {}),
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=_QWEN,
+        uses_gateway_route=True,
+        model_parameters=parameters,
+        compaction_settings=_frozen(harness),
+    )
+
+
+def test_a_compaction_variable_harbor_redacts_still_resolves() -> None:
+    """Harbor stores aider's `..._TOKENS` variable as `****` (its sensitive-name
+    rule), so the record accepts that redaction of the value the row sends."""
+    own = {"OPENAI_API_BASE": "https://gateway.example/v1"}
+    stored = _openai_channel_run(
+        "aider",
+        "0.86.2",
+        {"env": {**own, "AIDER_MAX_CHAT_HISTORY_TOKENS": "****"}},
+        _COMPACTED,
+    )
+    other = _openai_channel_run(
+        "aider",
+        "0.86.2",
+        {"env": {**own, "AIDER_MAX_CHAT_HISTORY_TOKENS": "[redacted:credential]"}},
+        _COMPACTED,
+    )
+
+    assert stored is not None
+    assert stored[0]["model_parameters"] == _COMPACTED
+    assert other is None
+
+
+def test_a_self_hosted_agent_with_fixed_channel_kwargs_resolves() -> None:
+    """grok-build's channel fixes a `grok_config` kwarg filled with the gateway model;
+    a run stored under the model's own name still matches it, compaction included."""
+    from ge_core.harbor.provider_support import gateway_channel_for
+
+    fixed = gateway_channel_for("grok-build").agent_kwargs_for(
+        base_url="https://gateway.example", gateway_model=_QWEN
+    )
+    stored = _openai_channel_run(
+        "grok-build",
+        "1.0.46",
+        {"kwargs": fixed, "env": {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"}},
+        _COMPACTED,
+    )
+
+    assert stored is not None
+    assert stored[0]["model_parameters"] == _COMPACTED
+
+
 def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:
     """The route's reasoning literal replaces `provider_default`, is stated once,
     and two runs that differ only in it are two configurations."""
@@ -1330,6 +1590,36 @@ def test_frozen_reasoning_never_stays_among_the_parameters() -> None:
     assert resolved[0]["model_parameters"] == {"context_length": 128000}
     # The agent's own effort wins the effort key; the literal is still taken out.
     assert resolved[0]["reasoning_effort"] == "high"
+
+
+def test_kv_cache_type_and_extra_arguments_define_a_self_hosted_configuration() -> None:
+    """The two load settings that can change answers split rounds, under their own
+    key; a run that set neither keeps the document and digest it had before."""
+    parameters = {"context_length": 128000, "temperature": 0.65}
+    runs = {
+        name: _named_run(
+            model_quantization="UD-Q4_K_XL", model_parameters={**parameters, **load}
+        )
+        for name, load in {
+            "neither": {},
+            "kv": {"cache_type_kv": "q8_0"},
+            "arguments": {"llama_extra_args": ["--top-k", "1"]},
+            "both": {"cache_type_kv": "q8_0", "llama_extra_args": ["--top-k", "1"]},
+        }.items()
+    }
+
+    assert all(run is not None for run in runs.values())
+    assert len({run[1] for run in runs.values()}) == 4
+    assert "model_load_settings" not in runs["neither"][0]
+    assert runs["neither"] == _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters=parameters
+    )
+    assert runs["both"][0]["model_load_settings"] == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    # They are taken out of the parameters, which stay numbers.
+    assert runs["both"][0]["model_parameters"] == parameters
 
 
 def test_a_run_with_no_frozen_parameter_keeps_its_document_and_digest() -> None:

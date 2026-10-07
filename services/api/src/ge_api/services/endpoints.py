@@ -10,7 +10,7 @@ import secrets as _secrets
 import socket
 import time
 from collections.abc import Awaitable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -53,13 +53,20 @@ from ge_core.adapters.self_hosted_probe import (
 )
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.load_settings import (
+    LOAD_SETTINGS,
+    LoadSettingValues,
+    describe_load_setting,
+)
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import (
     REASONING,
+    SAMPLING_FIELDS,
     SamplingValues,
     carried_sampling,
     describe_sampling,
     effective_sampling,
+    sampling_differences,
     sampling_drifted,
 )
 from ge_core.models.self_hosted import (
@@ -1168,6 +1175,10 @@ async def refresh_endpoint(
         row.parallel_slots = parallel_slots
         row.speculative_decoding = speculative_decoding
         row.server_build = server_build
+        # Only the active model reports settings; they change speed or a run's
+        # configuration, never what is served, so they sit outside `facts`.
+        if probed.load_settings is not None:
+            row.load_settings = probed.load_settings
         if existed:
             rename = _realias(
                 row,
@@ -1396,6 +1407,8 @@ class SelfHostedAliasFacts:
     sampling: SamplingValues | None = None
     #: The context window the server runs the model with, frozen on the job route.
     context_length: int | None = None
+    #: What the model's last Studio load reported, frozen on the job route.
+    load_settings: LoadSettingValues = field(default_factory=dict)
 
     @property
     def has_lanes(self) -> bool:
@@ -1662,6 +1675,7 @@ async def owned_alias_facts(
             default_reasoning_effort=model.default_reasoning_effort,
             sampling=model.run_sampling,
             context_length=model.context_length,
+            load_settings=model.load_settings,
             parallel_slots=model.parallel_slots,
             loaded=model.loaded,
             lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
@@ -1672,6 +1686,67 @@ async def owned_alias_facts(
         for name in _deployment_names(model)
         if name in wanted
     }
+
+
+#: A frozen value, as a route or a model row holds it.
+type FrozenValue = float | int | str | tuple[str, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenDifference:
+    """One value a run froze for its model that differs from the model's value now."""
+
+    field: str
+    label: str
+    frozen: FrozenValue
+    current: FrozenValue
+    #: False for a setting that changes speed only and splits no round.
+    defines_round: bool = True
+
+
+def frozen_differences(
+    facts: SelfHostedAliasFacts,
+    *,
+    quantization: str | None,
+    context_length: int | None,
+    sampling: SamplingValues | None,
+    load_settings: LoadSettingValues | None,
+    parallel_slots: int | None,
+    protocol: str,
+) -> list[FrozenDifference]:
+    """Every value a route froze for its model that differs from the model now, in
+    reading order; a load setting the route does not hold was not set on that run."""
+    build: tuple[tuple[str, str, FrozenValue, FrozenValue], ...] = (
+        ("quantization", "Variant", quantization, facts.quantization),
+        ("context_length", "Context length", context_length, facts.context_length),
+    )
+    found = [
+        FrozenDifference(name, label, frozen, current)
+        for name, label, frozen, current in build
+        if frozen != current
+    ]
+    found += [
+        FrozenDifference(row.name, row.label, frozen, current)
+        for row, frozen, current in sampling_differences(
+            sampling, carried_sampling(facts.sampling, protocol)
+        )
+    ]
+    for setting in LOAD_SETTINGS:
+        frozen = (load_settings or {}).get(setting.name)
+        current = facts.load_settings.get(setting.name)
+        if frozen != current:
+            found.append(
+                FrozenDifference(
+                    setting.name, setting.label, frozen, current, setting.configuration
+                )
+            )
+    if parallel_slots != facts.parallel_slots:
+        found.append(
+            FrozenDifference(
+                "parallel_slots", "Lanes", parallel_slots, facts.parallel_slots, False
+            )
+        )
+    return found
 
 
 async def self_hosted_route_refusal(
@@ -1685,6 +1760,7 @@ async def self_hosted_route_refusal(
     model_sampling: SamplingValues | None = None,
     judge_model_sampling: SamplingValues | None = None,
     model_context_length: int | None = None,
+    model_load_settings: LoadSettingValues | None = None,
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
@@ -1737,28 +1813,43 @@ async def self_hosted_route_refusal(
                 "before launching"
             )
     if require_snapshot_match:
-        for alias, expected in (
-            (model, model_quantization),
-            (judge_model, judge_model_quantization),
+        # What the model's route froze against the model now, by field; the judge
+        # alias has only a quantization and a sampling, compared below as before.
+        drift = (
+            {
+                difference.field: difference
+                for difference in frozen_differences(
+                    facts[model],
+                    quantization=model_quantization,
+                    context_length=model_context_length,
+                    sampling=model_sampling,
+                    load_settings=model_load_settings,
+                    parallel_slots=facts[model].parallel_slots,
+                    protocol=protocol,
+                )
+                if difference.defines_round
+            }
+            if is_self_hosted_alias(model)
+            else {}
+        )
+        judge_changed = bool(
+            judge_model
+            and is_self_hosted_alias(judge_model)
+            and facts[judge_model].quantization != judge_model_quantization
+        )
+        for alias, expected, changed in (
+            (model, model_quantization, "quantization" in drift),
+            (judge_model, judge_model_quantization, judge_changed),
         ):
             # A snapshot frozen without a quantization has nothing to reproduce;
             # the first observed build is not drift (PR 479).
-            if (
-                alias
-                and is_self_hosted_alias(alias)
-                and expected is not None
-                and facts[alias].quantization != expected
-            ):
+            if alias and changed and expected is not None:
                 return (
                     f"self-hosted model {alias} quantization changed from "
                     f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
         # A context window frozen as unknown has nothing to reproduce, as with quant.
-        if (
-            is_self_hosted_alias(model)
-            and model_context_length is not None
-            and facts[model].context_length != model_context_length
-        ):
+        if "context_length" in drift and model_context_length is not None:
             return (
                 f"self-hosted model {model} context window changed from "
                 f"{model_context_length} to {facts[model].context_length}; "
@@ -1766,31 +1857,34 @@ async def self_hosted_route_refusal(
             )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
-        for role, alias, frozen, current in (
-            (
-                "model",
-                model,
-                model_sampling,
-                carried_sampling(facts[model].sampling, protocol)
-                if is_self_hosted_alias(model)
-                else None,
-            ),
-            (
-                "judge",
-                judge_model,
-                judge_model_sampling,
-                judge_sampling(facts, judge_model),
-            ),
+        if any(row.name in drift for row in SAMPLING_FIELDS):
+            current = carried_sampling(facts[model].sampling, protocol)
+            return (
+                f"self-hosted model {model} sampling changed from "
+                f"{describe_sampling(model_sampling)} to "
+                f"{describe_sampling(current)}; submit a new run"
+            )
+        judge_now = judge_sampling(facts, judge_model)
+        if (
+            judge_model
+            and is_self_hosted_alias(judge_model)
+            and sampling_drifted(judge_model_sampling, judge_now)
         ):
-            if (
-                alias
-                and is_self_hosted_alias(alias)
-                and sampling_drifted(frozen, current)
-            ):
+            return (
+                f"self-hosted judge {judge_model} sampling changed from "
+                f"{describe_sampling(judge_model_sampling)} to "
+                f"{describe_sampling(judge_now)}; submit a new run"
+            )
+        # The server holds the model's load settings as they stand now; a route that
+        # recorded none ran with none, so one the model has since gained is a change.
+        for setting in LOAD_SETTINGS:
+            if setting.name in drift:
+                ran_with = (model_load_settings or {}).get(setting.name)
+                holds = facts[model].load_settings.get(setting.name)
                 return (
-                    f"self-hosted {role} {alias} sampling changed from "
-                    f"{describe_sampling(frozen)} to "
-                    f"{describe_sampling(current)}; submit a new run"
+                    f"self-hosted model {model}: {setting.label} changed from "
+                    f"{describe_load_setting(ran_with)} to "
+                    f"{describe_load_setting(holds)}; submit a new run"
                 )
     return None
 

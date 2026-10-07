@@ -2343,28 +2343,40 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
     }
     assert job.harbor_job_config["agents"][0]["model_name"] == f"openai/{name}"
     assert alias not in str(job.harbor_job_config)
+    # Compaction is on by default: goose's row states a setting and the model
+    # has a context length, so the route applies it and the job freezes the setting.
+    assert route.compaction is True
+    assert set(job.harbor_job_config["gateway_compaction"]) == {"goose"}
     job_id = job.job_id
-    runner.result = job_result(
-        [
-            rung_trial(
-                "goose",
-                1.0,
-                task_name=ingested_task.qualified_name,
-                agent_info={
-                    "name": "goose",
-                    "version": "1.0",
-                    "model_info": {"name": name, "provider": "openai"},
-                },
-                agent_result={
-                    "n_input_tokens": 321603,
-                    "n_cache_tokens": 0,
-                    "n_output_tokens": 3212,
-                    # The harness priced a model it does not know at its own rates.
-                    "cost_usd": 1.688315,
-                },
-            )
-        ]
+    trial_payload = rung_trial(
+        "goose",
+        1.0,
+        task_name=ingested_task.qualified_name,
+        agent_info={
+            "name": "goose",
+            "version": "1.0",
+            "model_info": {"name": name, "provider": "openai"},
+        },
+        agent_result={
+            "n_input_tokens": 321603,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 3212,
+            # The harness priced a model it does not know at its own rates.
+            "cost_usd": 1.688315,
+        },
     )
+    # The agent entry Harbor stores after `harbor_process._inject_channels`: the
+    # shared channel's values and goose's own compaction values for 128,000 tokens.
+    trial_payload["config"]["agent"] = {
+        "name": "goose",
+        "model_name": f"openai/{name}",
+        "env": {
+            "OPENAI_API_KEY": "[redacted:credential]",
+            "OPENAI_BASE_URL": "https://gateway.example/v1",
+            "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9",
+        },
+    }
+    runner.result = job_result([trial_payload])
     runner.status_value = RunStatus.RUNNING
     await drive(service)
 
@@ -2399,6 +2411,7 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
         "model_quantization": "UD-Q4_K_XL",
         "model_parameters": {
             "context_length": 128000,
+            "compact_at": 115200,
             "temperature": 0.65,
             "top_p": 0.95,
         },
@@ -5005,6 +5018,37 @@ async def test_docker_gateway_job_keeps_the_docker_host_address(
 
     assert runtime is not None
     assert runtime.base_url == "http://host.docker.internal:4000"
+
+
+@pytest.mark.parametrize(("compaction", "expected"), [(True, 128_000), (False, None)])
+async def test_gateway_runtime_carries_the_context_length_only_with_compaction_on(
+    session, users, ingested_task, bundle_storage, tmp_path, compaction, expected
+) -> None:
+    """The route row `PlatformGatewayIntent.route_row` wrote, with its two frozen
+    facts set as a self-hosted submission sets them."""
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / f"gateway-compaction-{compaction}",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "docker"
+    )
+    assert job.gateway_route is not None
+    job.gateway_route.model_context_length = 128_000
+    job.gateway_route.compaction = compaction
+    await session.flush()
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.context_length == expected
 
 
 async def _harbor_job_with_trials(session, ingested_task, service, payloads):

@@ -217,6 +217,9 @@ describe("BenchmarksPage", () => {
           modelProvider: "anthropic",
           modelName: "claude-sonnet-5",
           modelQuantization: null,
+          // What split this round from another on the same model.
+          modelParameters: { context_length: 128000, temperature: 0.6 },
+          modelLoadSettings: { cache_type_kv: "q8_0" },
           harness: "claude-code",
           harnessVersion: "2.1.266",
           reasoningEffort: "xhigh",
@@ -253,6 +256,11 @@ describe("BenchmarksPage", () => {
           modelProvider: "openai",
           modelName: "gpt-5.5",
           modelQuantization: "fp8",
+          modelParameters: { temperature: 0.7 },
+          modelLoadSettings: {
+            cache_type_kv: "q4_0",
+            llama_extra_args: "sha256:9dc40f1f0d99",
+          },
           harness: "codex",
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
@@ -296,7 +304,18 @@ describe("BenchmarksPage", () => {
     );
     expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
-    expect(screen.getByText("openai/gpt-5.5 · fp8")).toBeInTheDocument();
+    // A round's frozen values follow its model, so two rounds that differ only in
+    // them do not read alike.
+    expect(
+      screen.getByText(
+        "openai/gpt-5.5 · fp8 · temperature 0.7 · cache_type_kv q4_0 · llama_extra_args sha256:9dc40f1f0d99",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /anthropic\/claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();

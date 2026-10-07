@@ -706,6 +706,272 @@ async def test_backfill_names_a_trial_stored_under_its_alias_by_its_endpoint_mod
     assert orphan.evaluation_config is None
 
 
+def _claude_compacting_job(job_id: UUID, key: str) -> JobSubmission:
+    """A job whose config froze Claude Code's setting as an earlier registry row
+    stated it (reserve 30,000, so 145,200 at 128,000), on a route that applied it."""
+    return JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={
+            "gateway_compaction": {
+                "claude-code": {
+                    "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}"},
+                    "kwargs": {},
+                    "reserve": 30000,
+                    "assumed_window": None,
+                    "least_context": 0,
+                    "most_context": None,
+                }
+            }
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"{key}-{job_id}",
+            model="anthropic/claude-sonnet-4-5",
+            model_context_length=128000,
+            compaction=True,
+            protocol="anthropic_compatible",
+            secret_ref=f"secret:{key}:{job_id}",
+        ),
+    )
+
+
+def _claude_compacting_payload(window: str) -> dict:
+    """A Claude Code trial on the platform gateway holding that compaction window."""
+    return {
+        "agent_info": {
+            "name": "claude-code",
+            "version": "2.1.291",
+            "model_info": {"name": "claude-sonnet-4-5", "provider": "anthropic"},
+        },
+        "config": {
+            "agent": {
+                "name": "claude-code",
+                "import_path": None,
+                "model_name": "anthropic/claude-sonnet-4-5",
+                "kwargs": {"version": "2.1.291"},
+                "env": {
+                    "ANTHROPIC_API_KEY": "[redacted:credential]",
+                    "ANTHROPIC_BASE_URL": "https://gateway.test",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": window,
+                },
+            }
+        },
+    }
+
+
+async def test_backfill_checks_compaction_against_the_setting_the_job_froze(
+    session, users
+) -> None:
+    """The job's frozen copy decides, not today's registry row: 145,200 is what this
+    job told Claude Code, and today's 148,200 is another value for it."""
+    trials = []
+    for window in ("145200", "148200"):
+        job_id = uuid4()
+        session.add(_claude_compacting_job(job_id, "route"))
+        await session.flush()
+        session.add(Job(job_id=job_id, n_total_trials=1))
+        await session.flush()
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial.harbor_payload = _claude_compacting_payload(window)
+        session.add(trial)
+        trials.append(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    frozen_value, todays_value = trials
+    assert report.projected_trial_ids == [frozen_value.trial_id]
+    assert frozen_value.evaluation_config is not None
+    assert frozen_value.evaluation_config["model_parameters"] == {
+        "context_length": 128000,
+        "compact_at": 115200,
+    }
+    assert todays_value.trial_id in report.unresolved_trial_ids
+
+
+async def _regrade_of(session, source_job_id: UUID, trial_id: UUID) -> UUID:
+    """A judge-only regrade job of *trial_id* whose agent ran in *source_job_id*."""
+    regrade_job_id = uuid4()
+    regrade = JobSubmission(
+        job_id=regrade_job_id,
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"regrade-{regrade_job_id}",
+            model="judge",
+            secret_ref=f"secret:regrade:{regrade_job_id}",
+        ),
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    return regrade_job_id
+
+
+@pytest.mark.parametrize("regrade", [False, True])
+async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
+    session, users, regrade: bool
+) -> None:
+    """Live ingest and backfill both check a trial against the setting frozen by the
+    job its agent ran in, which for a regrade is the source agent job."""
+    agent_job_id = uuid4()
+    session.add(_claude_compacting_job(agent_job_id, "agent"))
+    await session.flush()
+    session.add(Job(job_id=agent_job_id, n_total_trials=1))
+    await session.flush()
+    backfilled = _trial(
+        job_id=agent_job_id, credential_source=CredentialSource.PLATFORM
+    )
+    backfilled.harbor_payload = _claude_compacting_payload("145200")
+    session.add(backfilled)
+    await session.flush()
+    ingest_job_id = agent_job_id
+    if regrade:
+        ingest_job_id = await _regrade_of(session, agent_job_id, backfilled.trial_id)
+        backfilled.job_id = ingest_job_id
+        job = await session.get(JobSubmission, ingest_job_id)
+        job.retry_of_trial_id = backfilled.trial_id
+        job.source_agent_job_id = agent_job_id
+        await session.flush()
+
+    live_id = uuid4()
+    payload = {
+        **_trial(trial_id=live_id, job_id=ingest_job_id).harbor_payload,
+        **_claude_compacting_payload("145200"),
+        "id": str(live_id),
+        "trial_name": "live",
+        "task_name": "org/task",
+    }
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=ingest_job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.PLATFORM,
+    )
+    # Read before the backfill runs, which would resolve a trial ingest left unresolved.
+    expected = {"context_length": 128000, "compact_at": 115200}
+    live = await session.get(Trial, live_id)
+    assert live is not None and live.evaluation_config is not None
+    assert live.evaluation_config["model_parameters"] == expected
+
+    await backfill_evaluation_configs(session)
+
+    assert backfilled.evaluation_config is not None
+    assert backfilled.evaluation_config["model_parameters"] == expected
+
+
+async def test_backfill_gives_a_route_with_load_settings_the_write_time_configuration(
+    session, users
+) -> None:
+    """The backfill and the write-time path read a route's frozen values through one
+    function, so a KV cache type and extra arguments reach both documents alike."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_api.services.evaluation_config_lineage import (
+        route_model_parameters,
+        self_hosted_route_facts,
+    )
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+    alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+    model_id = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    endpoint = ModelEndpoint(
+        user_id="dev-admin",
+        label="Unsloth Studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+    )
+    session.add(endpoint)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=model_id,
+            display_name=model_id,
+            gateway_alias=alias,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    trials = {}
+    for name, load_settings in {
+        "plain": {"speculative_type": "off"},
+        "loaded": {
+            "cache_type_kv": "q8_0",
+            "speculative_type": "off",
+            "llama_extra_args": ("--top-k", "1"),
+        },
+    }.items():
+        job_id = uuid4()
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                submitted_by="dev-admin",
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.test",
+                    key_alias=f"route-{job_id}",
+                    model=alias,
+                    model_quantization="UD-Q4_K_XL",
+                    model_context_length=128000,
+                    model_load_settings=load_settings,
+                    model_parallel_slots=2,
+                    protocol="anthropic_compatible",
+                    secret_ref=f"secret:route:{job_id}",
+                ),
+            )
+        )
+        await session.flush()
+        session.add(Job(job_id=job_id, n_total_trials=1))
+        await session.flush()
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial.model_name = alias
+        trial.harbor_payload = {
+            "agent_info": {
+                "name": "claude-code",
+                "version": "2.1.291",
+                "model_info": {"name": alias, "provider": "anthropic"},
+            },
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "import_path": None,
+                    "model_name": alias,
+                    "kwargs": {"version": "2.1.291"},
+                    "env": {
+                        "ANTHROPIC_API_KEY": "[redacted:credential]",
+                        "ANTHROPIC_BASE_URL": "https://gateway.test",
+                    },
+                }
+            },
+        }
+        session.add(trial)
+        trials[name] = trial
+    await session.flush()
+
+    await backfill_evaluation_configs(session)
+
+    plain, loaded = trials["plain"], trials["loaded"]
+    assert plain.evaluation_config is not None and loaded.evaluation_config is not None
+    # Speculative decoding and lanes are recorded on the route and split no round.
+    assert "model_load_settings" not in plain.evaluation_config
+    assert loaded.evaluation_config["model_load_settings"] == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    assert loaded.evaluation_config["model_parameters"] == {"context_length": 128000}
+    assert loaded.evaluation_config_digest != plain.evaluation_config_digest
+    # What the write-time path reads for the job is what the backfill read.
+    facts = await self_hosted_route_facts(session, [loaded.job_id])
+    assert facts[loaded.job_id][1] == await route_model_parameters(
+        session, loaded.job_id
+    )
+
+
 async def test_backfill_regrade_uses_durable_source_agent_quantization(
     session, users
 ) -> None:

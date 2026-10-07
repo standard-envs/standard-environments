@@ -64,13 +64,42 @@ export function withLaunchOption(
   return Object.keys(next).length > 0 ? { ...rest, options: next } : rest;
 }
 
-/** A rebuilt target keeps the previous options; catalog-bound ones reset with
- *  the model, and a gateway route carries none. */
+/** The compaction switch is offered when the agent's row takes a setting and the
+ *  picked self-hosted model's context length is one that setting lands on. */
+export function offersCompaction(
+  agent: AgentRosterEntry | undefined,
+  target: RunTargetSelection,
+): boolean {
+  if (!agent?.compaction) return false;
+  const model = agent.selfHostedModels?.models?.find(
+    (candidate) => candidate.providerModelId === target.providerModelId,
+  );
+  const length = model?.contextLength;
+  if (!length) return false;
+  const most = agent.compactionMostContext ?? null;
+  return length >= (agent.compactionLeastContext ?? 0) && (most === null || length <= most);
+}
+
+/** Switch a target's compaction; on is the default and is stored as absent. */
+export function withCompaction(
+  target: RunTargetSelection,
+  on: boolean,
+): RunTargetSelection {
+  const next: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = {
+    ...target,
+  };
+  delete next.compaction;
+  return on ? next : { ...next, compaction: false };
+}
+
+/** A rebuilt target keeps the previous options and a switched-off compaction;
+ *  catalog-bound options reset with the model, and a gateway route carries none. */
 export function carryLaunchOptions(
   agent: AgentRosterEntry,
   previous: RunTargetSelection,
-  next: RunTargetSelection,
+  rebuilt: RunTargetSelection,
 ): RunTargetSelection {
+  const next = previous.compaction === false ? withCompaction(rebuilt, false) : rebuilt;
   if (!previous.options || next.gateway) return next;
   const sameModel = previous.providerModelId === next.providerModelId;
   const bound = new Set(

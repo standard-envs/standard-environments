@@ -48,7 +48,7 @@ from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import scrub
+from ge_core.scrubber import has_credential_shape, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,10 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
+#: Characters scanned per error, across every secret: 32 passes over a body at
+#: the control client's 2 MiB limit.
+_SCRUB_BUDGET = 32 * 2 * 1024 * 1024
+_UNSCRUBBABLE = "the server's error was too long to show with this many arguments"
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
 
@@ -132,9 +136,39 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
 
 
+def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
+    """What a load sent that its error must not repeat: the endpoint's key and every
+    argument token, as the worker keeps the error on the run."""
+    # Nothing reads which token is a flag: a key can be shaped like one and sit
+    # anywhere, so every token and every part after `=` is a candidate.
+    values = [
+        part
+        for value in options.settings.values()
+        if not isinstance(value, str)
+        for token in value
+        for part in (token, token.partition("=")[2])
+    ]
+    # Only what the scrubber can replace safely, once each, so the budget below
+    # counts real passes.
+    # Review (a key under 8 characters or 5 distinct ones stays): that floor is the
+    # scrubber's for every secret, since replacing `abc` or `1` would also cut up the
+    # server's own words. Withholding an error over any short token would withhold
+    # nearly all of them, as `--port` and `9` are short too.
+    maskable = sorted({value for value in values if has_credential_shape(value)})
+    return tuple(secret for secret in (api_key, *maskable) if secret)
+
+
 def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
     """Scrub, then bound, a Studio-supplied error before it is retained: the
     endpoint controls the text and may echo the key it was sent (423 security)."""
+    # Each secret is another pass over text the endpoint sizes; past the budget the
+    # text is withheld whole, since a cut before scrubbing can show part of a key.
+    # Review (the scrubber tries each secret in about 30 encoded forms, which this
+    # product does not count): measured, 3,000 short tokens over a 20 KB error take
+    # 0.8 s and the 32 secrets over 2 MiB this was sized for take 0.5 s, so the
+    # budget holds the stall to the same order either way.
+    if len(message) * len(secrets) > _SCRUB_BUDGET:
+        return _UNSCRUBBABLE
     message = scrub(message, secrets)
     if len(message) <= _MAX_ERROR_LENGTH:
         return message
@@ -176,6 +210,10 @@ def load_options_for(
         gguf_variant=model.effective_quantization,
         speculative_decoding=model.speculative_decoding,
         server_build=model.server_build,
+        settings={
+            name: value if isinstance(value, str) else list(value)
+            for name, value in model.load_settings.items()
+        },
     )
 
 
@@ -236,7 +274,7 @@ async def begin_load(
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
-    sent_secrets = (target.api_key,) if getattr(target, "api_key", None) else ()
+    sent_secrets = _sent_secrets(getattr(target, "api_key", None), options)
 
     async def run() -> None:
         load_sent = False

@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only, selectinload
+from sqlalchemy.orm import aliased, load_only, selectinload
 
 from ge_api.db.tables import (
     Job,
@@ -38,8 +38,9 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryRequest,
     RunGroupTask,
     Trial,
+    User,
 )
-from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -49,8 +50,11 @@ from ge_api.services.credentials import (
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.jobs import (
     ImageLiveness,
+    JobSubmissionRefused,
     dead_sandbox_image_reason,
     pending_publish_hold,
+    regrade_root_trial,
+    retry_grading_job,
     run_spend_cap_usd,
     sandbox_preflight_hold,
 )
@@ -58,6 +62,7 @@ from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
     group_spends_platform,
 )
+from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -70,7 +75,9 @@ from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CostMeter
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     RETRY_POLICY_REGISTRY,
     RetryClassification,
@@ -84,19 +91,28 @@ from ge_core.retry_policy import (
 
 logger = logging.getLogger(__name__)
 
-#: The scale `spend_ceiling_usd` accepts, so the estimate can be sent straight back.
+#: The scale the retry-state estimate is reported at.
 _USD_SCALE = Decimal("0.00000001")
 
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
+_REFUSAL_TEXT_LIMIT = 300
 
 
 def _refusal_code(exc: RunGroupRefused) -> str:
     """A schedule refusal carries its registry reason. Any other is one fixed code:
     its text can name an image or an endpoint, and free text has no bound."""
     return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
+
+
+def _refusal_text(exc: RunGroupRefused) -> str:
+    """The refusal in its own words for the retry response, cut to a fixed length."""
+    text = str(exc)
+    if len(text) <= _REFUSAL_TEXT_LIMIT:
+        return text
+    return text[: _REFUSAL_TEXT_LIMIT - 1] + "…"
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -146,6 +162,60 @@ def _operator_selectable_clause() -> sa.ColumnElement[bool]:
     )
 
 
+def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
+    """The failed current slots an operator retry replaces. Retry-state counts and
+    prices this same set, so the panel never offers a run the retry would skip."""
+    if group.cancel_requested_at is not None:
+        return sa.false()  # a cancelled group retries nothing, finished trials included
+    return sa.and_(
+        JobSubmission.status == RunStatus.FAILED,
+        JobSubmission.cancel_requested_at.is_(None),
+        _operator_selectable_clause(),
+    )
+
+
+def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
+    """The failed current slots an operator's Regrade grades again: a grading failure
+    whose job ran for one slot only and still names the agent output it would grade."""
+    sibling = aliased(RunGroupAttemptExecution)
+    # Every slot the job ever ran for: one replaced since still left its trial there.
+    ran_for_one_slot = (
+        sa.select(sa.func.count())
+        .select_from(sibling)
+        .where(sibling.job_id == JobSubmission.job_id)
+        .scalar_subquery()
+        == 1
+    )
+    # A grading-only job cannot yet clone a gateway route, so it is not offered one.
+    output_ref_alone = sa.and_(
+        JobSubmission.retained_output_ref.is_not(None),
+        ~sa.exists().where(JobGatewayRoute.job_id == JobSubmission.job_id),
+    )
+    return sa.and_(
+        _operator_retry_candidates(group),
+        JobSubmission.failure_stage == "grader",
+        ran_for_one_slot,
+        sa.or_(
+            output_ref_alone,
+            JobSubmission.retry_of_trial_id.is_not(None),
+            sa.exists().where(Trial.job_id == JobSubmission.job_id),
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GradingRegrade:
+    """What an operator's Regrade passes to the task page's regrade: the meter and
+    task storage it checks, its estimate inputs, and the acting principal's limits."""
+
+    meter: CostMeter
+    storage: ObjectStorage
+    estimated_tokens_per_trial: int
+    blended_usd_per_million_tokens: float
+    may_spend_platform: bool
+    lane_refusal: Callable[[str], str | None]
+
+
 LineageCursor = tuple[int, int, int, int]
 
 
@@ -193,6 +263,8 @@ class GroupOperatorRetryStateRead:
     recoverable_count: int = 0
     #: 458: what replacing every retryable slot is estimated to cost.
     retryable_estimated_usd: Decimal = Decimal(0)
+    #: The retryable slots a Regrade would grade again without running the agent.
+    regradable_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +284,8 @@ class AttemptRetryPolicy:
     """Stable group-wide retry ceilings; timing is derived by the service."""
 
     max_retries: int
-    spend_ceiling_usd: Decimal
+    #: The automatic scheduler's frozen ceiling; an operator retry carries none.
+    spend_ceiling_usd: Decimal | None
 
 
 class RunGroupRetryPending(RunGroupRefused):
@@ -256,6 +329,8 @@ class OperatorRetryResult:
     replacement_job_ids: tuple[UUID, ...]
     #: 458: why each skipped slot got no replacement; empty on a replay.
     skipped_reasons: Mapping[str, int] = field(default_factory=dict)
+    #: Each refusal's own text to its slot count; never stored, so empty on a replay.
+    skipped_details: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -511,7 +586,7 @@ async def read_run_group_operator_retry_state(
         _retained_retryable_clause(),
         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
     )
-    retryable = sa.and_(uncancelled, _operator_selectable_clause())
+    retryable = _operator_retry_candidates(group)
     row = (
         await session.execute(
             sa.select(
@@ -520,6 +595,7 @@ async def read_run_group_operator_retry_state(
                 sa.func.count().filter(retryable),
                 sa.func.count().filter(failed),
                 sa.func.count().filter(_recoverable_result_clause()),
+                sa.func.count().filter(_operator_regrade_candidates(group)),
             )
             .select_from(RunGroupAttemptCurrentExecution)
             .join(RunGroupAttemptExecution, current_join)
@@ -530,9 +606,14 @@ async def read_run_group_operator_retry_state(
             .where(RunGroupAttemptExecution.group_id == group_id)
         )
     ).one()
-    active_count, pending_count, retryable_count, failed_count, recoverable_count = (
-        int(value) for value in row
-    )
+    (
+        active_count,
+        pending_count,
+        retryable_count,
+        failed_count,
+        recoverable_count,
+        regradable_count,
+    ) = (int(value) for value in row)
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
         job_id: count
@@ -544,12 +625,7 @@ async def read_run_group_operator_retry_state(
                 JobSubmission,
                 JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
             )
-            .where(
-                RunGroupAttemptExecution.group_id == group_id,
-                retryable,
-                # The retry skips a source that holds a trial (`retained_trials`).
-                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
-            )
+            .where(RunGroupAttemptExecution.group_id == group_id, retryable)
             .group_by(JobSubmission.job_id)
         )
     }
@@ -571,6 +647,7 @@ async def read_run_group_operator_retry_state(
         retryable_count=retryable_count,
         unavailable_count=failed_count - pending_count - retryable_count,
         recoverable_count=recoverable_count,
+        regradable_count=regradable_count,
     )
 
 
@@ -644,15 +721,21 @@ def _retry_request_digest(
     slot_id: UUID,
     classification: RetryClassification,
     max_retries: int,
-    spend_ceiling_usd: Decimal,
+    spend_ceiling_usd: Decimal | None,
 ) -> str:
+    """The digest one slot's retry request is stored under; an operator's request
+    hashes no ceiling, the automatic scheduler's hashes the group's frozen one."""
     return canonical_run_group_digest(
         {
             "slot_id": str(slot_id),
             "disposition": classification.disposition.value,
             "reason": classification.reason.value,
             "max_retries": max_retries,
-            "spend_ceiling_usd": _canonical_derived_decimal(spend_ceiling_usd),
+            "spend_ceiling_usd": (
+                None
+                if spend_ceiling_usd is None
+                else _canonical_derived_decimal(spend_ceiling_usd)
+            ),
         }
     )
 
@@ -662,23 +745,20 @@ def _operator_retry_request_digest(
     group_id: UUID,
     reason_codes: tuple[SystemErrorKind, ...],
     max_replacements: int,
-    spend_ceiling_usd: Decimal,
+    regrade: bool,
 ) -> str:
-    return canonical_run_group_digest(
-        {
-            "group_id": str(group_id),
-            "reason_codes": sorted(reason.value for reason in reason_codes),
-            "max_replacements": max_replacements,
-            "spend_ceiling_usd": _canonical_decimal(spend_ceiling_usd),
-        }
-    )
-
-
-def _canonical_decimal(value: Decimal) -> str:
-    try:
-        return canonical_retry_spend(value)
-    except ValueError as exc:
-        raise RunGroupRefused("retry spend exceeds supported precision") from exc
+    """The digest an operator's group retry is stored under, so a resent key that
+    names different reasons, another limit or the other action is a different intent."""
+    intent: dict[str, Any] = {
+        "group_id": str(group_id),
+        "reason_codes": sorted(reason.value for reason in reason_codes),
+        "max_replacements": max_replacements,
+    }
+    if regrade:
+        intent["action"] = (
+            "regrade"  # absent for a rerun, whose stored keys still match
+        )
+    return canonical_run_group_digest(intent)
 
 
 def _canonical_derived_decimal(value: Decimal) -> str:
@@ -884,7 +964,11 @@ def _clone_gateway_route(
     lifecycle: GatewayRouteLifecycle | None,
     replacement_job_id: UUID,
     max_budget_usd: float | None,
+    *,
+    compaction: bool | None = None,
 ) -> JobGatewayRoute | None:
+    """The source's route for a replacement job; `compaction` overrides its column
+    when the replacement keeps fewer agents than the source ran."""
     if source is None:
         return None
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
@@ -902,10 +986,13 @@ def _clone_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        compaction=source.compaction if compaction is None else compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=source.model_load_settings,
+        model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
         # 461: the launch's own limit, else the submitter's cap as it stands now.
         max_budget_usd=max_budget_usd,
@@ -922,6 +1009,17 @@ def _clone_gateway_route(
         catalog_endpoint=source.catalog_endpoint,
         catalog_observed_at=source.catalog_observed_at,
     )
+
+
+def _keep_compaction_of(config: dict[str, Any], agent: object) -> bool:
+    """Narrow *config*'s frozen `gateway_compaction` to the one agent a retry keeps,
+    dropping the key when that agent has none; True when its setting stays."""
+    frozen = config.pop("gateway_compaction", None)
+    name = agent.get("name") if isinstance(agent, Mapping) else None
+    if not isinstance(frozen, Mapping) or name not in frozen:
+        return False
+    config["gateway_compaction"] = {name: frozen[name]}
+    return True
 
 
 def _build_frozen_replacement(
@@ -942,6 +1040,7 @@ def _build_frozen_replacement(
         raise RunGroupRefused("retry source has no frozen agent target")
     expected_config["agents"] = [targets[target_ordinal]]
     expected_config["n_attempts"] = 1
+    compaction = _keep_compaction_of(expected_config, targets[target_ordinal])
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
     replacement_job_id = uuid4()
@@ -987,6 +1086,7 @@ def _build_frozen_replacement(
             gateway_route_lifecycle,
             replacement_job_id,
             max_budget_usd,
+            compaction=compaction,
         ),
         sandbox_images=[
             JobSandboxImage(
@@ -1064,6 +1164,123 @@ def _build_frozen_grading_replacement(
     )
 
 
+_REPLACEMENT_SOURCE_LOADS = (
+    selectinload(JobSubmission.env),
+    selectinload(JobSubmission.credentials),
+    selectinload(JobSubmission.sandbox_images),
+    selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
+    selectinload(JobSubmission.gateway_route),
+)
+
+
+async def _agent_run_source(
+    session: AsyncSession, slot: RunGroupAttemptSlot, grading: JobSubmission
+) -> tuple[JobSubmission, int]:
+    """The run in this slot whose agent output *grading* regraded, and its attempt
+    number. An operator's rerun of a grading-only job clones this run's config."""
+    row = (
+        await session.execute(
+            sa.select(JobSubmission, RunGroupAttemptExecution.attempt_number)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.slot_id == slot.slot_id,
+                JobSubmission.job_id == grading.source_agent_job_id,
+                JobSubmission.purged_at.is_(None),
+            )
+            .options(*_REPLACEMENT_SOURCE_LOADS)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        raise RunGroupRefused("the run that executed the agent is no longer retained")
+    return row[0], row[1]
+
+
+async def _regrade_trial_id(
+    session: AsyncSession, source: JobSubmission
+) -> UUID | None:
+    """The trial an operator's Regrade grades again: the failed run's own, else the
+    one a failed regrade job was grading; None when the run kept no trial."""
+    own = await session.scalar(
+        sa.select(Trial.trial_id)
+        .where(Trial.job_id == source.job_id)
+        .order_by(Trial.trial_id)
+        .limit(1)
+    )
+    return own or source.retry_of_trial_id
+
+
+async def _owner_principal(session: AsyncSession, user_id: str) -> Principal:
+    """The run's owner with their own role, so the task page's visibility rule is
+    theirs and not that of an admin who pressed the button."""
+    role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
+    return Principal(user_id=user_id, role=role or Role.CONTRIBUTOR)
+
+
+async def _trial_regrade_job(
+    session: AsyncSession,
+    trial_id: UUID,
+    owner: Principal,
+    regrade: GradingRegrade,
+    *,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None,
+    image_liveness: ImageLiveness | None,
+) -> JobSubmission:
+    """Queue the task page's regrade of one trial for the run's *owner*, under
+    every refusal it applies, and word a refusal as a run-group one."""
+    try:
+        # Locked first, as the task page's regrade locks it, so the check cannot race.
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.trial_id == trial_id).with_for_update()
+        )
+        root = await regrade_root_trial(session, trial) if trial is not None else None
+        if root is not None and root is not trial:
+            await session.execute(
+                sa.select(Trial.trial_id)
+                .where(Trial.trial_id == root.trial_id)
+                .with_for_update()
+            )
+        if root is not None and await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.retry_of_trial_id == root.trial_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .limit(1)
+        ):
+            # The task page hands that job back; a slot takes only a job made for it.
+            raise RunGroupRefused(
+                "a regrade of this run's trial is already queued or running"
+            )
+        # Review note: the task-wide active-job gate inside does not block a second
+        # slot of the same task. `active_task_job` ignores a job that backs a run-group
+        # execution, and each regrade is registered on its slot before the next call
+        # (test_one_press_regrades_two_slots_of_the_same_task).
+        return await retry_grading_job(
+            session,
+            trial_id,
+            meter=regrade.meter,
+            principal=owner,
+            storage=regrade.storage,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
+            may_spend_platform=regrade.may_spend_platform,
+            lane_refusal=regrade.lane_refusal,
+        )
+    except (
+        JobSubmissionRefused,
+        RegradeEligibilityUnavailable,
+        CredentialNotFound,
+        CredentialForbidden,
+    ) as exc:
+        raise RunGroupRefused(str(exc)) from exc
+
+
 def _execution_read(
     row: RunGroupAttemptExecution, current: RunGroupAttemptCurrentExecution
 ) -> AttemptExecutionRead:
@@ -1122,6 +1339,7 @@ async def _create_run_group_attempt_replacement(
     operator_request_id: UUID | None,
     acquire_idempotency_lock: bool = True,
     image_liveness: ImageLiveness | None = None,
+    regrade: GradingRegrade | None = None,
 ) -> AttemptReplacementResult:
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
@@ -1131,7 +1349,10 @@ async def _create_run_group_attempt_replacement(
     spend_ceiling_usd = policy.spend_ceiling_usd
     if type(max_retries) is not int or max_retries < 0:
         raise RunGroupRefused("max retries must be a non-negative integer")
-    if (
+    if spend_ceiling_usd is None:
+        if operator_request_id is None:
+            raise RunGroupRefused("an automatic retry requires a spend ceiling")
+    elif (
         not isinstance(spend_ceiling_usd, Decimal)
         or not spend_ceiling_usd.is_finite()
         or spend_ceiling_usd < 0
@@ -1194,13 +1415,7 @@ async def _create_run_group_attempt_replacement(
     source = await session.scalar(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == current.job_id)
-        .options(
-            selectinload(JobSubmission.env),
-            selectinload(JobSubmission.credentials),
-            selectinload(JobSubmission.sandbox_images),
-            selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
-            selectinload(JobSubmission.gateway_route),
-        )
+        .options(*_REPLACEMENT_SOURCE_LOADS)
         .with_for_update(of=JobSubmission)
         .execution_options(populate_existing=True)
     )
@@ -1223,10 +1438,19 @@ async def _create_run_group_attempt_replacement(
         if operator_request_id is None
         else _operator_retry_classification(source)
     )
-    # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
-    # already absolute (retained + extra at request time, below).
+    source_attempt_number = current.attempt_number
+    cas_regrade = _is_grading_replacement(source.harbor_job_config)
+    # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
+    local_regrade = source.retry_of_trial_id is not None and not cas_regrade
+    if regrade is None and (
+        local_regrade or (operator_request_id is not None and cas_regrade)
+    ):
+        # An operator's retry reruns the agent; a grading-only job has none to clone.
+        source, source_attempt_number = await _agent_run_source(session, slot, source)
+    # 194: the frozen automatic ceiling is extra spend on top of the first launch;
+    # an operator retry has none, only the account ceiling and the per-run cap.
     absolute_ceiling_usd = spend_ceiling_usd
-    if operator_request_id is None:
+    if absolute_ceiling_usd is not None:
         absolute_ceiling_usd += await _retained_group_spend(
             session, slot.group_id, initial_only=True
         )
@@ -1266,70 +1490,93 @@ async def _create_run_group_attempt_replacement(
     )
     if reserved is not None:
         raise RunGroupRefused("current logical attempt already has a retry request")
-    grader_regrade = _is_grader_regrade(source)
-    if source.gateway_route is not None:
-        if grader_regrade:
-            # 182: a self-hosted alias couples agent and judge model in one
-            # row; regrading a foreign digest through it is not yet built.
-            raise RunGroupRefused(
-                "grader regrade does not yet support a self-hosted gateway route"
-            )
-        # A frozen self-hosted alias is cloned only while it may still run.
-        reason = await self_hosted_route_refusal(
-            session,
-            user_id=source.submitted_by or "",
-            model=source.gateway_route.entry_model,
-            judge_model=source.gateway_route.judge_model,
-            model_quantization=source.gateway_route.model_quantization,
-            judge_model_quantization=(source.gateway_route.judge_model_quantization),
-            model_sampling=source.gateway_route.model_sampling,
-            judge_model_sampling=source.gateway_route.judge_model_sampling,
-            model_context_length=source.gateway_route.model_context_length,
-            protocol=source.gateway_route.protocol,
-            require_snapshot_match=True,
-            hold_sampling=True,
-        )
-        if reason is not None:
-            raise RunGroupRefused(reason)
-    source_bindings = [(row.role, row.credential_id) for row in source.credentials]
-    if grader_regrade:
-        # 182: the agent never runs, so an unusable agent credential
-        # must not block a regrade that only needs the judge (PR 244).
-        source_bindings = [
-            (role, credential_id)
-            for role, credential_id in source_bindings
-            if role is CredentialRole.JUDGE
-        ]
-    try:
-        credentials = await reresolve_for_retry(
-            session,
-            user_id=source.submitted_by or "",
-            bindings=source_bindings,
-        )
-    except (CredentialNotFound, CredentialForbidden) as exc:
-        raise RunGroupCredentialRefused(
-            "the original credential is unavailable to the run owner; "
-            "explicitly select an owned credential for a new run"
-        ) from exc
-    except CredentialUnusable as exc:
-        raise RunGroupCredentialRefused(str(exc)) from exc
-    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
-        raise RunGroupRefused(reason)
-    replacement = (
-        _build_frozen_grading_replacement(source, slot, credentials)
-        if grader_regrade
-        else _build_frozen_replacement(
-            source,
-            slot,
-            current.attempt_number,
-            gateway_route_lifecycle,
-            credentials,
-            max_budget_usd=await run_spend_cap_usd(
-                session, source.submitted_by, group.max_spend_per_run_usd
-            ),
-            publish_hold=await pending_publish_hold(session, source),
-        )
+    # The automatic scheduler regrades a grader-stage failure and an operator's Retry
+    # reruns it; an operator's Regrade grades the run's trial, or its retained output.
+    regrade_trial_id = (
+        await _regrade_trial_id(session, source) if regrade is not None else None
     )
+    grader_regrade = _is_grader_regrade(source) and (
+        operator_request_id is None or regrade is not None
+    )
+    if regrade is not None and regrade_trial_id is None and not grader_regrade:
+        raise RunGroupRefused("the run holds no agent output to grade again")
+    if regrade is not None and regrade_trial_id is not None:
+        replacement = await _trial_regrade_job(
+            session,
+            regrade_trial_id,
+            # A retry runs for the run's owner, whoever was allowed to press it.
+            await _owner_principal(session, source.submitted_by or principal.user_id),
+            regrade,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+        )
+    else:
+        if source.gateway_route is not None:
+            if grader_regrade:
+                # 182: a self-hosted alias couples agent and judge model in one
+                # row; regrading a foreign digest through it is not yet built.
+                raise RunGroupRefused(
+                    "grader regrade does not yet support a self-hosted gateway route"
+                )
+            # A frozen self-hosted alias is cloned only while it may still run.
+            reason = await self_hosted_route_refusal(
+                session,
+                user_id=source.submitted_by or "",
+                model=source.gateway_route.entry_model,
+                judge_model=source.gateway_route.judge_model,
+                model_quantization=source.gateway_route.model_quantization,
+                judge_model_quantization=(
+                    source.gateway_route.judge_model_quantization
+                ),
+                model_sampling=source.gateway_route.model_sampling,
+                judge_model_sampling=source.gateway_route.judge_model_sampling,
+                model_context_length=source.gateway_route.model_context_length,
+                model_load_settings=source.gateway_route.model_load_settings,
+                protocol=source.gateway_route.protocol,
+                require_snapshot_match=True,
+                hold_sampling=True,
+            )
+            if reason is not None:
+                raise RunGroupRefused(reason)
+        source_bindings = [(row.role, row.credential_id) for row in source.credentials]
+        if grader_regrade:
+            # 182: the agent never runs, so an unusable agent credential
+            # must not block a regrade that only needs the judge (PR 244).
+            source_bindings = [
+                (role, credential_id)
+                for role, credential_id in source_bindings
+                if role is CredentialRole.JUDGE
+            ]
+        try:
+            credentials = await reresolve_for_retry(
+                session,
+                user_id=source.submitted_by or "",
+                bindings=source_bindings,
+            )
+        except (CredentialNotFound, CredentialForbidden) as exc:
+            raise RunGroupCredentialRefused(
+                "the original credential is unavailable to the run owner; "
+                "explicitly select an owned credential for a new run"
+            ) from exc
+        except CredentialUnusable as exc:
+            raise RunGroupCredentialRefused(str(exc)) from exc
+        if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+            raise RunGroupRefused(reason)
+        replacement = (
+            _build_frozen_grading_replacement(source, slot, credentials)
+            if grader_regrade
+            else _build_frozen_replacement(
+                source,
+                slot,
+                source_attempt_number,
+                gateway_route_lifecycle,
+                credentials,
+                max_budget_usd=await run_spend_cap_usd(
+                    session, source.submitted_by, group.max_spend_per_run_usd
+                ),
+                publish_hold=await pending_publish_hold(session, source),
+            )
+        )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
@@ -1423,17 +1670,15 @@ async def retry_run_group_failures(
     idempotency_key: str,
     reason_codes: tuple[SystemErrorKind, ...] | None,
     max_replacements: int,
-    spend_ceiling_usd: Decimal,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    regrade: GradingRegrade | None = None,
 ) -> OperatorRetryResult:
-    """Replace selected failed current slots under fresh operator authority.
-
-    182: a replay must check the idempotency record before recomputing an
-    omitted `reason_codes` against changed state (Macroscope PR 244)."""
+    """Replace selected failed current slots under operator authority, or grade their
+    retained output again with *regrade*; a replay answers from the stored request."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (
@@ -1452,12 +1697,6 @@ async def retry_run_group_failures(
         raise RunGroupRefused("retry reason codes must contain retryable failures")
     if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
         raise RunGroupRefused("max replacements must be between 1 and 256")
-    if (
-        not isinstance(spend_ceiling_usd, Decimal)
-        or not spend_ceiling_usd.is_finite()
-        or spend_ceiling_usd < 0
-    ):
-        raise RunGroupRefused("spend ceiling must be a finite non-negative Decimal")
     scope = json.dumps(
         ["run-group-operator-retry", principal.user_id, idempotency_key],
         separators=(",", ":"),
@@ -1510,7 +1749,7 @@ async def retry_run_group_failures(
                 reason_codes if reason_codes is not None else authorized_reasons
             ),
             max_replacements=max_replacements,
-            spend_ceiling_usd=spend_ceiling_usd,
+            regrade=regrade is not None,
         )
         if existing.group_id != group_id or existing.request_digest != digest:
             raise RunGroupRefused("idempotency key belongs to another retry intent")
@@ -1550,7 +1789,7 @@ async def retry_run_group_failures(
         group_id=group_id,
         reason_codes=reason_codes,
         max_replacements=max_replacements,
-        spend_ceiling_usd=spend_ceiling_usd,
+        regrade=regrade is not None,
     )
     rows = tuple(
         AutomaticRetryCandidate(*row)
@@ -1587,9 +1826,11 @@ async def retry_run_group_failures(
                     .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
                     .where(
                         RunGroupAttemptSlot.group_id == group_id,
-                        JobSubmission.status == RunStatus.FAILED,
-                        JobSubmission.cancel_requested_at.is_(None),
-                        _operator_selectable_clause(),
+                        (
+                            _operator_retry_candidates(group)
+                            if regrade is None
+                            else _operator_regrade_candidates(group)
+                        ),
                     )
                     .order_by(
                         RunGroupAttemptSlot.task_id,
@@ -1618,7 +1859,6 @@ async def retry_run_group_failures(
         idempotency_key=idempotency_key,
         request_digest=digest,
         max_replacements=max_replacements,
-        spend_ceiling_usd=spend_ceiling_usd,
         affected_count=affected_count,
         created_count=0,
         skipped_count=affected_count,
@@ -1633,23 +1873,12 @@ async def retry_run_group_failures(
         for reason in sorted(reason_codes, key=lambda reason: reason.value)
     )
     await session.flush()
-    source_job_ids = tuple(rows_by_source)
-    retained_trial_jobs = set(
-        await session.scalars(
-            sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
-        )
-    )
-    absolute_spend_ceiling = (
-        await _retained_group_spend(session, group_id)
-    ) + spend_ceiling_usd
     replacement_job_ids: list[UUID] = []
     credential_refusal: RunGroupCredentialRefused | None = None
     skipped_reasons: Counter[str] = Counter()
+    skipped_details: Counter[str] = Counter()
     remaining = max_replacements
     for source_job_id, source_rows in rows_by_source.items():
-        if source_job_id in retained_trial_jobs:
-            skipped_reasons["retained_trials"] += len(source_rows)
-            continue
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
@@ -1667,18 +1896,20 @@ async def retry_run_group_failures(
                         ),
                         policy=AttemptRetryPolicy(
                             max_retries=candidate.current.attempt_number + 1,
-                            spend_ceiling_usd=absolute_spend_ceiling,
+                            spend_ceiling_usd=None,
                         ),
                         now=now,
                         gateway_route_lifecycle=gateway_route_lifecycle,
                         operator_request_id=request.request_id,
                         acquire_idempotency_lock=False,
                         image_liveness=image_liveness,
+                        regrade=regrade,
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
             skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
+            skipped_details[_refusal_text(exc)] += len(source_rows)
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
@@ -1693,8 +1924,9 @@ async def retry_run_group_failures(
             )
             continue
         except RunGroupRefused as exc:
-            logger.info("operator retry skipped source %s: %s", source_job_id, exc)
+            logger.warning("operator retry skipped source %s: %s", source_job_id, exc)
             skipped_reasons[_refusal_code(exc)] += len(source_rows)
+            skipped_details[_refusal_text(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
@@ -1709,6 +1941,7 @@ async def retry_run_group_failures(
         created_count=request.created_count,
         skipped_count=request.skipped_count,
         skipped_reasons=dict(skipped_reasons),
+        skipped_details=dict(skipped_details),
         replayed=False,
         replacement_job_ids=tuple(replacement_job_ids),
     )

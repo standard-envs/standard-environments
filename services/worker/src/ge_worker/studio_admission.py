@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     EndpointModel,
@@ -27,6 +28,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     Resolver,
     _probe_target,
+    owned_alias_facts,
     self_hosted_route_refusal,
 )
 from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
@@ -36,6 +38,7 @@ from ge_core.adapters.studio_control import StudioLoadOptions
 from ge_core.adapters.studio_control import status as fetch_status
 from ge_core.config import Settings
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.models.load_settings import LOAD_SETTINGS, configuration_settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
@@ -241,6 +244,12 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                # Review (admitting on settings an unusable report left stale): a
+                # report is unusable only with a control character in an argument or
+                # over 32,768 characters of them, which takes a hand-built command line.
+                # The stored values stand, as when the server cannot be reached at all.
+                if live.load_settings is not None:
+                    model.load_settings = live.load_settings
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
@@ -263,6 +272,7 @@ def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
         context_length=context_length,
         lanes=model.parallel_slots or 1,
         gguf_variant=model.effective_quantization,
+        settings=model.load_settings,
     )
 
 
@@ -315,6 +325,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
                 JobGatewayRoute.judge_model_quantization,
                 JobGatewayRoute.protocol,
                 JobGatewayRoute.model_context_length,
+                *load_setting_columns(JobGatewayRoute, "model_load_"),
                 *sampling_columns(JobGatewayRoute, "model_sampling_"),
                 *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
             )
@@ -328,8 +339,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         :6
     ]
     context_length = row[6]
+    load_settings = row[7 : 7 + len(LOAD_SETTINGS)]
     # The model's sampling columns, then the judge's, each in registry order.
-    sampling = row[7:]
+    sampling = row[7 + len(LOAD_SETTINGS) :]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -340,10 +352,41 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         model_sampling=sampling_from(sampling[: len(sampling) // 2]),
         judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
         model_context_length=context_length,
+        model_load_settings=load_settings_from(load_settings),
         protocol=protocol,
         require_snapshot_match=True,
         require_live=False,
     )
+
+
+async def _record_held_speed_settings(session: AsyncSession, job_id: UUID) -> None:
+    """Stamp an admitted route with the speed-only settings and lanes its model holds
+    now: the run starts on those, whatever the model held when it was queued."""
+    route = await session.get(JobGatewayRoute, job_id)
+    job = await session.get(JobSubmission, job_id)
+    if route is None or job is None:
+        return
+    # The submitter's own model, read as the frozen-route check reads it.
+    facts = await owned_alias_facts(
+        session,
+        user_id=job.submitted_by or "",
+        aliases=[route.entry_model],
+        require_live=False,
+    )
+    held = facts.get(route.entry_model)
+    if held is None:
+        return
+    speed = {
+        setting.name: held.load_settings[setting.name]
+        for setting in LOAD_SETTINGS
+        if not setting.configuration and setting.name in held.load_settings
+    }
+    route.model_load_settings = {
+        **configuration_settings(route.model_load_settings),
+        **speed,
+    }
+    route.model_parallel_slots = held.parallel_slots
+    await session.flush()
 
 
 async def _studio_load_outcome(
@@ -647,6 +690,8 @@ async def studio_admission_for_tick(
             if refusal is not None:
                 result.load_failures[job_id] = (refusal, False)
                 continue
+        if endpoints:
+            await _record_held_speed_settings(session, job_id)
         config = configs[job_id]
         trial_count = _trial_count(config)
         requested = config.get(LANE_RESERVATION_KEY) or trial_count

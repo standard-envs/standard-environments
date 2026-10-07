@@ -1196,3 +1196,155 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
     recorded = (context.metadata or {})["direct_port_source"]
     assert recorded["harbor_source"] == from_git
     assert recorded["finalized"] is True
+
+
+@pytest.mark.parametrize(
+    ("harness", "env", "kwargs"),
+    [
+        ("claude-code", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}, {}),
+        ("codex", {}, {"config": {"model_auto_compact_token_limit": 115200}}),
+        ("terminus-2", {}, {"proactive_summarization_threshold": 884800}),
+        ("goose", {"GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}, {}),
+        ("vibe", {"VIBE_AUTO_COMPACT_THRESHOLD": "115200"}, {}),
+        ("aider", {"AIDER_MAX_CHAT_HISTORY_TOKENS": "115200"}, {}),
+        ("mimo", {"MIMOCODE_COMPACTION_TRIGGER_RATIO": "0.1152"}, {}),
+        ("copilot-cli", {"COPILOT_BACKGROUND_COMPACTION_THRESHOLD": "0.9"}, {}),
+        ("grok-build", {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"}, {}),
+        (
+            "kimi-cli",
+            {},
+            {
+                "agent_settings": {
+                    "loop_control": {
+                        "compaction_trigger_ratio": 0.99,
+                        "reserved_context_size": 15872,
+                    }
+                }
+            },
+        ),
+        (
+            "kimi-code",
+            {},
+            {
+                "agent_settings": {
+                    "loop_control": {
+                        "compaction_trigger_ratio": 0.99,
+                        "reserved_context_size": 146944,
+                    }
+                }
+            },
+        ),
+        (
+            "hermes",
+            {},
+            {
+                "agent_settings": {
+                    "compression": {"threshold_tokens": 115200, "threshold": 0.95}
+                }
+            },
+        ),
+        ("pi", {}, {"agent_settings": {"compaction": {"reserveTokens": 12800}}}),
+        (
+            "qwen-coder",
+            {},
+            {"agent_settings": {"context": {"autoCompactThreshold": 0.576}}},
+        ),
+        (
+            "deerflow",
+            {},
+            {
+                "agent_settings": {
+                    "summarization": {
+                        "enabled": True,
+                        "trigger": [{"type": "tokens", "value": 115200}],
+                    }
+                }
+            },
+        ),
+        (
+            "openhands-sdk",
+            {},
+            {"agent_settings": {"condenser": {"max_tokens": 115200}}},
+        ),
+    ],
+)
+def test_row_tells_its_agent_when_to_compact(
+    harness: str, env: dict[str, str], kwargs: dict[str, object]
+) -> None:
+    """What each row sends for a 128,000-token model, where N is 115,200: the
+    agent's own compaction setting and nothing else."""
+    setting = provider_support.compaction_setting_for(harness)
+
+    assert setting is not None
+    assert setting.lands(128_000)
+    assert setting.filled(
+        128_000, base_url="https://gw.test/v1", gateway_model="self-hosted/lab/model"
+    ) == (env, kwargs)
+
+
+@pytest.mark.parametrize(
+    "harness", ["opencode", "cline-cli", "mcode", "computer-1", "openclaw"]
+)
+def test_an_agent_whose_only_lever_is_a_context_size_states_no_setting(
+    harness: str,
+) -> None:
+    """No row tells an agent a context size to make it compact: these agents need
+    one, or fix their trigger themselves, so their rows state nothing."""
+    assert provider_support.compaction_setting_for(harness) is None
+
+
+def test_every_agent_settings_row_names_an_adapter_that_takes_them() -> None:
+    """A row that sends `agent_settings` needs a pinned Harbor adapter that merges
+    them into the agent's settings file; any other adapter refuses the argument."""
+    import importlib
+    import inspect
+
+    from harbor.agents.installed.base import BaseInstalledAgent
+
+    sending = {
+        harness: row
+        for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
+        if row.compaction is not None and "agent_settings" in row.compaction.kwargs
+    }
+    assert len(sending) == 7
+    for harness, row in sending.items():
+        adapters = [
+            member
+            for _, member in inspect.getmembers(importlib.import_module(row.module))
+            if inspect.isclass(member)
+            and issubclass(member, BaseInstalledAgent)
+            and member.__module__ == row.module
+        ]
+        assert [adapter.ACCEPTS_AGENT_SETTINGS for adapter in adapters] == [True], (
+            harness
+        )
+
+
+def test_no_compaction_setting_names_a_context_size() -> None:
+    """A model's max context is not a compaction setting, so no row sends one."""
+    context_names = (
+        "CONTEXT_TOKENS",
+        "CONTEXT_LIMIT",
+        "CONTEXT_SIZE",
+        "context_window",
+    )
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        if row.compaction is None:
+            continue
+        sent = json.dumps([row.compaction.env, row.compaction.kwargs])
+        assert not any(name in sent for name in context_names), harness
+        assert "max_input_tokens" not in sent and "limit" not in sent.replace(
+            "token_limit", ""
+        ), harness
+
+
+def test_no_compaction_setting_collides_with_its_rows_channel() -> None:
+    """An entry's own values are applied after the shared channel's, so a shared
+    name would silently replace the route; every row with a setting has a route."""
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        if row.compaction is None:
+            continue
+        channel = provider_support.gateway_channel_for(harness)
+        route_env = {channel.api_key_env, channel.base_url_env, *channel.extra_env}
+        assert not set(row.compaction.env) & route_env, harness
+        assert not set(row.compaction.kwargs) & set(channel.agent_kwargs), harness

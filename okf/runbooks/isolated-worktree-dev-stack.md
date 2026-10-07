@@ -11,12 +11,12 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-10-06T23:49:26Z"
+timestamp: "2026-10-07T17:08:00Z"
 verified:
-  by: "claude/onboarding-docs"
-  at: "2026-10-06T23:49:26Z"
-  details: "Developer onboarding recovered from PR 604 (2026-10-06): the mode list gains Developer mode and calls the isolated block one for experiments, as the template now does; the authentication section names the two registered web ports. PR 604's shortening of this runbook to four sections was not taken. Earlier: OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
-  method: "Developer onboarding recovered from PR 604 (2026-10-06): read the mode list and the authentication section against .env.local.example's three blocks, CONTRIBUTING.md and local-workos-setup.md (callbacks registered for ports 3000 and 3028). Sections 1 to 13 were not re-read. Earlier: OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
+  by: "claude/dev-identity-per-port"
+  at: "2026-10-07T17:08:00Z"
+  details: "Dev identity per port (2026-10-07): section 3 says the bridge cookie is named ge-dev-user-<port>, that the old shared cookie is ignored, and what a port with no cookie acts as. Earlier: Developer onboarding recovered from PR 604 (2026-10-06): the mode list gains Developer mode and calls the isolated block one for experiments, as the template now does; the authentication section names the two registered web ports. PR 604's shortening of this runbook to four sections was not taken. Earlier: OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
+  method: "Dev identity per port (2026-10-07): read section 3 against devUserCookieName and writeDevUserCookie in web/src/lib/identity-store.ts and the dev branch of web/src/app/api/ge/[...path]/route.ts; the rest of the note was not re-read. Earlier: Developer onboarding recovered from PR 604 (2026-10-06): read the mode list and the authentication section against .env.local.example's three blocks, CONTRIBUTING.md and local-workos-setup.md (callbacks registered for ports 3000 and 3028). Sections 1 to 13 were not re-read. Earlier: OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 
@@ -111,6 +111,12 @@ same-origin, but no client code uses it today.
 
 The web stores the chosen dev identity in `localStorage` under
 `ge.dev-identity`, keyed by origin. A fresh origin starts as `dev-contributor`.
+The `/api/ge` bridge reads it from a cookie, and a browser shares cookies across
+the ports of one host, so the cookie is named by port: `ge-dev-user-<port>`
+(`devUserCookieName` in `web/src/lib/identity-store.ts`). A worktree web on
+`localhost:3030` therefore no longer changes who the main stack on
+`localhost:3000` acts as. The bridge ignores the old shared `ge-dev-user` cookie;
+a port with no cookie of its own acts as `dev-contributor` until the switcher is used.
 Credentials in `user_credentials` belong to a `user_id`, normally `dev-admin`,
 and the API filters `/settings/credentials` by the `X-Dev-User` header. So a
 new port shows zero credentials until the header identity switcher is flipped

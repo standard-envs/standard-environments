@@ -61,6 +61,7 @@ from ge_core.credentials.oauth_refresh import (
     refresh_codex_auth_json,
 )
 from ge_core.harbor.provider_support import credentialless_harnesses
+from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -155,6 +156,32 @@ async def lock_credential_admission_scope(
     )
 
 
+async def _validate_compute_credential(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    *,
+    http: httpx.AsyncClient | None,
+) -> None:
+    """Ask the compute provider whether this credential signs in: a rejection
+    is unusable, and anything short of an accepted answer is unavailable."""
+    async with contextlib.AsyncExitStack() as stack:
+        client = (
+            http
+            if http is not None
+            else await stack.enter_async_context(httpx.AsyncClient())
+        )
+        result = await probe_credential(provider, kind, secret, http=client)
+    if result is not None and result.verdict is ProbeVerdict.ACCEPTED:
+        return
+    name = provider_display_name(provider)
+    if result is not None and result.verdict is ProbeVerdict.REJECTED:
+        raise CredentialUnusable(f"{name} rejected this token")
+    raise CredentialValidationUnavailable(
+        f"{name} validation is temporarily unavailable"
+    )
+
+
 async def validate_credential_material(
     provider: CredentialProvider,
     kind: CredentialKind,
@@ -165,6 +192,16 @@ async def validate_credential_material(
 ) -> None:
     """Require a positive live verdict where registration mandates a probe:
     every gateway-only key lists its row's live catalog first (460)."""
+    # Reviewed (PR 763): the save route looks up duplicates before taking the
+    # per-user probe slot for every probed provider; that order predates compute
+    # credentials and only a signed-in user flooding their own saves reaches it.
+    # Reordering admission or rate-limiting saves is the owner's decision.
+    compute_kinds = compute_credential_kinds(provider)
+    if compute_kinds:
+        # A kind outside the row is left to registration's own shape refusal.
+        if kind in compute_kinds:
+            await _validate_compute_credential(provider, kind, secret, http=http)
+        return
     row = litellm_byok_provider(provider)
     adapter = http_catalog_adapter(row) if row is not None else None
     if row is None or adapter is None or kind is not CredentialKind.API_KEY:
@@ -405,6 +442,26 @@ def credential_health(
     )
 
 
+def _starts_machines(credential: UserCredential) -> bool:
+    """Whether this row is a compute credential, which no agent or judge role
+    may be given: `env_for` has no path for it."""
+    return bool(compute_credential_kinds(credential.provider))
+
+
+async def _assert_live(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """Ownership and health only, from the row: all that designating a default
+    needs, so a compute credential passes."""
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    health = credential_health(credential)
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
+    return credential
+
+
 async def assert_usable_for_run(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
@@ -421,12 +478,14 @@ async def assert_usable_for_run(
     on the rare one is the right split; refusing late on all three is what
     makes a contributor discover a typo twenty minutes into a run.
     """
-    credential = await read_credential(
+    credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
-    health = credential_health(credential)
-    if health not in RUNNABLE_HEALTH:
-        raise CredentialUnusable(unusable_reason(credential, health))
+    if _starts_machines(credential):
+        raise CredentialUnusable(
+            f"credential {credential.label!r} is a compute credential: it starts "
+            "a run's machines and cannot run an agent or judge"
+        )
     return credential
 
 
@@ -1110,6 +1169,7 @@ async def select_credentials_for_job(
         credential
         for credential in await list_credentials(session, user_id=user_id)
         if credential_health(credential) in RUNNABLE_HEALTH
+        and not _starts_machines(credential)
     ]
     if not live:
         return selected
@@ -1183,9 +1243,10 @@ async def candidate_credentials_for_agent(
     """This user's stored credentials that could authenticate one agent; reuses
     `select_credentials_for_job`'s own requirement lookup (one registry)."""
     if agent in SPENDLESS_AGENTS:
-        return None, await list_credentials(
+        stored = await list_credentials(
             session, user_id=user_id, include_revoked=include_revoked
         )
+        return None, [c for c in stored if not _starts_machines(c)]
     requirement = credential_requirements_for_agents([agent])[0]
     if requirement is None:
         return None, []
@@ -1480,7 +1541,7 @@ async def set_default_credential(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
     """Designate one runnable default for this credential's exact path."""
-    credential = await assert_usable_for_run(
+    credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
     path_rows = list(

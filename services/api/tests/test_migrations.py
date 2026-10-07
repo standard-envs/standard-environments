@@ -246,10 +246,10 @@ def test_operator_retry_limit_downgrade_grandfathers_large_authority(
                 sa.text(
                     "INSERT INTO run_group_operator_retry_requests "
                     "(request_id, group_id, submitted_by, idempotency_key, "
-                    "request_digest, max_replacements, spend_ceiling_usd, "
+                    "request_digest, max_replacements, "
                     "affected_count, created_count, skipped_count) VALUES "
                     "(:request_id, :group_id, :user_id, :key, :request_digest, "
-                    "256, 1.00, 0, 0, 0)"
+                    "256, 0, 0, 0)"
                 ),
                 {
                     "request_id": request_id,
@@ -263,17 +263,15 @@ def test_operator_retry_limit_downgrade_grandfathers_large_authority(
         command.downgrade(config, "154g1a2b3c4d")
 
         with engine.connect() as connection:
-            assert (
-                connection.execute(
-                    sa.text(
-                        "SELECT max_replacements "
-                        "FROM run_group_operator_retry_requests "
-                        "WHERE request_id = :request_id"
-                    ),
-                    {"request_id": request_id},
-                ).scalar_one()
-                == 256
-            )
+            # The request was stored with no ceiling; the restored column reads 0.
+            assert connection.execute(
+                sa.text(
+                    "SELECT max_replacements, spend_ceiling_usd "
+                    "FROM run_group_operator_retry_requests "
+                    "WHERE request_id = :request_id"
+                ),
+                {"request_id": request_id},
+            ).one() == (256, 0)
             with pytest.raises(sa.exc.IntegrityError):
                 connection.execute(
                     sa.text(
@@ -399,10 +397,10 @@ def test_capacity_unavailable_downgrade_discards_the_authorized_reason_row(
                 sa.text(
                     "INSERT INTO run_group_operator_retry_requests "
                     "(request_id, group_id, submitted_by, idempotency_key, "
-                    "request_digest, max_replacements, spend_ceiling_usd, "
+                    "request_digest, max_replacements, "
                     "affected_count, created_count, skipped_count) VALUES "
                     "(:request_id, :group_id, :user_id, :key, :request_digest, "
-                    "256, 1.00, 0, 0, 0)"
+                    "256, 0, 0, 0)"
                 ),
                 {
                     "request_id": request_id,
@@ -3447,8 +3445,9 @@ def test_complete_legacy_group_backfills_slots_and_initial_jobs(
                     "source_job_id, reason_code, next_attempt_at, max_retries, "
                     "spend_ceiling_usd, replacement_attempt_number, "
                     "replacement_job_id) VALUES "
+                    # No ceiling, as an operator's request stores it at head.
                     "(:request, :slot, :group, :task, :user, 'lossy-guard', "
-                    ":digest, 0, :job, 'worker_lease_loss', now(), 2, 1, "
+                    ":digest, 0, :job, 'worker_lease_loss', now(), 2, NULL, "
                     "1, :replacement)"
                 ),
                 {
@@ -5261,3 +5260,117 @@ def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
             command.upgrade(config, "head")
         finally:
             engine.dispose()
+
+
+def test_operator_retry_ceiling_is_dropped_and_the_downgrade_restores_it(database_url):
+    """An operator request stores no ceiling and a per-slot one may hold none; the
+    downgrade puts both columns back as they were."""
+    with temporary_migrated_database(
+        database_url, purpose="operator-retry-ceiling"
+    ) as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+
+        def nullable(table: str) -> bool | None:
+            """Whether the table's ceiling column is nullable; None when it has none."""
+            with engine.connect() as connection:
+                columns = sa.inspect(connection).get_columns(table)
+            found = [c["nullable"] for c in columns if c["name"] == "spend_ceiling_usd"]
+            return found[0] if found else None
+
+        try:
+            assert nullable("run_group_operator_retry_requests") is None
+            assert nullable("run_group_attempt_retry_requests") is True
+            command.downgrade(config, "f3b8a6d1c047")
+            assert nullable("run_group_operator_retry_requests") is False
+            assert nullable("run_group_attempt_retry_requests") is False
+            command.upgrade(config, "head")
+            assert nullable("run_group_operator_retry_requests") is None
+        finally:
+            engine.dispose()
+
+
+def test_profile_migration_keeps_fixture_labels_and_clears_signed_in_ones(
+    downgrade_refusal_database: str,
+) -> None:
+    """A label survives on an account with no identity and is cleared on one with."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    fixture, signed_in = f"fixture-{uuid4()}", f"signed-in-{uuid4()}"
+    try:
+        command.downgrade(config, "f8b52d0a3c69")
+        with engine.begin() as connection:
+            for user_id in (fixture, signed_in):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role, display_name) "
+                        "VALUES (:user, 'admin', 'Dev Admin')"
+                    ),
+                    {"user": user_id},
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO identities (provider, subject, user_id) "
+                    "VALUES ('oidc:test', :subject, :user)"
+                ),
+                {"subject": f"user_{uuid4().hex}", "user": signed_in},
+            )
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            rows = {
+                user_id: label
+                for user_id, label in connection.execute(
+                    sa.text(
+                        "SELECT user_id, display_name FROM users "
+                        "WHERE user_id IN (:fixture, :signed_in) "
+                        "AND first_name IS NULL AND last_name IS NULL "
+                        "AND github_username IS NULL AND linkedin_url IS NULL "
+                        "AND website_url IS NULL"
+                    ),
+                    {"fixture": fixture, "signed_in": signed_in},
+                )
+            }
+        assert rows == {fixture: "Dev Admin", signed_in: None}
+    finally:
+        engine.dispose()
+
+
+def test_profile_migration_lets_two_accounts_hold_one_email_and_reverses(
+    downgrade_refusal_database: str,
+) -> None:
+    """Head has no email uniqueness; the downgrade clears shared emails first."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    shared, alone = f"shared-{uuid4()}@example.com", f"alone-{uuid4()}@example.com"
+    users = {f"first-{uuid4()}": shared, f"second-{uuid4()}": shared}
+    users[f"third-{uuid4()}"] = alone
+    try:
+        with engine.begin() as connection:
+            for user_id, email in users.items():
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role, email) "
+                        "VALUES (:user, 'contributor', :email)"
+                    ),
+                    {"user": user_id, "email": email},
+                )
+        command.downgrade(config, "f8b52d0a3c69")
+        with engine.connect() as connection:
+            emails = sorted(
+                str(email)
+                for (email,) in connection.execute(
+                    sa.text("SELECT email FROM users WHERE user_id = ANY(:users)"),
+                    {"users": list(users)},
+                )
+                if email is not None
+            )
+            constraints = sa.inspect(connection).get_unique_constraints("users")
+        assert emails == [alone]
+        assert ["email"] in [item["column_names"] for item in constraints]
+        command.upgrade(config, "head")
+    finally:
+        engine.dispose()

@@ -475,6 +475,37 @@ def test_gateway_runtime_round_trips_as_one_typed_secret(
     assert canary not in repr(payload)
 
 
+def test_secret_payload_round_trips_the_context_length() -> None:
+    """The window the worker set on the runtime reaches the runner unchanged."""
+    encoded = SecretPayload(
+        gateway_runtime=GatewayRuntime(
+            key="gateway-secret-canary",
+            base_url="https://gateway.example",
+            context_length=128_000,
+        )
+    ).model_dump_json()
+
+    payload = SecretPayload.model_validate_json(encoded)
+
+    assert payload.gateway_runtime is not None
+    assert payload.gateway_runtime.context_length == 128_000
+
+
+def test_secret_payload_from_before_the_field_still_loads() -> None:
+    """The JSON `GcpBatchRunner` wrote before the runtime carried a context length."""
+    encoded = (
+        '{"credential":null,"judge_credential":null,"litellm_key":null,'
+        '"gateway_runtime":{"key":"gateway-secret-canary",'
+        '"base_url":"https://gateway.example","protocol":"openai_compatible"}}'
+    )
+
+    payload = SecretPayload.model_validate_json(encoded)
+
+    assert payload.gateway_runtime is not None
+    assert payload.gateway_runtime.context_length is None
+    assert payload.gateway_runtime.as_env()["OPENAI_API_KEY"] == "gateway-secret-canary"
+
+
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 async def test_stop_event_cancels_a_running_phase(
     tmp_path: Path, monkeypatch, cleanup_fails

@@ -261,6 +261,9 @@ class GatewayRuntime:
     key: str
     base_url: str
     protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
+    #: The run's frozen context window when its agents are told to compact
+    #: against it; None sends no compaction setting.
+    context_length: int | None = None
 
     def __post_init__(self) -> None:
         if not self.key or not self.base_url:
