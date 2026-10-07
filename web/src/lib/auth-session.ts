@@ -43,7 +43,8 @@ export async function verifiedIdentity(session: WorkosSession): Promise<Identity
   const principal = principalSchema.parse(await response.json());
   return {
     userId: principal.user_id, role: principal.role,
-    displayName: principal.display_name ?? ([session.user.firstName, session.user.lastName].filter(Boolean).join(" ") || session.user.email || "Your account"),
+    // Empty until the user saves a profile name; the WorkOS session's names are not used.
+    displayName: principal.display_name ?? "",
     canReview: principal.capabilities.includes("can_review"),
   };
 }

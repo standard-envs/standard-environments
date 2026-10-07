@@ -3,13 +3,13 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-10-06T03:51:19Z"
+timestamp: "2026-10-07T16:35:48Z"
 tags: [workos, identity, security, migrations]
 verified:
-  by: "claude/self-hosted-reasoning"
-  at: "2026-10-06T20:36:46Z"
-  details: "Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; schema_revision.py moved to head e7a41c9d2b58, which adds reasoning columns to endpoint_models and job_gateway_routes only. Earlier: Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): no runbook text changes. Earlier: Runner policy schema (2026-10-03): readiness head advances to b95e8a0c7d21 after c81a9e20f601 for durable runner preparation and deployment/environment selection. Scope is this schema follow-up. Earlier: OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
-  method: "Attestation only (self-hosted reasoning, 2026-10-06): searched the note for the previous head id and for either table; it names none. The body was not otherwise re-read. Earlier: Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): schema_revision.ALEMBIC_HEAD moved from 2ea34cde8901 to b980fe205c1b, a merge of two heads with no schema operations; the 2026-10-03 section names an earlier head as history and no identity table or reconciliation claim moves. Earlier: Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
+  by: "claude/user-profile-attribution"
+  at: "2026-10-07T16:35:48Z"
+  details: "User profiles (2026-10-07): the key paragraph names the profile email lookup as a third reader of WORKOS_API_KEY, and a new paragraph records migration b7d3f9a1c6e2 (profile columns, uq_users_email dropped, display_name cleared on accounts with an identity). Earlier: Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; schema_revision.py moved to head e7a41c9d2b58, which adds reasoning columns to endpoint_models and job_gateway_routes only. Earlier: Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): no runbook text changes. Earlier: Runner policy schema (2026-10-03): readiness head advances to b95e8a0c7d21 after c81a9e20f601 for durable runner preparation and deployment/environment selection. Scope is this schema follow-up. Earlier: OKF sweep (2026-10-02): The opening scope paragraph and the reconciliation paragraph now say the deletion sync runs on the main VM as identity-sync, and that WORKOS_API_KEY is also read by the API for invitations."
+  method: "User profiles (2026-10-07): read both passages against services/workos_users.py, deps.get_workos_users, tables/identity.User and migration 20261007_user_profile_columns.py; identity_lifecycle.py is unchanged. The rest of the note was not re-read. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): searched the note for the previous head id and for either table; it names none. The body was not otherwise re-read. Earlier: Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): schema_revision.ALEMBIC_HEAD moved from 2ea34cde8901 to b980fe205c1b, a merge of two heads with no schema operations; the 2026-10-03 section names an earlier head as history and no identity table or reconciliation claim moves. Earlier: Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -63,7 +63,8 @@ The command reads `WORKOS_API_KEY`, the existing GE API database settings, and
 `GE_IDENTITY__OIDC_ISSUER` / `GE_IDENTITY__WORKOS_CLIENT_ID`. Supply these through the
 operator's managed environment. It never accepts an event payload from the caller.
 Use a separate reconciliation workload identity. The key stays server-side: the
-reconcile workload and the API's People invitations read `WORKOS_API_KEY`
+reconcile workload, the API's People invitations and its profile email lookup
+(`services/workos_users.py`, 2026-10-07) read `WORKOS_API_KEY`
 (`ApiSettings.workos_api_key`), and no browser request carries it. The main VM runs the
 scheduled reconcile as its `identity-sync` service; People marks it stale after three
 missed intervals, but `infra/` configures no alert on poll failures or lag. Initial backfill
@@ -88,6 +89,14 @@ Apply schema before new API/worker code. Downgrade refuses to erase existing tom
 Retain tombstones during rollback; rolling back enforcement requires a separate security
 review. This does not proactively revoke gateway keys, stop current compute, or invalidate
 an already-open resource stream; those remain PR04/PR14 work.
+
+Migration `b7d3f9a1c6e2` (2026-10-07) adds the profile columns to `users`, drops
+`uq_users_email`, and clears `display_name` on every account that has an `identities`
+row, so a mapped fixture label such as "Dev Admin" is not shown as a person's name.
+The email is a display fact read from WorkOS, never a key: nothing matches accounts by
+it. The downgrade clears only the emails two accounts share before it restores the
+constraint. Profile events are still not consumed, so a changed WorkOS email is not
+re-read ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 Migration 212 only advances the schema head after migration 456 and adds a partial
 recent-run index for bounded task-result reads. It changes no WorkOS subject, user

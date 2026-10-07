@@ -31,6 +31,19 @@ export function capabilitiesFor(identity: Identity): ModuleCapabilities {
   };
 }
 
+/** The word each role is shown as, one row each; a role is never shown as a person's name. */
+const ROLE_LABELS: Readonly<Record<Role, string>> = {
+  contributor: "contributor",
+  lab: "lab",
+  dev: "dev",
+  admin: "admin",
+};
+
+/** The label every screen prints for a role. */
+export function roleLabel(role: Role): string {
+  return ROLE_LABELS[role];
+}
+
 /** Supply server-verified metadata without exposing session tokens. */
 export function IdentityProvider({ children, initialIdentity }: { children: ReactNode; initialIdentity?: Identity }) {
   return <VerifiedIdentity.Provider value={initialIdentity ?? null}>{children}</VerifiedIdentity.Provider>;

@@ -107,12 +107,19 @@ export const MAX_RUN_PAGE = 200;
 /* Reconciled against the landed RunRead (integration, 2026-08-27): the API
    serves task_org / dataset_id+dataset_name / agents[] / models[] /
    best_reward; this seam folds them onto the page-facing Run shape. */
+/** Studio load settings by the API's names: text, or an argument list. */
+const loadSettingsWireSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.array(z.string())]),
+);
+
 export const evaluationConfigurationWireSchema = z.object({
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   model_provider: z.string(),
   model_name: z.string(),
   model_quantization: z.string().nullable().default(null),
   model_parameters: z.record(z.string(), z.number()).nullable().default(null),
+  model_load_settings: loadSettingsWireSchema.nullable().default(null),
   harness: z.string(),
   harness_version: z.string(),
   reasoning_effort: z.string(),
@@ -140,6 +147,8 @@ const runWireSchema = z.object({
     .record(z.string(), z.union([z.number(), z.string()]))
     .nullable()
     .default(null),
+  model_load_settings: loadSettingsWireSchema.default({}),
+  model_parallel_slots: z.number().int().positive().nullable().default(null),
   model_reasoning: z
     .object({
       supports: z.boolean().nullable().default(null),
@@ -220,6 +229,9 @@ export interface Run {
   readonly modelReasoning?: SelfHostedReasoning;
   /** A self-hosted run's sampling, frozen at submission; absent is the server default. */
   readonly modelSampling?: Readonly<Record<string, number | string>>;
+  /** A Studio run's load settings and lanes, frozen at submission. */
+  readonly modelLoadSettings?: LoadSettings;
+  readonly modelParallelSlots?: number;
   /** Set when the run continued until budget; absent is a single-turn run. */
   readonly continuation?: {
     readonly applied: readonly string[];
@@ -255,6 +267,9 @@ export interface SelfHostedReasoning {
   readonly defaultEffort: string | null;
 }
 
+/** Studio load settings by the API's names: text, or an argument list. */
+export type LoadSettings = Readonly<Record<string, string | readonly string[]>>;
+
 export interface EvaluationConfiguration {
   readonly digest: string;
   readonly modelProvider: string;
@@ -262,6 +277,8 @@ export interface EvaluationConfiguration {
   readonly modelQuantization: string | null;
   /** A self-hosted model's frozen sampling and context window, by name. */
   readonly modelParameters?: Readonly<Record<string, number>> | null;
+  /** A Studio model's KV cache type and extra arguments, when its load set either. */
+  readonly modelLoadSettings?: LoadSettings | null;
   readonly harness: string;
   readonly harnessVersion: string;
   readonly reasoningEffort: string;
@@ -283,6 +300,7 @@ export function evaluationConfigurationFromWire(
     modelName: wire.model_name,
     modelQuantization: wire.model_quantization,
     modelParameters: wire.model_parameters,
+    modelLoadSettings: wire.model_load_settings,
     harness: wire.harness,
     harnessVersion: wire.harness_version,
     reasoningEffort: wire.reasoning_effort,
@@ -411,6 +429,11 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     reasoningEfforts: wire.reasoning_efforts,
     modelQuantization: wire.model_quantization ?? undefined,
     modelSampling: wire.model_sampling ?? undefined,
+    modelLoadSettings:
+      Object.keys(wire.model_load_settings).length > 0
+        ? wire.model_load_settings
+        : undefined,
+    modelParallelSlots: wire.model_parallel_slots ?? undefined,
     modelReasoning: wire.model_reasoning
       ? {
           supports: wire.model_reasoning.supports,

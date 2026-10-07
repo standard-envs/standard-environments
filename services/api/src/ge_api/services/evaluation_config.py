@@ -36,6 +36,7 @@ from ge_core.models.job_env import (
     judge_provider_for_selector,
     safe_job_env_selectors,
 )
+from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
 from ge_core.models.model_shapes import (
@@ -501,7 +502,7 @@ def _without_fixed_gateway_kwargs(
 
 
 def _compaction_context_length(
-    parameters: Mapping[str, float | int | str] | None,
+    parameters: Mapping[str, float | int | str | list[str]] | None,
 ) -> int | None:
     """The context length a route told its agents to compact against, or None."""
     length = (parameters or {}).get("context_length")
@@ -801,7 +802,7 @@ def evaluation_config(
     resolved_model_name: str | None = None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
-    model_parameters: Mapping[str, float | int | str] | None = None,
+    model_parameters: Mapping[str, float | int | str | list[str]] | None = None,
     compaction_settings: Mapping[str, Any] | None = None,
     self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
@@ -869,6 +870,12 @@ def evaluation_config(
         # The route states it for the job; the record states it per agent.
         frozen.pop("compact_at", None)
     frozen_reasoning = _text(frozen.pop(REASONING, None))
+    # The load settings that define a round move out too, into a key of their own.
+    load_settings = {
+        setting.name: frozen.pop(setting.name)
+        for setting in LOAD_SETTINGS
+        if setting.configuration and setting.name in frozen
+    }
     effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {
         name: value
@@ -962,6 +969,9 @@ def evaluation_config(
     if frozen:
         # Absent when none was frozen, so a hosted run's digest does not move.
         document["model_parameters"] = dict(sorted(frozen.items()))
+    if load_settings:
+        # Absent when neither was set, so a run without them keeps its digest.
+        document["model_load_settings"] = load_settings
     try:
         encoded = json.dumps(
             document,

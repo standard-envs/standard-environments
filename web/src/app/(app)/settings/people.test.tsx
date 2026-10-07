@@ -13,14 +13,19 @@ function response(payload: unknown, status = 200): Response {
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
+const NO_LINKS = { github_username: null, linkedin_url: null, website_url: null };
+// A WorkOS sign-in's account before its user saves a profile or opens the Profile section.
+const NEW_ACCOUNT = "7b1c2f6e-0000-4000-8000-000000000001";
+
 // `PeopleRead` as routers/people.py serializes it.
 function peopleBody(deletionSync: unknown = null) {
   return {
     people: [
-      { user_id: "user_owner", display_name: "Owner", email: "owner@example.com", role: "admin", is_active: true, created_at: minutesAgo(9000) },
-      { user_id: "user_amy", display_name: "Amy", email: "amy@example.com", role: "contributor", is_active: true, created_at: minutesAgo(120) },
-      { user_id: "user_ben", display_name: "Ben", email: "ben@example.com", role: "dev", is_active: true, created_at: minutesAgo(60) },
-      { user_id: "user_lab", display_name: "Lab", email: null, role: "lab", is_active: true, created_at: minutesAgo(30) },
+      { ...NO_LINKS, user_id: "user_owner", display_name: "Owner", email: "owner@example.com", role: "admin", is_active: true, created_at: minutesAgo(9000) },
+      { user_id: "user_amy", display_name: "Amy", email: "amy@example.com", github_username: "amy", linkedin_url: "https://www.linkedin.com/in/amy", website_url: "https://amy.example", role: "contributor", is_active: true, created_at: minutesAgo(120) },
+      { ...NO_LINKS, user_id: "user_ben", display_name: "Ben", email: "ben@example.com", role: "dev", is_active: true, created_at: minutesAgo(60) },
+      { ...NO_LINKS, user_id: "user_lab", display_name: "Lab", email: null, role: "lab", is_active: true, created_at: minutesAgo(30) },
+      { ...NO_LINKS, user_id: NEW_ACCOUNT, display_name: null, email: null, role: "lab", is_active: true, created_at: minutesAgo(5) },
     ],
     deletion_sync: deletionSync,
   };
@@ -58,6 +63,7 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><People /></QueryClientProvider>);
+  return client;
 }
 
 const row = (name: string) => screen.getByRole("cell", { name: new RegExp(name) }).closest("tr")!;
@@ -73,8 +79,35 @@ describe("People", () => {
     expect(within(row("Amy")).getByRole("button", { name: "Make dev" })).toBeInTheDocument();
     expect(within(row("Ben")).getByRole("button", { name: "Remove dev" })).toBeInTheDocument();
     expect(within(row("Owner")).queryByRole("button")).toBeNull();
-    expect(within(row("Owner")).getByText("owner")).toBeInTheDocument();
+    expect(within(row("Owner")).getByText("admin")).toBeInTheDocument();
     expect(within(row("Lab")).queryByRole("button")).toBeNull();
+  });
+
+  it("shows Unnamed and no email, never the account id, for an account with neither", async () => {
+    serve(base());
+    mount();
+
+    const unnamed = (await screen.findByText("Unnamed")).closest("tr")!;
+    expect(within(unnamed).getByText("no email")).toBeInTheDocument();
+    expect(within(row("Lab")).getByText("no email")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "People" });
+    expect(table).not.toHaveTextContent(NEW_ACCOUNT);
+    expect(table).not.toHaveTextContent("user_lab");
+  });
+
+  it("links each account's GitHub, LinkedIn and website", async () => {
+    serve(base());
+    mount();
+
+    await screen.findByText("Amy");
+    const links = within(row("Amy")).getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["GitHub", "https://github.com/amy"],
+      ["LinkedIn", "https://www.linkedin.com/in/amy"],
+      ["Website", "https://amy.example"],
+    ]);
+    for (const link of links) expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(row("Ben")).queryByRole("link")).toBeNull();
   });
 
   it("grants dev through the role route and reloads the list", async () => {
@@ -91,6 +124,19 @@ describe("People", () => {
     expect(put[0]).toBe(apiUrl("/admin/people/user_amy/role"));
     expect(put[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ role: "dev" }) });
     await vi.waitFor(() => expect(reads).toBe(2));
+  });
+
+  it("marks cached role labels stale after a role change", async () => {
+    serve(base({
+      "PUT /user_amy/role": () => response({ ...peopleBody().people[1], role: "dev" }),
+    }));
+    const client = mount();
+    const names = ["person-names", "user_amy"];
+    client.setQueryData(names, new Map());
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Make dev" }));
+
+    await vi.waitFor(() => expect(client.getQueryState(names)?.isInvalidated).toBe(true));
   });
 
   it("shows the server's refusal", async () => {

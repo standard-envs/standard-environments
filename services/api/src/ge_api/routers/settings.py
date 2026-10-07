@@ -36,7 +36,15 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import User, UserCredential
-from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalogs
+from ge_api.deps import (
+    Admin,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+    UserLookup,
+)
+from ge_api.profile_schemas import ProfileRead, ProfileWrite
 from ge_api.schemas import (
     AgentCatalogModelRead,
     CatalogRefreshRead,
@@ -69,7 +77,14 @@ from ge_api.services.credentials import (
     validate_credential_material,
 )
 from ge_api.services.model_catalogs import credential_models_catalog
+from ge_api.services.profile import (
+    read_profile,
+    save_profile,
+    store_email,
+    workos_subject,
+)
 from ge_api.services.user_cli_models import request_relisting
+from ge_api.services.workos_users import WorkOSUsersUnavailable
 from ge_core.adapters.factory import Services
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
@@ -719,3 +734,74 @@ async def write_spend_limit(
         .values(max_spend_per_run_usd=body.max_spend_per_run_usd)
     )
     return body
+
+
+def _own_profile(row: User | None) -> ProfileRead:
+    """The caller's profile, or 404 when the caller has no account row."""
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="this account has no profile"
+        )
+    return ProfileRead.model_validate(row)
+
+
+@router.get(
+    "/profile",
+    response_model=ProfileRead,
+    summary="Your own profile",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def read_own_profile(principal: CurrentUser, session: DbSession) -> ProfileRead:
+    """A database read only: the shell calls this on every page."""
+    return _own_profile(await read_profile(session, principal.user_id))
+
+
+@router.put(
+    "/profile",
+    response_model=ProfileRead,
+    summary="Replace your own profile",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def write_own_profile(
+    principal: CurrentUser, session: DbSession, body: ProfileWrite
+) -> ProfileRead:
+    """The caller's own row only; the email and the display name are not accepted."""
+    return _own_profile(await save_profile(session, principal.user_id, body))
+
+
+@router.post(
+    "/profile/email-sync",
+    response_model=ProfileRead,
+    summary="Fill your sign-in email from WorkOS when it is not stored yet",
+    responses={404: {"description": "The caller has no account row"}},
+)
+async def sync_own_profile_email(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    lookup: UserLookup,
+) -> ProfileRead:
+    """One WorkOS lookup for an account with no email; a failure leaves it empty."""
+    profile = _own_profile(await read_profile(session, principal.user_id))
+    if profile.email is not None or lookup is None:
+        return profile
+    subject = await workos_subject(
+        session, services.settings.identity, principal.user_id
+    )
+    if subject is None:
+        return profile
+    # Ends the transaction, so no database connection is held while WorkOS answers.
+    await session.commit()
+    # Code review, 2026-10-07: no throttle or single-flight. Only an invited, signed-in
+    # member reaches this, the web calls it once per Profile visit, and the first
+    # success stores the email and ends it; a fan-out takes hand-made requests. More
+    # hardening is the owner's call.
+    try:
+        email = await lookup.email(subject)
+    except WorkOSUsersUnavailable:
+        logger.warning("profile email sync: WorkOS lookup unavailable")
+        email = None
+    if email is not None:
+        await store_email(session, principal.user_id, email)
+    # Read again either way: the user may have saved the profile during the lookup.
+    return _own_profile(await read_profile(session, principal.user_id))
