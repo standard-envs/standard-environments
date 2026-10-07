@@ -39,6 +39,25 @@ function outputAnchor(archive: string | null, member: string): string {
   );
 }
 
+/** Each output's anchor by `outputKey`; a name whose anchor an earlier output already
+ *  took gets `.2`, `.3` in list order, a suffix no sanitised anchor can contain. */
+function outputAnchors(items: readonly SelectedOutput[]): Map<string, string> {
+  const taken = new Map<string, number>();
+  const anchors = new Map<string, string>();
+  for (const { archive, member } of items) {
+    const base = outputAnchor(archive, member.name);
+    const count = (taken.get(base) ?? 0) + 1;
+    taken.set(base, count);
+    anchors.set(outputKey(archive, member.name), count === 1 ? base : `${base}.${count}`);
+  }
+  return anchors;
+}
+
+/** One output's identity, as the list keys it. */
+function outputKey(archive: string | null, member: string): string {
+  return `${archive ?? "direct"}:${member}`;
+}
+
 function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] {
   const items = (rows ?? []).flatMap<SelectedOutput>((row) => {
     if (row.kind === "output-archive") {
@@ -76,12 +95,13 @@ export function resolveOutputHref(
   }
   const relative =
     href.replace(/^\/+/, "").replace(/^\.\//, "").split(/[?#]/, 1)[0] ?? href;
-  const matches = outputItems(rows).filter(
+  const items = outputItems(rows);
+  const matches = items.filter(
     ({ member }) =>
       member.name === relative || member.name.endsWith(`/${relative}`),
   );
   return matches.length === 1
-    ? `#${outputAnchor(matches[0]!.archive, matches[0]!.member.name)}`
+    ? `#${outputAnchors(items).get(outputKey(matches[0]!.archive, matches[0]!.member.name))}`
     : href;
 }
 
@@ -161,6 +181,7 @@ export function TrialOutputs({
   rows: readonly TrialTrace[] | undefined;
 }) {
   const items = useMemo(() => outputItems(rows), [rows]);
+  const anchors = useMemo(() => outputAnchors(items), [items]);
   const [open, setOpen] = useState<SelectedOutput | null>(null);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
@@ -169,7 +190,7 @@ export function TrialOutputs({
       const linked = items.find(
         ({ archive, member }) =>
           readableOutput(member.mediaType) &&
-          outputAnchor(archive, member.name) === target,
+          anchors.get(outputKey(archive, member.name)) === target,
       );
       if (linked) {
         setOpen(linked);
@@ -178,16 +199,16 @@ export function TrialOutputs({
     openLinkedOutput();
     window.addEventListener("hashchange", openLinkedOutput);
     return () => window.removeEventListener("hashchange", openLinkedOutput);
-  }, [items]);
+  }, [items, anchors]);
   useEffect(() => {
     if (!open) return;
     const frame = window.requestAnimationFrame(() => {
       document
-        .getElementById(outputAnchor(open.archive, open.member.name))
+        .getElementById(anchors.get(outputKey(open.archive, open.member.name)) ?? "")
         ?.scrollIntoView?.({ block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open]);
+  }, [open, anchors]);
   const content = useQuery({
     queryKey: ["trial", trialId, "output", open?.archive, open?.member.name, devUserId],
     queryFn: () =>
@@ -224,8 +245,8 @@ export function TrialOutputs({
           const opens = readableOutput(member.mediaType);
           return (
             <div
-              id={outputAnchor(archive, member.name)}
-              key={`${archive ?? "direct"}:${member.name}`}
+              id={anchors.get(outputKey(archive, member.name))}
+              key={outputKey(archive, member.name)}
               className="scroll-mt-2 border-t border-border-soft"
             >
               <div className="flex items-baseline gap-2.5 px-3 py-2 hover:bg-elev">

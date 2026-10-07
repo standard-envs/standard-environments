@@ -231,7 +231,7 @@ it("opens a linked plain-text output from its hash, as it opens a linked Markdow
     ),
   );
   // The hash `resolveOutputHref` navigates to for a transcript link to this file.
-  window.location.hash = "#output-direct-artifacts-workspace-humanized_blog-txt";
+  window.location.hash = resolveOutputHref("humanized_blog.txt", direct);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TrialOutputs trialId={TRIAL} devUserId="dev-admin" rows={direct} />
@@ -240,3 +240,38 @@ it("opens a linked plain-text output from its hash, as it opens a linked Markdow
 
   expect(await screen.findByText("Look, productivity is personal.")).toBeInTheDocument();
 });
+
+it("gives outputs whose names differ only in punctuation their own link", () => {
+  const rows = ["a.b.txt", "a-b.txt"].map((name) => ({
+    kind: "output-file",
+    name,
+    mediaType: "text/plain",
+    sizeBytes: 1,
+  })) as unknown as TrialTrace[];
+  const dotted = resolveOutputHref("a.b.txt", rows);
+  const dashed = resolveOutputHref("a-b.txt", rows);
+  expect(dotted).toMatch(/^#output-/);
+  expect(dashed).toMatch(/^#output-/);
+  expect(dotted).not.toBe(dashed);
+});
+
+it("gives outputs whose names differ only in punctuation their own links", () => {
+  const output = (name: string): TrialTrace => ({
+    name,
+    kind: "output-file",
+    mediaType: "text/plain",
+    sizeBytes: 10,
+    modifiedAt: null,
+    truncated: false,
+    members: [],
+  });
+  const rows = [output("artifacts/a.b.txt"), output("artifacts/a-b.txt")];
+
+  const dotted = resolveOutputHref("a.b.txt", rows);
+  const dashed = resolveOutputHref("a-b.txt", rows);
+
+  expect(dotted).toMatch(/^#output-/);
+  expect(dashed).toMatch(/^#output-/);
+  expect(dotted).not.toBe(dashed);
+});
+
