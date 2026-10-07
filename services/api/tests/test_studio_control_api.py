@@ -1916,3 +1916,24 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
     assert model["load_options"]["requested"]["context_length"] == 128000
     assert model["load_options"]["requested"]["cache_type_kv"] == "q8_0"
     assert model["context_length"] == 4096
+
+    api_app.state.studio_loads.clear()
+    api_app.state.endpoint_transport.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {"phase": None},
+    )
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200
+    assert progress.json()["state"] == "failed"
+    assert "requested 128000, actual 4096" in progress.json()["error"]
+    status = routes[("GET", "/v1/status")][1]
+    status["context_length"] = 128000
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200
+    assert progress.json()["state"] == "loaded"

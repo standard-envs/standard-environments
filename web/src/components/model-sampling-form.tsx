@@ -23,7 +23,8 @@ export type SettingsSave = () => Promise<boolean>;
 
 export interface ModelSamplingFormProps {
   children?: ReactNode;
-  applyLoad?: () => Promise<void>;
+  applyLoad?: (automatic?: boolean) => Promise<void>;
+  allowAutomaticLoad?: boolean;
   loadDirty?: boolean;
   loadInvalid?: boolean;
   onSaveReady?: (save: SettingsSave | null) => void;
@@ -97,12 +98,13 @@ function stored(sampling: SamplingValues | null | undefined, name: string): stri
   return value === undefined ? "" : String(value);
 }
 
+/** Render sampling fields with one save action for their owning settings form. */
 export function ModelSamplingForm({
   endpointId,
   model,
   onSave,
   onPendingChange,
-  children, applyLoad, loadDirty = false, loadInvalid = false, onSaveReady,
+  children, applyLoad, allowAutomaticLoad = false, loadDirty = false, loadInvalid = false, onSaveReady,
 }: ModelSamplingFormProps) {
   const fields = model.samplingFields ?? [];
   const baseId = useId();
@@ -139,8 +141,8 @@ export function ModelSamplingForm({
   }, [onSaveReady]);
 
   /** Save sampling and await verified load settings before releasing the launch. */
-  async function save(): Promise<boolean> {
-    if (saving || loadInvalid) return false;
+  async function performSave(automatic = false): Promise<boolean> {
+    if (loadInvalid && !(automatic && allowAutomaticLoad)) return false;
     const sampling: Record<string, number | string | null> = {};
     for (const { field, result } of parsed) {
       if ("error" in result) return false;
@@ -150,7 +152,7 @@ export function ModelSamplingForm({
     setFailure(null);
     try {
       await onSave(endpointId, model.gatewayAlias, sampling);
-      await applyLoad?.();
+      await applyLoad?.(automatic);
       setEdits({});
       return true;
     } catch (error) {
@@ -161,7 +163,15 @@ export function ModelSamplingForm({
     }
   }
 
-  useEffect(() => { saveRef.current = save; });
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  /** Join an existing save when Run is pressed during a manual save. */
+  function save(automatic = false): Promise<boolean> {
+    if (inFlight.current) return inFlight.current;
+    const pending = performSave(automatic).finally(() => { inFlight.current = null; });
+    inFlight.current = pending;
+    return pending;
+  }
+  useEffect(() => { saveRef.current = () => save(true); });
   if (fields.length === 0 && !children) return null;
 
   return (

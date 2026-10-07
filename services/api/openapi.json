@@ -14295,6 +14295,16 @@
             ],
             "title": "Parallel Slots"
           },
+          "requested": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioLoadRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "server_build": {
             "anyOf": [
               {

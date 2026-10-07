@@ -44,3 +44,41 @@ def test_matching_settings_are_verified() -> None:
         StudioLoadOptions(128000, 1, "Q4_K_M"),
         StudioStatus("muse", 128000, 131072, 1, "Q4_K_M"),
     )
+
+
+async def test_wait_reports_phase_and_releases_after_trials_finish(monkeypatch) -> None:
+    """An occupied server is held until running trials release it."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import studio_control as control
+
+    factory = MagicMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=object())
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    busy = AsyncMock(side_effect=[True, False])
+    monkeypatch.setattr(control, "_endpoint_in_use", busy)
+    monkeypatch.setattr(control, "_SETTINGS_POLL_SECONDS", 0)
+    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
+    await control._wait_for_endpoint(factory, uuid4(), job)
+    assert busy.await_count == 2
+    assert job.phase is None
+
+
+async def test_wait_times_out_without_loading(monkeypatch) -> None:
+    """A full wait budget returns a retryable settings error."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_api.services import studio_control as control
+
+    factory = MagicMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=object())
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=True))
+    monkeypatch.setattr(control, "_SETTINGS_WAIT_SECONDS", 0)
+    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
+    with pytest.raises(StudioControlError, match="still serving running trials"):
+        await control._wait_for_endpoint(factory, uuid4(), job)

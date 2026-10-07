@@ -536,3 +536,47 @@ async def test_admission_matches_a_route_frozen_on_the_legacy_alias(
     admission = await studio_admission_for_tick(session)
 
     assert admission.reservations.get(job.job_id) == 1
+
+
+async def test_manual_settings_hold_blocks_new_admissions_until_released(
+    session, users
+) -> None:
+    """An API load reservation is visible even to a different worker process."""
+    endpoint, _ = await _endpoint(
+        session, users, label="studio", alias="sh-00000099-settings", parallel_slots=4
+    )
+    endpoint.studio_load_expires_at = datetime.now(UTC) + timedelta(minutes=20)
+    pending = _job(status=RunStatus.PENDING, alias="sh-00000099-settings")
+    session.add(pending)
+    await session.flush()
+    admission = await studio_admission_for_tick(session)
+    assert admission.blocked_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+    endpoint.studio_load_expires_at = None
+    await session.flush()
+    admission = await studio_admission_for_tick(session)
+    assert pending.job_id in admission.reservations
+
+
+@pytest.mark.parametrize("judge", [False, True])
+async def test_settings_wait_counts_running_model_and_judge_routes(
+    session, users, judge
+) -> None:
+    """Only nonterminal running uses of either route keep the endpoint busy."""
+    from ge_api.services.studio_control import _endpoint_in_use
+
+    alias = "sh-00000098-settings"
+    endpoint, _ = await _endpoint(
+        session, users, label="studio", alias=alias, parallel_slots=4
+    )
+    job = _job(
+        status=RunStatus.RUNNING,
+        alias="sh-00000097-other" if judge else alias,
+        judge_alias=alias if judge else None,
+    )
+    session.add(job)
+    await session.flush()
+    assert await _endpoint_in_use(session, endpoint.endpoint_id)
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    assert not await _endpoint_in_use(session, endpoint.endpoint_id)

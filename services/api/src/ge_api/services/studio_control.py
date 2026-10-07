@@ -7,7 +7,7 @@ import asyncio
 import logging
 import secrets as _secrets
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -75,6 +75,9 @@ _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
+_SETTINGS_WAIT_SECONDS = 900
+_SETTINGS_POLL_SECONDS = 2
+_SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
 
 
 @dataclass
@@ -255,7 +258,7 @@ async def _wait_for_endpoint(
     job: StudioLoadJob,
 ) -> None:
     """Wait for running trials before changing the model they are using."""
-    deadline = asyncio.get_running_loop().time() + 900
+    deadline = asyncio.get_running_loop().time() + _SETTINGS_WAIT_SECONDS
     while True:
         async with sessionmaker() as session:
             busy = await _endpoint_in_use(session, endpoint_id)
@@ -269,7 +272,7 @@ async def _wait_for_endpoint(
                 "Try again when they finish.",
             )
         job.phase = "waiting for running trials before applying settings"
-        await asyncio.sleep(2)
+        await asyncio.sleep(_SETTINGS_POLL_SECONDS)
 
 
 async def begin_load(
@@ -285,8 +288,15 @@ async def begin_load(
     *,
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
+    remember: bool = True,
 ) -> StudioLoadJob:
     """Guard, then fire the load in a background task the process tracks."""
+    await session.execute(
+        sa.text(
+            "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
+        ),
+        {"lock_key": 0x474521},
+    )
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
@@ -298,10 +308,22 @@ async def begin_load(
         or (existing.task is not None and not existing.task.done())
     ):
         raise EndpointRefused("a load is already in progress for this endpoint")
+    lease = await session.scalar(
+        sa.select(ModelEndpoint.studio_load_expires_at).where(
+            ModelEndpoint.endpoint_id == endpoint.endpoint_id
+        )
+    )
+    if lease is not None and lease > datetime.now(UTC):
+        raise EndpointRefused("a load is already in progress for this endpoint")
     endpoint_in_use = await _endpoint_in_use(session, endpoint.endpoint_id)
     target = await _target(session, store, settings, resolver, endpoint)
     options.to_request(model.model_id, "validate")
-    model.requested_load_options = asdict(options)
+    # Keep explicit intent on failure: reverting to observed defaults would silently
+    # shrink the next load again. Only a user request establishes this preference.
+    if remember:
+        model.requested_load_options = asdict(options)
+    lease_until = datetime.now(UTC) + timedelta(seconds=_SETTINGS_LEASE_SECONDS)
+    endpoint.studio_load_expires_at = lease_until
     await session.flush()
     routing = routing_snapshot(endpoint)
     resolved_transport = _load_transport(transport)
@@ -448,6 +470,16 @@ async def begin_load(
             # the state "loading" with the endpoint's flags just as stale (430).
             if load_sent and job.state != "loaded":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
+            async with sessionmaker() as lease_session:
+                await lease_session.execute(
+                    sa.update(ModelEndpoint)
+                    .where(
+                        ModelEndpoint.endpoint_id == endpoint_id,
+                        ModelEndpoint.studio_load_expires_at == lease_until,
+                    )
+                    .values(studio_load_expires_at=None)
+                )
+                await lease_session.commit()
 
     job.task = asyncio.create_task(run())
     return job
@@ -572,11 +604,21 @@ async def progress(
         raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
         if model.requested_load_options:
-            verify_loaded_settings(
-                model.model_id,
-                StudioLoadOptions(**model.requested_load_options),
-                live_status,
-            )
+            try:
+                verify_loaded_settings(
+                    model.model_id,
+                    StudioLoadOptions(**model.requested_load_options),
+                    live_status,
+                )
+            except StudioControlError as exc:
+                failed = StudioLoadJob(
+                    "untracked",
+                    gateway_alias,
+                    datetime.now(UTC),
+                    state="failed",
+                    error=exc.message,
+                )
+                return StudioProgressView(state="failed", job=failed, progress=live)
         state: _State = "loaded"
     elif live.phase is not None:
         state = "loading"

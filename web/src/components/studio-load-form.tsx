@@ -72,7 +72,9 @@ function blankToNull(value: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/** Current edits and the action that applies them. */
 export interface StudioSettingsController {
+  automatic: boolean;
   dirty: boolean;
   valid: boolean;
   apply: () => Promise<void>;
@@ -101,6 +103,7 @@ export interface StudioLoadFormProps {
   readonly onActiveChange?: (active: boolean) => void;
 }
 
+/** Edit one Studio load request and report verified completion. */
 export function StudioLoadForm({
   endpointId,
   model,
@@ -124,7 +127,7 @@ export function StudioLoadForm({
   const [lanes, setLanes] = useState(
     saved?.lanes != null ? String(saved.lanes) : options?.parallelSlots != null ? String(options.parallelSlots) : "",
   );
-  const [ggufVariant, setGgufVariant] = useState(saved?.ggufVariant ?? options?.ggufVariant ?? "");
+  const [ggufVariant, setGgufVariant] = useState(saved ? saved.ggufVariant ?? "" : options?.ggufVariant ?? "");
   const [cacheTypeKv, setCacheTypeKv] = useState(saved?.cacheTypeKv ?? "");
   const [speculativeType, setSpeculativeType] = useState(saved?.speculativeType ?? "");
   const [gpuMemoryMode, setGpuMemoryMode] = useState(saved?.gpuMemoryMode ?? "");
@@ -287,15 +290,17 @@ export function StudioLoadForm({
     ggufVariant: options?.ggufVariant ?? null, cacheTypeKv: null,
     speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: [],
   };
-  const [applied, setApplied] = useState<string | null>(null);
+
   const requestKey = JSON.stringify(request);
-  const dirty = status?.state === "failed" || model.loaded !== true || requestKey !== (applied ?? JSON.stringify(saved ?? observed)) || (contextValue !== options?.contextLength || lanesValue !== options?.parallelSlots || blankToNull(ggufVariant) !== options?.ggufVariant);
+  const dirty = status?.state === "failed" || model.loaded !== true || requestKey !== JSON.stringify(saved ?? observed) || (contextValue !== options?.contextLength || lanesValue !== options?.parallelSlots || (request.ggufVariant !== null && request.ggufVariant !== options?.ggufVariant));
+  const [initialRequestKey] = useState(requestKey);
+  const automatic = !saved && model.loaded !== true && !canSubmit && requestKey === initialRequestKey;
   const applyRef = useRef(async () => {});
   const controllerRef = useRef(onController);
   useEffect(() => { controllerRef.current = onController; });
   useEffect(() => {
-    controllerRef.current?.({ dirty, valid: canSubmit, apply: () => applyRef.current() });
-  }, [dirty, canSubmit, requestKey]);
+    controllerRef.current?.({ dirty, valid: canSubmit, automatic, apply: () => applyRef.current() });
+  }, [dirty, canSubmit, automatic, requestKey]);
 
   /** Apply this editor's values and wait until the API verifies the loaded configuration. */
   async function applySettings() {
@@ -306,9 +311,9 @@ export function StudioLoadForm({
     setSubmitting(true);
     try {
       let next = await onLoad(endpointId, model.gatewayAlias, request);
-      const deadline = Date.now() + 900_000;
+      // The server owns the wait and load deadlines; keep tracking its outcome.
       let failures = 0;
-      while (next?.state === "loading" && Date.now() < deadline) {
+      while (next?.state === "loading") {
         setStatus(next);
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
         if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
@@ -326,7 +331,6 @@ export function StudioLoadForm({
       if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
       if (next?.state !== "loaded") throw new Error(next?.error ?? "Model settings could not be verified. Try saving again.");
       setStatus(next);
-      setApplied(requestKey);
       await onLoaded();
     } catch (error) {
       setStatus(idleStatus("failed", error instanceof Error ? error.message : "Settings failed"));

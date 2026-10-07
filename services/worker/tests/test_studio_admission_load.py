@@ -205,6 +205,8 @@ async def test_an_unloaded_model_starts_one_load_and_admits_after_the_status_fli
     assert tracked.task is not None
     await tracked.task
     assert tracked.state == "loaded"
+    await session.refresh(_model)
+    assert _model.requested_load_options is None
     assert sum(1 for call in server.calls if call == ("POST", "/v1/load")) == 1
 
     second = await _tick(

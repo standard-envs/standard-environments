@@ -76,6 +76,7 @@ class ModelEndpoint(Base):
         default=EndpointStatus.PENDING,
     )
     created_at: Mapped[datetime] = created_at()
+    studio_load_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)

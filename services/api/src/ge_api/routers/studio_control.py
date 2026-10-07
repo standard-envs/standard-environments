@@ -38,6 +38,7 @@ def _jobs(request: Request) -> dict[UUID, StudioLoadJob]:
 
 
 def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
+    """Return the tracked job status, or idle when none exists."""
     if job is None:
         return StudioLoadStatus(state="idle")
     return StudioLoadStatus(
@@ -46,6 +47,7 @@ def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
 
 
 def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
+    """Merge live progress with the tracked job phase."""
     body = StudioLoadStatus(
         state=view.state,
         error=view.job.error if view.job is not None else None,

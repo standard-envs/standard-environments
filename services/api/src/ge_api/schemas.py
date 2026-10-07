@@ -2228,6 +2228,7 @@ class StudioLoadRequest(BaseModel):
     @field_validator("llama_extra_args")
     @classmethod
     def _args_are_short(cls, value: list[str]) -> list[str]:
+        """Bound each extra argument before forwarding it to Studio."""
         if any(len(item) > 200 for item in value):
             raise ValueError(
                 "each llama_extra_args entry must be 200 characters or fewer"

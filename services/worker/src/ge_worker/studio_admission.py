@@ -258,8 +258,7 @@ async def _refresh_lane_facts(
 
 
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
-    """The manual Load form's default prefill (`load_options_for`) as a
-    load request; admission has no user to ask for anything else."""
+    """Use the saved request, otherwise the observed form prefill."""
     if model.requested_load_options:
         return StudioLoadOptions(**model.requested_load_options)
     context_length = model.context_length or model.training_context_length or 4096
@@ -424,6 +423,7 @@ async def _studio_load_outcome(
             endpoint,
             gateway_alias,
             _auto_load_options(model),
+            remember=False,
             jobs=jobs,
             sessionmaker=sessionmaker,
         )
@@ -495,6 +495,13 @@ async def studio_admission_for_tick(
         assert load_sessionmaker is not None
         assert load_jobs_map is not None
     runner_cap = settings.runner.n_concurrent_trials if settings is not None else None
+    applying = set(
+        await session.scalars(
+            sa.select(ModelEndpoint.endpoint_id).where(
+                ModelEndpoint.studio_load_expires_at > datetime.now(UTC)
+            )
+        )
+    )
     used = await _used_lanes_by_endpoint(session)
     candidate_rows = (
         await session.execute(
@@ -585,15 +592,20 @@ async def studio_admission_for_tick(
             label,
             server_kind,
         ) in endpoints:
+            if endpoint_id in applying and (
+                load_jobs is None or endpoint_id not in load_jobs
+            ):
+                wait_reason = f"waiting for the load on {label} to finish"
+                remaining = None
+                break
             in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
             if (
                 loaded
                 and parallel_slots
                 and in_flight is not None
                 and in_flight.state == "loading"
-                and in_flight.gateway_alias != gateway_alias
             ):
-                # A load of another model will evict this one: never admit onto it.
+                # Any unfinished load may change context or lanes before verification.
                 wait_reason = f"waiting for the load on {label} to finish"
                 remaining = None
                 break
