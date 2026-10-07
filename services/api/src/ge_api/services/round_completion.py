@@ -103,7 +103,7 @@ async def round_completion(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
-    job = await _source_job(session, config_digest)
+    job = await _source_job(session, progress.configuration.stored_digest)
     run = await _replayed_launch(
         session,
         principal,

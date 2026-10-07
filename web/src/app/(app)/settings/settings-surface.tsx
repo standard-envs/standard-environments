@@ -12,18 +12,15 @@
  * principal and a role switcher (D2), and a credential is scoped to whoever
  * the server thinks you are — so "whose vault am I looking at?" has to be on
  * screen, or the first confusing bug report is someone who added a key as one
- * fixture user and looked for it as another. It reads as a name and a role
- * label; the account id is never printed.
+ * fixture user and looked for it as another. It shows the role label only: the
+ * signed-in person's name is set under Profile, and the account id is never printed.
  */
 
 import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { UNNAMED } from "@/components/person-name";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { ownName } from "@/data/profile-client";
-import { useProfile } from "@/data/profile-hooks";
 import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
@@ -53,7 +50,6 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
-  const own = ownName(useProfile(identity.userId), identity.displayName);
   const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
   const allowed = sectionVisibleTo(current.audience, capabilities);
 
@@ -64,14 +60,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         eyebrow="personal control plane"
         title="Settings"
         description="Credentials, identity context, and dataset publication controls."
-        actions={
-          <>
-            {own.name || own.known ? (
-              <Chip tone="accent">{own.name ?? UNNAMED}</Chip>
-            ) : null}
-            <Chip>{roleLabel(identity.role)}</Chip>
-          </>
-        }
+        actions={<Chip>{roleLabel(identity.role)}</Chip>}
       />
 
       <nav

@@ -477,6 +477,28 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     expect(runTargetRefusal(roster, selected)).toBeNull();
     expect(resolveRunTargets(roster, selected)).toEqual(selected);
   });
+
+  it("still asks for a credential when the platform's own list is cut short", () => {
+    // Absence from a truncated platform page is not an offer of an own-key model.
+    const truncated = roster.map((row) => ({
+      ...row,
+      gatewayModels: {
+        state: "gateway_proven" as const,
+        choices: ["vendor/gw"],
+        freshness: "fresh" as const,
+        providerTotal: 440,
+        truncated: true,
+      },
+    }));
+    const unkeyed = [
+      { harness: "aider", providerModelId: model, gateway: "litellm" as const },
+    ];
+
+    expect(runTargetRefusal(truncated, unkeyed)).toBe(
+      "Select a CheaperInference credential for this model.",
+    );
+    expect(resolveRunTargets(truncated, unkeyed)).toEqual([]);
+  });
 });
 
 describe("useDelistedTargetConfirmation", () => {
@@ -794,5 +816,131 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
         },
       ]),
     ).toBe("Launch options apply to the native route only.");
+  });
+});
+
+describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {
+  /** claude-code as production lists it: a subscription plus a cut-short gateway page. */
+  const claudeCode = (truncated: boolean) =>
+    agent({
+      name: "claude-code",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: "cred-sub",
+      satisfyingCredentialSource: "byo_oauth",
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["vendor/gw"],
+        freshness: "fresh",
+        providerTotal: truncated ? 440 : 1,
+        truncated,
+      },
+    });
+  const picked = {
+    harness: "claude-code",
+    providerModelId: "mistralai/mistral-large-4-0",
+    gateway: "litellm" as const,
+  };
+
+  it("keeps the pick and allows the launch while the page is cut short", () => {
+    expect(runTargetRefusal([claudeCode(true)], [picked])).toBeNull();
+    expect(resolveRunTargets([claudeCode(true)], [picked])).toEqual([picked]);
+  });
+
+  it("drops the pick when the whole list is embedded and the model is not in it", () => {
+    expect(resolveRunTargets([claudeCode(false)], [picked])).toEqual([]);
+    expect(runTargetRefusal([claudeCode(false)], [picked])).toBe(
+      "The selected model is no longer offered on this route.",
+    );
+  });
+
+  it("refuses the pick once an exact lookup finds it delisted upstream", async () => {
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+    });
+    const roster = [claudeCode(true)];
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, [picked]),
+    );
+
+    await waitFor(() =>
+      expect(result.current.has("claude-code::mistralai/mistral-large-4-0")).toBe(true),
+    );
+    expect(search).toHaveBeenCalledWith({ q: picked.providerModelId, limit: 1 });
+    expect(runTargetRefusal(roster, [picked], result.current)).toBe("no longer offered");
+    expect(resolveRunTargets(roster, [picked], result.current)).toEqual([]);
+  });
+
+  it.each([
+    { freshness: "unavailable" as const, reason: "provider_unavailable" as const },
+    { freshness: "stale" as const },
+  ])("keeps the pick when the lookup's own catalog is $freshness", async (verdict) => {
+    // Only a fresh catalog can say a model is gone; any other answer is no evidence.
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+      ...verdict,
+    });
+    const roster = [claudeCode(true)];
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", roster, [picked]),
+    );
+
+    await waitFor(() => expect(search).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(result.current.size).toBe(0);
+    expect(runTargetRefusal(roster, [picked], result.current)).toBeNull();
+  });
+
+  it("never refuses the route's retained smoke model on a lookup", async () => {
+    // An OpenRouter-native row looks the smoke id up as a native pick; its proof is the route's.
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "fresh",
+    });
+    const SMOKE = "inclusionai/ling-3.0-flash-fin:free";
+    const native = {
+      ...claudeCode(true),
+      credentialProvider: "openrouter" as const,
+      routing: {
+        ...claudeCode(true).routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${SMOKE}`,
+      },
+    };
+    const smoke = { ...picked, providerModelId: SMOKE };
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", [native], [smoke]),
+    );
+
+    await waitFor(() => expect(result.current.size).toBe(1));
+    expect(runTargetRefusal([native], [smoke], result.current)).toBeNull();
+    expect(resolveRunTargets([native], [smoke], result.current)).toEqual([smoke]);
+  });
+
+  it("asks nothing about a pick the embedded page already lists", () => {
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch");
+    search.mockClear();
+    const listed = { ...picked, providerModelId: "vendor/gw" };
+
+    renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", [claudeCode(true)], [listed]),
+    );
+
+    expect(search).not.toHaveBeenCalled();
   });
 });
