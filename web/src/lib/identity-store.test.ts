@@ -19,7 +19,10 @@ async function freshStore(): Promise<Store> {
 
 beforeEach(() => {
   window.localStorage.clear();
-  document.cookie = "ge-dev-user=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+  for (const name of ["ge-dev-user", "ge-dev-user-3000", "ge-dev-user-3030"]) {
+    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  }
+  vi.unstubAllGlobals();
 });
 
 describe("server snapshot", () => {
@@ -176,14 +179,31 @@ describe("dev-header bridge cookie (ticket 403)", () => {
   it("writes the selected fixture id to the cookie the /api/ge bridge reads", async () => {
     const store = await freshStore();
     store.setIdentity(store.PRESETS.lab);
-    expect(document.cookie).toContain(`${store.DEV_USER_COOKIE}=dev-lab`);
+    expect(document.cookie).toContain(
+      `${store.devUserCookieName(window.location.port)}=dev-lab`,
+    );
+  });
+
+  it("names the cookie by port, so two local stacks on one host keep their own", async () => {
+    const store = await freshStore();
+    expect(store.devUserCookieName("3000")).toBe("ge-dev-user-3000");
+    expect(store.devUserCookieName("3030")).toBe("ge-dev-user-3030");
+
+    vi.stubGlobal("location", { ...window.location, port: "3030" });
+    store.setIdentity(store.PRESETS.admin);
+
+    expect(document.cookie).toContain("ge-dev-user-3030=dev-admin");
+    expect(document.cookie).not.toContain("ge-dev-user-3000=");
+    expect(document.cookie).not.toMatch(/(^|; )ge-dev-user=/);
   });
 
   it("backfills the cookie when hydration adopts a stored identity", async () => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify((await freshStore()).PRESETS.admin));
     const store = await freshStore();
     store.subscribe(vi.fn());
-    expect(document.cookie).toContain(`${store.DEV_USER_COOKIE}=dev-admin`);
+    expect(document.cookie).toContain(
+      `${store.devUserCookieName(window.location.port)}=dev-admin`,
+    );
   });
 });
 

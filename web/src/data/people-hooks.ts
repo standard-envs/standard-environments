@@ -7,6 +7,7 @@ import {
   sendInvitation,
   setPersonRole,
 } from "./people-client";
+import { personNamesKeys } from "./person-names-hooks";
 
 export const peopleKeys = { all: ["people"] as const, invitations: ["people", "invitations"] as const };
 
@@ -19,7 +20,11 @@ export function useSetPersonRole() {
   return useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: "contributor" | "dev" }) =>
       setPersonRole(userId, role),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: peopleKeys.all }),
+    onSuccess: () => {
+      // The role label beside a name elsewhere (Owner column) is now stale too.
+      void queryClient.invalidateQueries({ queryKey: personNamesKeys.all });
+      return queryClient.invalidateQueries({ queryKey: peopleKeys.all });
+    },
   });
 }
 

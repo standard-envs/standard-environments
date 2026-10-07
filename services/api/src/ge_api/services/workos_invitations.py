@@ -12,8 +12,9 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_api.services.workos_http import WorkOSUnavailable, workos_request
+
 _API = "https://api.workos.com/user_management/invitations"
-_MAX_BODY = 1_000_000
 _MAX_PAGES = 10
 _ID_PATTERN = r"^invitation_[A-Za-z0-9]+$"
 
@@ -90,34 +91,18 @@ class WorkOSInvitations:
         params: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         try:
-            async with (
-                httpx.AsyncClient(
-                    transport=self._transport, timeout=10, follow_redirects=False
-                ) as client,
-                client.stream(
-                    method,
-                    url,
-                    json=json,
-                    params=params,
-                    headers={"Authorization": f"Bearer {self._api_key}"},
-                ) as response,
-            ):
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > _MAX_BODY:
-                        raise InvitationsUnavailable(
-                            "WorkOS response exceeds size limit"
-                        )
-        except httpx.HTTPError as exc:
-            raise InvitationsUnavailable("WorkOS did not answer") from exc
-        document = _json_object(bytes(body))
-        if response.status_code in (401, 403):
+            status, body = await workos_request(
+                self._api_key, self._transport, method, url, json=json, params=params
+            )
+        except WorkOSUnavailable as exc:
+            raise InvitationsUnavailable(str(exc)) from exc
+        document = _json_object(body)
+        if status in (401, 403):
             raise InvitationsUnavailable("WorkOS did not accept GE's API key")
-        if response.status_code >= 500 or response.status_code in (301, 302, 307, 308):
-            raise InvitationsUnavailable(f"WorkOS answered HTTP {response.status_code}")
-        if response.status_code >= 400:
-            raise InvitationRefused(_refusal(document, response.status_code))
+        if status >= 500 or status in (301, 302, 307, 308):
+            raise InvitationsUnavailable(f"WorkOS answered HTTP {status}")
+        if status >= 400:
+            raise InvitationRefused(_refusal(document, status))
         return document
 
 

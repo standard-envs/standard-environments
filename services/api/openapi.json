@@ -10169,6 +10169,36 @@
         "title": "PeopleRead",
         "type": "object"
       },
+      "PersonNameRead": {
+        "description": "What any member may read about an account: its name and its role.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "role"
+        ],
+        "title": "PersonNameRead",
+        "type": "object"
+      },
       "PersonRead": {
         "description": "One GE account as People lists it.",
         "properties": {
@@ -10199,9 +10229,31 @@
             ],
             "title": "Email"
           },
+          "github_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Username"
+          },
           "is_active": {
             "title": "Is Active",
             "type": "boolean"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
           },
           "role": {
             "$ref": "#/components/schemas/Role"
@@ -10209,12 +10261,26 @@
           "user_id": {
             "title": "User Id",
             "type": "string"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
           }
         },
         "required": [
           "user_id",
           "display_name",
           "email",
+          "github_username",
+          "linkedin_url",
+          "website_url",
           "role",
           "is_active",
           "created_at"
@@ -10323,6 +10389,165 @@
           "expected_revision_id"
         ],
         "title": "PrivateVersionCreate",
+        "type": "object"
+      },
+      "ProfileRead": {
+        "description": "An account's own profile, with the name others see, its email and its role.",
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "github_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Username"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name",
+          "github_username",
+          "linkedin_url",
+          "website_url",
+          "display_name",
+          "email",
+          "role"
+        ],
+        "title": "ProfileRead",
+        "type": "object"
+      },
+      "ProfileWrite": {
+        "description": "The fields an account types into its own profile; an empty field clears it.",
+        "properties": {
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "github_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Username"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Url"
+          }
+        },
+        "title": "ProfileWrite",
         "type": "object"
       },
       "ProjectedTranscriptAgent": {
@@ -11853,6 +12078,13 @@
             "title": "Skipped Count",
             "type": "integer"
           },
+          "skipped_details": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped Details",
+            "type": "object"
+          },
           "skipped_reasons": {
             "additionalProperties": {
               "type": "integer"
@@ -11876,6 +12108,15 @@
         "additionalProperties": false,
         "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
         "properties": {
+          "action": {
+            "default": "rerun",
+            "enum": [
+              "rerun",
+              "regrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
           "idempotency_key": {
             "maxLength": 200,
             "minLength": 1,
@@ -11902,25 +12143,11 @@
               }
             ],
             "title": "Reason Codes"
-          },
-          "spend_ceiling_usd": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
-                "type": "string"
-              }
-            ],
-            "title": "Spend Ceiling Usd"
           }
         },
         "required": [
           "idempotency_key",
-          "max_replacements",
-          "spend_ceiling_usd"
+          "max_replacements"
         ],
         "title": "RunGroupOperatorRetryRequest",
         "type": "object"
@@ -11941,6 +12168,12 @@
             "default": 0,
             "minimum": 0.0,
             "title": "Recoverable Count",
+            "type": "integer"
+          },
+          "regradable_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Regradable Count",
             "type": "integer"
           },
           "retryable_count": {
@@ -22264,6 +22497,64 @@
         ]
       }
     },
+    "/identity/names": {
+      "get": {
+        "description": "Any signed-in member may read these; ids that are no account are left out.",
+        "operationId": "getPersonNames",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonNameRead"
+                  },
+                  "title": "Response Getpersonnames",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Name and role for up to 100 account ids",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/jobs": {
       "post": {
         "description": "Queue one job. It is durable the moment this returns.\n\n**Visibility decides who can run what**, rather than a second rule invented\nhere. A caller who cannot see a task gets the same 404 every other route\ngives them, so \"does not exist\" and \"is not yours\" stay indistinguishable\n(007) -- and a caller who *can* see it may run it. That is the deliberate\ndifference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate\nrun writes a verdict onto someone else's task, and this writes trials that\nbelong to the person who asked for them.\n\nThe runner is the security boundary behind that rule (ticket 022). Harbor\nreceives a fixed bootstrap environment, then exact pairs from the reviewed\n`job_env` selector registry,\nthen only the platform/vault credential layers. A contributor-controlled\n`${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider\nstate exported by the worker host; a required absent name fails Harbor's\npreflight before task execution. Narrowing this route to author-or-admin\nwould not provide that property -- the author is the easiest exfiltration\npath -- so the boundary remains at process launch where every task phase\nshares it.\n\nNothing is launched here. The worker claims the row, materialises the\nbundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.",
@@ -25239,6 +25530,99 @@
           }
         },
         "summary": "Probe the server and refresh its model list",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/profile": {
+      "get": {
+        "description": "A database read only: the shell calls this on every page.",
+        "operationId": "readOwnProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          }
+        },
+        "summary": "Your own profile",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "The caller's own row only; the email and the display name are not accepted.",
+        "operationId": "writeOwnProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace your own profile",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/profile/email-sync": {
+      "post": {
+        "description": "One WorkOS lookup for an account with no email; a failure leaves it empty.",
+        "operationId": "syncOwnProfileEmail",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The caller has no account row"
+          }
+        },
+        "summary": "Fill your sign-in email from WorkOS when it is not stored yet",
         "tags": [
           "settings"
         ]

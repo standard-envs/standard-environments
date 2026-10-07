@@ -61,7 +61,7 @@ it.each(["datasets", "datasets/abc/leaderboard", "runs"])(
 it("forwards through the dev bridge with the cookie-selected fixture, not a browser header (ticket 403)", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
   vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
-  cookieStore.set("ge-dev-user", "dev-admin");
+  cookieStore.set("ge-dev-user-3000", "dev-admin");
   const { request: req, context } = request("tasks");
 
   const response = await GET(req, context);
@@ -82,10 +82,31 @@ it("defaults to dev-contributor when no dev identity cookie is set", async () =>
   expect(forwardDevHeaderRequest).toHaveBeenCalledWith(req, ["tasks"], expect.anything(), "dev-contributor");
 });
 
+it("reads the identity chosen on its own port, never another stack's or the old shared cookie", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  cookieStore.set("ge-dev-user", "dev-dev");
+  cookieStore.set("ge-dev-user-3000", "dev-admin");
+  cookieStore.set("ge-dev-user-3030", "dev-lab");
+  const main = request("tasks");
+  const worktree = request("tasks", "http://127.0.0.1:3030");
+  const fresh = request("tasks", "http://localhost:3040");
+
+  await GET(main.request, main.context);
+  await GET(worktree.request, worktree.context);
+  await GET(fresh.request, fresh.context);
+
+  expect(vi.mocked(forwardDevHeaderRequest).mock.calls.map((call) => call[3])).toEqual([
+    "dev-admin",
+    "dev-lab",
+    "dev-contributor",
+  ]);
+});
+
 it.each(["http://192.168.1.10:3000", "https://ge.test", "http://[::1]:3000"])("serves the dev bridge to loopback callers only: %s (TM-01)", async (origin) => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
   vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
-  cookieStore.set("ge-dev-user", "dev-admin");
+  cookieStore.set(`ge-dev-user-${new URL(origin).port || "default"}`, "dev-admin");
   const { request: req, context } = request("tasks", origin);
 
   const response = await GET(req, context);

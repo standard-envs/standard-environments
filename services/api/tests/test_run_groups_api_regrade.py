@@ -1,0 +1,532 @@
+"""An operator's Regrade of a run group: grade failed runs' agent output again."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import (
+    USER,
+    _benchmark,
+    _request,
+    _request_with_retry,
+    _retry_policy,
+)
+
+from ge_api.db.tables import (
+    Job,
+    JobGatewayRoute,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
+    Trial,
+)
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.run_group_retries import (
+    _operator_retry_request_digest,
+    create_run_group_attempt_replacement,
+)
+from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import SystemErrorKind
+
+
+@pytest.fixture
+async def stored_bundle(session, users, bundle_storage, tmp_path) -> str:
+    """The archive digest of one really stored task bundle, for regrade eligibility."""
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    result = await ingest_bundle(
+        session, bundle_storage, contributor, write_bundle(tmp_path / "bundle")
+    )
+    assert result.task.archive_digest is not None
+    return result.task.archive_digest
+
+
+async def _group(
+    client, session, *, count: int, key: str, n_attempts: int = 1, archive: str = ""
+):
+    """Launch a Docker run group and return its id, its tasks and its jobs in order.
+    With *archive*, each task's stored bundle is that real one."""
+    dataset_id, tasks = await _benchmark(session, count=count)
+    for task in tasks:
+        task.archive_digest = archive or task.archive_digest
+    await session.flush()
+    request = _request(dataset_id, tasks, key=key)
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = n_attempts
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    jobs = []
+    for child in created.json()["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert job is not None
+        jobs.append(job)
+    by_task = {job.task_id: job for job in jobs}
+    return created.json()["group_id"], tasks, [by_task[task.task_id] for task in tasks]
+
+
+def _fail(job: JobSubmission, *, stage: str, reason: str) -> None:
+    """Mark a job failed the way the worker's terminal failure writer stores it."""
+    job.status = RunStatus.FAILED
+    job.terminal_status = RunStatus.FAILED
+    job.failure_stage = stage
+    job.failure_reason = reason
+    job.failure_retryable = False
+
+
+def _keep_trial(
+    session, job: JobSubmission, task, root: Path, *, agent_result: bool = True
+) -> Trial:
+    """Give a failed job the trial folder and row a finished agent leaves behind."""
+    name = f"{task.name.replace('/', '-')}__grader-failed"
+    trial_dir = root / str(job.job_id) / name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "agent" / "trajectory.json").write_text("[]")
+    (trial_dir / "artifacts").mkdir()
+    (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    job.output_dir = str(trial_dir.parent)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        submitted_by=USER,
+        credential_source=CredentialSource.UNKNOWN,
+        exception_type="GraderTransportError",
+        harbor_payload={"agent_result": {"completed": True}} if agent_result else {},
+    )
+    session.add(trial)
+    return trial
+
+
+async def _regrade(client, group_id: str, key: str, action: str = "regrade"):
+    """Send one operator retry with the given action."""
+    return await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": key, "max_replacements": 256, "action": action},
+        headers=as_user(USER),
+    )
+
+
+async def _state(client, group_id: str) -> dict:
+    """Read the group's retry-state."""
+    response = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """Two runs failed at grading and kept their trial, one never launched: Regrade
+    offers two, queues a grading-only job as each slot's next run, skips the rest."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=3, key="regrade-two", archive=stored_bundle
+    )
+    trials = []
+    for job, task in zip(jobs[:2], tasks[:2], strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        trials.append(_keep_trial(session, job, task, tmp_path))
+    _fail(jobs[2], stage="agent", reason="environment_image_unavailable")
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (3, 2)
+
+    response = await _regrade(client, group_id, "regrade-two-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 2
+    assert response.json()["created_count"] == 2, response.text
+    regrades = [
+        await session.get(JobSubmission, UUID(job_id))
+        for job_id in response.json()["replacement_job_ids"]
+    ]
+    assert {job.retry_of_trial_id for job in regrades} == {t.trial_id for t in trials}
+    for job in regrades:
+        assert job.harbor_job_config["source_jobs"] == [
+            {"action": "regrade", "type": "local", "path": None}
+        ]
+    current = set(
+        await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+    )
+    assert current == {job.job_id for job in regrades} | {jobs[2].job_id}
+    after = await _state(client, group_id)
+    assert (after["retryable_count"], after["regradable_count"]) == (1, 0)
+
+
+async def test_an_admin_regrades_another_users_group_for_its_owner(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """An admin may retry a group someone else launched; a Regrade then acts for the
+    run's owner, as a rerun does, and the regrade job belongs to that owner."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-admin", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "admin-1", "max_replacements": 8, "action": "regrade"},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    regrade = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert regrade.submitted_by == USER
+
+
+async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_regrade(
+    client, session, users
+) -> None:
+    """A Batch grader that crashed keeps no trial, only the agent phase's output ref;
+    Regrade grades that output and runs no agent."""
+    group_id, _tasks, jobs = await _group(client, session, count=1, key="regrade-cas")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+    response = await _regrade(client, group_id, "regrade-cas-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    regrade = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert "agents" not in regrade.harbor_job_config
+    assert regrade.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "cas", "path": jobs[0].retained_output_ref}
+    ]
+    assert regrade.source_agent_job_id == jobs[0].job_id
+
+
+async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
+    client, session, users, tmp_path
+) -> None:
+    """A regrade of a two-trial job would grade both trials, so it is not offered;
+    Retry failed still offers both slots."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-two-slots", n_attempts=2
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (2, 0)
+    response = await _regrade(client, group_id, "regrade-two-slots-1")
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 0
+
+
+async def test_regrade_is_not_offered_when_no_agent_output_is_left(
+    client, session, users
+) -> None:
+    """A grading failure with no trial and no output ref has nothing to grade again;
+    Retry failed still offers it."""
+    group_id, _tasks, jobs = await _group(
+        client, session, count=1, key="regrade-no-output"
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_regrade_reports_the_task_pages_refusal_in_its_own_words(
+    client, session, users, tmp_path
+) -> None:
+    """A trial with no agent result is refused by the task page's regrade; the group
+    Regrade skips that run and returns the same sentence."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-refused"
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path, agent_result=False)
+    await session.flush()
+
+    response = await _regrade(client, group_id, "regrade-refused-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0
+    assert response.json()["skipped_details"] == {
+        "retained trial has no successful agent result": 1
+    }
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_one_key_cannot_stand_for_a_rerun_and_a_regrade(
+    client, session, users, tmp_path
+) -> None:
+    """A key first sent as a rerun and then as a regrade is another intent, and a
+    regrade under a new key finds no failed run left once the rerun replaced it."""
+    group_id, tasks, jobs = await _group(client, session, count=1, key="regrade-key")
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    rerun = await _regrade(client, group_id, "one-key", action="rerun")
+    same_key = await _regrade(client, group_id, "one-key")
+    other_key = await _regrade(client, group_id, "another-key")
+
+    assert rerun.status_code == 202, rerun.text
+    assert rerun.json()["created_count"] == 1
+    assert same_key.status_code == 409, same_key.text
+    assert "another retry intent" in same_key.json()["detail"]
+    assert other_key.status_code == 409, other_key.text
+    assert "retry reason codes" in other_key.json()["detail"]
+
+
+async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """A Docker regrade job keeps its agents and names a trial; when it fails, Retry
+    failed clones the run that executed the agent, not the regrade job."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-then-retry", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+    regraded = await _regrade(client, group_id, "regrade-then-retry-1")
+    regrade = await session.get(
+        JobSubmission, UUID(regraded.json()["replacement_job_ids"][0])
+    )
+    _fail(regrade, stage="grader", reason="grader_transport")
+    await session.flush()
+
+    rerun = await _regrade(client, group_id, "regrade-then-retry-2", action="rerun")
+
+    assert rerun.status_code == 202, rerun.text
+    assert rerun.json()["created_count"] == 1, rerun.text
+    replacement = await session.get(
+        JobSubmission, UUID(rerun.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id is None
+    assert replacement.harbor_job_config["agents"]
+    assert not replacement.harbor_job_config.get("source_jobs")
+
+
+async def test_a_resent_regrade_key_replays_and_queues_nothing_more(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """The same regrade request sent twice is one regrade: the second is a replay."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-replay", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    first = await _regrade(client, group_id, "regrade-replay-1")
+    second = await _regrade(client, group_id, "regrade-replay-1")
+
+    assert first.json()["created_count"] == 1, first.text
+    assert second.status_code == 202, second.text
+    assert second.json()["replayed"] is True
+    assert second.json()["replacement_job_ids"] == first.json()["replacement_job_ids"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 2
+    )
+
+
+def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
+    """A rerun's digest predates `action` and must not change; a regrade's differs."""
+    group_id = uuid4()
+    reasons = (SystemErrorKind.RATE_LIMIT,)
+    rerun = _operator_retry_request_digest(
+        group_id=group_id, reason_codes=reasons, max_replacements=8, regrade=False
+    )
+    assert rerun == canonical_run_group_digest(
+        {
+            "group_id": str(group_id),
+            "reason_codes": [SystemErrorKind.RATE_LIMIT.value],
+            "max_replacements": 8,
+        }
+    )
+    assert rerun != _operator_retry_request_digest(
+        group_id=group_id, reason_codes=reasons, max_replacements=8, regrade=True
+    )
+
+
+async def test_an_admins_regrade_keeps_the_owners_task_visibility(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """The regrade is the owner's, so a task the owner can no longer see is refused
+    as the task page would refuse it, even when an admin presses the button."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-hidden", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "hidden-1",
+            "max_replacements": 8,
+            "action": "regrade",
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == {f"no task {tasks[0].task_id}": 1}
+
+
+async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """A regrade already queued from the task page stays outside the group: the
+    slot keeps its failed run and the panel says why."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-taken", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    response = await _regrade(client, group_id, "regrade-taken-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == {
+        "a regrade of this run's trial is already queued or running": 1
+    }
+    current = list(
+        await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+    )
+    assert current == [jobs[0].job_id]
+
+
+async def test_regrade_is_not_offered_for_a_batch_run_on_a_gateway_route(
+    client, session, users
+) -> None:
+    """A grading-only job cannot yet clone a gateway route, so a Batch run that kept
+    only its output ref and ran through one is not offered; Retry failed takes it."""
+    group_id, _tasks, jobs = await _group(client, session, count=1, key="regrade-gw")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    jobs[0].gateway_route = JobGatewayRoute(
+        gateway_id="gw",
+        key_alias=f"ge-job-{jobs[0].job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        secret_ref="file://secrets/regrade-gw-route",
+    )
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+    response = await _regrade(client, group_id, "regrade-gw-1")
+    assert response.status_code == 202, response.text
+    assert (response.json()["affected_count"], response.json()["skipped_count"]) == (
+        0,
+        0,
+    )
+
+
+async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_trials(
+    client, session, users, tmp_path
+) -> None:
+    """One slot of a two-trial job was replaced on its own; the job now backs one
+    current slot but still holds two trials, so it stays unregradable."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id, tasks, key="regrade-last-slot", max_retries=1, spend_ceiling="5.00"
+    )
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    _fail(source, stage="agent", reason="runner_transport")
+    source.failure_retryable = True
+    _keep_trial(session, source, tasks[0], tmp_path)
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group_id))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    await session.flush()
+    await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="regrade-last-slot-one",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    _fail(source, stage="grader", reason="grader_transport")
+    await session.flush()
+
+    state = await _state(client, group_id)
+
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_one_press_regrades_two_slots_of_the_same_task(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """Two single-slot runs of one task both failed at grading: one Regrade queues
+    both, because a regrade a slot already holds is not the task's one active run."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-same-task",
+        n_attempts=2,
+        archive=stored_bundle,
+    )
+    _fail(jobs[0], stage="agent", reason="runner_transport")
+    await session.flush()
+    rerun = await _regrade(client, group_id, "regrade-same-task-rerun", action="rerun")
+    assert rerun.json()["created_count"] == 2, rerun.text
+    for job_id in rerun.json()["replacement_job_ids"]:
+        replacement = await session.get(JobSubmission, UUID(job_id))
+        _fail(replacement, stage="grader", reason="grader_transport")
+        _keep_trial(session, replacement, tasks[0], tmp_path)
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 2
+    response = await _regrade(client, group_id, "regrade-same-task-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 2, response.text

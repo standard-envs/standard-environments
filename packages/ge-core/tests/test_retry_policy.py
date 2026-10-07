@@ -358,6 +358,28 @@ def test_projected_spend_above_the_hard_ceiling_is_refused() -> None:
     assert decision.next_attempt_at is None
 
 
+def test_no_spend_ceiling_means_no_spend_check() -> None:
+    """An operator's retry carries no ceiling, so spend never refuses it here."""
+    decision = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE,
+            SystemErrorKind.SANDBOX_STARTUP_LOSS,
+        ),
+        retry_attempt_count=0,
+        max_retries=3,
+        cumulative_spend_usd=Decimal("1.75"),
+        estimated_next_spend_usd=Decimal("1000"),
+        spend_ceiling_usd=None,
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime(2026, 8, 31, 12, 0, tzinfo=UTC),
+    )
+
+    assert decision.reason is RetryScheduleReason.SCHEDULED
+    assert decision.next_attempt_at is not None
+
+
 def test_spend_ceiling_comparison_preserves_exact_decimal_precision() -> None:
     decision = decide_retry_schedule(
         RetryClassification(
