@@ -1277,6 +1277,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"type": "openai_legacy"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            # Window only: it compacts at 0.85 of the window or 50,000 below it,
+            # whichever is first, and Harbor writes this variable to its config.
+            compaction=CompactionSetting(
+                env={"KIMI_MODEL_MAX_CONTEXT_SIZE": "{compact_window}"},
+                reserve=50_000,
+                ratio=0.85,
+            ),
         ),
         _row(
             "langgraph",
