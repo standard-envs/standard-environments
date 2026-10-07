@@ -111,7 +111,12 @@ class RecordingLifecycle:
         raise AssertionError("a successful submission must retain its route")
 
 
-def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
+def _registry(api_app, *, self_hosted_harness: str | tuple[str, ...] = "goose") -> None:
+    proven = (
+        {self_hosted_harness}
+        if isinstance(self_hosted_harness, str)
+        else set(self_hosted_harness)
+    )
     rows = tuple(
         HarnessRegistryRow(
             name=support.harness,
@@ -125,9 +130,9 @@ def _registry(api_app, *, self_hosted_harness: str = "goose") -> None:
             gateway_blocker=support.gateway_blocker,
             gateway_smoke_proven=False,
             gateway_smoke_model=None,
-            self_hosted_smoke_proven=support.harness == self_hosted_harness,
+            self_hosted_smoke_proven=support.harness in proven,
             self_hosted_smoke_model=(
-                "sh-00000000-proof" if support.harness == self_hosted_harness else None
+                "sh-00000000-proof" if support.harness in proven else None
             ),
         )
         for support in PINNED_HARNESS_PROVIDER_SUPPORT.values()
@@ -591,6 +596,17 @@ async def test_self_hosted_run_freezes_compaction_on_by_default(
 
     assert route.model_context_length == 32768
     assert route.compaction is True
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None
+    # The row's setting is frozen as templates; the launch fills the numbers.
+    assert job.harbor_job_config["gateway_compaction"] == {
+        "goose": {
+            "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+            "kwargs": {},
+            "reserve": 0,
+            "ratio": 1.0,
+        }
+    }
 
 
 async def test_self_hosted_run_freezes_compaction_off_when_asked(
@@ -602,6 +618,52 @@ async def test_self_hosted_run_freezes_compaction_off_when_asked(
 
     assert route.model_context_length == 32768
     assert route.compaction is False
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None and "gateway_compaction" not in job.harbor_job_config
+
+
+async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_setting(
+    client: httpx.AsyncClient, session, task, api_app, give_compaction_setting
+) -> None:
+    """Three agents on one self-hosted model share one job and one channel; the
+    config freezes a setting only under the name of an agent whose row has one."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    agents = ["goose", "opencode", "terminus-2"]
+    _registry(api_app, self_hosted_harness=tuple(agents))
+    give_compaction_setting("goose")
+    threshold = {"proactive_summarization_threshold": "{compact_reserve}"}
+    give_compaction_setting("terminus-2", kwargs=threshold)
+
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": name, "provider_model_id": alias} for name in agents
+            ],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    job = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert job is not None
+    config = job.harbor_job_config
+    assert [entry["name"] for entry in config["agents"]] == agents
+    assert len({entry["model_name"] for entry in config["agents"]}) == 1
+    assert config["gateway_channel"]["api_key_env"] == "OPENAI_API_KEY"
+    assert config["gateway_compaction"] == {
+        "goose": {
+            "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+            "kwargs": {},
+            "reserve": 0,
+            "ratio": 1.0,
+        },
+        "terminus-2": {"env": {}, "kwargs": threshold, "reserve": 0, "ratio": 1.0},
+    }
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route is not None and route.compaction is True
 
 
 async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(

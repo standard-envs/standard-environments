@@ -125,6 +125,7 @@ from ge_core.bundle import (
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -135,7 +136,10 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
-from ge_core.harbor.provider_support import harness_takes_compaction
+from ge_core.harbor.provider_support import (
+    compaction_setting_for,
+    harness_takes_compaction,
+)
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
@@ -2381,7 +2385,7 @@ def _fanout_config(
     normalized = {
         key: value
         for key, value in config.items()
-        if key not in ("gateway_channel", "n_concurrent_trials")
+        if key not in ("gateway_channel", "gateway_compaction", "n_concurrent_trials")
     }
     if gateway_model is None or upstream_model is None:
         return normalized
@@ -2588,6 +2592,7 @@ def task_job_config(
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
+    gateway_compaction: Mapping[str, CompactionSetting] | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
@@ -2623,6 +2628,9 @@ def task_job_config(
     `gateway_channel` (233b): the route this submit proved, frozen beside `agents`
 
     so a runner never re-derives it; Harbor drops the unknown key.
+
+    `gateway_compaction`: each agent's own compaction setting by agent name, frozen
+    the same way; the launch fills its blanks for that agent's entry only.
     """
     entries: list[dict[str, Any]] = (
         [
@@ -2671,6 +2679,10 @@ def task_job_config(
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
+    if gateway_compaction:
+        config["gateway_compaction"] = {
+            name: setting.as_mapping() for name, setting in gateway_compaction.items()
+        }
     if continuation is not None and (record := continuation.record()) is not None:
         config[CONTINUATION_CONFIG_KEY] = record
     return config
@@ -3225,6 +3237,16 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+        # Frozen only when the route applies compaction, so off sends nothing.
+        gateway_compaction=(
+            {
+                harness: setting
+                for harness in launched_agents
+                if (setting := compaction_setting_for(harness)) is not None
+            }
+            if gateway_intent is not None and gateway_intent.compaction
+            else None
+        ),
         agent_kwargs=agent_kwargs,
         model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,
