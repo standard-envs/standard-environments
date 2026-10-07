@@ -275,6 +275,32 @@ describe("StudioLoadForm submit", () => {
     expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("f16_normalized");
   });
 
+  it("follows a new report again once an edit is put back as it was", () => {
+    const base = model();
+    const reporting = (kv: string) =>
+      model({
+        loadOptions: { ...base.loadOptions!, settings: { cache_type_kv: kv } },
+      });
+    const form = (reported: EndpointModel) => (
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={reported}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />
+    );
+    const { rerender } = render(form(reporting("q8_0")));
+    const field = () => screen.getByLabelText(/kv cache type/i);
+
+    // Typed, then put back: nothing here is waiting to be sent.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    fireEvent.change(field(), { target: { value: "q8_0" } });
+    rerender(form(reporting("q4_0")));
+    expect(field()).toHaveValue("q4_0");
+  });
+
   it("labels the button Reload when the model is already loaded", () => {
     render(
       <StudioLoadForm

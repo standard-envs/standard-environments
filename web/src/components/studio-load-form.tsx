@@ -146,11 +146,23 @@ export function StudioLoadForm({
   // A refresh can report other values for the same model (a reload in Studio's own
   // screen, a value the server normalized): follow it, but never over an unsent edit.
   const report = JSON.stringify(reported);
+  const fields = JSON.stringify({
+    contextLength,
+    lanes,
+    ggufVariant,
+    cacheTypeKv,
+    speculativeType,
+    gpuMemoryMode,
+    extraArgs,
+  } satisfies typeof reported);
   const [seenReport, setSeenReport] = useState(report);
-  const [edited, setEdited] = useState(false);
+  // What the fields held when last filled from a report or sent; fields that differ
+  // from it are an unsent edit, and putting them back ends it.
+  const [settled, setSettled] = useState(report);
   if (report !== seenReport) {
     setSeenReport(report);
-    if (!edited) {
+    setSettled(report);
+    if (fields === settled) {
       setContextLength(reported.contextLength);
       setLanes(reported.lanes);
       setGgufVariant(reported.ggufVariant);
@@ -160,13 +172,11 @@ export function StudioLoadForm({
       setExtraArgs(reported.extraArgs);
     }
   }
-  /** A field's change handler: the value is the owner's until they send it. */
+  /** A field's change handler. */
   const edit =
     (set: (value: string) => void) =>
-    (event: { target: { value: string } }) => {
-      setEdited(true);
+    (event: { target: { value: string } }) =>
       set(event.target.value);
-    };
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -276,7 +286,7 @@ export function StudioLoadForm({
       llamaExtraArgs: extraArgsList,
     };
     setSubmitting(true);
-    setEdited(false);
+    setSettled(fields);
     // An unload or unmount bumps the token; a load reply landing after that
     // must not start polling for a model the user just let go of.
     const token = pollTokenRef.current;
