@@ -13,10 +13,10 @@ tables: a plain Harbor installation should remain. Harbor is pinned to a commit 
 the private [`harbor-patches`](https://github.com/davidbzyk/harbor-patches) fork,
 so installing needs access to it.
 
-Status: a working development platform on a dedicated GCP project, not a production
-service. Identity is a local dev header by default. WorkOS OIDC is wired, and its
-real-login and production-authorization gates are still open
-([runbook](okf/runbooks/workos-auth-foundation.md)).
+Status: a development platform with invite-only WorkOS sign-in at
+[`dev.general-environments.ai`](https://dev.general-environments.ai/auth/sign-in).
+The public `general-environments.ai` site is separate. New developers use their
+own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 
 ## What it does
 
@@ -154,10 +154,15 @@ make install-hooks            # points core.hooksPath at this checkout's .githoo
 
 Settings come from `.env` at the repository root (pydantic-settings, prefix `GE_`,
 `__` for nesting), and an exported variable takes precedence. There is no default
-database: `GE_API_DATABASE_URL` must be set. Copy one of the two blocks in
+database: `GE_API_DATABASE_URL` must be set. Copy one of the three blocks in
 [`.env.local.example`](.env.local.example) into the root `.env`:
 
-- **Isolated mode** (friends, and branches that add a migration): `mise run dev:db`
+- **Developer mode** (new contributors): your own WorkOS sign-in against the
+  shared Cloud SQL database, GCS bucket and KMS vault, through a developer identity
+  the owner provisions. [Contributing](CONTRIBUTING.md#3-configure-the-backend)
+  covers the access to request, GCP authentication, `mise run dev:workos` and the
+  startup checks.
+- **Isolated mode** (experiments, and branches that add a migration): `mise run dev:db`
   creates and migrates your own `ge_test_dev_<user>` database on the local
   PostgreSQL and prints its `GE_API_DATABASE_URL`. Use it with local storage, file
   secrets and the loopback Temporal server. This is the "own database" local
@@ -192,7 +197,7 @@ Each task logs to `logs/<service>-<date>.log` as well as the terminal.
 | `mise run orchestrator` | Temporal workers for dataset workflows |
 | `mise run litellm` | Local LiteLLM gateway on `:4000` |
 
-Locally the API trusts an `X-Dev-User` header, so any caller who can reach it can
+In the shared and isolated modes the API trusts an `X-Dev-User` header, so any caller who can reach it can
 act as any user, including the built-in `dev-admin`. Settings refuse that mode
 unless `GE_ENVIRONMENT_NAME` is `local` (the default), but nothing checks the bind
 address: keep the API on loopback, as `mise run dev` does. To run a second stack from a git worktree beside the main one, use the
@@ -283,13 +288,6 @@ Good starting points:
 
 ## Contributing
 
-The working rules are in [`CLAUDE.md`](CLAUDE.md), one sentence each. In short:
-
-- Never commit on `main`; branch per change, one purpose per PR.
-- Pin dependencies with `==`, and only resolve packages at least 14 days old.
-- Every fix has a test that fails before it and passes after it, with fixtures in
-  the shape production writes.
-- Validate each review finding against the code. Fix valid ones in the same PR;
-  answer invalid ones with evidence and a short note at the code.
-- Keep ruff, mypy, `tsc` and eslint clean on what you touch, and update the OKF
-  notes your change covers.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers access requests, environment variables,
+WorkOS login, personal model credentials, optional Beast access and setup checks.
+The coding and review rules are in [CLAUDE.md](CLAUDE.md).
