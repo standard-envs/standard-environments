@@ -811,6 +811,14 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
+            # Harbor's own arguments: the window litellm is told for the model, and
+            # the free tokens below which the agent summarizes.
+            compaction=CompactionSetting(
+                kwargs={
+                    "model_info": {"max_input_tokens": "{context_length}"},
+                    "proactive_summarization_threshold": "{compact_reserve}",
+                }
+            ),
         ),
         _row(
             "claude-code",

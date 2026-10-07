@@ -1219,6 +1219,14 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
                 }
             },
         ),
+        (
+            "terminus-2",
+            {},
+            {
+                "model_info": {"max_input_tokens": 128000},
+                "proactive_summarization_threshold": 12800,
+            },
+        ),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(
