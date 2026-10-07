@@ -46,6 +46,7 @@ import {
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
+import type { StudioSettingsModel } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
@@ -790,7 +791,7 @@ export function AgentSelector({
     sampling: Readonly<Record<string, number | string | null>>,
   ) => Promise<void>;
   /** Mirrors one sampling form's unsaved or in-flight edits to the launch gate. */
-  onModelSettingsReady?: (id: string, save: SettingsSave | null) => void;
+  onModelSettingsReady?: (model: StudioSettingsModel, save: SettingsSave | null) => void;
   onModelSamplingPending?: (
     gatewayAlias: string,
     pending: boolean,
@@ -1992,7 +1993,7 @@ export function AgentSelector({
                           key={`${found.endpointId}:${found.model.gatewayAlias}`}
                           endpointId={found.endpointId} model={found.model}
                           onSave={onSetModelSampling}
-                          onSaveReady={(save) => onModelSettingsReady?.(`${found.endpointId}:${found.model.gatewayAlias}`, save)}
+                          onSaveReady={(save) => onModelSettingsReady?.({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
                           onLoad={onLoadStudioModel} onUnload={onUnloadStudioModel}
                           onLoadProgress={onLoadStudioProgress}
                           onLoaded={() => onStudioLoadSettled(found.endpointId)}

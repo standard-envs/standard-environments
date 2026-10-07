@@ -82,3 +82,44 @@ async def test_wait_times_out_without_loading(monkeypatch) -> None:
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
     with pytest.raises(StudioControlError, match="still serving running trials"):
         await control._wait_for_endpoint(factory, uuid4(), job)
+
+
+@pytest.mark.parametrize(
+    "field", ["gguf_variant", "cache_type_kv", "speculative_type", "gpu_memory_mode"]
+)
+def test_load_setting_strings_are_bounded(field: str) -> None:
+    """Every persisted freeform setting rejects oversized input."""
+    from pydantic import ValidationError
+
+    from ge_api.schemas import StudioLoadRequest
+
+    with pytest.raises(ValidationError, match="200"):
+        StudioLoadRequest.model_validate(
+            {"context_length": 128000, "lanes": 1, field: "x" * 201}
+        )
+
+
+def test_total_persisted_load_settings_are_bounded() -> None:
+    """Bound serialized JSON even when each Unicode argument fits its field cap."""
+    from pydantic import ValidationError
+
+    from ge_api.schemas import StudioLoadRequest
+
+    with pytest.raises(ValidationError, match="32768"):
+        StudioLoadRequest(
+            context_length=128000, lanes=1, llama_extra_args=["😀" * 200] * 32
+        )
+
+
+def test_full_ascii_load_settings_remain_supported() -> None:
+    """All supported argument slots can still contain ordinary 200-character flags."""
+    from ge_api.schemas import StudioLoadRequest
+
+    request = StudioLoadRequest(
+        context_length=128000,
+        lanes=1,
+        gguf_variant="Q4_K_M",
+        cache_type_kv="q8_0",
+        llama_extra_args=["x" * 200] * 32,
+    )
+    assert len(request.llama_extra_args) == 32

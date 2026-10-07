@@ -805,7 +805,7 @@ function BenchmarkRunLauncherIntent({
               key={`${found.endpointId}:${found.model.gatewayAlias}`}
               endpointId={found.endpointId} model={found.model}
               onSave={onSave}
-              onSaveReady={(save) => modelSettings.register(`${found.endpointId}:${found.model.gatewayAlias}`, save)}
+              onSaveReady={(save) => modelSettings.register({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
               onLoad={onLoad}
               onUnload={onUnload}
               onLoadProgress={onLoadProgress}

@@ -3863,7 +3863,7 @@ describe("Studio load form (studio-load layer 2)", () => {
       onLoadStudioModel={vi.fn()} onUnloadStudioModel={vi.fn()}
       onLoadStudioProgress={vi.fn()} onStudioLoadSettled={vi.fn()} onModelSettingsReady={register} />);
     expect(screen.getAllByLabelText("Context length")).toHaveLength(1);
-    expect(register).toHaveBeenCalledWith(`${endpoint.id}:${ALIAS}`, expect.any(Function));
+    expect(register).toHaveBeenCalledWith({endpointId: endpoint.id, gatewayAlias: ALIAS}, expect.any(Function));
   });
 
   it("renders the load form for a Studio model", () => {

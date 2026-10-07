@@ -134,8 +134,10 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   until the gateway confirmed the deployment is gone; a null on a
   disappeared or revoked row means the delete is retried.
 - `job_gateway_routes` freezes `model_quantization` and
-  `judge_model_quantization` beside the aliases, and, for a self-hosted agent
-  model, `model_supports_reasoning` and `model_default_reasoning_effort`, which
+  `judge_model_quantization` beside the aliases. `model_context_length` and
+  `judge_model_context_length` freeze independently and survive retries; admission refuses drift of either known
+  window. For a self-hosted agent
+  model, it also freezes `model_supports_reasoning` and `model_default_reasoning_effort`, which
   both retry paths copy and `RunRead.model_reasoning` projects, and the model's
   sampling and reasoning (`model_sampling_temperature`, `model_sampling_top_p`,
   `model_sampling_top_k`, `model_sampling_reasoning`, and the same four under
@@ -674,4 +676,6 @@ After active trials drain, the load checks for a routing edit or revocation befo
 resolving credentials and dispatching to Studio.
 Tracked completed loads also verify current settings; a variant rename is polled
 through the initiating job's stable model identity. Saved JSON argument arrays are
-validated and restored as tuples before adapter replay.
+validated and restored as tuples before adapter replay. The four freeform load
+settings allow at most 200 characters each, and the persisted request allows at
+most 32 KiB of serialized JSON.

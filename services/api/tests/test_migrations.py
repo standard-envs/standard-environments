@@ -5377,3 +5377,17 @@ def test_profile_migration_lets_two_accounts_hold_one_email_and_reverses(
         command.upgrade(config, "head")
     finally:
         engine.dispose()
+
+
+async def test_judge_context_snapshot_column_is_nullable(session) -> None:
+    """Legacy routes retain an unknown judge window after the Studio migration."""
+    column = (
+        await session.execute(
+            sa.text(
+                "SELECT data_type, is_nullable FROM information_schema.columns "
+                "WHERE table_name = 'job_gateway_routes' "
+                "AND column_name = 'judge_model_context_length'"
+            )
+        )
+    ).one_or_none()
+    assert column == ("integer", "YES")

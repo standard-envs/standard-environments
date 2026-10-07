@@ -334,7 +334,9 @@ async def begin_load(
     # Keep explicit intent on failure: reverting to observed defaults would silently
     # shrink the next load again. Only a user request establishes this preference.
     if remember:
-        model.requested_load_options = asdict(options)
+        model.requested_load_options = StudioLoadRequest.model_validate(
+            asdict(options)
+        ).model_dump()
     lease_until = datetime.now(UTC) + timedelta(seconds=_SETTINGS_LEASE_SECONDS)
     endpoint.studio_load_expires_at = lease_until
     await session.flush()

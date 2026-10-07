@@ -1702,6 +1702,7 @@ async def self_hosted_route_refusal(
     model_sampling: SamplingValues | None = None,
     judge_model_sampling: SamplingValues | None = None,
     model_context_length: int | None = None,
+    judge_model_context_length: int | None = None,
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
     require_live: bool = True,
@@ -1771,16 +1772,21 @@ async def self_hosted_route_refusal(
                     f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
         # A context window frozen as unknown has nothing to reproduce, as with quant.
-        if (
-            is_self_hosted_alias(model)
-            and model_context_length is not None
-            and facts[model].context_length != model_context_length
+        for role, alias, expected_context in (
+            ("model", model, model_context_length),
+            ("judge", judge_model, judge_model_context_length),
         ):
-            return (
-                f"self-hosted model {model} context window changed from "
-                f"{model_context_length} to {facts[model].context_length}; "
-                "submit a new run"
-            )
+            if (
+                alias
+                and is_self_hosted_alias(alias)
+                and expected_context is not None
+                and facts[alias].context_length != expected_context
+            ):
+                return (
+                    f"self-hosted {role} {alias} context window changed from "
+                    f"{expected_context} to {facts[alias].context_length}; "
+                    "submit a new run"
+                )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
         for role, alias, frozen, current in (

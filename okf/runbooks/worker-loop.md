@@ -837,4 +837,7 @@ The worker admission pass holds new jobs on that endpoint until the reservation
 clears or expires. The shared admission transaction lock serializes reservation
 creation with count-and-claim; the model load runs in a background task. Only an
 actively loading local job can bypass the durable hold; terminal jobs cannot.
-Missing live context fields preserve previously observed values.
+Missing live context fields preserve previously observed values. The 15-minute
+load backstop runs before the loaded-model wait branch, so a hung verification
+cannot keep a reached candidate queued indefinitely. Entry and judge context
+snapshots are both compared with the refreshed facts before admission.

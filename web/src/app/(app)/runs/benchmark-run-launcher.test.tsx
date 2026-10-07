@@ -1880,6 +1880,63 @@ describe("BenchmarkRunLauncher", () => {
     ]);
   });
 
+  it("refuses an entry model and a different judge on one Studio server before saving", async () => {
+    const alias = "sh-1a2b3c4d-muse";
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{
+      id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
+      hasUpstreamKey: false, anthropicDialect: true, status: "connected", createdAt: "2026-09-02T10:00:00Z",
+      models: [{modelId: "muse", displayName: "MUSE", gatewayAlias: alias,
+        harborModelName: `openai/${alias}`, supportsTools: true, supportsVision: false, supportsReasoning: null,
+        contextLength: null, loaded: false, modelFormat: "gguf", quantization: "Q4_K_M",
+        declaredQuantization: null, quantizationSource: "probed", trainingContextLength: 128000,
+        parameterCount: null, sizeBytes: null, parallelSlots: null, speculativeDecoding: null,
+        serverBuild: null, judgeCertified: true, seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: {nativeContextLength: 128000, contextLength: null, parallelSlots: null,
+          ggufVariant: "Q4_K_M", speculativeDecoding: null, serverBuild: null}}],
+    }]);
+    const judgeAlias = "sh-1a2b3c4d-nemotron";
+    const endpoints = await api.fetchEndpoints();
+    const entryModel = endpoints[0]!.models[0]!;
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{...endpoints[0]!, models: [entryModel,
+      {...entryModel, modelId: "nemotron", displayName: "Nemotron", gatewayAlias: judgeAlias,
+        harborModelName: `openai/${judgeAlias}`, loadOptions: {...entryModel.loadOptions!, contextLength: 128000, parallelSlots: 1}},
+    ]}]);
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai",
+      models: [{slug: judgeAlias, efforts: []}],
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 500, offset: 0,
+    });
+    const agent = gatewayOnlyEntry();
+    stubAgentRoster({items: [{...agent, selfHostedModels: {
+      state: "gateway_proven", freshness: "fresh", choices: [alias], models: [{
+        providerModelId: alias, harborModelName: `openai/${alias}`, displayName: "MUSE",
+        contextLength: null, inputModalities: ["text"], outputModalities: ["text"],
+        supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
+      }],
+    }}], total: 1, limit: 100, offset: 0});
+    const sampling = vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
+    const load = vi.spyOn(api, "loadStudioModel");
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", {name: /grok-build/});
+    await user.selectOptions(screen.getByRole("combobox", {name: "Harness"}), "grok-build");
+    await user.selectOptions(screen.getByRole("combobox", {name: "grok-build route"}),
+      "self-hosted:endpoint:1a2b3c4d-0000-4000-8000-000000000001");
+    await user.click(screen.getByRole("combobox", {name: "grok-build model"}));
+    await user.click(await screen.findByRole("option", {name: /MUSE/}));
+    await user.selectOptions(screen.getByRole("combobox", {name: "judge"}), "self-hosted");
+    await user.selectOptions(screen.getByRole("combobox", {name: /^judge model/}), judgeAlias);
+    await user.click(screen.getByRole("button", {name: "Load and run"}));
+    expect(await screen.findByText(/one model at a time/)).toBeVisible();
+    expect(submit).not.toHaveBeenCalled();
+    expect(sampling).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("awaits the Studio judge settings and refuses a failed load before submission", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{

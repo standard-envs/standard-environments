@@ -14,6 +14,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
@@ -1252,3 +1253,88 @@ def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> 
         "--flash-attn",
         "on",
     ]
+
+
+@pytest.mark.parametrize("same_alias", [False, True])
+async def test_loaded_alias_does_not_hide_expired_load(
+    session, users, same_alias
+) -> None:
+    """The load backstop also applies while the probe still reports a loaded model."""
+    alias = "sh-00000230-loaded"
+    endpoint, _ = await _endpoint(
+        session, users, label="studio-expired", alias=alias, parallel_slots=2
+    )
+    endpoint.studio_load_expires_at = datetime.now(UTC) + timedelta(minutes=11)
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    hung = _hung(alias if same_alias else "sh-00000230-other", minutes=16)
+    load_jobs = {endpoint.endpoint_id: hung}
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.active_model = f"unsloth/{alias}"
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    await asyncio.sleep(0)
+    try:
+        assert endpoint.endpoint_id not in load_jobs
+        assert hung.task is not None and hung.task.cancelled()
+        if same_alias:
+            assert "15 minutes" in admission.load_failures[job.job_id][0]
+            assert job.job_id not in admission.reservations
+        else:
+            # Cancellation cleanup still owns the lease until its final DB write.
+            assert job.job_id in admission.blocked_job_ids
+            assert job.job_id not in admission.reservations
+            endpoint.studio_load_expires_at = None
+            await session.flush()
+            after_cleanup = await _tick(
+                session,
+                sessionmaker=await _session_bound_sessionmaker(session),
+                load_jobs=load_jobs,
+                transport=server,
+            )
+            assert job.job_id in after_cleanup.reservations
+    finally:
+        await _settle(hung)
+
+
+@pytest.mark.parametrize("frozen_context", [None, 4096, 128000])
+async def test_worker_refuses_judge_context_drift(
+    session, users, frozen_context
+) -> None:
+    """A hosted agent still freezes the window of its self-hosted judge."""
+    alias = "sh-00000231-judge"
+    _, model = await _endpoint(
+        session, users, label="studio-judge", alias=alias, parallel_slots=2
+    )
+    model.context_length = 4096
+    model.quantization = "UD-IQ1_M"
+    model.judge_certified_at = datetime.now(UTC)
+    job = _job(
+        status=RunStatus.PENDING, alias="openrouter/openai/gpt-5.5", judge_alias=alias
+    )
+    job.gateway_route.judge_model_context_length = frozen_context
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.active_model = f"unsloth/{alias}"
+    server.context_length = 4096
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs={},
+        transport=server,
+    )
+    if frozen_context == 128000:
+        assert job.job_id not in admission.reservations
+        assert "judge" in admission.load_failures[job.job_id][0]
+        assert "128000 to 4096" in admission.load_failures[job.job_id][0]
+    else:
+        assert job.job_id in admission.reservations
+        assert admission.load_failures == {}

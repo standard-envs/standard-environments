@@ -19,6 +19,7 @@ adding pagination to a shipped array response is a breaking change.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -2210,6 +2211,9 @@ class EndpointUpdate(BaseModel):
         return self
 
 
+_StudioLoadSetting = Annotated[str, StringConstraints(max_length=200)]
+
+
 class StudioLoadRequest(BaseModel):
     """``POST .../models/{gateway_alias}/load`` body."""
 
@@ -2217,10 +2221,10 @@ class StudioLoadRequest(BaseModel):
 
     context_length: int = Field(ge=1024)
     lanes: int = Field(ge=1, le=64)
-    gguf_variant: str | None = None
-    cache_type_kv: str | None = None
-    speculative_type: str | None = None
-    gpu_memory_mode: str | None = None
+    gguf_variant: _StudioLoadSetting | None = None
+    cache_type_kv: _StudioLoadSetting | None = None
+    speculative_type: _StudioLoadSetting | None = None
+    gpu_memory_mode: _StudioLoadSetting | None = None
     llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
 
     @field_validator("llama_extra_args")
@@ -2232,6 +2236,15 @@ class StudioLoadRequest(BaseModel):
                 "each llama_extra_args entry must be 200 characters or fewer"
             )
         return value
+
+    @model_validator(mode="after")
+    def _persisted_size_is_bounded(self) -> Self:
+        """Bound the JSON serialization stored and returned for each load request."""
+        if len(json.dumps(self.model_dump()).encode("utf-8")) > 32768:
+            raise ValueError(
+                "Studio load settings must serialize to 32768 bytes or fewer"
+            )
+        return self
 
 
 class StudioLoadOptionsRead(BaseModel):

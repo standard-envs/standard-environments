@@ -325,6 +325,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
                 JobGatewayRoute.judge_model_quantization,
                 JobGatewayRoute.protocol,
                 JobGatewayRoute.model_context_length,
+                JobGatewayRoute.judge_model_context_length,
                 *sampling_columns(JobGatewayRoute, "model_sampling_"),
                 *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
             )
@@ -339,7 +340,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
     ]
     context_length = row[6]
     # The model's sampling columns, then the judge's, each in registry order.
-    sampling = row[7:]
+    sampling = row[8:]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -350,9 +351,18 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         model_sampling=sampling_from(sampling[: len(sampling) // 2]),
         judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
         model_context_length=context_length,
+        judge_model_context_length=row[7],
         protocol=protocol,
         require_snapshot_match=True,
         require_live=False,
+    )
+
+
+def _load_timeout(model_name: str, label: str) -> _LoadOutcome:
+    """The retryable failure shared by loaded and unloaded load owners."""
+    return _LoadOutcome(
+        f"loading {model_name} on {label} did not finish within 15 minutes",
+        failed=True,
     )
 
 
@@ -379,10 +389,7 @@ async def _studio_load_outcome(
         # The backstop applies whichever alias waits on the hung load.
         evict_job(jobs, endpoint_id)
         if job.gateway_alias == gateway_alias:
-            return _LoadOutcome(
-                f"loading {model_name} on {label} did not finish within 15 minutes",
-                failed=True,
-            )
+            return _load_timeout(model_name, label)
         job = None
     if job is not None and job.gateway_alias == gateway_alias:
         if job.state == "loading":
@@ -600,6 +607,14 @@ async def studio_admission_for_tick(
             server_kind,
         ) in endpoints:
             in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
+            if job_loads and in_flight is not None and _load_expired(in_flight):
+                assert load_jobs is not None
+                evict_job(load_jobs, endpoint_id)
+                if in_flight.gateway_alias == gateway_alias:
+                    outcome = _load_timeout(display_name, label)
+                    load_failure = (outcome.reason, outcome.retryable)
+                    break
+                in_flight = None
             if endpoint_id in applying and (
                 in_flight is None or in_flight.state != "loading"
             ):

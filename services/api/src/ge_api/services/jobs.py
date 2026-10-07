@@ -295,6 +295,7 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
+    judge_model_context_length: int | None = None
     #: The agents told to compact against that window, sorted: applied, not asked.
     compaction: tuple[str, ...] = ()
     model_supports_reasoning: bool | None = None
@@ -328,6 +329,7 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            self.judge_model_context_length,
             self.compaction,
         )
 
@@ -347,6 +349,7 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
+            judge_model_context_length=self.judge_model_context_length,
             compaction=bool(self.compaction),
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
@@ -552,6 +555,9 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
+        judge_model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
         # Applied per agent, only where its card is not switched off and its row's
         # setting lands on 90% of the window the route froze. A name this launch does
         # not run is not refused: on is the default, so a stray key switches nothing
@@ -712,6 +718,9 @@ async def _litellm_byok_intent(
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
             judge_model_sampling=judge_sampling(self_hosted, judge_model),
+            judge_model_context_length=self_hosted[judge_model].context_length
+            if judge_model is not None and judge_model in self_hosted
+            else None,
             credential_id=credential.credential_id,
             credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
@@ -768,6 +777,9 @@ async def _litellm_byok_intent(
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
         judge_model_sampling=judge_sampling(self_hosted, judge_model),
+        judge_model_context_length=self_hosted[judge_model].context_length
+        if judge_model is not None and judge_model in self_hosted
+        else None,
         credential_id=credential.credential_id,
         credential_secret_ref=admitted_ref,
         provider=credential.provider,
@@ -885,6 +897,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         model_context_length=source.model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -932,6 +945,7 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
         compaction=source.compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
@@ -998,6 +1012,12 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
+        model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
+        judge_model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
         # `model` is the judge here, so admission compares both to its sampling.
         model_sampling=judge_sampling(facts, judge_model),
         judge_model_sampling=judge_sampling(facts, judge_model),
@@ -2484,6 +2504,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            active.gateway_route.judge_model_context_length,
             tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
         if active.gateway_route is not None

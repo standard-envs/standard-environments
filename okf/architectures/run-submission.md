@@ -852,7 +852,9 @@ retired lane only when the round has no source on a live lane.
 
 The benchmark launcher awaits each selected Studio model's unified Save settings
 operation before creating runs, including the self-hosted judge. Repeated target
-cards for one endpoint and model share one editor. Clean forms verify live settings
+cards for one endpoint and model share one editor. Different aliases on the same
+Studio endpoint are refused before any settings callback runs, across target cards
+and the judge. Clean forms verify live settings
 before launch. Edited load fields must validate and the API must
 verify the model, requested context, lanes and explicit quantization. A failed save
 keeps edits visible and creates no runs. Untouched unloaded models with unknown load
@@ -861,7 +863,8 @@ values still use worker automatic loading from saved preferences or observed fac
 Loads reserve `model_endpoints.studio_load_expires_at` under the worker admission
 transaction lock. Existing trials drain while new admissions wait; completion clears
 the reservation and a crashed process's reservation expires. Requested settings stay
-separate from observed facts and the route freezes the observed context after apply.
+separate from observed facts. The route freezes entry and judge context independently
+after apply; retries preserve both windows and admission rejects known-window drift.
 A variant rename updates the selection and requires launch retry so a request
 prepared with the old alias cannot be submitted.
 
