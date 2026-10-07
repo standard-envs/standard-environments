@@ -329,3 +329,10 @@ jobs across deployments. Shared phase admission is integrated; hosted Skill2Env 
 pending a real conversion through the app.
 
 Skill2Env creation phases now use the existing JobWorkflow reservation and runner-preparation service. Generation and validation have separate selected image policies under `gcpbatch/skill2env/`; default image preparation uses the ordinary GCP Batch image and publication authority, while explicit phase overrides use the conversion image authority. The trusted Batch launch selects the converter module through the common bootstrap. Phase launches recheck the owned job and selected image before Batch creation. This binding adds no Temporal workflow or infrastructure resource.
+
+## Studio settings reservation (2026-10-07)
+
+API-initiated Studio loads reserve the endpoint before waiting for running trials.
+The worker admission pass holds new jobs on that endpoint until the reservation
+clears or expires. The shared admission transaction lock serializes reservation
+creation with count-and-claim; the model load runs in a background task.
