@@ -2,21 +2,33 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _benchmark, _request
+from run_groups_api_support import (
+    USER,
+    _benchmark,
+    _request,
+    _request_with_retry,
+    _retry_policy,
+)
 
 from ge_api.db.tables import (
     Job,
+    JobGatewayRoute,
     JobSubmission,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.run_group_retries import _operator_retry_request_digest
+from ge_api.services.run_group_retries import (
+    _operator_retry_request_digest,
+    create_run_group_attempt_replacement,
+)
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.market import CredentialSource
@@ -417,3 +429,74 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
         await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
     )
     assert current == [jobs[0].job_id]
+
+
+async def test_regrade_is_not_offered_for_a_batch_run_on_a_gateway_route(
+    client, session, users
+) -> None:
+    """A grading-only job cannot yet clone a gateway route, so a Batch run that kept
+    only its output ref and ran through one is not offered; Retry failed takes it."""
+    group_id, _tasks, jobs = await _group(client, session, count=1, key="regrade-gw")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    jobs[0].gateway_route = JobGatewayRoute(
+        gateway_id="gw",
+        key_alias=f"ge-job-{jobs[0].job_id}",
+        model="openrouter/openai/gpt-4.1",
+        max_budget_usd=1.0,
+        secret_ref="file://secrets/regrade-gw-route",
+    )
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+    response = await _regrade(client, group_id, "regrade-gw-1")
+    assert response.status_code == 202, response.text
+    assert (response.json()["affected_count"], response.json()["skipped_count"]) == (
+        0,
+        0,
+    )
+
+
+async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_trials(
+    client, session, users, tmp_path
+) -> None:
+    """One slot of a two-trial job was replaced on its own; the job now backs one
+    current slot but still holds two trials, so it stays unregradable."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request_with_retry(
+        dataset_id, tasks, key="regrade-last-slot", max_retries=1, spend_ceiling="5.00"
+    )
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 2
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    _fail(source, stage="agent", reason="runner_transport")
+    source.failure_retryable = True
+    _keep_trial(session, source, tasks[0], tmp_path)
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == UUID(group_id))
+        .order_by(RunGroupAttemptSlot.sample_ordinal)
+        .limit(1)
+    )
+    await session.flush()
+    await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="regrade-last-slot-one",
+        policy=_retry_policy(1, "5.00"),
+        now=datetime.now(UTC),
+    )
+    _fail(source, stage="grader", reason="grader_transport")
+    await session.flush()
+
+    state = await _state(client, group_id)
+
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)

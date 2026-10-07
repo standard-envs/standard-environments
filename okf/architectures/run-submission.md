@@ -456,8 +456,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   be a regrade button"). `POST /run-groups/{id}/retry` takes `action`, `rerun` by default;
   `regrade` grades a failed run's agent output again and runs no agent. It selects
   (`_operator_regrade_candidates`) the retryable slots whose failure stage is `grader`,
-  whose job backs one slot, and whose job still names agent output: a `Trial`, a
-  `retained_output_ref`, or the `retry_of_trial_id` of a regrade job that failed.
+  whose job ran for one slot only (counted over every execution, so a two-trial job
+  with one slot since replaced stays out), and whose job still names agent output: a
+  `Trial`, the `retry_of_trial_id` of a regrade job that failed, or a
+  `retained_output_ref` on a job with no gateway route (the GCP Batch lane writes that
+  ref; its runs routed through a platform gateway are not offered, because a
+  grading-only job cannot yet clone the route, and Retry failed still takes them).
   `retry-state` returns that count as `regradable_count`, and the runs table shows a
   Regrade button with it beside Retry failed. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade

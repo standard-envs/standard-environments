@@ -176,21 +176,27 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
 
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     """The failed current slots an operator's Regrade grades again: a grading failure
-    whose job backs one slot and still names the agent output it would grade."""
-    sibling = aliased(RunGroupAttemptCurrentExecution)
-    backs_one_slot = (
+    whose job ran for one slot only and still names the agent output it would grade."""
+    sibling = aliased(RunGroupAttemptExecution)
+    # Every slot the job ever ran for: one replaced since still left its trial there.
+    ran_for_one_slot = (
         sa.select(sa.func.count())
         .select_from(sibling)
         .where(sibling.job_id == JobSubmission.job_id)
         .scalar_subquery()
         == 1
     )
+    # A grading-only job cannot yet clone a gateway route, so it is not offered one.
+    output_ref_alone = sa.and_(
+        JobSubmission.retained_output_ref.is_not(None),
+        ~sa.exists().where(JobGatewayRoute.job_id == JobSubmission.job_id),
+    )
     return sa.and_(
         _operator_retry_candidates(group),
         JobSubmission.failure_stage == "grader",
-        backs_one_slot,
+        ran_for_one_slot,
         sa.or_(
-            JobSubmission.retained_output_ref.is_not(None),
+            output_ref_alone,
             JobSubmission.retry_of_trial_id.is_not(None),
             sa.exists().where(Trial.job_id == JobSubmission.job_id),
         ),
@@ -1224,8 +1230,17 @@ async def _trial_regrade_job(
     """Queue the task page's regrade of one trial for the run's *owner*, under
     every refusal it applies, and word a refusal as a run-group one."""
     try:
-        trial = await session.get(Trial, trial_id)
+        # Locked first, as the task page's regrade locks it, so the check cannot race.
+        trial = await session.scalar(
+            sa.select(Trial).where(Trial.trial_id == trial_id).with_for_update()
+        )
         root = await regrade_root_trial(session, trial) if trial is not None else None
+        if root is not None and root is not trial:
+            await session.execute(
+                sa.select(Trial.trial_id)
+                .where(Trial.trial_id == root.trial_id)
+                .with_for_update()
+            )
         if root is not None and await session.scalar(
             sa.select(JobSubmission.job_id)
             .where(
