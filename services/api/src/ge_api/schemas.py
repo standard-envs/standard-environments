@@ -2709,6 +2709,9 @@ class AgentRosterRead(BaseModel):
     launch_options: list[LaunchOptionRead] = Field(default_factory=list)
     #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.
     accepts_model_effort: bool = False
+    #: The agent's registry row names a compaction setting, so a run on a model
+    #: with a context window may ask for it (`compaction` on the launch request).
+    compaction: bool = False
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

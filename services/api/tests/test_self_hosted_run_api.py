@@ -764,6 +764,18 @@ def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None
     assert clone is not None and clone.compaction is compaction
 
 
+async def test_roster_flags_agents_that_take_a_compaction_setting(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, compacting_goose
+) -> None:
+    roster = await client.get("/agents", headers=as_user("dev-contributor"))
+
+    assert roster.status_code == 200, roster.text
+    rows = {row["name"]: row for row in roster.json()["items"]}
+    assert rows["goose"]["compaction"] is True
+    assert rows["aider"]["compaction"] is False
+    assert rows["oracle"]["compaction"] is False
+
+
 async def test_unknown_gguf_quantization_is_visible_but_cannot_run(
     client: httpx.AsyncClient, session, task, api_app
 ) -> None:

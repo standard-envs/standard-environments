@@ -56,6 +56,7 @@ from ge_core.harbor.provider_support import (
     harness_accepts_provider,
     harness_is_credentialless,
     harness_key_path_is_reachable,
+    harness_takes_compaction,
 )
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -886,6 +887,7 @@ async def list_agent_roster(
                     harness_version_window if include_models else None,
                 ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
+                compaction=harness_takes_compaction(definition.name),
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(
