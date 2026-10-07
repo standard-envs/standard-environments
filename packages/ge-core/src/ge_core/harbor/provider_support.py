@@ -1239,6 +1239,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 # Kimi Code otherwise reserves the entire window for output.
                 extra_env={"KIMI_MODEL_MAX_OUTPUT_SIZE": "16384"},
             ),
+            # Window only, read by the CLI itself: it compacts at 0.85 of the
+            # window or 50,000 below it, whichever is first.
+            compaction=CompactionSetting(
+                env={"KIMI_MODEL_MAX_CONTEXT_SIZE": "{compact_window}"},
+                reserve=50_000,
+                ratio=0.85,
+            ),
         ),
         _row(
             "kimi-cli",

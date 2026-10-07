@@ -1250,6 +1250,7 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
             },
         ),
         ("kimi-cli", {"KIMI_MODEL_MAX_CONTEXT_SIZE": "165200"}, {}),
+        ("kimi-code", {"KIMI_MODEL_MAX_CONTEXT_SIZE": "165200"}, {}),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(
