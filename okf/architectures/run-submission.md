@@ -1322,56 +1322,75 @@ Single-job and run-group launch preflight share the registered lane readiness he
 
 ## Compaction switch (2026-10-06)
 
-A launch carries `compaction` (boolean, default true) on `POST /jobs` and on a run
-group's `run`. On asks that each agent be told to compact at N = floor(0.9 x C), where
-C is the run's frozen context length (`job_gateway_routes.model_context_length`). Off
-sends nothing.
+The switch is per agent. A launch carries `compaction` on `POST /jobs` and on a run
+group's `run`: a map of harness to boolean, in the shape `harness_versions` uses for a
+per-card value. An agent left out is on, so a request states only the cards that are
+off (`{"opencode": false}`). On asks that the agent be told to compact at
+N = floor(0.9 x C), where C is the run's frozen context length
+(`job_gateway_routes.model_context_length`). Off sends that agent nothing.
 
-`job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not null, default false)
-holds what was applied, not what was asked. `_platform_gateway_intent` sets it true only
-when the request asked for it, the route froze a context length, and at least one agent
-in the job has a compaction setting on its registry row (`harness_takes_compaction`). A
-hosted model freezes no context length, so its route is always false, and so is every
-route from before the column.
+Compaction is applied to an agent only when its card is not off, the route froze a
+context length, and its registry row states a compaction setting
+(`harness_takes_compaction`). `_platform_gateway_intent` works that out per agent.
+`task_job_config` freezes each such agent's row setting into the job config as
+`gateway_compaction: {<agent name>: {env, kwargs, reserve, ratio}}`, as templates,
+beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
+setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
+null, default false) is the job-level fact: true when at least one agent has an entry.
+A hosted model freezes no context length, so its route is always false, and so is
+every route from before the column.
 
-When it is true, `task_job_config` freezes each such agent's row setting into the job
-config as `gateway_compaction: {<agent name>: {env, kwargs, reserve, ratio}}`, as
-templates, beside `gateway_channel` (Harbor ignores the key; the batch manifest carries
-the whole config). The job keeps one shared channel, so an order that mixes agents on
-one model is still one job. `_fanout_config` drops the key when it compares a duplicate
-request. The worker puts the context length on `GatewayRuntime.context_length` only
-when the route's column is true; the runner then fills each agent's templates and hands
-the values to the supervisor per agent name, and `_inject_channels` applies them to that
-agent's entry only, after the shared channel values. `platform-gateway.md` and
-`harbor-harness-matrix.md` state the blanks and what each agent is sent.
+The job keeps one shared channel, so an order that mixes agents on one model is still
+one job, and in it one agent can be on and another off. The worker puts the context
+length on `GatewayRuntime.context_length` only when the route's column is true; the
+runner then fills each frozen setting and hands the values to the supervisor per agent
+name, and `_inject_channels` applies them to that agent's entry only, after the shared
+channel values. `platform-gateway.md` and `harbor-harness-matrix.md` state the blanks
+and what each agent is sent.
 
-What follows the route's value:
+Both lanes behave the same. The docker lane (which also serves gke) and the gcpbatch
+lane launch through `LocalRunner`. On gcpbatch the frozen settings travel in the phase
+manifest's `harbor_job_config`, which `GcpBatchRunner` copies whole, and the context
+length travels in `SecretPayload.gateway_runtime`; the VM's runner rebuilds the job spec
+from the two and fills the settings with the same code. A manifest or payload written
+before this change loads and sends nothing. The regrade phase has no agent entries and
+gets no agent values. No lane is left out. A route with no frozen context length (every
+hosted model, platform or own-key) gets no setting on either lane, by the rule above.
 
-- The two retry clones copy it, with the job config.
-- An active job and a new request on the same task compare the applied value, so the
-  other choice is refused as `active job has incompatible intent: gateway_route`.
-- A run group drops the field from its intent digest when it is true, so digests stored
-  before the field replay unchanged; false is part of the intent. A self-hosted child's
-  comparison snapshot (`_frozen_build`) carries `compaction` only when it is on.
-- Round completion replays a round with `compaction: false` only when the source route
-  froze a context length and applied none; a hosted round keeps the default.
+What follows the per-agent choice:
 
-The record: a route that applied compaction adds `compact_at` (N) to the evaluation
-configuration's `model_parameters`, so on and off are different configurations and no
-earlier digest moves. `evaluation_config` expects, in a trial's stored agent config, the
-channel's values plus that agent's own row setting filled with the route's context
-length. A trial whose values differ from its route (present when the route applied
-none, absent or different when it applied them) has no evaluation configuration and is
-shown unresolved. This holds on both lanes, docker and gcpbatch, because both launch
-through `LocalRunner`. The check reads today's registry row, not the copy the job
-froze, so changing a row's setting later leaves earlier trials with the switch on
-unresolved, as changing a channel value does.
+- The two retry clones copy the job config, with its frozen settings, and the column.
+- An active job and a new request on the same task compare the agents compaction is
+  applied to, so another choice for any agent is refused as
+  `active job has incompatible intent: gateway_route`. A choice that cannot apply
+  changes nothing and replays the active job.
+- A run group's intent digest keeps only a card that is off and could have been on: the
+  run is on a gateway route, the agent is in the order, and its row states a setting.
+  Every card on, or a choice that cannot apply (a native run, an agent with no setting),
+  leaves the field out, so digests stored before the field replay unchanged.
+- A self-hosted child's comparison snapshot (`_frozen_build`) names the agents
+  compaction was applied to; with none, it is as before the switch.
+- Round completion replays a round with `{<its agent>: false}` only when the source
+  route froze a context length and the source job froze no setting for that agent; a
+  hosted round says nothing.
+
+The record is per agent. A route that applied compaction adds `compact_at` (N) to its
+model parameters. `evaluation_config` then reads the trial's own stored agent entry:
+when it carries that agent's row values, exactly as filled for the route's context
+length, the configuration keeps `compact_at`; when it carries none of them, that agent
+ran with its switch off and the configuration has no `compact_at`, the same
+configuration as a run from before the switch. So on and off are different
+configurations inside one job, and no earlier digest moves. An entry that carries some
+of the values, other values, or values on a route that applied none has no evaluation
+configuration and is shown unresolved, on both lanes. The check reads today's registry
+row, not the copy the job froze, so changing a row's setting later leaves earlier trials
+with the switch on unresolved, as changing a channel value does.
 
 The launch form shows a "Compact before the context window fills" checkbox on a card
 when the roster row has `compaction: true` and the picked self-hosted model states a
-context length. It starts checked. One gateway job has one route, so toggling it moves
-every card in the order, and the request carries `compaction: false` only when it is
-off; a card that does not offer the switch never sends it.
+context length; both facts come from the roster. It starts checked and changes that
+card alone. The request carries `compaction` only for cards that offer the switch and
+have it off.
 
 ## Declared GPUs (2026-10-02)
 

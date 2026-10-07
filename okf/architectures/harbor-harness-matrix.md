@@ -494,6 +494,11 @@ C = 128,000, where N = 115,200.
 | computer-1 | kwarg `model_info.max_input_tokens=123200` (reserve 8,000) | it compacts once fewer than a fixed 8,000 tokens are free | Harbor `computer_1.py`, `compaction.py` |
 | goose | env `GOOSE_CONTEXT_LIMIT=128000`, `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` | it compacts once usage passes that share of the limit | goose `context_mgmt/mod.rs` and its environment-variables page, read 2026-10-06 |
 
+The switch is per agent and applies on both lanes, docker and gcpbatch: both launch
+through `LocalRunner`, and the gcpbatch lane ships the frozen settings in its phase
+manifest and the context length in its secret payload (`run-submission.md`, "Compaction
+switch").
+
 Limits of what was read. None of these was measured in a sandbox: the binaries and
 packages are the ones on a developer machine or the vendor's latest release, and Harbor
 installs kimi-cli, kimi-code, opencode and goose without a version this repo pins. The

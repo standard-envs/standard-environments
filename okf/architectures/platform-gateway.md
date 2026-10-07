@@ -117,15 +117,16 @@ is used verbatim inside the VM. There is no translation step on the VM, which
 is why the worker has to hand it a routable origin.
 
 `GatewayRuntime` also carries `context_length` (2026-10-06): the worker sets it to the
-route's frozen context length when `job_gateway_routes.compaction` is true and leaves it
-None otherwise, and `SecretPayload.gateway_runtime` carries it to the VM unchanged (a
+route's frozen context length when `job_gateway_routes.compaction` is true (at least one
+agent in the job has a frozen setting) and leaves it None otherwise, and `SecretPayload.gateway_runtime` carries it to the VM unchanged (a
 payload from before the field loads with None). It is not part of the shared channel:
 `as_env` and `agent_kwargs_for` do not read it. `LocalRunner._credential_channels` uses
 it to fill each agent's own compaction setting, frozen in the job config as
 `gateway_compaction`, and returns the values as `RoleCredentialChannel.per_agent`, keyed
 by agent name. `harbor_process._inject_channels` applies an entry's own env and kwargs
-after the shared ones, to that entry only. A frozen setting of the wrong shape refuses
-the launch.
+after the shared ones, to that entry only; an agent whose card is off has no frozen
+setting and gets the shared values alone. A frozen setting of the wrong shape refuses the
+launch. The docker and gcpbatch lanes share this path.
 
 The blanks a setting's templates may name, from the context length C and the row's
 `reserve` and `ratio`: `{context_length}` = C, `{compact_at}` = N = floor(0.9 x C),
