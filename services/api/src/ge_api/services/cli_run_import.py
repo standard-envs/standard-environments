@@ -1079,6 +1079,7 @@ def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: Evidenc
 
 
 async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
+    """Project the retained real-agent trial and repair graded timeout failures."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
     status = _status(payload, evidence=artifact.trial_candidate.evidence)
@@ -1119,6 +1120,10 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     ):
         submission.status = status
         submission.terminal_status = status
+        submission.last_error = None
+        submission.failure_stage = None
+        submission.failure_reason = None
+        submission.failure_retryable = None
     await _set_one_trial_stats(
         session, item.run_job_id, status, artifact.source_trial_id
     )
@@ -1162,6 +1167,7 @@ async def _create_analysis(
 
 
 async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
+    """Project the retained analyzer trial and repair graded timeout failures."""
     artifact = item.artifact.analysis
     payload = _candidate_payload(artifact)
     status = _status(payload, evidence=artifact.trial_candidate.evidence)
@@ -1202,6 +1208,10 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     ):
         submission.status = status
         submission.terminal_status = status
+        submission.last_error = None
+        submission.failure_stage = None
+        submission.failure_reason = None
+        submission.failure_retryable = None
     await _set_one_trial_stats(
         session,
         item.analysis_job_id,

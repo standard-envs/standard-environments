@@ -1459,6 +1459,17 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
         )
     )
     assert reward is not None and reward.status == "errored"
+    job_id = cli_run_import.projected_job_id(
+        CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
+    )
+    submission = await session.get(JobSubmission, job_id)
+    if timeout:
+        assert submission.status == RunStatus.FAILED
+        assert "AgentTimeoutError" in submission.last_error
+        submission.failure_stage = "agent"
+        submission.failure_reason = "agent_timeout"
+        submission.failure_retryable = False
+        await session.flush()
 
     repaired_first = replace(
         initially_misclassified.trials[0],
@@ -1492,6 +1503,12 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     submission = await session.get(JobSubmission, job_id)
     assert submission.status == RunStatus.SUCCEEDED
     assert trial.exception_type is None
+    if timeout:
+        assert submission.terminal_status == RunStatus.SUCCEEDED
+        assert submission.last_error is None
+        assert submission.failure_stage is None
+        assert submission.failure_reason is None
+        assert submission.failure_retryable is None
 
 
 async def test_replay_preserves_projection_owner_and_analysis_timestamp(
@@ -1809,8 +1826,9 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
 
 @pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
 @pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize("historical_status", [RunStatus.FAILED, RunStatus.CANCELLED])
 async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
-    session, users, tmp_path, policy, timeout
+    session, users, tmp_path, policy, timeout, historical_status
 ):
     """Admin analysis typed calls survive zero usage projection."""
     from ge_api.services.cli_run_artifacts import _artifact_digest
@@ -1900,6 +1918,50 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
         storage=LocalFileStorage(tmp_path / "objects"),
         snapshot_root=tmp_path / "cache",
     )
+    if timeout:
+        for artifact in inventory.trials:
+            job_id = cli_run_import.projected_job_id(
+                CLI_TRIAL_ANALYSIS,
+                artifact.analysis.source_harbor_job_id,
+                artifact.analysis.source_analysis_trial_id,
+            )
+            submission = await session.get(JobSubmission, job_id)
+            submission.status = historical_status
+            submission.terminal_status = historical_status
+            submission.last_error = "AgentTimeoutError"
+            submission.failure_stage = "agent"
+            submission.failure_reason = "agent_timeout"
+            submission.failure_retryable = False
+        await session.flush()
+        await apply_cli_run_import(
+            session,
+            inventory,
+            ADMIN,
+            evidence_policy=policy,
+            storage=LocalFileStorage(tmp_path / "objects"),
+            snapshot_root=tmp_path / "cache",
+        )
+        for artifact in inventory.trials:
+            job_id = cli_run_import.projected_job_id(
+                CLI_TRIAL_ANALYSIS,
+                artifact.analysis.source_harbor_job_id,
+                artifact.analysis.source_analysis_trial_id,
+            )
+            submission = await session.get(JobSubmission, job_id)
+            if historical_status is RunStatus.FAILED:
+                assert submission.status == RunStatus.SUCCEEDED
+                assert submission.terminal_status == RunStatus.SUCCEEDED
+                assert submission.last_error is None
+                assert submission.failure_stage is None
+                assert submission.failure_reason is None
+                assert submission.failure_retryable is None
+            else:
+                assert submission.status == RunStatus.CANCELLED
+                assert submission.terminal_status == RunStatus.CANCELLED
+                assert submission.last_error == "AgentTimeoutError"
+                assert submission.failure_stage == "agent"
+                assert submission.failure_reason == "agent_timeout"
+                assert submission.failure_retryable is False
     for artifact in inventory.trials:
         analysis_trial = await session.get(
             Trial, artifact.analysis.source_analysis_trial_id
