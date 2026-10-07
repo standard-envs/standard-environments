@@ -2242,3 +2242,16 @@ async def test_name_fallback_refuses_a_digest_that_belongs_to_another_task(
 
     with pytest.raises(CliRunImportConflict, match="belongs to another published task"):
         await _apply(session, mismatched, tmp_path)
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_import_status_accepts_successfully_graded_agent_timeout(score):
+    """A CLI import keeps the grader's score after an agent time limit."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
+    payload["verifier_result"] = None
+    assert cli_run_import._status(payload) == RunStatus.FAILED

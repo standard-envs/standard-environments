@@ -19,24 +19,29 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
     read_retained_reward_details,
     resolve_trial_artifacts,
 )
+from ge_api.services.trial_policy import completed_graded_run
 from ge_core.harbor.attempt_outcome import (
+    AGENT_TIMEOUT,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
     SCORE_REASON_KEY,
     classify_agent_phase,
     classify_score_reason,
+    graded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import inspect_batch_runs
 from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 #: The ingest authorities whose retained evidence a backfill may read.
 ATTESTED_AUTHORITIES = frozenset({"host_attested", "batch_attested"})
@@ -48,6 +53,8 @@ GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 class AttemptOutcomeBackfillReport:
     """What one attempt-outcome backfill pass found and changed."""
 
+    graded_timeout_trial_ids: list[UUID] = field(default_factory=list)
+    repaired_job_ids: list[UUID] = field(default_factory=list)
     considered: int = 0
     reclassified: int = 0
     rewards_errored: int = 0
@@ -78,6 +85,7 @@ async def backfill_attempt_outcomes(
     dry_run: bool = False,
     after: UUID | None = None,
     include_score_reasons: bool = False,
+    include_graded_timeouts: bool = False,
     resolve: Resolve | None = None,
 ) -> AttemptOutcomeBackfillReport:
     """Classify stored trials that predate the attempt outcome (review I11); *resolve*
@@ -103,6 +111,17 @@ async def backfill_attempt_outcomes(
         query = query.where(Trial.trial_id > after)
     if limit is not None:
         query = query.limit(limit)
+    timeout_trials, repaired_jobs = (
+        await _backfill_graded_timeouts(
+            session,
+            job_id=job_id,
+            dry_run=dry_run,
+            limit=limit,
+            after=after,
+        )
+        if include_graded_timeouts
+        else ([], [])
+    )
     trials = list(await session.scalars(query))
     reclassified: list[UUID] = []
     rewards_errored = 0
@@ -174,6 +193,8 @@ async def backfill_attempt_outcomes(
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
+        graded_timeout_trial_ids=timeout_trials,
+        repaired_job_ids=repaired_jobs,
         considered=len(trials),
         reclassified=len(reclassified),
         rewards_errored=rewards_errored,
@@ -272,3 +293,90 @@ async def _retained_no_answer(
         if details and classify_score_reason(details) == NO_ANSWER
         else None
     )
+
+
+async def _backfill_graded_timeouts(
+    session: AsyncSession,
+    *,
+    job_id: UUID | None,
+    dry_run: bool,
+    limit: int | None,
+    after: UUID | None,
+) -> tuple[list[UUID], list[UUID]]:
+    """Clear historical timeout errors only when persisted primary grading succeeded."""
+    query = (
+        sa.select(Trial)
+        .where(Trial.exception_type == AGENT_TIMEOUT)
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    if after is not None:
+        query = query.where(Trial.trial_id > after)
+    if limit is not None:
+        query = query.limit(limit)
+    repaired: list[UUID] = []
+    jobs: list[UUID] = []
+    async with session.begin_nested() as transaction:
+        trials = list(await session.scalars(query.with_for_update()))
+        for trial in trials:
+            payload = dict(trial.harbor_payload or {})
+            if (
+                trial.finished_at is None
+                or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
+                or not graded_agent_timeout(payload)
+            ):
+                continue
+            rewards = list(
+                await session.scalars(
+                    sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+                )
+            )
+            if not rewards or any(
+                row.status != RewardStatus.SCORED or row.value is None
+                for row in rewards
+            ):
+                continue
+            if not any(row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards):
+                continue
+            trial.exception_type = None
+            payload.pop(SCORE_REASON_KEY, None)
+            trial.harbor_payload = payload
+            repaired.append(trial.trial_id)
+        await session.flush()
+        job_ids = {
+            trial.job_id
+            for trial in trials
+            if trial.trial_id in repaired and trial.job_id is not None
+        }
+        for identifier in sorted(job_ids):
+            submission = await session.scalar(
+                sa.select(JobSubmission)
+                .where(JobSubmission.job_id == identifier)
+                .with_for_update()
+            )
+            if (
+                submission is None
+                or submission.kind != "harbor_run"
+                or submission.status != RunStatus.FAILED
+                or submission.last_error
+            ):
+                continue
+            complete = await session.scalar(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == identifier,
+                    completed_graded_run(statuses=(RunStatus.FAILED,)),
+                )
+            )
+            if complete is None:
+                continue
+            submission.status = RunStatus.SUCCEEDED
+            submission.terminal_status = RunStatus.SUCCEEDED
+            submission.failure_stage = None
+            submission.failure_reason = None
+            submission.failure_retryable = None
+            jobs.append(identifier)
+        await session.flush()
+        if dry_run:
+            await transaction.rollback()
+    return repaired, jobs

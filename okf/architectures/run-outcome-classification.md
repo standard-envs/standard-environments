@@ -108,7 +108,25 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
-| void | Harbor raised, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
+| graded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, and grading produced finite rewards without reward errors | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor timeout evidence is retained |
+| void | Harbor raised an exception other than a successfully graded agent timeout, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
+
+Graded agent timeouts count as completed across Local Docker, split GCP Batch,
+and CLI task-run imports. The agent time limit does not force a zero: Harbor's
+grade, including credit for partial output, is retained. Grader timeouts,
+infrastructure exceptions, cancellation, and incomplete evidence keep their
+existing handling. The transcript and run list use the effective exception
+column; operators can still inspect the raw Harbor timeout record.
+
+`attempt-outcome-backfill --include-graded-timeouts --job-id <uuid> --dry-run`
+previews historical repairs. Removing `--dry-run` clears timeout error columns
+only where stored primary rewards are scored and no dimension errored. Failed
+Harbor jobs become succeeded only when the full inventory passes the existing
+completion and provenance checks and no separate `last_error` remains. The
+repair preserves cancellation requests, raw Harbor counters, and retry lineage.
+Historical split Batch attempts classified as agent failures require retained
+source evidence and re-ingestion; this database-only repair does not infer
+source exceptions from failure messages.
 
 Rules that keep it honest:
 

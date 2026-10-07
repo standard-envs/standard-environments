@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
@@ -291,7 +292,12 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
     monkeypatch.setattr(cli, "resolve_trial_artifacts", resolve_trial_artifacts)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     args = Namespace(
-        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=True
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=True,
+        include_graded_timeouts=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -338,7 +344,12 @@ async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
     monkeypatch.setattr(cli, "_admin_trial_resolver", no_storage)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     args = Namespace(
-        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=False
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -384,3 +395,113 @@ async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
 
     assert reasons is None
     assert resolved == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
+    session, users, dry_run
+):
+    """Repair graded timeout status without changing grades or cancellation intent."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_api.services.trial_policy import completed_graded_run
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+            cancel_requested_at=finished,
+            failure_stage="grader",
+            failure_reason="grader_transport",
+            failure_retryable=False,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    trial_id = trial.trial_id
+    session.add(
+        TrialReward(trial_id=trial_id, dimension="reward", value=0.0, status="scored")
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
+    )
+    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.repaired_job_ids == [job_id]
+    trial = await session.get(Trial, trial_id)
+    submission = await session.get(JobSubmission, job_id)
+    assert trial.exception_type == ("AgentTimeoutError" if dry_run else None)
+    assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
+    assert submission.cancel_requested_at == finished
+    assert (
+        trial.harbor_payload["exception_info"]["exception_type"] == "AgentTimeoutError"
+    )
+    assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
+    if not dry_run:
+        assert (
+            await session.scalar(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == job_id, completed_graded_run()
+                )
+            )
+            == job_id
+        )
+        again = await backfill_attempt_outcomes(
+            session, job_id=job_id, include_graded_timeouts=True
+        )
+        assert again.graded_timeout_trial_ids == []
+        assert again.repaired_job_ids == []
+
+
+@pytest.mark.parametrize("error", [True, False])
+async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
+    session, users, error
+):
+    """A retained numeric payload cannot replace missing or errored reward rows."""
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    if error:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                status="errored",
+                error="judge failed",
+                kind="judge",
+            )
+        )
+        await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == []
+    assert trial.exception_type == "AgentTimeoutError"

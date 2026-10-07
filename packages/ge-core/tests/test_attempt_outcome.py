@@ -467,3 +467,35 @@ def test_generic_typed_call_reader_keeps_existing_symlink_diagnostics(tmp_path):
     target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
     (tmp_path / "agent/trajectory.json").symlink_to(target)
     assert collect_agent_model_calls(tmp_path) == 1
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_graded_timeout_requires_finished_error_free_grading(score):
+    """Typed timeout acceptance requires a real finite grade and finished trial."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    assert graded_agent_timeout(payload)
+    assert not graded_agent_timeout(
+        payload, reward_errors={"criterion": {"status": "errored"}}
+    )
+    payload["finished_at"] = None
+    assert not graded_agent_timeout(payload)
+
+
+@pytest.mark.parametrize("value", [True, None, "0", float("nan"), float("inf")])
+def test_malformed_reward_cannot_clear_agent_timeout(value):
+    """Malformed rewards cannot establish successful grading."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"reward": value}},
+        }
+    )

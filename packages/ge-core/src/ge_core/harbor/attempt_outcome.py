@@ -129,6 +129,51 @@ _IMAGE_PULL_MARKS = (
 )
 
 
+AGENT_TIMEOUT = "AgentTimeoutError"
+
+
+def graded_agent_timeout(
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
+) -> bool:
+    """A typed agent timeout is non-fatal only after completed, error-free grading."""
+    if not trial_result.get("finished_at") or reward_errors:
+        return False
+    records = [trial_result]
+    steps = trial_result.get("step_results") or []
+    if not isinstance(steps, list) or any(
+        not isinstance(step, Mapping) for step in steps
+    ):
+        return False
+    records.extend(steps)
+    if agent_record is not None:
+        records.append(agent_record)
+    timeout = False
+    for record in records:
+        info = record.get("exception_info")
+        if not info:
+            continue
+        if not isinstance(info, Mapping) or info.get("exception_type") != AGENT_TIMEOUT:
+            return False
+        timeout = True
+    if not timeout:
+        return False
+    verifier = trial_result.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    return (
+        isinstance(rewards, Mapping)
+        and bool(rewards)
+        and all(
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and math.isfinite(value)
+            for value in rewards.values()
+        )
+    )
+
+
 def classify_agent_record(
     agent_record: Mapping[str, Any] | None,
 ) -> AttemptFailure | None:

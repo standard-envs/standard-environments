@@ -348,6 +348,11 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 
 
 def _status(payload: dict) -> RunStatus:
+    """Successful grading makes an agent time limit a completed imported run."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    if graded_agent_timeout(payload):
+        return RunStatus.SUCCEEDED
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
         return RunStatus.SUCCEEDED

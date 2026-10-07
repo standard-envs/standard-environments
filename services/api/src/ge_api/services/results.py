@@ -110,6 +110,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
+    graded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import (
     PhaseTree,
@@ -1436,8 +1437,13 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
+    scored_timeout = graded_agent_timeout(
+        scrubbed_trial,
+        agent_record=evidence.agent_record,
+        reward_errors=evidence.reward_errors,
+    )
     attempt_failure = (
-        classify_agent_record(evidence.agent_record)
+        (None if scored_timeout else classify_agent_record(evidence.agent_record))
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None
@@ -1469,6 +1475,10 @@ async def ingest_trial_result(
         attempt_failure = attempt_failure._replace(
             message=scrub(attempt_failure.message)
         )
+
+    effective_exception_type = exception_info.get("exception_type")
+    if scored_timeout and attempt_failure is None and evidence.authority != "absent":
+        effective_exception_type = None
 
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
@@ -1516,7 +1526,9 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
-        score_reason = classify_score_reason(evidence.reward_details)
+        score_reason = (
+            None if scored_timeout else classify_score_reason(evidence.reward_details)
+        )
         if score_reason is not None:
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
@@ -1863,7 +1875,7 @@ async def ingest_trial_result(
         "evaluation_config": evaluated[0] if evaluated is not None else None,
         "evaluation_config_digest": evaluated[1] if evaluated is not None else None,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
-        "exception_type": exception_info.get("exception_type"),
+        "exception_type": effective_exception_type,
         "started_at": _timestamp(scrubbed_trial.get("started_at")),
         "finished_at": _timestamp(scrubbed_trial.get("finished_at")),
         "n_input_tokens": n_input,
@@ -1973,7 +1985,7 @@ async def ingest_trial_result(
             trial_result,
             reward_details=reward_details if details_allowed else None,
             has_sidecar=evidence.reward_details_present and details_allowed,
-            exception_type=exception_info.get("exception_type"),
+            exception_type=effective_exception_type,
             attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )

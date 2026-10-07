@@ -1678,6 +1678,21 @@ function apiTrialWire(overrides: Record<string, unknown> = {}) {
 }
 
 describe("fetchTranscript / fetchGrade", () => {
+  it("shows a successfully graded timeout as complete with its earned score", async () => {
+    const wire = apiTrialWire({
+      exception_type: null,
+      rewards: [{ dimension: "reward", value: 0, status: "scored", error: null }],
+      harbor_payload: { exception_info: { exception_type: "AgentTimeoutError" } },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(wire), {
+      status: 200, headers: { "content-type": "application/json" },
+    })));
+    const transcript = await client.fetchTranscript(wire.trial_id, "dev-contributor");
+    const grade = await client.fetchGrade(wire.trial_id, "dev-contributor");
+    expect(transcript.status).toBe("complete");
+    expect(grade.reportedReward).toBe(0);
+  });
+
   it("stamps the requested trial id onto the transcript", async () => {
     const transcript = await client.fetchTranscript("trl_whatever");
     expect(() => transcriptSchema.parse(transcript)).not.toThrow();
