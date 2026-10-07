@@ -422,6 +422,10 @@ def test_generation_acquires_before_planning_and_binds_each_candidate(
             git(retained / "environment/project", "rev-parse", "HEAD")
             == options.project.commit
         )
+        from harbor.models.task.config import TaskConfig
+
+        config = TaskConfig.model_validate_toml((retained / "task.toml").read_text())
+        assert config.verifier.collect and "/workspace/output" in config.artifacts
 
 
 def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path):

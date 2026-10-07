@@ -192,10 +192,43 @@ failed authentication under Codex 0.160.1 despite receiving the saved native log
 Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
 trial remains retained as a failed attempt; it is not successful acceptance. A Codex 0.160.0 comparison failed the same way, ruling out a version-only cause.
 The generated Dockerfile used `USER solver` without a corresponding Harbor
-`agent.user`, so the root-owned login upload was unreadable by the solver. The
-host task settings now carry that user and install the project collection hook.
-Fresh functional validation is required before publication.
+`agent.user`, so the login upload was owned by a different UID and unreadable by
+the solver. The host task settings now carry that user and install the project
+collection hook.
+The follow-up browser trial below exercises these host settings.
 
+
+The subsequent browser conversion, job `9689046d-3c5d-44a8-b3d7-efeb1d8a57ef`,
+retained private task `51da6d82-06c6-4a91-8d73-5397e67afa8c` with the host collection
+hook. Its unchanged task digest is
+`sha256:e0fa0a7da7d9e53cc9a4188af261a3af7e922b74f8733c93760ed60050e84fd1`.
+A normal standalone Codex 0.160.1 trial first hit `ApiOverloadedError`; job
+`b0eaf029-b40c-4067-ad6d-319b9d2d228d` and its failed result remain retained.
+
+The same task then completed under GPT-6.1-Sol/high, job
+`8a148b98-4bff-4bc2-af8f-333f14d17721`, trial
+`157818b2-9e04-4755-9000-350947014163`, with no Harbor exception. Both role images
+built, the solver wrote `review.json`, and the separate grader produced four zero
+rewards because the report contained no findings while the draft rubric required
+at least one. The solver reported that its cross-binding failures also occurred
+on the comparison commit. That disagreement requires rubric review; these scores
+do not establish benchmark quality or an automatic full-score conversion.
+
+Postgres retains the trial, and CAS retains the review, both image-build journals,
+and the actual checkout archive. The job manifest is
+`sha256:7fc7276809ce6dd25c96f5406e96d1a4916c58178cdd206e961d6395d9451440`;
+its 337,920-byte project archive preserves the target HEAD and four Git symlinks.
+Both jobs' credential copies were cleaned. The browser appended the exact saved
+task to the same private benchmark, which now contains two tasks. No candidate
+or solver output was edited for this acceptance.
+
+The existing evidence policy marks these Local Docker trials
+`verifier_isolation_unproven`; they are not authoritative publication evidence.
+Scrubbed run-folder downloads omit the compressed project archive, while the
+owned CAS retains it. This test used local CAS and isolated test Postgres;
+GCS, disposable hosted VM execution and hosted cleanup remain untested here.
+The gate passed 11,397 Python tests and 2,361 UI tests. The retained-browser receipt
+and portfolio screenshot are under `~/.cache/skill2env/project-input-20261007/`.
 
 Receipts, image-build journals, original output, diagnostics and manual changes
 are under `~/.cache/skill2env/project-input-20261007/real-project-conversion-v2/`

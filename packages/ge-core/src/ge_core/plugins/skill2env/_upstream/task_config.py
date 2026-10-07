@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# GE modification: refuse linked or special files before authoritative host writes.
+# GE modification: retain agent users, collect projects and refuse linked host writes.
 
 """Authoritative Harbor task configuration generation and validation."""
 

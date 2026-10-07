@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# GE modification: carry the declared native agent user into Harbor.
 
 """Serializable contracts for task creation and run bookkeeping."""
 

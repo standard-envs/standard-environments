@@ -490,9 +490,9 @@ exact task digest and failed outcome. Hosted and browser acceptance remain pendi
 
 ## Supplied-project validation, 2026-10-07 UTC
 
-The touched-surface gate passed 11,393 Python tests and 2,360 UI tests. A fresh python-dotenv conversion retained the original pinned checkout and authored both Dockerfiles. A real Codex/Harbor solver completed, but its generated grader rejected valid examples and hit Git ownership refusal in the separate container. A separately labelled manual grader correction scored the unchanged solver output fully; the original automatic result remains preserved. This establishes local execution and identifies draft rubric defects, rather than establishing automatic rubric quality or hosted acceptance. The package README records the exact jobs, task digest and evidence location.
+The touched-surface gate passed 11,397 Python tests and 2,361 UI tests. A fresh python-dotenv conversion retained the original pinned checkout and authored both Dockerfiles. A real Codex/Harbor solver completed, but its generated grader rejected valid examples and hit Git ownership refusal in the separate container. A separately labelled manual grader correction scored the unchanged solver output fully; the original automatic result remains preserved. This establishes local execution and identifies draft rubric defects, rather than establishing automatic rubric quality or hosted acceptance. The package README records the exact jobs, task digest and evidence location.
 
-The isolated browser accepted the public Sentry skill and exact project inputs, completed the durable conversion, showed the task in the private portfolio, and appended it to an owned benchmark through the UI. Creation job `7533a068-2558-4a24-8c9c-31359759632e` retained task `9dadf4b5-776a-40e3-9111-aea9cba89d28`; this second conversion used no manual candidate repair. The standalone trial submitted through that saved task's normal Run button failed under Codex 0.160.1 with missing bearer authentication despite a confirmed native-login handoff. Its live project artifact also failed CAS retention on Git symlinks. These failures remain recorded. The 0.160.0 comparison reproduced the same authentication failure. The generated world used a non-root solver without setting Harbor's `agent.user`, leaving its root-owned login upload unreadable. Optional `agent_user` now reaches the authoritative task settings. For supplied projects, the host adds a fixed collection hook producing `/workspace/output/project.tar` with a top-level `project/` directory and retains regular output artifacts. The separate grader safely extracts within its own container; the host never extracts. Fresh functional validation remains required.
+The isolated browser accepted the public Sentry skill and exact project inputs, completed the durable conversion, showed the task in the private portfolio, and appended it to an owned benchmark through the UI. Creation job `7533a068-2558-4a24-8c9c-31359759632e` retained task `9dadf4b5-776a-40e3-9111-aea9cba89d28`; this second conversion used no manual candidate repair. The standalone trial submitted through that saved task's normal Run button failed under Codex 0.160.1 with missing bearer authentication despite a confirmed native-login handoff. Its live project artifact also failed CAS retention on Git symlinks. These failures remain recorded. The 0.160.0 comparison reproduced the same authentication failure. The generated world used a non-root solver without setting Harbor's `agent.user`, leaving its login upload owned by a different UID unreadable. Optional `agent_user` now reaches the authoritative task settings. For supplied projects, the host adds a fixed collection hook producing `/workspace/output/project.tar` with a top-level `project/` directory and retains regular output artifacts. The separate grader safely extracts within its own container; the host never extracts. The follow-up browser conversion and trial below exercise these settings.
 
 Completion normalizes pre-deployment generation options through the same contract
 as request replay, so missing new optional keys do not refuse an in-flight conversion.
@@ -500,3 +500,19 @@ The form requires a repository when any project detail is entered. Both refusals
 were reproduced before their fixes. A real Git fixture also exercises acquisition
 before planning, option propagation, provenance retention and substituted-source
 refusal through `generate_candidates`.
+
+A subsequent browser conversion retained task `51da6d82-06c6-4a91-8d73-5397e67afa8c`
+without manual candidate edits. Its standalone Codex 0.160.1 trial first hit provider
+capacity; an alternate GPT-6.1-Sol/high trial completed without a Harbor exception,
+job `8a148b98-4bff-4bc2-af8f-333f14d17721`. Both task role images built and the
+separate grader ran. All four draft rewards were zero: the solver reported no
+introduced findings, while the rubric required a non-empty report. This disagreement
+needs rubric review and does not prove benchmark quality. Postgres retained trial
+`157818b2-9e04-4755-9000-350947014163`; local CAS retained the review, image-build
+journals and actual checkout archive with the target HEAD and four Git symlinks.
+Both attempts' credential copies were cleaned. The UI appended the exact task to
+the owned private benchmark. The existing Local Docker evidence policy marks the
+trials `verifier_isolation_unproven`, so they do not supply authoritative publication
+evidence. Scrubbed downloads omit the compressed project archive; owned CAS retains
+it. Hosted GCS persistence, VM execution and cleanup remain unverified. The README
+names the exact receipts and digests.
