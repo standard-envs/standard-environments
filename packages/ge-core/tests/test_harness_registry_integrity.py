@@ -1227,6 +1227,28 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
                 "proactive_summarization_threshold": 12800,
             },
         ),
+        (
+            "opencode",
+            {},
+            {
+                "opencode_config": {
+                    "provider": {
+                        "openai": {
+                            "models": {
+                                "self-hosted/lab/model": {
+                                    "limit": {
+                                        "context": 128000,
+                                        "input": 128000,
+                                        "output": 0,
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "compaction": {"reserved": 12800},
+                }
+            },
+        ),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(

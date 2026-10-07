@@ -1421,6 +1421,28 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
             ),
+            # opencode compacts at limit.input less compaction.reserved. Its schema
+            # requires output; 0 is its own value for a model with no limits.
+            compaction=CompactionSetting(
+                kwargs={
+                    "opencode_config": {
+                        "provider": {
+                            "openai": {
+                                "models": {
+                                    "{gateway_model}": {
+                                        "limit": {
+                                            "context": "{context_length}",
+                                            "input": "{context_length}",
+                                            "output": 0,
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "compaction": {"reserved": "{compact_reserve}"},
+                    }
+                }
+            ),
         ),
         _row(
             "mimo",
