@@ -575,7 +575,8 @@ function Skill2EnvWorkflow({
                   <label className="grid gap-1 text-[12px]">
                     Project repository URL
                     <input className="input" type="url" value={projectUrl} disabled={locked}
-                      maxLength={512} placeholder="https://github.com/theskumar/python-dotenv"
+                      maxLength={512} required={!!(projectCommit.trim() || comparisonCommit.trim() || assignment.trim())}
+                      placeholder="https://github.com/theskumar/python-dotenv"
                       onChange={(event) => setProjectUrl(event.target.value)} />
                   </label>
                   <label className="grid gap-1 text-[12px]">

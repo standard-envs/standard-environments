@@ -429,7 +429,7 @@ async def _complete_generation(
         or source.owner_id != result.owner_id
         or generation.owner_id != result.owner_id
         or source.snapshot != request.source.model_dump(mode="json")
-        or generation.options != request.options.model_dump(mode="json")
+        or GenerationOptions.model_validate(generation.options) != request.options
     ):
         raise Skill2EnvRefused(
             "conversion result differs from its source and options snapshot"

@@ -342,15 +342,23 @@ async def conversion_fixture(session, users, bundle_dir, bundle_storage):
     return job, generation, request, result, evidence
 
 
+@pytest.mark.parametrize("legacy_options", [False, True])
 async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio(
-    session, users, bundle_dir, bundle_storage
+    session, users, bundle_dir, bundle_storage, legacy_options
 ):
     """Trusted evidence imports one private authored task with provenance."""
     from ge_api.services.skill2env import complete_generation
 
-    job, _, _, result, _ = await conversion_fixture(
+    job, generation, _, result, _ = await conversion_fixture(
         session, users, bundle_dir, bundle_storage
     )
+    if legacy_options:
+        generation.options = {
+            key: value
+            for key, value in generation.options.items()
+            if key not in {"project", "assignment"}
+        }
+        await session.flush()
     imported = await complete_generation(session, bundle_storage, job, result)
     repeated = await complete_generation(session, bundle_storage, job, result)
     assert imported.candidates[0].task_id == repeated.candidates[0].task_id

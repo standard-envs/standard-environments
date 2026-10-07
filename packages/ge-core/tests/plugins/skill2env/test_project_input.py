@@ -323,3 +323,102 @@ def test_both_prompts_require_the_same_project(tmp_path):
         assert "Review the actual diff." in prompt
         assert "Do not replace it with a synthetic fixture" in prompt
         assert "git -c core.symlinks=true reset --hard HEAD" in prompt
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_generation_acquires_before_planning_and_binds_each_candidate(
+    tmp_path, monkeypatch, project_repository, tamper
+):
+    """The generation entry point retains the pinned source and refuses substitution."""
+    import json
+    import shutil
+
+    from test_engine import handoff
+
+    from ge_core.plugins.skill2env import engine
+    from ge_core.plugins.skill2env._upstream.generator import CreationRun
+    from ge_core.plugins.skill2env._upstream.models import CreatorResult
+    from ge_core.plugins.skill2env.project import snapshot_digest
+
+    snapshot, options = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    request, _, template = handoff(tmp_path)
+    request = request.model_copy(update={"options": options})
+    calls = []
+
+    class Runner:
+        """Observe orchestration while returning the actual Git fixture checkout."""
+
+        def __init__(self, **kwargs):
+            """Keep the test scoped to generation ordering and project propagation."""
+
+        def prepare(self):
+            """Record preparation before the acquisition stage."""
+            calls.append("prepare")
+
+        def acquire_project(self, received, destination):
+            """Return the acquired selected Git objects without a network fetch."""
+            assert received == options
+            calls.append("acquire")
+            return snapshot
+
+        def analyze(self, bundle, **kwargs):
+            """Verify the planner sees the exact project and assignment."""
+            assert self.generation_options == options
+            assert self.project_snapshot == snapshot
+            calls.append("analyze")
+            return []
+
+        def create(self, bundle, **kwargs):
+            """Produce a task from the admitted snapshot or a substituted source."""
+            assert self.generation_options == options
+            calls.append("create")
+            workspace = tmp_path / "private-state/workspace"
+            task = workspace / "task"
+            shutil.copytree(template, task)
+            shutil.copytree(self.project_snapshot, task / "environment/project")
+            if tamper:
+                (task / "environment/project/review.py").write_text("replaced=True\n")
+            axes = kwargs["axes"]
+            result = CreatorResult(
+                "created",
+                None,
+                None,
+                "sample",
+                [],
+                [],
+                "no-network",
+                [],
+                realized_axes={
+                    "archetype": axes.primary,
+                    "primary_verifier_pattern": axes.primary_verifier_pattern,
+                },
+            )
+            return CreationRun(workspace, task, result, "private", "private")
+
+        def cancel_all(self):
+            """Record terminal cancellation of owned creator work."""
+            calls.append("cancel")
+
+        def close(self):
+            """Record disposal after cancellation."""
+            calls.append("close")
+
+    monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    output = engine.generate_candidates(
+        request, tmp_path / "auth.json", tmp_path, generator_image="trusted-image"
+    )
+    inventory = json.loads((output / "inventory.json").read_text())
+    assert calls == ["prepare", "acquire", "analyze", "create", "cancel", "close"]
+    assert inventory["project_input"]["snapshot_digest"] == snapshot_digest(snapshot)
+    assert inventory["project_input"]["assignment"] == options.assignment
+    assert inventory["attempts"][0]["status"] == ("failed" if tamper else "candidate")
+    if not tamper:
+        retained = output / inventory["attempts"][0]["path"]
+        assert (
+            json.loads((retained / "project-input.json").read_text())
+            == inventory["project_input"]
+        )
+        assert (
+            git(retained / "environment/project", "rev-parse", "HEAD")
+            == options.project.commit
+        )

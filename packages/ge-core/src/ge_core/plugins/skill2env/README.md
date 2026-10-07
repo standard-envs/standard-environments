@@ -80,7 +80,8 @@ Conversion is disabled by default. Hosted generation uses the configured Batch
 runner image and runner account. The execution host builds the bundled authoring
 Dockerfile on demand; separate creator images and phase accounts are optional
 overrides. Existing run isolation remains enforced. The local results
-below do not prove the hosted worker or browser workflow works. See the
+below do not prove the hosted worker works. Browser conversion and portfolio
+import have been exercised separately. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
 
 ### Use a real project
@@ -99,7 +100,9 @@ for each finding. Write /workspace/output/review.json and leave the checkout unc
 The selected skill provides review methods; the project and assignment determine
 what the solver reviews. A saved generation records both original SHAs and the
 assignment. Retrying an uncertain submission preserves all three inputs and the
-same request key; changing a commit requires a new request.
+same request key; changing a commit requires a new request. A partial project
+section requires a repository URL instead of silently dropping the other fields.
+Conversions admitted before these fields existed remain importable after deployment.
 
 The execution host fetches only the requested commit objects using the trusted
 creator image, the generation network allowlist, and no mounted model login.
@@ -123,6 +126,14 @@ refs are checked before retaining a candidate; mutable Git index/log files may
 change during inspection. The task includes `project-input.json`, and its private
 creation receipt references the original snapshot in shared CAS. No project
 snapshot or runner wheel is written to the Batch bucket's `sha256/` prefix.
+
+If grading checks the post-solver checkout, the creator captures it in a tar archive
+under `/workspace/output` with Harbor's `verifier.collect` hook. The task declares
+the archive as an artifact rather than the live directory containing symlinks.
+The separate grader extracts with Python `tarfile` and `filter="data"` inside its
+container. It checks the actual captured source without resetting it, and Git
+commands trust only that checkout through `-c safe.directory=<exact path>`. The
+execution host retains the archive as bytes and never extracts it.
 
 Project intake currently supports public GitHub repositories and full lowercase
 40-character SHAs. The snapshot limit is 128 MiB and 10,000 entries, including
@@ -810,3 +821,9 @@ stored no fabricated Harbor reward. Evidence is under
 existing-task packaging, without fresh authoring, credentials, model calls or
 cloud jobs. Extra authoring-image deployment requirements remain unresolved;
 this check does not establish a working hosted creation flow.
+
+The first browser standalone trial, job `37ec5932-76d2-465e-acee-1feaefdfa0c8`,
+failed authentication under Codex 0.160.1 despite receiving the saved native login.
+Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
+trial remains retained as a failed attempt; it is not successful acceptance. A fresh
+conversion is testing the archive capture guidance above before publication.

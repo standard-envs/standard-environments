@@ -27,3 +27,15 @@ it("retains the supplied repository, commits and assignment across uncertain ret
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
   expect(submit.mock.calls[1][0]).toEqual(request);
 });
+
+ it("requires a repository instead of silently discarding partial project input", async () => {
+  const submit = vi.spyOn(api, "generateSkill").mockResolvedValue(generation);
+  renderSection();
+  await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Game developer" }));
+  await userEvent.click(screen.getByText("Use a project at a commit (optional)"));
+  await userEvent.type(screen.getByLabelText("Target commit SHA"), "a".repeat(40));
+  expect(screen.getByLabelText("Project repository URL")).toBeRequired();
+  await userEvent.click(screen.getByRole("button", { name: "Generate Harbor tasks" }));
+  expect(submit).not.toHaveBeenCalled();
+ });

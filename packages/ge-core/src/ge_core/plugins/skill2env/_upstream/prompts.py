@@ -142,6 +142,13 @@ are stored as regular link-blob files (core.symlinks=false) for CAS transport. K
 representation during authoring; restore links only inside the world container with
 git -c core.symlinks=true reset --hard HEAD. Never resolve them on the execution host. The world Dockerfile
 must COPY project /workspace/project and use /workspace/project as the solver's working checkout.
+GE retains run artifacts as regular CAS files. If the live checkout contains symlinks,
+capture it as a tar archive under /workspace/output using a verifier.collect hook after the
+solver, and declare that archive rather than the live checkout as an artifact. Preserve
+the checkout unchanged. The separate grader safely extracts the archive inside its own
+container (Python tarfile filter="data"), never on the execution host. Git checks on a
+transferred checkout must trust only that exact path with -c safe.directory=<checkout>;
+copied ownership must not cause an otherwise preserved checkout to score zero.
 Add supporting fixtures outside that checkout. Put private answers, repair evidence and the
 verifier in the separate grader context, never in the world. Define the world and grader
 Dockerfiles from this project's requirements so Harbor can build and run them offline.
