@@ -1831,25 +1831,64 @@ def test_an_unset_max_concurrency_keeps_the_pre_upgrade_intent_digest() -> None:
     )
 
 
-def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
-    """Compaction on is the default and stays out of the digest; off is intent."""
-    body = RunGroupSubmitRequest.model_validate(
+def _compaction_group(run: dict, compaction: dict[str, bool]) -> RunGroupSubmitRequest:
+    """A run group request with each card's compaction choice."""
+    return RunGroupSubmitRequest.model_validate(
         {
-            "dataset_id": str(uuid4()),
+            "dataset_id": "5f0c1c0e-3f52-4c58-9d5e-3b1a2f0a7c11",
             "selection": {"mode": "all"},
             "idempotency_key": "compaction-digest",
-            "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+            "run": {"sandbox": {"provider": "docker"}, **run, "compaction": compaction},
         }
     )
-    assert body.run.compaction is True
-    assert "compaction" not in run_groups_service._canonical_run_intent(body)["run"]
-    off = body.model_copy(
-        update={"run": body.run.model_copy(update={"compaction": False})}
+
+
+_GATEWAY_ORDER = {
+    "agents": [],
+    "targets": [
+        {"harness": name, "provider_model_id": "sh-0123abcd-qwen"}
+        for name in ("goose", "codex", "aider")
+    ],
+    "gateway": "litellm",
+}
+
+
+def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
+    """Every card on is the default and stays out of the digest; a card off is intent,
+    and which card is off matters."""
+    default = _compaction_group(_GATEWAY_ORDER, {})
+    digest = run_groups_service.request_intent_digest
+
+    assert default.run.compaction == {}
+    assert "compaction" not in run_groups_service._canonical_run_intent(default)["run"]
+    # An explicit on is the default said aloud.
+    assert digest(_compaction_group(_GATEWAY_ORDER, {"goose": True})) == digest(default)
+    goose_off = _compaction_group(_GATEWAY_ORDER, {"goose": False})
+    codex_off = _compaction_group(_GATEWAY_ORDER, {"codex": False})
+    assert run_groups_service._canonical_run_intent(goose_off)["run"]["compaction"] == {
+        "goose": False
+    }
+    assert len({digest(default), digest(goose_off), digest(codex_off)}) == 3
+
+
+@pytest.mark.parametrize(
+    ("run", "compaction"),
+    [
+        # aider's row states no setting; opencode is not in the order.
+        (_GATEWAY_ORDER, {"aider": False}),
+        (_GATEWAY_ORDER, {"opencode": False}),
+        # A native run has no gateway route, so nothing is ever sent.
+        ({"agents": ["goose"], "models": ["openai/gpt-5.5"]}, {"goose": False}),
+    ],
+)
+def test_a_compaction_choice_that_cannot_apply_never_moves_the_digest(
+    run: dict, compaction: dict[str, bool]
+) -> None:
+    digest = run_groups_service.request_intent_digest
+
+    assert digest(_compaction_group(run, compaction)) == digest(
+        _compaction_group(run, {})
     )
-    assert run_groups_service._canonical_run_intent(off)["run"]["compaction"] is False
-    assert run_groups_service.request_intent_digest(
-        off
-    ) != run_groups_service.request_intent_digest(body)
 
 
 async def test_run_group_refuses_a_non_positive_max_concurrency(

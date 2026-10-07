@@ -556,6 +556,13 @@ HarnessVersionPicks = dict[
 ]
 
 
+#: Harness -> whether that agent is told to compact against the model's frozen
+#: context window; an agent left out is on, so a request states only what is off.
+CompactionChoices = dict[
+    Annotated[str, StringConstraints(min_length=1, max_length=200)], bool
+]
+
+
 class ModelTargetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -662,9 +669,9 @@ class JobSubmitRequest(BaseModel):
     #: Keep each supporting agent working until its time budget; None takes the
     #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
     continue_until_budget: bool | None = None
-    #: Tell an agent that takes a compaction setting to compact against the model's
-    #: frozen context window; false sends none and is a different configuration.
-    compaction: bool = True
+    #: Per agent: false sends that agent no compaction setting, which is a
+    #: different configuration; an agent left out is told to compact.
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -794,7 +801,7 @@ class RunGroupLaunchRequest(BaseModel):
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
     #: Same as `JobSubmitRequest`, applied to every child job.
-    compaction: bool = True
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)

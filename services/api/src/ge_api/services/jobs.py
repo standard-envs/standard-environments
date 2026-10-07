@@ -294,8 +294,8 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
-    #: The run's agents are told to compact against that window (applied, not asked).
-    compaction: bool = False
+    #: The agents told to compact against that window, sorted: applied, not asked.
+    compaction: tuple[str, ...] = ()
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
@@ -346,7 +346,7 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
-            compaction=self.compaction,
+            compaction=bool(self.compaction),
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
@@ -443,7 +443,7 @@ def _platform_gateway_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
-    compaction: bool = True,
+    compaction: Mapping[str, bool] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
@@ -551,12 +551,16 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
-        # Applied only where there is a window to compact against and an agent
-        # whose row names a setting; asked-for-on elsewhere sends nothing.
-        compaction=(
-            compaction
-            and model_context_length is not None
-            and any(harness_takes_compaction(harness) for harness in harnesses)
+        # Applied per agent, only where there is a window to compact against, its
+        # card is not switched off and its row states a setting.
+        compaction=tuple(
+            sorted(
+                harness
+                for harness in set(harnesses)
+                if model_context_length is not None
+                and (compaction or {}).get(harness, True)
+                and harness_takes_compaction(harness)
+            )
         ),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
@@ -2478,7 +2482,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
-            active.gateway_route.compaction,
+            tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
         if active.gateway_route is not None
         else None
@@ -2762,7 +2766,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     continue_until_budget: bool | None = None,
     max_spend_per_run_usd: float | None = None,
-    compaction: bool = True,
+    compaction: Mapping[str, bool] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -3237,16 +3241,12 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
-        # Frozen only when the route applies compaction, so off sends nothing.
-        gateway_compaction=(
-            {
-                harness: setting
-                for harness in launched_agents
-                if (setting := compaction_setting_for(harness)) is not None
-            }
-            if gateway_intent is not None and gateway_intent.compaction
-            else None
-        ),
+        # Frozen only for an agent the route applies compaction to; off sends nothing.
+        gateway_compaction={
+            harness: setting
+            for harness in (gateway_intent.compaction if gateway_intent else ())
+            if (setting := compaction_setting_for(harness)) is not None
+        },
         agent_kwargs=agent_kwargs,
         model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,

@@ -297,12 +297,15 @@ async def _replayed_launch(
         targets=targets,
         agent_options=kwargs,
         continue_until_budget=continues,
-        # Off only when the round's run had a window and sent no setting; a hosted
-        # round keeps the default, so its completion's digest does not move.
+        # Off for the round's agent only when its run had a window and sent it no
+        # setting; a hosted round says nothing, so its completion's digest stays.
         compaction=(
-            gateway_route is None
-            or gateway_route.model_context_length is None
-            or gateway_route.compaction
+            {configuration.harness: False}
+            if gateway_route is not None
+            and gateway_route.model_context_length is not None
+            and configuration.harness
+            not in (job.harbor_job_config.get("gateway_compaction") or {})
+            else {}
         ),
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,

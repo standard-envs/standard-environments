@@ -29,6 +29,7 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.run_groups import RunGroupAttemptExecution
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.testing import as_user
+from ge_core.harbor.provider_support import compaction_setting_for
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -844,18 +845,18 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
 @pytest.mark.parametrize(
     ("context_length", "applied", "expected"),
     [
-        # A hosted round froze no window: the default stays, and so does its digest.
-        (None, False, True),
-        # A self-hosted round that sent no setting, or sent one, is replayed as it ran.
-        (32768, False, False),
-        (32768, True, True),
+        # A hosted round froze no window: nothing to say, and its digest stays.
+        (None, False, {}),
+        # A self-hosted round is replayed as its agent ran: off, or on (the default).
+        (32768, False, {"codex": False}),
+        (32768, True, {}),
     ],
 )
 async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
     client, api_app, session, users, fake_catalogs, context_length, applied, expected
 ) -> None:
-    """The two route columns are set as `_platform_gateway_intent` freezes them
-    for a self-hosted model; the rest of the route is the launch's own."""
+    """The route columns and the frozen setting are set as submit writes them for
+    a self-hosted model; the rest of the route is the launch's own."""
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
@@ -880,6 +881,13 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
     children = await _children(session, created)
     children[0].gateway_route.model_context_length = context_length
     children[0].gateway_route.compaction = applied
+    if applied:
+        setting = compaction_setting_for("codex")
+        assert setting is not None
+        children[0].harbor_job_config = {
+            **children[0].harbor_job_config,
+            "gateway_compaction": {"codex": setting.as_mapping()},
+        }
     await _score(
         session,
         children[0],
@@ -892,7 +900,7 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
 
     assert plan.status_code == 200, plan.text
     [replay] = plan.json()["requests"]
-    assert replay["run"]["compaction"] is expected
+    assert replay["run"]["compaction"] == expected
 
 
 async def test_completion_carries_the_limit_when_a_retry_produced_the_round(

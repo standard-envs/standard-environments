@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -102,7 +102,10 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     spelled_scalar,
 )
-from ge_core.harbor.provider_support import harness_is_credentialless
+from ge_core.harbor.provider_support import (
+    harness_is_credentialless,
+    harness_takes_compaction,
+)
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
@@ -252,8 +255,20 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
     if body.run.continue_until_budget is None:
         run.pop("continue_until_budget", None)  # the task default keeps older digests
-    if body.run.compaction:
-        run.pop("compaction", None)  # compaction on, the default, keeps older digests
+    order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
+    # Only a card switched off that could have been on is intent: on a gateway
+    # route, in the order, with a setting. Anything else keeps older digests.
+    off = {
+        harness: False
+        for harness, on in sorted(body.run.compaction.items())
+        if not on
+        and body.run.gateway is not None
+        and harness in order
+        and harness_takes_compaction(harness)
+    }
+    run.pop("compaction", None)
+    if off:
+        run["compaction"] = off
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (
@@ -476,7 +491,9 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         targets=targets,
         model_sampling=_frozen_sampling(route, "model_sampling"),
         judge_model_sampling=_frozen_sampling(route, "judge_model_sampling"),
-        model_build=_frozen_build(route),
+        model_build=_frozen_build(
+            route, job.harbor_job_config.get("gateway_compaction") or ()
+        ),
         harness_versions=tuple(sorted(versions.items())),
         agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
@@ -503,17 +520,19 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
     return tuple(sorted((getattr(route, name, None) or {}).items()))
 
 
-def _frozen_build(route: object) -> tuple[tuple[str, str | int], ...]:
-    """The quantization, context window and compaction a self-hosted route froze under
-    the model's own name; empty for any other route, and for one admitted by alias."""
+def _frozen_build(
+    route: object, compacted: Collection[str] = ()
+) -> tuple[tuple[str, str | int], ...]:
+    """The quantization and context window a self-hosted route froze under the
+    model's own name, and the agents told to compact; empty for any other route."""
     model = getattr(route, "model", None)
     if not isinstance(model, str) or not is_self_hosted_model(model):
         return ()
     build = {
         "quantization": getattr(route, "model_quantization", None),
         "context_length": getattr(route, "model_context_length", None),
-        # Off reads as a route from before the switch, so those digests do not move.
-        "compaction": getattr(route, "compaction", None) or None,
+        # None applied reads as a route from before the switch: those digests stay.
+        "compaction": ",".join(sorted(compacted)) or None,
     }
     return tuple(sorted((k, v) for k, v in build.items() if v is not None))
 

@@ -615,7 +615,9 @@ async def test_self_hosted_run_freezes_compaction_off_when_asked(
 ) -> None:
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
 
-    route = await _submitted_route(client, session, task, alias, compaction=False)
+    route = await _submitted_route(
+        client, session, task, alias, compaction={"goose": False}
+    )
 
     assert route.model_context_length == 32768
     assert route.compaction is False
@@ -678,11 +680,89 @@ async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_settin
     assert route is not None and route.compaction is True
 
 
+async def _two_agent_order(
+    client: httpx.AsyncClient, task, alias: str, compaction: dict[str, bool]
+) -> httpx.Response:
+    """Post goose and terminus-2 on one self-hosted model with each card's choice."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": name, "provider_model_id": alias}
+                for name in ("goose", "terminus-2")
+            ],
+            "gateway": "litellm",
+            "compaction": compaction,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_one_agent_switched_off_in_an_order_leaves_the_other_on(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Each card's switch stands alone: the job freezes a setting only for the
+    agent left on, and the route says some agent had one applied. Real rows."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness=("goose", "terminus-2"))
+
+    created = await _two_agent_order(client, task, alias, {"terminus-2": False})
+
+    assert created.status_code == 202, created.text
+    job = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert job is not None
+    assert [entry["name"] for entry in job.harbor_job_config["agents"]] == [
+        "goose",
+        "terminus-2",
+    ]
+    assert set(job.harbor_job_config["gateway_compaction"]) == {"goose"}
+    route = await session.get(JobGatewayRoute, job.job_id)
+    assert route is not None and route.compaction is True
+
+    # Every card off: nothing frozen, and the route carries no window to the launch.
+    both_off = await _two_agent_order(
+        client, task, alias, {"goose": False, "terminus-2": False}
+    )
+    assert both_off.status_code == 409, both_off.text
+    assert both_off.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+
+
+@pytest.mark.parametrize(
+    "other", [{}, {"goose": False}, {"goose": False, "terminus-2": False}]
+)
+async def test_an_active_job_with_another_agents_choice_is_incompatible(
+    client: httpx.AsyncClient, session, task, api_app, other: dict[str, bool]
+) -> None:
+    """The comparison is per agent: two orders that both apply compaction to some
+    agent still differ when they apply it to different agents."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness=("goose", "terminus-2"))
+    first = await _two_agent_order(client, task, alias, {"terminus-2": False})
+    assert first.status_code == 202, first.text
+
+    second = await _two_agent_order(client, task, alias, other)
+
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+    # A choice that cannot apply (an agent with no setting, or not in the order)
+    # is no difference: the same order replays the active job.
+    same = await _two_agent_order(
+        client, task, alias, {"terminus-2": False, "aider": False}
+    )
+    assert same.status_code == 202, same.text
+    assert same.json()["job_id"] == first.json()["job_id"]
+
+
 @pytest.mark.parametrize(
     ("compaction", "parameters"),
     [
-        (True, {"context_length": 32768, "compact_at": 29491}),
-        (False, {"context_length": 32768}),
+        ({}, {"context_length": 32768, "compact_at": 29491}),
+        ({"goose": False}, {"context_length": 32768}),
     ],
 )
 async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
@@ -691,7 +771,7 @@ async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
     task,
     api_app,
     compacting_goose,
-    compaction: bool,
+    compaction: dict[str, bool],
     parameters: dict[str, int],
 ) -> None:
     """The record reads the route `_platform_gateway_intent` froze at submit."""
@@ -754,7 +834,7 @@ async def test_active_job_with_the_other_compaction_choice_is_incompatible(
             "task_id": str(task.task_id),
             "targets": [{"harness": "goose", "provider_model_id": alias}],
             "gateway": "litellm",
-            "compaction": False,
+            "compaction": {"goose": False},
         },
         headers=as_user("dev-contributor"),
     )
@@ -765,7 +845,7 @@ async def test_active_job_with_the_other_compaction_choice_is_incompatible(
     )
 
 
-@pytest.mark.parametrize("compaction", [True, False])
+@pytest.mark.parametrize("compaction", [{}, {"goose": False}])
 async def test_a_retry_keeps_the_source_route_compaction(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose, compaction
 ) -> None:
@@ -788,7 +868,14 @@ async def test_a_retry_keeps_the_source_route_compaction(
 
     assert retried.status_code == 202, retried.text
     clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
-    assert clone is not None and clone.compaction is compaction
+    assert clone is not None and clone.compaction is (compaction == {})
+    # The per-agent settings ride the copied job config.
+    retry = await session.get(JobSubmission, clone.job_id)
+    assert retry is not None
+    assert retry.harbor_job_config.get("gateway_compaction") == (
+        source.harbor_job_config.get("gateway_compaction")
+    )
+    assert ("gateway_compaction" in retry.harbor_job_config) is (compaction == {})
 
 
 def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
@@ -805,11 +892,12 @@ def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
             **facts,
         )
 
-    assert _frozen_build(route(compaction=True)) == (
-        ("compaction", True),
+    # The agents that had a setting applied, as the job config's frozen names.
+    assert _frozen_build(route(compaction=True), ["terminus-2", "goose"]) == (
+        ("compaction", "goose,terminus-2"),
         ("context_length", 32768),
     )
-    # Off reads as a route from before the switch, so those digests do not move.
+    # None applied reads as a route from before the switch: those digests stay.
     assert _frozen_build(route(compaction=False)) == (("context_length", 32768),)
     assert _frozen_build(route()) == (("context_length", 32768),)
 
