@@ -13,6 +13,7 @@ __all__ = [
     "LoadSetting",
     "LoadSettingValues",
     "configuration_settings",
+    "describe_load_setting",
     "load_request_fields",
     "reported_load_settings",
 ]
@@ -90,8 +91,8 @@ def _tokens(value: object) -> tuple[str, ...] | None:
 
 
 def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | None:
-    """The settings a `/v1/status` body reports for its active model, a null or
-    wrongly typed one left out; None when the argument list is over the bound."""
+    """The settings a `/v1/status` body reports for its active model, a null or wrongly
+    typed one left out; None when the argument list is over the bound or unstorable."""
     values: LoadSettingValues = {}
     for setting in LOAD_SETTINGS:
         reported = status.get(setting.status_key)
@@ -103,7 +104,9 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
         tokens = _tokens(reported)
         # Each token counts one more than its text, so an empty one is not free.
         size = sum(len(token) + 1 for token in tokens or ())
-        if size > MAX_ARGUMENT_CHARACTERS:
+        # A control character cannot be stored (Postgres refuses NUL in text).
+        storable = all(token.isprintable() for token in tokens or ())
+        if size > MAX_ARGUMENT_CHARACTERS or not storable:
             return None
         if tokens:
             values[setting.name] = tokens
@@ -122,6 +125,13 @@ def load_request_fields(
                 value if isinstance(value, str) else list(value)
             )
     return fields
+
+
+def describe_load_setting(value: str | tuple[str, ...] | None) -> str:
+    """One setting's value in words: an argument list as typed, an unset one as none."""
+    if not value:
+        return "none"
+    return value if isinstance(value, str) else " ".join(value)
 
 
 def configuration_settings(
