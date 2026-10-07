@@ -111,6 +111,8 @@ export type StartRunInput = RunSubject & {
   /** Keep a supporting agent working until its time budget; absent takes the
    *  task's own default (long-horizon tasks continue). */
   readonly continueUntilBudget?: boolean;
+  /** Harness -> false sends that agent no compaction setting; left out is on. */
+  readonly compaction?: Readonly<Record<string, false>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
 };
@@ -408,6 +410,9 @@ const agentVerdictWireSchema = z.object({
   credential_choice_required: z.boolean().default(false),
   credential_choice_overflow: z.number().int().nonnegative().default(0),
   launch_options: z.array(launchOptionWireSchema).default([]),
+  compaction: z.boolean().default(false),
+  compaction_least_context: z.number().int().nonnegative().default(0),
+  compaction_most_context: z.number().int().positive().nullable().default(null),
   reason: z.string().min(1).nullable(),
   routing: harnessRoutingWireSchema,
 });
@@ -688,6 +693,9 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {}),
       ...(input.continueUntilBudget !== undefined
         ? { continue_until_budget: input.continueUntilBudget }
+        : {}),
+      ...(input.compaction && Object.keys(input.compaction).length > 0
+        ? { compaction: input.compaction }
         : {}),
     }),
   });
@@ -1163,6 +1171,13 @@ function agentVerdictFieldsFromWire(
     ...(agent.credential_choice_required ? { credentialChoiceRequired: true } : {}),
     ...(agent.credential_choice_overflow > 0
       ? { credentialChoiceOverflow: agent.credential_choice_overflow }
+      : {}),
+    ...(agent.compaction
+      ? {
+          compaction: true,
+          compactionLeastContext: agent.compaction_least_context,
+          compactionMostContext: agent.compaction_most_context,
+        }
       : {}),
     ...(agent.launch_options.length > 0
       ? {

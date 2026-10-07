@@ -125,6 +125,7 @@ from ge_core.bundle import (
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -134,6 +135,10 @@ from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
     LaunchOptionRefused,
     admit_launch_options,
+)
+from ge_core.harbor.provider_support import (
+    compaction_lands,
+    compaction_setting_for,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -290,6 +295,8 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
+    #: The agents told to compact against that window, sorted: applied, not asked.
+    compaction: tuple[str, ...] = ()
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
@@ -325,6 +332,7 @@ class PlatformGatewayIntent:
             self.judge_model_sampling or None,
             self.model_context_length,
             configuration_settings(self.model_load_settings),
+            self.compaction,
         )
 
     def route_row(
@@ -343,6 +351,7 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
+            compaction=bool(self.compaction),
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
@@ -441,6 +450,7 @@ def _platform_gateway_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
+    compaction: Mapping[str, bool] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
@@ -552,6 +562,18 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
+        # Applied per agent, only where its card is not switched off and its row's
+        # setting lands on 90% of the window the route froze. A name this launch does
+        # not run is not refused: on is the default, so a stray key switches nothing
+        # off, and a new refusal needs the owner's yes (review, 2026-10-07).
+        compaction=tuple(
+            sorted(
+                harness
+                for harness in set(harnesses)
+                if (compaction or {}).get(harness, True)
+                and compaction_lands(harness, model_context_length)
+            )
+        ),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
@@ -927,6 +949,7 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        compaction=source.compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
@@ -2392,7 +2415,7 @@ def _fanout_config(
     normalized = {
         key: value
         for key, value in config.items()
-        if key not in ("gateway_channel", "n_concurrent_trials")
+        if key not in ("gateway_channel", "gateway_compaction", "n_concurrent_trials")
     }
     if gateway_model is None or upstream_model is None:
         return normalized
@@ -2486,6 +2509,7 @@ def _incompatible_active_fields(
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
             configuration_settings(active.gateway_route.model_load_settings),
+            tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
         if active.gateway_route is not None
         else None
@@ -2599,6 +2623,7 @@ def task_job_config(
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
+    gateway_compaction: Mapping[str, CompactionSetting] | None = None,
     agent_kwargs: Mapping[str, Any] | None = None,
     harness_versions: Mapping[str, str] | None = None,
     release_digests: Mapping[str, str] | None = None,
@@ -2634,6 +2659,9 @@ def task_job_config(
     `gateway_channel` (233b): the route this submit proved, frozen beside `agents`
 
     so a runner never re-derives it; Harbor drops the unknown key.
+
+    `gateway_compaction`: each agent's own compaction setting by agent name, frozen
+    the same way; the launch fills its blanks for that agent's entry only.
     """
     entries: list[dict[str, Any]] = (
         [
@@ -2682,6 +2710,10 @@ def task_job_config(
     }
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
+    if gateway_compaction:
+        config["gateway_compaction"] = {
+            name: setting.as_mapping() for name, setting in gateway_compaction.items()
+        }
     if continuation is not None and (record := continuation.record()) is not None:
         config[CONTINUATION_CONFIG_KEY] = record
     return config
@@ -2761,6 +2793,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     continue_until_budget: bool | None = None,
     max_spend_per_run_usd: float | None = None,
+    compaction: Mapping[str, bool] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2884,6 +2917,7 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            compaction=compaction,
         )
     if (
         not may_spend_platform
@@ -3234,6 +3268,12 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+        # Frozen only for an agent the route applies compaction to; off sends nothing.
+        gateway_compaction={
+            harness: setting
+            for harness in (gateway_intent.compaction if gateway_intent else ())
+            if (setting := compaction_setting_for(harness)) is not None
+        },
         agent_kwargs=agent_kwargs,
         model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,

@@ -1081,6 +1081,26 @@ async def test_the_owner_spends_the_platform_key_when_identities_are_real(
     assert route is not None and route.funding_route == "platform"
 
 
+async def test_hosted_gateway_run_freezes_compaction_off(
+    client, api_app, session, task, tmp_path, give_compaction_setting
+) -> None:
+    """A hosted model freezes no context window, so a setting on the agent's row
+    has nothing to compact against and the route records none applied."""
+    _platform_gateway_app(api_app, tmp_path)
+    give_compaction_setting("terminus-2")
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), **_PLATFORM_RUN},
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None and route.model_context_length is None
+    assert route.compaction is False
+
+
 @pytest.mark.parametrize("local_oidc", [False, True])
 async def test_a_non_owner_launches_on_their_own_key_when_identities_are_real(
     client, api_app, session, task, tmp_path, local_oidc

@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-07T12:38:42Z"
+timestamp: "2026-10-07T15:30:40Z"
 status: stable
 verified:
   by: "claude/worktree-local-round-completion-settings"
-  at: "2026-10-07T12:38:42Z"
-  details: "Studio load settings (2026-10-07): added the paragraph on the load settings and lanes a submission freezes on job_gateway_routes, which two enter the gateway intent's identity and the fingerprint's frozen build, the reads that return them and the retry and admission refusal. Earlier: Local image platform review round 1 (2026-10-06): the paragraph says the declared platform is compared as os/arch, its variant and arch spelling ignored. Earlier: Local image platform review fixes (2026-10-06): the platform paragraph says a declared-platform conflict is refused on a native image too, and that a single-manifest pull is checked for a central image. Earlier Skill2Env: Self-hosted reasoning (2026-10-06): added the paragraph on the reasoning literal frozen with a route's sampling, migration e7a41c9d2b58, and the retry rule for a route frozen before it. Earlier: Self-hosted names (2026-10-06): added the paragraph on a self-hosted route (model name, entry, funding CHECK, frozen facts); the studio admission sentence and the platform_funded sentence now name the entry and the name. Earlier: Viewer time zone (2026-10-06): the stock-out note shows its clock in the viewer's zone, not UTC; the example text and one clause changed. Earlier: Round completion spend limit (2026-10-06): a round completion carries the caller's own launch limit and its confirm shows the spend box; a single run's retry and a regrade still take the Settings number. Earlier: Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
-  method: "Studio load settings (2026-10-07): read that paragraph against services/jobs.py (PlatformGatewayIntent, _platform_gateway_intent, the retry route copy, _regrade_judge_route), run_group_retries.py, run_groups._frozen_build, tables/gateway_routes.py, the f3b82d6a1c47 migration, routers/jobs.py and services/endpoints.self_hosted_route_refusal with test_self_hosted_run_api.py. The rest of the note was not re-read. Earlier: Scoped merge reconciliation: read the combined generated-task receipt and local-platform passages against sandbox admission, runnable_generated_tasks, pin_overlay and stage_local_images. Preserved both partial attestations without claiming a whole-note re-verification. Earlier main: Local image platform review round 1 (2026-10-06): read the platform paragraph against pinned_environment.pin_overlay and local_image_staging.platform_os_arch; the parametrized test for linux/arm64/v8, linux/aarch64 and linux/x86_64 failed before the change (3 failed, 33 passed) and passes after. Earlier: Local image platform review fixes (2026-10-06, the commit pushed after PR 738 merged): read the local-lane platform paragraph against pinned_environment.pin_overlay (the declared platform is compared whenever a platform is inferred, before the native check) and local_image_staging.stage_local_images (verification runs for a non-central image or when no platform was chosen); test_local_image_platform.py's two new tests fail on main's code and pass with the change. The rest of the body was not re-read. Earlier Skill2Env: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped generated-task execution update: read only the Immutable source dependencies paragraph against sandbox._approved_sources and runtime_validated_tasks; standalone/group receipt and portfolio checks pass. Execution grants neither sharing approval nor public visibility. Earlier evidence: Self-hosted reasoning (2026-10-06): read that paragraph against tables/gateway_routes.py, the migration, endpoints.owned_alias_facts and sampling.sampling_drifted; the rest of the note was not re-read. Earlier: Self-hosted names (2026-10-06): read those three passages against jobs.py, gateway_routes_sql.py, migration d52e8fa3c171, studio_admission._ALIAS_MATCH and platform_spend.platform_funded; the rest of the note was not re-read. Earlier: Viewer time zone (2026-10-06): read only the stock-out sentence against run-groups-table.tsx stockoutLabel and lib/utils.ts formatViewerTime; the rest of the note was not re-read. Earlier: Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
+  at: "2026-10-07T15:30:40Z"
+  details: "Merge with main (2026-10-07): main's compaction switch (#761) and this branch's Studio load settings both changed this note; both texts are kept. From main: Frozen entry must hold its values (2026-10-07): an agent is off when its job froze no setting for it; an entry holding none of a frozen setting's values is unresolved. Earlier: Studio load settings (2026-10-07): added the paragraph on the load settings and lanes a submission freezes on job_gateway_routes, which two enter the gateway intent's identity and the fingerprint's frozen build, the reads that return them and the retry and admission refusal. Earlier: Local image platform review round 1 (2026-10-06): the paragraph says the declared platform is compared as os/arch, its variant and arch spelling ignored. Earlier: Local image platform review fixes (2026-10-06): the platform paragraph says a declared-platform conflict is refused on a native image too, and that a single-manifest pull is checked for a central image. Earlier Skill2Env: Self-hosted reasoning (2026-10-06): added the paragraph on the reasoning literal frozen with a route's sampling, migration e7a41c9d2b58, and the retry rule for a route frozen before it. Earlier: Self-hosted names (2026-10-06): added the paragraph on a self-hosted route (model name, entry, funding CHECK, frozen facts); the studio admission sentence and the platform_funded sentence now name the entry and the name. Earlier: Viewer time zone (2026-10-06): the stock-out note shows its clock in the viewer's zone, not UTC; the example text and one clause changed. Earlier: Round completion spend limit (2026-10-06): a round completion carries the caller's own launch limit and its confirm shows the spend box; a single run's retry and a regrade still take the Settings number. Earlier: Launch spend limit (2026-10-06): a launch may state max_spend_per_run_usd, which becomes each child job's gateway budget and each group replacement's; blank keeps the Settings number; never required. Earlier: Review follow-up (2026-10-06): re-read only source snapshot persistence and remote-purge resolution against their callers. Real FileCAS cancellation and independent PostgreSQL admission regressions fail before and pass after; 440 affected API and 168 intake tests pass. Three existing shipped-tree purge HTTP controls pass, including the unpurged control. No full-note, cloud or hosted acceptance is attested."
+  method: "Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: Frozen entry must hold its values (2026-10-07): read the record paragraph of the Compaction switch section against evaluation_config._expected_compaction and _safe_retained_env; test_an_agent_the_job_froze_a_setting_for_must_hold_its_values and test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration cover both sides; the rest of the body was not re-read. Earlier: Studio load settings (2026-10-07): read that paragraph against services/jobs.py (PlatformGatewayIntent, _platform_gateway_intent, the retry route copy, _regrade_judge_route), run_group_retries.py, run_groups._frozen_build, tables/gateway_routes.py, the f3b82d6a1c47 migration, routers/jobs.py and services/endpoints.self_hosted_route_refusal with test_self_hosted_run_api.py. The rest of the note was not re-read. Earlier: Scoped merge reconciliation: read the combined generated-task receipt and local-platform passages against sandbox admission, runnable_generated_tasks, pin_overlay and stage_local_images. Preserved both partial attestations without claiming a whole-note re-verification. Earlier main: Local image platform review round 1 (2026-10-06): read the platform paragraph against pinned_environment.pin_overlay and local_image_staging.platform_os_arch; the parametrized test for linux/arm64/v8, linux/aarch64 and linux/x86_64 failed before the change (3 failed, 33 passed) and passes after. Earlier: Local image platform review fixes (2026-10-06, the commit pushed after PR 738 merged): read the local-lane platform paragraph against pinned_environment.pin_overlay (the declared platform is compared whenever a platform is inferred, before the native check) and local_image_staging.stage_local_images (verification runs for a non-central image or when no platform was chosen); test_local_image_platform.py's two new tests fail on main's code and pass with the change. The rest of the body was not re-read. Earlier Skill2Env: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped generated-task execution update: read only the Immutable source dependencies paragraph against sandbox._approved_sources and runtime_validated_tasks; standalone/group receipt and portfolio checks pass. Execution grants neither sharing approval nor public visibility. Earlier evidence: Self-hosted reasoning (2026-10-06): read that paragraph against tables/gateway_routes.py, the migration, endpoints.owned_alias_facts and sampling.sampling_drifted; the rest of the note was not re-read. Earlier: Self-hosted names (2026-10-06): read those three passages against jobs.py, gateway_routes_sql.py, migration d52e8fa3c171, studio_admission._ALIAS_MATCH and platform_spend.platform_funded; the rest of the note was not re-read. Earlier: Viewer time zone (2026-10-06): read only the stock-out sentence against run-groups-table.tsx stockoutLabel and lib/utils.ts formatViewerTime; the rest of the note was not re-read. Earlier: Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution."
   status: pass
 covers:
   - "services/api/migrations/versions/20260930_run_group_cancel_requested_at.py"
@@ -1343,6 +1343,89 @@ The benchmark launcher offers Task default, On for every task, or Off.
 Toolchain refusal diagnostics state the mismatch and required compatible image. Readiness and the durable preparation hold supply recovery status; a terminal refusal does not promise another automatic attempt. Recipe hashing activates with this repair path, preserving compatible images during the preceding foundation rollout.
 
 Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host lanes; the readiness response keeps the original reasons for the preparation UI.
+
+## Compaction switch (2026-10-06)
+
+The switch is per agent. A launch carries `compaction` on `POST /jobs` and on a run
+group's `run`: a map of harness to boolean, in the shape `harness_versions` uses for a
+per-card value. An agent left out is on, so a request states only the cards that are
+off (`{"codex": false}`). On asks that the agent be told to compact at
+N = floor(0.9 x C), where C is the run's frozen context length
+(`job_gateway_routes.model_context_length`), through its own compaction setting; the
+context length itself is never sent to an agent. Off sends that agent nothing.
+
+Compaction is applied to an agent only when its card is not off, the route froze a
+context length, and its registry row states a compaction setting that lands on N for
+that length (`compaction_lands`; each row states its range, in
+`harbor-harness-matrix.md`). `_platform_gateway_intent` works that out per agent.
+`task_job_config` freezes each such agent's row setting into the job config as
+`gateway_compaction: {<agent name>: {env, kwargs, reserve, assumed_window,
+least_context, most_context}}`, as templates,
+beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
+setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
+null, default false) is the job-level fact: true when at least one agent has an entry.
+A hosted model freezes no context length, so its route is always false, and so is
+every route from before the column.
+
+The job keeps one shared channel, so an order that mixes agents on one model is still
+one job, and in it one agent can be on and another off. The worker puts the context
+length on `GatewayRuntime.context_length` only when the route's column is true; the
+runner then fills each frozen setting and hands the values to the supervisor per agent
+name, and `_inject_channels` applies them to that agent's entry only, after the shared
+channel values. `platform-gateway.md` and `harbor-harness-matrix.md` state the blanks
+and what each agent is sent.
+
+Both lanes behave the same. The docker lane (which also serves gke) and the gcpbatch
+lane launch through `LocalRunner`. On gcpbatch the frozen settings travel in the phase
+manifest's `harbor_job_config`, which `GcpBatchRunner` copies whole, and the context
+length travels in `SecretPayload.gateway_runtime`; the VM's runner rebuilds the job spec
+from the two and fills the settings with the same code. A manifest or payload written
+before this change loads and sends nothing. The regrade phase has no agent entries and
+gets no agent values. No lane is left out. A route with no frozen context length (every
+hosted model, platform or own-key) gets no setting on either lane, by the rule above.
+
+What follows the per-agent choice:
+
+- The two retry clones copy the job config, with its frozen settings, and the column.
+  A run group's retry of one agent out of a mixed job keeps that agent's setting alone
+  and sets the column from it, so retrying an agent whose switch was off is a job
+  with no compaction.
+- An active job and a new request on the same task compare the agents compaction is
+  applied to, so another choice for any agent is refused as
+  `active job has incompatible intent: gateway_route`. A choice that cannot apply
+  changes nothing and replays the active job.
+- A run group's intent digest keeps only a card that is off and could have been on: the
+  run is on a gateway route, the agent is in the order, and its row states a setting.
+  Every card on, or a choice that cannot apply (a native run, an agent with no setting),
+  leaves the field out, so digests stored before the field replay unchanged.
+- A self-hosted child's comparison snapshot (`_frozen_build`) names the agents
+  compaction was applied to; with none, it is as before the switch.
+- Round completion replays a round with `{<its agent>: false}` only when the source
+  route froze a context length and the source job froze no setting for that agent; a
+  hosted round says nothing.
+
+The record is per agent. A route that applied compaction adds `compact_at` (N) to its
+model parameters. `evaluation_config` then reads the trial's own stored agent entry
+against the setting the job froze for that agent in `gateway_compaction` (for a regrade,
+the source agent job's), at live ingest and in the backfill, so changing a registry row
+later does not unresolve earlier trials. When the job froze a setting for the agent and
+the entry carries its values, exactly as filled for the route's context length, the
+configuration keeps `compact_at`. When the job froze none for it, that agent ran with
+its switch off and the configuration has no `compact_at`, the same configuration as a
+run from before the switch. So on and off are different configurations inside one job,
+and no earlier digest moves. An entry that carries none or some of a frozen setting's
+values, other values, or values the job froze no setting for has no evaluation
+configuration and is shown unresolved, on both lanes.
+
+The launch form shows a "Compact before the context window fills" checkbox on a card
+when the roster row has `compaction: true` and the picked self-hosted model states a
+context length; both facts come from the roster. It starts checked and changes that
+card alone. The request carries `compaction` only for cards that offer the switch and
+have it off.
+The roster carries each row's range (`compaction_least_context`,
+`compaction_most_context`), so the checkbox is not offered when the model's context
+length is outside it; the server applies nothing there either, on both lanes. A
+`compaction` key for an agent the launch does not run is ignored, not refused.
 
 ## Declared GPUs (2026-10-02)
 

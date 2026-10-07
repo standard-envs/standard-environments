@@ -285,6 +285,91 @@ def _typed(handle: RunHandle) -> GcpBatchHandle:
     return GcpBatchHandle.model_validate_json(handle.external_ref)
 
 
+async def test_a_batch_agent_entry_gets_only_its_own_compaction_values(
+    tmp_path: Path,
+) -> None:
+    """The lane's own seam: what `GcpBatchRunner` writes, the VM's `_build_spec` reads
+    and fills with the docker lane's code. goose is on (its real row), codex is off."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.credential_channel import RoleCredentialChannel
+    from ge_core.gcp_batch.runner import _build_spec, resolve_job_config
+    from ge_core.harbor.provider_support import (
+        compaction_setting_for,
+        gateway_channel_for,
+    )
+    from ge_core.harbor_process import _inject_channels
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    h = Harness(tmp_path)
+    goose = compaction_setting_for("goose")
+    assert goose is not None
+    model = "openai/self-hosted/qwen/qwen3.8-27b"
+    # The config `task_job_config` freezes for this order on a self-hosted model.
+    spec = h.spec().model_copy(
+        update={
+            "credential": None,
+            "harbor_job_config": {
+                "tasks": [{"path": task_reference(DIGEST)}],
+                "agents": [
+                    {"name": "goose", "model_name": model},
+                    {"name": "codex", "model_name": model},
+                ],
+                "n_attempts": 1,
+                "gateway_channel": gateway_channel_for("goose").as_mapping(),
+                "gateway_compaction": {"goose": goose.as_mapping()},
+            },
+            "gateway_runtime": GatewayRuntime(
+                key="sk-gw-runtime", base_url="https://gw.test", context_length=128_000
+            ),
+        }
+    )
+    await h.launch(spec)
+
+    def on_the_vm(phase: BatchPhase, manifest: PhaseManifest) -> RoleCredentialChannel:
+        """The agent channel the VM's runner builds from what the lane shipped."""
+        secret = SecretPayload.model_validate_json(
+            h.secrets.payloads[f"ge-job-{spec.job_id}"]
+        )
+        config = resolve_job_config(
+            manifest, bundle_root=tmp_path / "b", source_root=tmp_path / "s"
+        )
+        vm_spec = _build_spec(manifest, config, secret)
+        runner = LocalHarborRunner(tmp_path / phase.value, harbor_bin="true")
+        channel, _ = runner._credential_channels(
+            vm_spec, runner.job_dir(vm_spec.job_id)
+        )
+        if "agents" in config:
+            _inject_channels(config, channel, RoleCredentialChannel())
+        injected[phase] = config
+        return channel
+
+    injected: dict[BatchPhase, dict] = {}
+    manifests = {
+        phase: PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        )
+        for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
+    }
+    on_the_vm(BatchPhase.AGENT, manifests[BatchPhase.AGENT])
+
+    shared = {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    by_name = {e["name"]: e for e in injected[BatchPhase.AGENT]["agents"]}
+    assert by_name["goose"]["env"] == {
+        **shared,
+        "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9",
+    }
+    assert by_name["codex"]["env"] == shared and "kwargs" not in by_name["codex"]
+    # The regrade runs no agent, so it carries no agent values at all.
+    assert not on_the_vm(BatchPhase.GRADER, manifests[BatchPhase.GRADER]).per_agent
+    # A manifest written before the key existed loads and sends nothing.
+    before = manifests[BatchPhase.AGENT].model_copy(deep=True)
+    del before.harbor_job_config["gateway_compaction"]
+    assert on_the_vm(BatchPhase.AGENT, before).per_agent == {}
+
+
 async def test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest(
     tmp_path: Path,
 ) -> None:

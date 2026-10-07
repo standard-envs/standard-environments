@@ -2059,6 +2059,73 @@ describe("self-hosted models beside a stale native catalog", () => {
     ).not.toBeDisabled();
   });
 
+  it("shows the compaction switch, on, for a self-hosted model on an agent that takes a setting", async () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    const target = { harness: "goose", providerModelId: ALIAS, gateway: "litellm" as const };
+    const other = { ...target, harness: "aider" };
+    const onTargetsChange = vi.fn();
+    renderSelector([agent, { ...agent, name: "aider" }], [target, other], onTargetsChange);
+
+    const box = screen.getByRole("checkbox", { name: "goose compaction" });
+    expect(box).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
+    await userEvent.click(box);
+
+    // Each card's switch stands alone: the other card keeps its own choice.
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { ...target, compaction: false },
+      other,
+    ]);
+  });
+
+  it("shows two cards holding different compaction choices", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    const target = { harness: "goose", providerModelId: ALIAS, gateway: "litellm" as const };
+    renderSelector(
+      [agent, { ...agent, name: "aider" }],
+      [
+        { ...target, compaction: false },
+        { ...target, harness: "aider" },
+      ],
+    );
+
+    expect(screen.getByRole("checkbox", { name: "goose compaction" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
+  });
+
+  it("hides the compaction switch on an agent that takes no setting, and on a hosted model", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const plain: AgentRosterEntry = {
+      ...fresh,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    const { unmount } = renderSelector(
+      [plain],
+      [{ harness: "goose", providerModelId: ALIAS, gateway: "litellm" }],
+    );
+    expect(screen.queryByRole("checkbox", { name: "goose compaction" })).toBeNull();
+    unmount();
+
+    renderSelector(
+      [{ ...plain, compaction: true }],
+      [{ ...initialTarget, harness: "goose", providerModelId: "vendor/native" }],
+    );
+    expect(screen.queryByRole("checkbox", { name: "goose compaction" })).toBeNull();
+  });
+
   it("disables self-hosted models only when the API says their catalog is unavailable", () => {
     const fresh = openRouterAgent("goose", [model("vendor/native")]);
     const agent: AgentRosterEntry = {

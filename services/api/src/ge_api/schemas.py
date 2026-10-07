@@ -557,6 +557,13 @@ HarnessVersionPicks = dict[
 ]
 
 
+#: Harness -> whether that agent is told to compact against the model's frozen
+#: context window; an agent left out is on, so a request states only what is off.
+CompactionChoices = dict[
+    Annotated[str, StringConstraints(min_length=1, max_length=200)], bool
+]
+
+
 class ModelTargetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -663,6 +670,9 @@ class JobSubmitRequest(BaseModel):
     #: Keep each supporting agent working until its time budget; None takes the
     #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
     continue_until_budget: bool | None = None
+    #: Per agent: false sends that agent no compaction setting, which is a
+    #: different configuration; an agent left out is told to compact.
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -791,6 +801,8 @@ class RunGroupLaunchRequest(BaseModel):
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
+    #: Same as `JobSubmitRequest`, applied to every child job.
+    compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
@@ -2723,6 +2735,13 @@ class AgentRosterRead(BaseModel):
     launch_options: list[LaunchOptionRead] = Field(default_factory=list)
     #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.
     accepts_model_effort: bool = False
+    #: The agent's registry row names a compaction setting, so a run on a model
+    #: with a context window may ask for it (`compaction` on the launch request).
+    compaction: bool = False
+    #: The context lengths that setting lands on 90% for; outside them a launch
+    #: sends the agent nothing, so the form offers no switch there.
+    compaction_least_context: int = 0
+    compaction_most_context: int | None = None
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None
