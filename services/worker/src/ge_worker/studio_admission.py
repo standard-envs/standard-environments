@@ -244,6 +244,10 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                # Review (admitting on settings an unusable report left stale): a
+                # report is unusable only with a control character in an argument or
+                # over 32,768 characters of them, which takes a hand-built command line.
+                # The stored values stand, as when the server cannot be reached at all.
                 if live.load_settings is not None:
                     model.load_settings = live.load_settings
                 # The active build too, so a reload from Studio's own UI to

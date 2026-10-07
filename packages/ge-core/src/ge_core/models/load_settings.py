@@ -108,6 +108,10 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
         size = sum(len(token) + 1 for token in tokens or ())
         # A control character cannot be stored (Postgres refuses NUL in text).
         storable = all(token.isprintable() for token in tokens or ())
+        # Review (a reported list the load form will not resend): the form and the
+        # load request cap a typed list at 32 entries of 200 characters. A longer one
+        # set in Studio's own screen is still stored here and sent by automatic loads,
+        # and the form says why its Load is off; that cap is not this parser's to move.
         if size > MAX_ARGUMENT_CHARACTERS or not storable:
             return None
         if tokens:
