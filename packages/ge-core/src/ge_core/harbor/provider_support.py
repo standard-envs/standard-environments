@@ -1110,6 +1110,14 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"GOOSE_PROVIDER": provider',
                 "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
             ),
+            # goose's own variables: the window it assumes and the share of it
+            # past which it compacts.
+            compaction=CompactionSetting(
+                env={
+                    "GOOSE_CONTEXT_LIMIT": "{context_length}",
+                    "GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_fraction}",
+                }
+            ),
         ),
         _row(
             "grok-build",
