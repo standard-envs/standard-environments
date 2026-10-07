@@ -39,13 +39,60 @@ if test -n "$3"; then
   git update-ref refs/skill2env/comparison "$3"
 fi
 node -e '
-const {execFileSync}=require("node:child_process");
-const entries=execFileSync("git", ["ls-tree", "-rz", process.argv[1]],
-  {maxBuffer: 8*1024*1024}).toString().split("\0");
-if (entries.some(e => /^160000 /.test(e)))
-  throw Error("Project submodules are unsupported");
-' "$2"
-git -c advice.detachedHead=false checkout --quiet --detach "$2"
+const fs=require("node:fs"), {execFileSync}=require("node:child_process");
+const [target, comparison, maxFiles, maxBytes]=process.argv.slice(1);
+// Read bounded Git metadata and check out the pinned revisions.
+const git=(args)=>execFileSync("git", args, {maxBuffer: 8*1024*1024});
+for (const revision of new Set([target,comparison].filter(Boolean))) {
+  const entries=git(["ls-tree","-rz",revision]).toString().split("\0").filter(Boolean);
+  if(entries.some(e=>/^160000 /.test(e)))
+    throw Error("Project submodules are unsupported");
+  git(["-c","advice.detachedHead=false","checkout","--quiet","--detach",revision]);
+  const links=new Map();
+  for(const entry of entries) {
+    const name=entry.slice(entry.indexOf("\t")+1), stat=fs.statSync(name);
+    const fd=fs.openSync(name,"r"), prefix=Buffer.alloc(128);
+    const read=fs.readSync(fd,prefix,0,128,0); fs.closeSync(fd);
+    if(prefix.subarray(0,read).toString().startsWith("version https://git-lfs.github.com/spec/v1\n"))
+      throw Error("Project requires unsupported Git LFS objects");
+    if(entry.startsWith("120000 ")) {
+      if(stat.size>4096) throw Error("Project symlink target is too long");
+      links.set("project/"+name,fs.readFileSync(name,"utf8"));
+    }
+  }
+  for(const [name,target] of links) {
+    if(target.startsWith("/")) throw Error("Project absolute symlink is unsupported");
+    const pending=[...name.split("/").slice(0,-1),...target.split("/")];
+    const resolved=[], seen=new Set();
+    while(pending.length) {
+      const part=pending.shift(); if(!part || part===".") continue;
+      if(part==="..") {
+        if(!resolved.length) throw Error("Project symlink escapes grader archive");
+        resolved.pop(); continue;
+      }
+      resolved.push(part); const key=resolved.join("/");
+      if(links.has(key) && !seen.has(key)) {
+        seen.add(key); const next=links.get(key);
+        if(next.startsWith("/")) throw Error("Project absolute symlink is unsupported");
+        resolved.pop(); pending.unshift(...next.split("/"));
+      }
+    }
+  }
+}
+git(["-c","advice.detachedHead=false","checkout","--quiet","--detach",target]);
+let files=0, bytes=0; const directories=["."];
+while(directories.length) {
+  const directory=directories.pop();
+  for(const entry of fs.readdirSync(directory,{withFileTypes:true})) {
+    const name=directory+"/"+entry.name; files++;
+    if(entry.isFile()) bytes+=fs.statSync(name).size;
+    if(entry.isDirectory()) directories.push(name);
+    if(files>Number(maxFiles) || bytes>Number(maxBytes))
+      throw Error("Project exceeds snapshot limit");
+  }
+}
+' "$2" "$3" "$4" "$5"
+cp -a /project/repository /project-output/repository
 """
 
 
@@ -97,8 +144,18 @@ test "$(git -c safe.directory=/workspace/project rev-parse HEAD)" = "$1"
 git -c safe.directory=/workspace/project -c core.symlinks=true \
   -c core.filemode=true -c core.fsmonitor=false \
   diff --quiet --no-ext-diff --no-textconv "$1" --
-id -u
+printf "GE_SKILL2ENV_UID=%s\n" "$(id -u)"
 """
+
+
+def _probe_value(output: str, prefix: str) -> str:
+    """Read one framed result while keeping Docker diagnostics in its journal."""
+    values = [
+        line[len(prefix) :] for line in output.splitlines() if line.startswith(prefix)
+    ]
+    if len(values) != 1:
+        raise ValueError("project image did not report one framed probe result")
+    return values[0]
 
 
 async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
@@ -136,7 +193,7 @@ async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
         user = (
             ("--user", str(config.agent.user)) if config.agent.user is not None else ()
         )
-        uid = (
+        uid = _probe_value(
             await builder.command(
                 *launch,
                 *user,
@@ -148,20 +205,24 @@ async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
                 "skill2env-project-probe",
                 commit,
                 timeout=60,
-            )
-        ).strip()
+            ),
+            "GE_SKILL2ENV_UID=",
+        )
         if not uid.isascii() or not uid.isdecimal() or str(int(uid)) != uid:
             raise ValueError("project world probe did not report its effective UID")
         if config.agent.user is not None:
             return str(config.agent.user)
         image_user = json.loads(
-            await builder.command(
-                "image",
-                "inspect",
-                "--format",
-                "{{json .Config.User}}",
-                images["main"],
-                timeout=10,
+            _probe_value(
+                await builder.command(
+                    "image",
+                    "inspect",
+                    "--format",
+                    "GE_SKILL2ENV_USER={{json .Config.User}}",
+                    images["main"],
+                    timeout=10,
+                ),
+                "GE_SKILL2ENV_USER=",
             )
         )
         if not isinstance(image_user, str):
@@ -181,10 +242,10 @@ async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
                 "/bin/sh",
                 images["main"],
                 "-c",
-                "id -u; id -g; id -G",
+                'printf "GE_SKILL2ENV_ID=%s/%s/%s\\n" "$(id -u)" "$(id -g)" "$(id -G)"',
                 timeout=60,
             )
-            parts = raw.splitlines()
+            parts = _probe_value(raw, "GE_SKILL2ENV_ID=").split("/")
             if len(parts) != 3 or not all(re.fullmatch(r"[0-9 ]+", p) for p in parts):
                 raise ValueError("project image did not report its numeric identity")
             return parts[0], parts[1], frozenset(parts[2].split())

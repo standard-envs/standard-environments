@@ -107,6 +107,7 @@ def project_repository(tmp_path):
 
 def acquire_fixture(tmp_path, monkeypatch, project_repository):
     """Run trusted acquisition with real objects and capture the Docker boundary."""
+    import re
     import subprocess
 
     from ge_core.plugins.skill2env._upstream import generator
@@ -134,7 +135,16 @@ def acquire_fixture(tmp_path, monkeypatch, project_repository):
         assert "trusted-image" in command
         assert "--cap-drop" in command
         offset = command.index("-c")
-        script = command[offset + 1].replace("/project", str(destination))
+        scratch = tmp_path / "acquisition-scratch"
+        scratch.mkdir()
+        legacy = any(argument.endswith("dst=/project") for argument in command)
+        script = re.sub(
+            r"/project(?:-output)?",
+            lambda match: str(
+                destination if legacy or match[0] == "/project-output" else scratch
+            ),
+            command[offset + 1],
+        )
         args = command[offset + 2 :]
         args[1] = str(repo)
         return subprocess.run(
@@ -583,6 +593,7 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("warnings", [False, True])
 @pytest.mark.parametrize(
     "declared,observed,failure,built_user,expected",
     [
@@ -598,7 +609,7 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(
     ],
 )
 async def test_world_probe_uses_effective_execution_user_and_cleans_up(
-    tmp_path, monkeypatch, declared, observed, failure, built_user, expected
+    tmp_path, monkeypatch, declared, observed, failure, built_user, expected, warnings
 ):
     """An image's inherited user or explicit override owns native login uploads."""
     from harbor.models.task.config import TaskConfig
@@ -617,32 +628,54 @@ async def test_world_probe_uses_effective_execution_user_and_cleans_up(
         """Observe the production builder interface without starting Docker."""
 
         def __init__(self, *args, **kwargs):
+            """Capture one owned builder instance for cleanup assertions."""
             self.closed = False
             calls.append(self)
 
         async def build(self, timeout):
+            """Return the service map produced by the ordinary source builder."""
             return {"main": "owned-built-world"}
 
         async def command(self, *args, timeout):
-            if args[:2] == ("image", "inspect"):
-                import json
+            """Execute the probe script against controlled Git/id command responses."""
+            import json
+            import subprocess
 
-                return json.dumps(built_user)
+            warning = "WARNING: kernel/platform/locale warning\n" if warnings else ""
+            if args[:2] == ("image", "inspect"):
+                return warning + args[3].replace(
+                    "{{json .Config.User}}", json.dumps(built_user)
+                )
             if not hasattr(self, "args"):
                 self.args = args
-            if args[-1] == "id -u; id -g; id -G":
-                if "--user" in args and failure == "identity":
-                    return "1000\n2000\n2000 3000\n"
-                return "1000\n2000\n2000\n"
             if failure == "cancel":
                 import asyncio
 
                 raise asyncio.CancelledError
             if failure is True:
                 raise RuntimeError("world missing project or selected checkout")
-            return observed
+            script_index = args.index("-c") + 1
+            groups = (
+                "2000 3000" if "--user" in args and failure == "identity" else "2000"
+            )
+            setup = (
+                "cd() { return 0; }; "
+                'git() { if test "${!#}" = HEAD; then printf "%s\\n" "'
+                + PROJECT["commit"]
+                + '"; fi; }; '
+                'id() { case "$1" in -u) printf "%s\\n" "' + observed.strip() + '";; '
+                '-g) printf "2000\\n";; -G) printf "%s\\n" "' + groups + '";; esac; }; '
+            )
+            process = subprocess.run(
+                ["bash", "-c", setup + args[script_index], *args[script_index + 1 :]],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return warning + process.stdout
 
         async def close(self):
+            """Observe cleanup on success, failure and cancellation."""
             self.closed = True
 
     monkeypatch.setattr(project, "TaskImageBuilder", Builder, raising=False)
@@ -680,3 +713,86 @@ async def test_world_probe_uses_effective_execution_user_and_cleans_up(
     assert ("--user" in builder.args) is (declared is not None)
     if declared is not None:
         assert builder.args[builder.args.index("--user") + 1] == declared
+
+
+@pytest.mark.parametrize("unsupported", ["submodule", "lfs"])
+def test_comparison_revision_cannot_hide_unsupported_content(
+    tmp_path, monkeypatch, project_repository, unsupported
+):
+    """A removed external asset is refused before planning the retained target."""
+    repo, _, selected = project_repository
+    git(repo, "checkout", "--detach", selected)
+    if unsupported == "submodule":
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{selected},external")
+    else:
+        (repo / "external").write_text(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:"
+            + "a" * 64
+            + "\nsize 1\n"
+        )
+        git(repo, "add", "external")
+    git(repo, "commit", "-m", "External comparison asset")
+    comparison = git(repo, "rev-parse", "HEAD")
+    git(repo, "rm", "-f", "external")
+    git(repo, "commit", "-m", "Remove asset in target")
+    target = git(repo, "rev-parse", "HEAD")
+    from ge_core.plugins.skill2env._upstream.generator import GeneratorError
+
+    with pytest.raises(GeneratorError, match="unsupported|submodule|LFS"):
+        acquire_fixture(tmp_path, monkeypatch, (repo, comparison, target))
+
+
+@pytest.mark.parametrize(
+    "target,refused",
+    [
+        ("/etc/passwd", True),
+        ("../../outside", True),
+        ("../outside", False),
+        ("LICENSE", False),
+    ],
+)
+def test_initial_links_follow_required_data_filter_boundary(
+    tmp_path, monkeypatch, project_repository, target, refused
+):
+    """Acquisition agrees with the actual grader filter on restored Git links."""
+    import tarfile
+
+    repo, base, selected = project_repository
+    git(repo, "checkout", "--detach", selected)
+    (repo / "license-link").unlink()
+    (repo / "license-link").symlink_to(target)
+    git(repo, "add", "license-link")
+    git(repo, "commit", "--allow-empty", "-m", "Selected link")
+    selected = git(repo, "rev-parse", "HEAD")
+    member = tarfile.TarInfo("project/license-link")
+    member.type = tarfile.SYMTYPE
+    member.linkname = target
+    if refused:
+        with pytest.raises(tarfile.FilterError):
+            tarfile.data_filter(member, tmp_path / "grader-extraction")
+        from ge_core.plugins.skill2env._upstream.generator import GeneratorError
+
+        with pytest.raises(GeneratorError, match="link|symlink"):
+            acquire_fixture(tmp_path, monkeypatch, (repo, base, selected))
+    else:
+        assert (
+            tarfile.data_filter(member, tmp_path / "grader-extraction").linkname
+            == target
+        )
+        snapshot, _ = acquire_fixture(tmp_path, monkeypatch, (repo, base, selected))
+        assert (snapshot / "license-link").read_text() == target
+
+
+@pytest.mark.parametrize("budget", ["files", "bytes"])
+def test_acquisition_refuses_before_publishing_oversized_tree(
+    tmp_path, monkeypatch, project_repository, budget
+):
+    """An inadmissible real Git checkout never becomes host-owned project output."""
+    from ge_core.plugins.skill2env import project
+    from ge_core.plugins.skill2env._upstream import generator
+
+    monkeypatch.setattr(project, f"MAX_PROJECT_{budget.upper()}", 1)
+    monkeypatch.setattr(generator, f"MAX_PROJECT_{budget.upper()}", 1)
+    with pytest.raises((ValueError, generator.GeneratorError)):
+        acquire_fixture(tmp_path, monkeypatch, project_repository)
+    assert not (tmp_path / "acquired" / "repository").exists()

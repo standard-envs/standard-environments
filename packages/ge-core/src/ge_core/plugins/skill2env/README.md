@@ -144,19 +144,26 @@ tracked files/modes, allowing untracked installation outputs. It reports the act
 execution UID. The host preserves an explicit user override or the built image's
 safe user/group setting as Harbor's `agent.user` for native-login ownership.
 Unusual image names use numeric IDs only after a second offline probe confirms
-identical UID, primary GID and supplementary groups. This covers inherited,
+identical UID, primary GID and supplementary groups. Probe and image-inspect results
+use framed output so Docker and container warnings remain diagnostics rather than
+invalidating the user identity. This covers inherited,
 multi-stage and ARG-selected image users without reading Dockerfile USER lines. The separate
 grader is built later by the ordinary trial. The creation receipt references the
 world build journal; storage sync and purge traversal retain that journal and the
 original snapshot through creation provenance, including after revalidation.
 
 Project intake currently supports public GitHub repositories and full lowercase
-40-character SHAs. Project acquisition accepts at most 64 MiB and 5,000 entries,
+40-character SHAs. Fetch and temporary checkouts use a container tmpfs bounded to
+128 MiB and 20,000 inodes. Acquisition copies only the admitted target to host output.
+Project acquisition accepts at most 64 MiB and 5,000 entries,
 including Git objects and directories, before calling the planner. This leaves
 half the 128 MiB/10,000-entry whole-task limit for authored Dockerfiles, tests,
 solution and metadata. Creator output can still exceed that whole-task limit
-and fail conversion. Submodules, LFS pointer files and live filesystem links are refused
-with an error; they are not silently omitted. Private repositories and app
+and fail conversion. Both target and comparison revisions reject submodules and
+LFS pointers. Git links stay regular blobs during transport; absolute links and
+links escaping the grader archive root fail acquisition. Compatible relative links
+remain supported. Oversized fetches or temporary checkouts fail before planning.
+Private repositories and app
 uploads of project archives need separate intake support. The local plugin can
 prepare an existing checkout, but that is a different input path.
 

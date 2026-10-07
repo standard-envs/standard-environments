@@ -80,7 +80,8 @@ diff with file/line evidence and reproductions. The
 gives the form inputs, generated Dockerfiles and first-trial steps.
 
 Both Docker and GCP authoring call the same engine. Before native inference,
-trusted Git acquisition fetches the exact objects through generation egress,
+trusted Git acquisition fetches the exact objects through generation egress
+into a 128 MiB/20,000-inode container tmpfs,
 without mounting the model login or running repository setup. Planning and every
 creator attempt receive independent copies of the snapshot and the same
 assignment. The creator cannot replace the supplied checkout with invented
@@ -106,7 +107,9 @@ and unchanged tracked source/modes, allowing untracked installation outputs.
 Harbor's configured execution override is preserved. With no override, the host
 uses the built image's safe user/group setting; unusual image names normalize to
 numeric IDs only after confirming unchanged UID, GID and supplementary groups.
-This covers inherited and ARG-selected defaults without a Dockerfile parser. The grader
+Framed probe and image-inspect values tolerate Docker and container warnings;
+those diagnostics remain in the build journal. This covers inherited and ARG-selected
+defaults without a Dockerfile parser. The grader
 still builds at ordinary trial time. The receipt roots the build journal and
 original snapshot for referenced-only sync and purge, including after later
 validation replaces the current receipt. Collection excludes the live checkout
@@ -117,7 +120,12 @@ including Git objects and directories, must fit 64 MiB and 5,000 entries before
 planning starts. The remaining half of the 128 MiB/10,000-entry task budget is
 available for authored recipes, tests, solution and metadata. An admitted project
 does not guarantee conversion: the completed task must still fit the total cap.
-Missing commits, submodules and LFS pointer files fail visibly.
+Both target and comparison revisions are checked for submodules, LFS pointers and
+links incompatible with the grader archive. Absolute links and links escaping the
+archive root fail; relative links within that root remain supported. Acquisition
+copies the admitted target to host output only after checking its full tree budget.
+A fetch or temporary checkout exceeding the tmpfs cap fails before planning.
+Missing commits also fail visibly.
 Existing requests without a project retain planner-selected starting material.
 The separate local plugin uses `--project <checkout>` and `--revision <commit>`;
 it resolves a local Git revision, archives tracked files and excludes working
@@ -526,6 +534,8 @@ introduced findings, while the rubric required a non-empty report. This disagree
 needs rubric review and does not prove benchmark quality. Postgres retained trial
 `157818b2-9e04-4755-9000-350947014163`; local CAS retained the review, image-build
 journals and actual checkout archive with the target HEAD and four Git symlinks.
+The retained trial’s Grades view renders all four native Harbor rewards as 0.00,
+with partial measurement and no aggregate or criterion detail.
 Both attempts' credential copies were cleaned. The UI appended the exact task to
 the owned private benchmark. The existing Local Docker evidence policy marks the
 trials `verifier_isolation_unproven`, so they do not supply authoritative publication

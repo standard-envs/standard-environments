@@ -34,7 +34,12 @@ from ge_core.harbor.source_network import BuildNetwork, build_network_policy
 from ge_core.layer_manifest import EXECUTABLE_MODE, REGULAR_MODE
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key
 
-from ..contracts import DEFAULT_GENERATION_HOSTS, GenerationOptions
+from ..contracts import (
+    DEFAULT_GENERATION_HOSTS,
+    MAX_PROJECT_BYTES,
+    MAX_PROJECT_FILES,
+    GenerationOptions,
+)
 from ..project import ACQUIRE_SCRIPT, snapshot_digest, stage_project
 from .axes import AxisPreference, valid_axis_label
 from .models import (
@@ -540,7 +545,10 @@ class ContainerizedCodexRunner:
                     container,
                     *self._sandbox_container_args(),
                     "--mount",
-                    f"type=bind,src={destination.resolve()},dst=/project",
+                    f"type=bind,src={destination.resolve()},dst=/project-output",
+                    "--tmpfs",
+                    f"/project:rw,noexec,nosuid,nodev,size={2 * MAX_PROJECT_BYTES},"
+                    f"nr_inodes={4 * MAX_PROJECT_FILES},mode=1777",
                     "--entrypoint",
                     "/bin/bash",
                     self.image,
@@ -550,6 +558,8 @@ class ContainerizedCodexRunner:
                     project.repository_url,
                     project.commit,
                     project.comparison_commit or "",
+                    str(MAX_PROJECT_FILES),
+                    str(MAX_PROJECT_BYTES),
                 ],
                 timeout=900,
             )
