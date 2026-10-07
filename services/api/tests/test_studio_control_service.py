@@ -28,6 +28,85 @@ def test_truncate_error_bounds_a_long_message() -> None:
     assert truncated.endswith("[truncated]")
 
 
+def _load_with(*arguments: str):
+    """A load with these extra arguments."""
+    from ge_core.adapters.studio_control import StudioLoadOptions
+
+    return StudioLoadOptions(
+        context_length=4096,
+        lanes=1,
+        settings={"cache_type_kv": "q8_0", "llama_extra_args": arguments},
+    )
+
+
+def test_a_loads_secrets_are_its_key_and_every_maskable_argument_token() -> None:
+    """Nothing reads which token is a flag, since a key can be shaped like one and sit
+    anywhere: every token and part after `=` the scrubber can replace is masked."""
+    from ge_api.services.studio_control import _sent_secrets
+
+    secrets = _sent_secrets(
+        "endpoint-key-123",
+        _load_with(
+            "--mlock",
+            "--api-key",
+            "-a1b2c3d4e5f6a7b8",
+            "--lora-scaled",
+            "/private/a.gguf",
+            "--token=Tok3n-Value",
+            "--port",
+            "9",
+            "--lora-scaled",
+            "/private/a.gguf",
+        ),
+    )
+    assert secrets[0] == "endpoint-key-123"
+    # `--mlock`, `--port` and `9` are too short to replace safely; repeats count once.
+    assert sorted(secrets[1:]) == sorted(
+        [
+            "--api-key",
+            "-a1b2c3d4e5f6a7b8",
+            "--lora-scaled",
+            "/private/a.gguf",
+            "--token=Tok3n-Value",
+            "Tok3n-Value",
+        ]
+    )
+    assert _sent_secrets(None, _load_with()) == ()
+
+    # No count of long paths pushes a shorter key out of the set.
+    paths = [f"/models/private/adapter-{index:03d}.gguf" for index in range(40)]
+    many = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))
+    assert "k3y-Sh0rter" in many
+    assert set(paths) <= set(many)
+
+
+def test_an_error_too_large_to_scrub_within_budget_is_not_shown(monkeypatch) -> None:
+    """Each secret is another pass over text the endpoint sizes: past the budget the
+    text is replaced whole, never cut before scrubbing and never shown unscrubbed."""
+    from ge_api.services import studio_control
+
+    calls: list[int] = []
+
+    def recording_scrub(text: str, secrets=()) -> str:
+        """Record how much text the scrubber was handed."""
+        calls.append(len(text))
+        return text
+
+    monkeypatch.setattr(studio_control, "scrub", recording_scrub)
+    secrets = tuple(f"value-{index:05d}" for index in range(4000))
+
+    shown = studio_control._truncate_error("llama-server exited", secrets)
+    assert shown == "llama-server exited"
+    assert calls == [len("llama-server exited")]
+
+    withheld = studio_control._truncate_error("x" * 2_000_000, secrets)
+    assert "x" * 10 not in withheld
+    assert "too long" in withheld
+    assert calls == [len("llama-server exited")]
+    # One secret, the endpoint's key, is always within budget at the body limit.
+    assert studio_control._truncate_error("x" * 2_000_000, secrets[:1]).startswith("x")
+
+
 def test_truncate_error_leaves_a_short_message_untouched() -> None:
     from ge_api.services.studio_control import _truncate_error
 

@@ -13,17 +13,17 @@ tags:
   - llama-cpp
   - unsloth
   - self-hosted
-timestamp: "2026-10-06T20:58:43Z"
+timestamp: "2026-10-07T12:42:31Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
   - "packages/ge-core/tests/test_self_hosted_probe.py"
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
-  by: "claude/self-hosted-reasoning"
-  at: "2026-10-06T20:58:43Z"
-  details: "Self-hosted reasoning (2026-10-06): added what Studio's /v1/status states about reasoning style, that an idle status names a style without reasoning, and which per-request fields stopped the Nemotron build from thinking."
-  method: "Self-hosted reasoning (2026-10-06): read that paragraph against v1_status.json, props.json, reasoning_switch.json and reasoning_delivery.json in .notes/plans/probes/2026-10-06-unsloth-reasoning/ and the fixtures under packages/ge-core/tests/fixtures/studio_control/; the rest of the note was not re-read. Earlier: Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  by: "claude/worktree-local-round-completion-settings"
+  at: "2026-10-07T12:42:31Z"
+  details: "Studio load settings (2026-10-07): added the four load-setting keys to the /v1/status row, the measured table of what status reports for a load that sets them, leaves them out and clears them, that load_request_fields always sends the argument list, and the ten-reply comparison of which settings change replies. Earlier: Self-hosted reasoning (2026-10-06): added what Studio's /v1/status states about reasoning style, that an idle status names a style without reasoning, and which per-request fields stopped the Nemotron build from thinking."
+  method: "Studio load settings (2026-10-07): ran .notes/plans/probes/2026-10-07-studio-load-settings/probe.py against the principal's Studio (seven loads, six reply passes) and read the new passages against its recorded load_*.json, status_*.json and reply_match_counts.json, and against load_settings.py and the two new fixtures with test_load_settings.py. The rest of the note was not re-read. Earlier: Self-hosted reasoning (2026-10-06): read that paragraph against v1_status.json, props.json, reasoning_switch.json and reasoning_delivery.json in .notes/plans/probes/2026-10-06-unsloth-reasoning/ and the fixtures under packages/ge-core/tests/fixtures/studio_control/; the rest of the note was not re-read. Earlier: Field help (2026-10-05): the n_parallel sentence is replaced by a live measurement on the local Studio (loads at 1, 2 and 4 slots reading llama-server /slots and its command line, then two concurrent prompts under and over the window); the earlier sentence said the window is split and had no recorded probe. Only that paragraph was re-read. Earlier: Self-hosted alias quant (2026-09-30): Studio /v1/status row gains reasoning_style, reasoning_effort_levels and reasoning_always_on from the recorded v1_status_loaded.json (#410), with the no-default finding; the probe test's loaded fixture is now that recorded body instead of a schema-derived one. No live probe ran (Studio and LM Studio were down); the LM Studio section is unchanged. Earlier: studio-load layer 1: added /v1/load, /v1/unload, /v1/load-progress facts from the recorded 2026-09-15 Studio bodies; then as before: Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -87,12 +87,38 @@ kind `unsloth_studio`.
 | Route | Safe facts observed | Platform use |
 |------|---------------------|--------------|
 | `GET /v1/models` | Every cached model with `loaded`, `quant` (`UD-IQ1_M`, `Q4_K_M`, absent for MLX builds), `display_name`, and `task` for speech models | Primary catalog; `quant` fills `quantization`, speech rows are dropped |
-| `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `reasoning_style`, `reasoning_effort_levels`, `reasoning_always_on`, `speculative_type`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded. `reasoning_effort_levels` fills the row's `reasoning_efforts` |
+| `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `reasoning_style`, `reasoning_effort_levels`, `reasoning_always_on`, `speculative_type`, `gpu_memory_mode`, `cache_type_kv`, `requested_llama_extra_args`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded. `reasoning_effort_levels` fills the row's `reasoning_efforts`; the last four are the load settings, read by `reported_load_settings` |
 | `GET /api/hub/cached-gguf` | `repo_id`, `format_variant`, `runtime`, `size_bytes` (with local cache paths) | Not read; the probe never retains paths |
 | `GET /props`, `/slots` | Not served by the Studio backend (401/404) | llama.cpp enrichment applies to the runtime port only |
 | `POST /v1/load` | `{model_path, max_seq_length, n_parallel, gguf_variant, cache_type_kv, speculative_type, gpu_memory_mode, llama_extra_args, force_cancel_active, load_request_id}` in; loaded `context_length`, `native_context_length`, `parallel_slots`, `status`, `model`, `display_name` out | Fires in a background task; the platform never awaits it inline |
 | `POST /v1/unload` | `{model_path, force_cancel_active}` in; `{status, model}` out, or `422` naming the missing field | Followed by the same `refresh_endpoint` probe as a manual refresh |
 | `GET /v1/load-progress` | `{phase, bytes_loaded, bytes_total, fraction}`; `phase: null` and zeroed bytes when idle | Polled by the launcher; combined with the process-local job state |
+
+Load settings, measured on 2026-10-07 against Studio with llama.cpp `b11443`
+(`.notes/plans/probes/2026-10-07-studio-load-settings/`, one `load_*.json` and
+`status_*.json` per load):
+
+| Load sent | `cache_type_kv` | `speculative_type` | `gpu_memory_mode` | `requested_llama_extra_args` |
+| --- | --- | --- | --- | --- |
+| `q8_0`, `off`, `manual`, `["--top-k","1","--seed","42"]` | `q8_0` | `off` | `manual` | the list sent |
+| the same model again with all four left out | `null` | `auto` | `auto` | the previous load's list |
+| `null`, `auto`, `auto`, `[]` | `null` | `auto` | `auto` | `[]` |
+
+Status reports each setting under the key shown, with the value the load asked
+for. A reload that leaves out `llama_extra_args` keeps the previous load's; the
+other three return to their defaults; an explicit empty list clears the arguments.
+`load_request_fields` therefore always sends the list, empty when the model has
+none. The first and third bodies are the parser fixtures
+`v1_status_loaded_all_settings.json` and `v1_status_loaded_cleared.json`.
+
+The same run compared ten replies at temperature 0, top-k 1 and a fixed seed, each
+taken first after a fresh load of `unsloth/Qwen3.5-4B-GGUF` `UD-Q4_K_XL`. Three
+reloads that changed only speculative decoding (`off`, `ngram`) or GPU memory mode
+(`manual`) returned all ten unchanged; KV cache type `q8_0` changed one. A second
+pass on an already-used load changed four, so a warm server is no baseline for a
+cold one. This is one small model and ten prompts: it supports recording KV cache
+type and extra arguments as part of a run's configuration and the other two as
+speed only, and proves neither.
 
 The loaded body recorded on 2026-09-16 (`v1_status_loaded.json`, the Qwen
 `UD-IQ1_M` build) states `reasoning_effort_levels: ["low","medium","high","xhigh"]`

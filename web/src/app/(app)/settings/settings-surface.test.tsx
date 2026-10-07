@@ -16,7 +16,12 @@ const mocks = vi.hoisted(() => ({
   failedRuns: vi.fn(() => <p>failed run controls mounted</p>),
   spendLimit: vi.fn(() => <p>spend limit controls mounted</p>),
   people: vi.fn(() => <p>people controls mounted</p>),
+  profile: vi.fn(() => <p>profile controls mounted</p>),
+  useProfile: vi.fn(),
 }));
+
+vi.mock("@/data/profile-hooks", () => ({ useProfile: mocks.useProfile }));
+vi.mock("./profile", () => ({ Profile: mocks.profile }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
 vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
@@ -30,6 +35,7 @@ beforeEach(() => {
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
   mocks.people.mockClear();
+  mocks.useProfile.mockReset().mockReturnValue({ data: undefined, isSuccess: false });
 });
 
 afterEach(() => {
@@ -37,6 +43,34 @@ afterEach(() => {
 });
 
 describe("SettingsSurface", () => {
+  it("links Profile for a contributor and mounts it", () => {
+    render(<SettingsSurface section="profile" />);
+
+    expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute(
+      "href",
+      "/settings?section=profile",
+    );
+    expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
+  });
+
+  it("heads the page with the saved name and role label, never the account id", () => {
+    mocks.useProfile.mockReturnValue({ data: { displayName: "Ada Lovelace" }, isSuccess: true });
+    render(<SettingsSurface section="profile" />);
+
+    const header = screen.getByRole("heading", { name: "Settings" }).closest("header")!;
+    expect(header).toHaveTextContent("Ada Lovelace");
+    expect(header).toHaveTextContent("contributor");
+    expect(document.body).not.toHaveTextContent("dev-contributor");
+  });
+
+  it("heads the page with Unnamed once the profile is read and holds no name", () => {
+    mocks.useProfile.mockReturnValue({ data: { displayName: null }, isSuccess: true });
+    render(<SettingsSurface section="profile" />);
+
+    expect(screen.getByText("Unnamed")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("dev-contributor");
+  });
+
   it("keeps credentials as the default and hides imports from non-admins", () => {
     render(<SettingsSurface section="credentials" />);
 

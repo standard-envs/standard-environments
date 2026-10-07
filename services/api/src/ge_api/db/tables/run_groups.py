@@ -499,7 +499,6 @@ class RunGroupOperatorRetryRequest(Base):
         sa.CheckConstraint(
             "max_replacements BETWEEN 1 AND 256", name="max_replacements_bounded"
         ),
-        sa.CheckConstraint("spend_ceiling_usd >= 0", name="spend_nonnegative"),
         sa.CheckConstraint("affected_count >= 0", name="affected_nonnegative"),
         sa.CheckConstraint("created_count >= 0", name="created_nonnegative"),
         sa.CheckConstraint(
@@ -528,7 +527,6 @@ class RunGroupOperatorRetryRequest(Base):
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     max_replacements: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    spend_ceiling_usd: Mapped[Decimal] = mapped_column(sa.Numeric(), nullable=False)
     affected_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     created_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     skipped_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
@@ -631,7 +629,8 @@ class RunGroupAttemptRetryRequest(Base):
         sa.DateTime(timezone=True), nullable=False
     )
     max_retries: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    spend_ceiling_usd: Mapped[Decimal] = mapped_column(sa.Numeric(), nullable=False)
+    #: The automatic scheduler's frozen ceiling; null on an operator's request.
+    spend_ceiling_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric())
     replacement_attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     replacement_job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,

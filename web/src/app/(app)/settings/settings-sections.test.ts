@@ -22,4 +22,10 @@ describe("settings sections", () => {
     }
     expect(settingsSectionHref("credentials")).toBe("/settings");
   });
+
+  it("registers Profile for every account", () => {
+    const profile = SETTINGS_SECTIONS.find((section) => section.id === "profile");
+    expect(profile).toMatchObject({ label: "Profile", audience: "all" });
+    expect(settingsSectionHref("profile")).toBe("/settings?section=profile");
+  });
 });

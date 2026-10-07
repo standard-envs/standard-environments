@@ -7,19 +7,6 @@ from typing import cast
 
 RETRY_SPEND_MAX_DIGITS = 20
 RETRY_SPEND_DECIMAL_PLACES = 8
-RETRY_SPEND_WHOLE_DIGITS = RETRY_SPEND_MAX_DIGITS - RETRY_SPEND_DECIMAL_PLACES
-
-
-def canonical_retry_spend(value: Decimal) -> str:
-    """Render supported retry spend without the ambient Decimal context."""
-    rendered, digits, whole_digits, fractional_digits = _canonical_decimal(value)
-    if (
-        digits > RETRY_SPEND_MAX_DIGITS
-        or whole_digits > RETRY_SPEND_WHOLE_DIGITS
-        or fractional_digits > RETRY_SPEND_DECIMAL_PLACES
-    ):
-        raise ValueError("retry spend exceeds supported precision")
-    return rendered
 
 
 def canonical_derived_retry_spend(value: Decimal) -> str:

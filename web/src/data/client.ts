@@ -1761,6 +1761,7 @@ const studioLoadOptionsWireSchema = z.object({
   gguf_variant: z.string().nullable(),
   speculative_decoding: z.boolean().nullable(),
   server_build: z.string().nullable(),
+  settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).default({}),
 });
 const endpointModelWireSchema = z.object({
   model_id: z.string().min(1),
@@ -1914,6 +1915,7 @@ function endpointFromWire(
               ggufVariant: model.load_options.gguf_variant,
               speculativeDecoding: model.load_options.speculative_decoding,
               serverBuild: model.load_options.server_build,
+              settings: model.load_options.settings,
             }
           : null,
         sampling: model.sampling,

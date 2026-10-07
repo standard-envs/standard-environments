@@ -65,6 +65,7 @@ from ge_api.services.run_group_lanes import (
     require_docker_lane,
 )
 from ge_api.services.run_group_retries import (
+    GradingRegrade,
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
     recover_run_group_results,
@@ -779,10 +780,25 @@ async def retry_run_group_route(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    settings: ApiConfig,
     image_liveness: ImageLivenessDep,
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
+    spends_platform = may_spend_platform(principal, services.settings)
+    lane_refusal = services.settings.runner.lane_refusal
+    regrade = (
+        GradingRegrade(
+            meter=services.meter,
+            storage=services.storage,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+            may_spend_platform=spends_platform,
+            lane_refusal=lane_refusal,
+        )
+        if body.action == "regrade"
+        else None
+    )
     try:
         # A refused rerun leaves no replacement behind, whatever owns the session.
         async with session.begin_nested():
@@ -797,12 +813,12 @@ async def retry_run_group_route(
                     else None
                 ),
                 max_replacements=body.max_replacements,
-                spend_ceiling_usd=body.spend_ceiling_usd,
                 now=datetime.now(UTC),
                 gateway_route_lifecycle=services.gateway_route_lifecycle,
                 image_liveness=image_liveness,
-                may_spend_platform=may_spend_platform(principal, services.settings),
-                lane_refusal=services.settings.runner.lane_refusal,
+                may_spend_platform=spends_platform,
+                lane_refusal=lane_refusal,
+                regrade=regrade,
             )
             if not result.replayed and result.replacement_job_ids:
                 # The same gate as a first submit: a rerun is new spend (Codex, PR 441).
@@ -823,6 +839,7 @@ async def retry_run_group_route(
             replayed=result.replayed,
             replacement_job_ids=list(result.replacement_job_ids),
             skipped_reasons=dict(result.skipped_reasons),
+            skipped_details=dict(result.skipped_details),
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

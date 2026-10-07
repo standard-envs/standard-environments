@@ -38,7 +38,8 @@ export type KnownCredentialProvider =
   | "openrouter"
   | "antigravity"
   | "cheaperinference"
-  | "deepseek";
+  | "deepseek"
+  | "huggingface";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
@@ -48,6 +49,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "antigravity",
   "cheaperinference",
   "deepseek",
+  "huggingface",
 ];
 
 /**
@@ -278,6 +280,8 @@ export interface StudioLoadOptions {
   readonly ggufVariant: string | null;
   readonly speculativeDecoding: boolean | null;
   readonly serverBuild: string | null;
+  /** What the model's last load reported, by the API's load-setting names. */
+  readonly settings?: Readonly<Record<string, string | readonly string[]>>;
 }
 
 /** ``POST .../models/{gatewayAlias}/load`` body. Lanes and context length are

@@ -21,6 +21,7 @@ __all__ = [
     "effective_sampling",
     "gateway_defaults",
     "reasoning_choices",
+    "sampling_differences",
     "sampling_drifted",
     "validate_sampling",
 ]
@@ -217,18 +218,28 @@ def gateway_defaults(
     return params
 
 
+def sampling_differences(
+    frozen: Mapping[str, float | int | str] | None,
+    current: Mapping[str, float | int | str] | None,
+) -> list[tuple[SamplingField, float | int | str | None, float | int | str | None]]:
+    """Each field whose frozen value differs from the model's now, with both values. A
+    run frozen before an always-set field existed ran at its first choice: a match."""
+    then, now = frozen or {}, current or {}
+    differences = []
+    for field in SAMPLING_FIELDS:
+        was, value = then.get(field.name), now.get(field.name)
+        unfrozen = field.always_set and field.name not in then
+        if was != value and not (unfrozen and value == field.choices[0]):
+            differences.append((field, was, value))
+    return differences
+
+
 def sampling_drifted(
     frozen: Mapping[str, float | int | str] | None,
     current: Mapping[str, float | int | str] | None,
 ) -> bool:
-    """Whether a run's frozen values differ from the model's now; a run from before
-    an always-set field ran at its first choice, so only another value is drift."""
-    then, now = dict(frozen or {}), dict(current or {})
-    for field in SAMPLING_FIELDS:
-        unfrozen = field.always_set and field.name not in then
-        if unfrozen and now.get(field.name) == field.choices[0]:
-            del now[field.name]
-    return then != now
+    """Whether a run's frozen values differ from the model's now."""
+    return bool(sampling_differences(frozen, current))
 
 
 def describe_sampling(values: Mapping[str, float | int | str] | None) -> str:

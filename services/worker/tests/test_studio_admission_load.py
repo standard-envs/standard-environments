@@ -12,16 +12,21 @@ import asyncio
 import contextlib
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_studio_lane_admission import _endpoint, _job
 
 from ge_api.db.tables.endpoints import ModelEndpoint
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.self_hosted import EndpointStatus
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
@@ -48,6 +53,9 @@ class _StudioServer:
         #: not the HTTP client's own timeout.
         self.hang_load: asyncio.Event | None = None
         self.calls: list[tuple[str, str]] = []
+        #: Every `/v1/load` body, and the body of the last load that was accepted.
+        self.load_bodies: list[dict] = []
+        self.loaded_with: dict = {}
 
     async def request(
         self,
@@ -63,6 +71,7 @@ class _StudioServer:
         path = f"/{raw_path}"
         self.calls.append((method, path))
         if method == "POST" and path == "/v1/load":
+            self.load_bodies.append(dict(json_body))
             if self.hang_load is not None:
                 await self.hang_load.wait()
             if self.fail_load:
@@ -71,6 +80,7 @@ class _StudioServer:
                     500, json.dumps({"error": {"message": message}}).encode()
                 )
             self.active_model = json_body["model_path"]
+            self.loaded_with = dict(json_body)
             body = {
                 "model": self.active_model,
                 "display_name": self.display_name,
@@ -89,6 +99,12 @@ class _StudioServer:
                 "gguf_variant": self.quant if self.active_model else None,
                 "llama_cpp_installed_tag": "b10909",
                 "parallel_slots": self.parallel_slots if self.active_model else None,
+                # As recorded 2026-10-04 and 2026-10-07: the two modes read "auto"
+                # when unset, the KV cache type and the argument list read null.
+                "cache_type_kv": self.loaded_with.get("cache_type_kv"),
+                "speculative_type": self.loaded_with.get("speculative_type", "auto"),
+                "gpu_memory_mode": self.loaded_with.get("gpu_memory_mode", "auto"),
+                "requested_llama_extra_args": self.loaded_with.get("llama_extra_args"),
             }
             return HttpResponse(200, json.dumps(body).encode())
         if method == "GET" and path == "/v1/models":
@@ -443,6 +459,203 @@ async def test_a_failed_load_fails_the_job(session, users) -> None:
     assert retryable is True
     # The failed job entry is forgotten, so a retried submission can load again.
     assert endpoint.endpoint_id not in load_jobs
+
+
+async def test_the_automatic_load_sends_the_settings_the_model_was_last_loaded_with(
+    session, users
+) -> None:
+    """The worker's own load sends the model's remembered settings to Studio."""
+    alias = "sh-00000120-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-settings",
+        alias=alias,
+        parallel_slots=2,
+        loaded=False,
+    )
+    model.context_length = 32768
+    model.quantization = "UD-IQ1_M"
+    model.load_settings = {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "off",
+        "gpu_memory_mode": "manual",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias, parallel_slots=2)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    await load_jobs[endpoint.endpoint_id].task
+
+    (sent,) = server.load_bodies
+    assert sent["max_seq_length"] == 32768
+    assert sent["n_parallel"] == 2
+    assert sent["gguf_variant"] == "UD-IQ1_M"
+    assert sent["cache_type_kv"] == "q8_0"
+    assert sent["speculative_type"] == "off"
+    assert sent["gpu_memory_mode"] == "manual"
+    assert sent["llama_extra_args"] == ["--top-k", "1"]
+    # The post-load refresh read the same settings back from the server's status.
+    await session.refresh(model)
+    assert model.load_settings["cache_type_kv"] == "q8_0"
+    assert model.load_settings["llama_extra_args"] == ("--top-k", "1")
+
+
+async def test_the_automatic_load_of_a_model_with_no_settings_clears_arguments(
+    session, users
+) -> None:
+    """No setting is sent but the empty argument list, which stops Studio keeping
+    the previous load's (measured 2026-10-07)."""
+    alias = "sh-00000121-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-plain",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    await load_jobs[endpoint.endpoint_id].task
+
+    (sent,) = server.load_bodies
+    assert set(sent) == {
+        "model_path",
+        "max_seq_length",
+        "n_parallel",
+        "force_cancel_active",
+        "load_request_id",
+        "llama_extra_args",
+    }
+    assert sent["llama_extra_args"] == []
+
+
+async def test_a_stored_argument_studio_refuses_fails_the_job_with_its_message(
+    session, users
+) -> None:
+    """A remembered argument Studio refuses fails the job with Studio's message."""
+    alias = "sh-00000122-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-refused",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {"llama_extra_args": ("--port", "9")}
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = "llama_extra_args: --port is managed by Unsloth"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    reason, _retryable = second.load_failures[job.job_id]
+    assert "--port is managed by Unsloth" in reason
+    # One load, with the argument: no silent second try without it.
+    assert [body.get("llama_extra_args") for body in server.load_bodies] == [
+        ["--port", "9"]
+    ]
+
+
+_KEY = "hunter2-hunter2-xyz"
+
+
+async def test_a_failed_loads_stored_error_masks_an_argument_studio_echoes(
+    session, users
+) -> None:
+    """The error lands on the run, which anyone who sees the run reads, and Studio
+    words it: an argument value it repeats is masked as the endpoint's key is."""
+    alias = "sh-00000146-model"
+    private_path = "/Users/owner/private/adapter-v7.gguf"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-echo",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {
+        "llama_extra_args": ("--lora-scaled", private_path, f"--api-key={_KEY}")
+    }
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.fail_load = True
+    server.fail_message = (
+        f"llama-server exited: --lora-scaled cannot open {private_path} "
+        f"(--api-key={_KEY})"
+    )
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+
+    reason, _retryable = second.load_failures[job.job_id]
+    # The server's own words stay; every argument token it repeated is masked.
+    assert "llama-server exited:" in reason and "cannot open" in reason
+    assert private_path not in reason
+    assert _KEY not in reason
+    assert "--lora-scaled" not in reason
+
+
+async def test_the_argument_columns_bound_total_characters_not_elements(
+    session, users
+) -> None:
+    """Two arguments over the parser's 32,768-character bound are refused by the
+    table too, where a count of elements would have let them in."""
+    _endpoint_row, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-bound",
+        alias="sh-00000147-model",
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_384)}
+    await session.flush()
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            model.load_settings = {"llama_extra_args": ("a" * 16_384, "b" * 16_385)}
+            await session.flush()
 
 
 async def test_a_hung_load_times_out_and_fails_the_job(session, users) -> None:
@@ -1042,6 +1255,130 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
         "UD-Q4_K_XL; submit a new run",
         False,
     )
+
+
+_SECRET_ARGUMENTS = ("--api-key", "sk-SECRET-VALUE")
+_SECRET_FINGERPRINT = published_load_settings({"llama_extra_args": _SECRET_ARGUMENTS})[
+    "llama_extra_args"
+]
+
+
+@pytest.mark.parametrize(
+    ("frozen", "refusal"),
+    [
+        (
+            {"cache_type_kv": "q8_0"},
+            "KV cache type changed from q8_0 to q4_0; submit a new run",
+        ),
+        # The refusal is stored on the run, which anyone who sees the run reads.
+        (
+            {"cache_type_kv": "q4_0", "llama_extra_args": _SECRET_ARGUMENTS},
+            f"Extra arguments changed from {_SECRET_FINGERPRINT} to none; "
+            "submit a new run",
+        ),
+        # Speculative decoding changes speed only, so the run is admitted.
+        ({"cache_type_kv": "q4_0", "speculative_type": "off"}, None),
+    ],
+)
+async def test_admission_refuses_a_route_whose_round_defining_load_setting_changed(
+    session, users, frozen: dict[str, Any], refusal: str | None
+) -> None:
+    """The worker reads the route's load settings itself, apart from the API's retry
+    path: a changed KV cache type fails the job and a changed speed mode does not."""
+    alias = "sh-00000144-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-settings",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    # The model was reloaded with another KV cache type after the run was queued.
+    model.load_settings = {"cache_type_kv": "q4_0"}
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_load_settings = frozen
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    session.expire_all()
+    second = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs={}, transport=server
+    )
+
+    if refusal is None:
+        assert job_id in second.reservations
+        # The run starts on what the model holds now, so the route records that for
+        # the speed-only settings and lanes, and keeps its round-defining ones.
+        route = await session.get(JobGatewayRoute, job_id)
+        await session.refresh(route)
+        await session.refresh(model)
+        assert route.model_load_settings == {
+            "cache_type_kv": "q4_0",
+            "speculative_type": "auto",
+            "gpu_memory_mode": "auto",
+        }
+        assert route.model_parallel_slots == model.parallel_slots
+    else:
+        assert job_id not in second.reservations
+        assert second.load_failures[job_id] == (
+            f"self-hosted model {alias}: {refusal}",
+            False,
+        )
+        assert "sk-SECRET-VALUE" not in second.load_failures[job_id][0]
+
+
+async def test_an_unusable_live_report_keeps_the_models_stored_settings(
+    session, users
+) -> None:
+    """A control character in a reported argument must not reach the row, which the
+    worker writes inside a tick every user's jobs share."""
+    alias = "sh-00000145-model"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-unusable",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    model.load_settings = {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    sessionmaker = await _session_bound_sessionmaker(session)
+    load_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=load_jobs, transport=server
+    )
+    await load_jobs[endpoint.endpoint_id].task
+    # The server now reports an argument Postgres cannot store.
+    server.loaded_with = {
+        **server.loaded_with,
+        "llama_extra_args": ["--top-k", "1\x00"],
+    }
+    session.expire_all()
+    await _tick(session, sessionmaker=sessionmaker, load_jobs={}, transport=server)
+
+    await session.refresh(model)
+    assert model.load_settings == {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+        "llama_extra_args": ("--top-k", "1"),
+    }
 
 
 async def test_a_recovered_studio_endpoint_still_marked_disconnected_admits(

@@ -3361,6 +3361,10 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
                     gguf_variant: "UD-IQ1_M",
                     speculative_decoding: true,
                     server_build: "b10840-58670d128",
+                    settings: {
+                      cache_type_kv: "q8_0",
+                      llama_extra_args: ["--top-k", "1"],
+                    },
                   },
                 },
               ],
@@ -3380,6 +3384,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
       ggufVariant: "UD-IQ1_M",
       speculativeDecoding: true,
       serverBuild: "b10840-58670d128",
+      settings: { cache_type_kv: "q8_0", llama_extra_args: ["--top-k", "1"] },
     });
   });
 

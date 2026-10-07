@@ -13,11 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
 from ge_core.harbor.compaction import compaction_values
+from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.model_shapes import self_hosted_canonical_model
+from ge_core.models.sampling import SAMPLING_FIELDS
 
-#: What a route froze for its model: the context window, the token count its
-#: agents were told to compact at, and each set field, the reasoning literal among them.
-type ModelParameters = dict[str, float | int | str]
+#: What a route froze for its model: the context window, the token count its agents
+#: were told to compact at, each set sampling field and the round's load settings.
+type ModelParameters = dict[str, float | int | str | list[str]]
+
+_ROUND_SETTINGS = tuple(setting for setting in LOAD_SETTINGS if setting.configuration)
 
 #: Each agent's own compaction setting as its job froze it, by agent name.
 type FrozenCompaction = dict[str, Any]
@@ -29,21 +33,26 @@ _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
     JobGatewayRoute.compaction,
     *sampling_columns(JobGatewayRoute, "model_sampling_"),
+    *(getattr(JobGatewayRoute, f"model_load_{s.name}") for s in _ROUND_SETTINGS),
 )
 
 
 def _parameters(
     context_length: int | None,
     compaction: bool,
-    sampling: tuple[float | int | str | None, ...],
+    frozen: tuple[float | int | str | list[str] | None, ...],
 ) -> ModelParameters | None:
     """The set values as one mapping; None when the route froze none. `compact_at`
     is present only when the route applied compaction."""
-    values: ModelParameters = dict(sampling_from(sampling) or {})
+    sampling, load = frozen[: len(SAMPLING_FIELDS)], frozen[len(SAMPLING_FIELDS) :]
+    values: ModelParameters = dict(sampling_from(sampling) or {})  # type: ignore[arg-type]
     if context_length is not None:
         values["context_length"] = context_length
         if compaction:
             values["compact_at"] = compaction_values(context_length)["compact_at"]
+    for setting, value in zip(_ROUND_SETTINGS, load, strict=True):
+        if value:
+            values[setting.name] = value
     return values or None
 
 

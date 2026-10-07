@@ -119,6 +119,9 @@ export default function CredentialVault({
           with it are recorded and receipted like any other run. Where a
           provider offers both, an OAuth subscription is usually cheaper than
           per-token API billing.
+          {options.some((option) => option.delivery === "compute")
+            ? " A compute credential is the exception: it starts a run's machines on your own account, and that provider bills you for them."
+            : null}
         </p>
       ) : null}
 
@@ -686,8 +689,10 @@ function AddCredentialForm({
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
-        Stored behind a reference and injected into runs as environment
-        variables. It is never shown again — not to you, not to an admin.
+        {selected?.delivery === "compute"
+          ? "Stored behind a reference and used to start a run's machines on your own account. "
+          : "Stored behind a reference and injected into runs as environment variables. "}
+        It is never shown again — not to you, not to an admin.
       </p>
 
       <div className="mt-2.5 flex items-center gap-2">

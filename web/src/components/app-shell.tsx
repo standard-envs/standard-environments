@@ -9,6 +9,9 @@ import { CommandPalette, openCommandPalette } from "@/components/command-palette
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { ROLES } from "@/contracts";
+import { ownName } from "@/data/profile-client";
+import { useProfile } from "@/data/profile-hooks";
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
@@ -19,6 +22,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   const nav = visibleNav(identity, capabilities);
+  const own = ownName(useProfile(identity.userId), identity.displayName);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
 
   return (
@@ -87,10 +91,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Sparkles size={13} />
         </Button>}
 
-        {isDevelopment === false && <div className="flex items-center gap-3 text-sm">
-          <Link href="/settings">{identity.displayName}</Link>
-          <form action={signOutAccount}><button type="submit" className="text-muted">Sign out</button></form>
-        </div>}
+        {/* The signed-in person, by name. "Add your name" waits for a profile read that
+            found none, so it never flashes while the read is pending or has failed. */}
+        <div className="flex shrink-0 items-center gap-3 text-sm">
+          {own.name || own.known ? (
+            <Link href={settingsSectionHref("profile")} className={own.name ? undefined : "text-accent"}>
+              {own.name ?? "Add your name"}
+            </Link>
+          ) : null}
+          {isDevelopment === false && <form action={signOutAccount}><button type="submit" className="text-muted">Sign out</button></form>}
+        </div>
 
         <Button
           variant="ghost"

@@ -75,6 +75,7 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    assert_usable_for_run,
     credential_health,
     credential_requirements_for_agents,
     list_credentials,
@@ -152,6 +153,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.job_env import judge_provider_for_selector
+from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.model_providers import (
     CatalogSource,
     ModelProvider,
@@ -300,6 +302,9 @@ class PlatformGatewayIntent:
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
     judge_model_sampling: SamplingValues | None = None
+    #: The Studio model's last-load settings and lanes, frozen beside its sampling.
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -327,6 +332,7 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            configuration_settings(self.model_load_settings),
             self.compaction,
         )
 
@@ -351,6 +357,12 @@ class PlatformGatewayIntent:
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
             judge_model_sampling=self.judge_model_sampling,
+            # Review (argument text copied onto every route of a run group): each job
+            # keeps its own frozen values so a retry or regrade reads them without its
+            # group, as with sampling. A list at the 32,768-character bound on every
+            # task of the largest benchmark is one owner's deliberate act.
+            model_load_settings=self.model_load_settings,
+            model_parallel_slots=self.model_parallel_slots,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -497,6 +509,8 @@ def _platform_gateway_intent(
     model_quantization: str | None = None
     model_context_length: int | None = None
     model_sampling: SamplingValues | None = None
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     reasoning: tuple[bool | None, str | None] = (None, None)
     deployment_alias: str | None = None
     try:
@@ -516,6 +530,8 @@ def _platform_gateway_intent(
                 )
             model_quantization = facts[model].quantization
             model_context_length = facts[model].context_length
+            model_load_settings = facts[model].load_settings
+            model_parallel_slots = facts[model].parallel_slots
             reasoning = (
                 facts[model].supports_reasoning,
                 facts[model].default_reasoning_effort,
@@ -567,6 +583,12 @@ def _platform_gateway_intent(
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
         judge_model_sampling=judge_sampling(facts, judge_model),
+        # Review (no load settings frozen for a self-hosted judge): a run graded by a
+        # self-hosted judge joins no round, so nothing would compare a judge's KV cache
+        # type or arguments; the route has one set of these columns, the agent
+        # model's. Recording a judge's would be four more columns and a second check.
+        model_load_settings=model_load_settings,
+        model_parallel_slots=model_parallel_slots,
         deployment_alias=deployment_alias,
     )
 
@@ -884,6 +906,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         model_context_length=source.model_context_length,
+        model_load_settings=source.model_load_settings,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -936,6 +959,8 @@ async def _retry_gateway_route(
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=source.model_load_settings,
+        model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),
@@ -989,6 +1014,8 @@ async def _regrade_judge_route(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
     assert judge_model is not None
+    # Only a self-hosted judge has a model row; a hosted one froze no load.
+    judge_facts = facts.get(judge_model)
     return JobGatewayRoute(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -997,9 +1024,12 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
-        # `model` is the judge here, so admission compares both to its sampling.
+        # `model` is the judge here, so admission compares both to its sampling, and
+        # the model's load settings to the judge's.
         model_sampling=judge_sampling(facts, judge_model),
         judge_model_sampling=judge_sampling(facts, judge_model),
+        model_load_settings=judge_facts.load_settings if judge_facts else None,
+        model_parallel_slots=judge_facts.parallel_slots if judge_facts else None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
@@ -1045,8 +1075,8 @@ async def dead_sandbox_image_reason(
     )
     named = ", ".join(repr(ref) for ref in refs)
     return (
-        f"gcpbatch refused at retry: image(s) {named} no longer live in the "
-        f"registry; {hint}"
+        f"{source.environment} refused at retry: image(s) {named} no longer live "
+        f"in the registry; {hint}"
     )
 
 
@@ -2483,6 +2513,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            configuration_settings(active.gateway_route.model_load_settings),
             tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
         if active.gateway_route is not None
@@ -2725,6 +2756,19 @@ def stored_sandbox_kwargs(
         **sandbox_columns(environment_kwargs),
     )
     return row.environment_kwargs
+
+
+async def _named_judge_credential(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """The judge credential a route names by id, refused by the same check
+    role selection uses, so no path admits one a judge cannot run on."""
+    try:
+        return await assert_usable_for_run(
+            session, credential_id=credential_id, user_id=user_id
+        )
+    except CredentialUnusable as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
 
 
 async def submit_task_job(
@@ -2993,14 +3037,9 @@ async def submit_task_job(
                 )
             selected[CredentialRole.AGENT] = runnable[0]
             if judge_credential_id is not None:
-                judge = await read_credential(
-                    session,
-                    credential_id=judge_credential_id,
-                    user_id=submitted_by,
+                selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                    session, credential_id=judge_credential_id, user_id=submitted_by
                 )
-                if credential_health(judge) not in RUNNABLE_HEALTH:
-                    raise JobSubmissionRefused("judge credential is not runnable")
-                selected[CredentialRole.JUDGE] = judge
         elif gateway_model is None:
             selected = await select_credentials_for_job(
                 session,
@@ -3010,14 +3049,9 @@ async def submit_task_job(
                 judge_credential_id=judge_credential_id,
             )
         elif judge_credential_id is not None:
-            judge = await read_credential(
-                session,
-                credential_id=judge_credential_id,
-                user_id=submitted_by,
+            selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                session, credential_id=judge_credential_id, user_id=submitted_by
             )
-            if credential_health(judge) not in RUNNABLE_HEALTH:
-                raise JobSubmissionRefused("judge credential is not runnable")
-            selected[CredentialRole.JUDGE] = judge
         bindings = {role: c.credential_id for role, c in selected.items()}
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
