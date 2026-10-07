@@ -98,6 +98,17 @@ def test_a_message_names_an_argument_list_by_its_fingerprint() -> None:
     assert describe_load_setting(None) == describe_load_setting(()) == "none"
 
 
+def test_an_empty_argument_is_a_usable_token() -> None:
+    """An option deliberately passed an empty value is stored and the report used."""
+    reported = reported_load_settings(
+        {"requested_llama_extra_args": ["--chat-template", ""], "cache_type_kv": "q8_0"}
+    )
+    assert reported == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ("--chat-template", ""),
+    }
+
+
 def test_a_request_without_arguments_says_so() -> None:
     """Measured 2026-10-07: a reload that leaves the list out keeps the last load's."""
     assert load_request_fields({}) == {"llama_extra_args": []}

@@ -357,6 +357,10 @@ class PlatformGatewayIntent:
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
             judge_model_sampling=self.judge_model_sampling,
+            # Review (argument text copied onto every route of a run group): each job
+            # keeps its own frozen values so a retry or regrade reads them without its
+            # group, as with sampling. A list at the 32,768-character bound on every
+            # task of the largest benchmark is one owner's deliberate act.
             model_load_settings=self.model_load_settings,
             model_parallel_slots=self.model_parallel_slots,
             protocol=self.plan.protocol.value,

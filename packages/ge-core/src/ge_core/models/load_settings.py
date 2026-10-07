@@ -107,6 +107,8 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
         # Each token counts one more than its text, so an empty one is not free.
         size = sum(len(token) + 1 for token in tokens or ())
         # A control character cannot be stored (Postgres refuses NUL in text).
+        # Review (an empty argument refused as unprintable): `"".isprintable()` is True
+        # in Python, so an empty token is storable and its report stays usable.
         storable = all(token.isprintable() for token in tokens or ())
         # Review (a reported list the load form will not resend): the form and the
         # load request cap a typed list at 32 entries of 200 characters. A longer one
@@ -160,6 +162,10 @@ def published_load_settings(
         value = (values or {}).get(setting.name)
         if not value:
             continue
+        # Review (text settings published as typed): KV cache type and the two modes
+        # are short llama-server keywords (`q8_0`, `off`, `auto`), held to 100
+        # characters; unlike an argument list they are not free text a key or a path
+        # would be put in, and a round is told apart by reading them.
         published[setting.name] = describe_load_setting(value)
     return published
 
