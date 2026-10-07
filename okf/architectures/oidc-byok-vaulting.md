@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-10-07T01:30:00Z"
+timestamp: "2026-10-07T13:13:29Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -20,7 +20,7 @@ sources:
   - "web/src/lib/credential-catalog.ts"
 verified:
   by: "claude/hf-compute-credential"
-  at: "2026-10-07T01:30:00Z"
+  at: "2026-10-07T13:13:29Z"
   details: "Compute credentials (2026-10-07): new section; COMPUTE_PROVIDERS adds huggingface as the first compute provider, env_for refuses every compute pair, registration and replacement check the token against the row's identity_url, and credential-options lists it with delivery compute. Earlier: Own-key routes (2026-10-05): attestation only; test_credentials.py's three own-key route fixtures now carry the canonical model and the login's entry name as production writes them, and credentials.py lists gateway_login_models.credential_secret_ref as a copied secret reference for store migration; no vaulting claim moves. Earlier: OKF sweep (2026-10-02): The implemented-boundary section and the deployment paragraph now say the main VM runs OIDC identity and the KMS vault; the stale 2026-09-05 date is dropped from the heading. Review fix (2026-10-03, round 4): the two main-VM sentences cite the environment template, not the running VM."
   method: "Compute credentials (2026-10-07): read the new section against models/compute_providers.py, env_for and usable_kinds_for in models/credential.py, _compute_identity_probes in credentials/live_probe.py, validate_credential_material and the credential-options route; ran test_compute_providers.py and the huggingface tests in test_credentials.py. The other sections were not re-read. Earlier: Own-key routes (2026-10-05): attestation only; read the vault, reference and migration passages against _SECRET_REFERENCE_COLUMNS, _SECRET_REFERENCE_COPIES and migrate_secret_store; the body names no copied-reference column list, and the key itself still lives only in the SecretStore and at the gateway. Earlier: OKF sweep (2026-10-02): Read the implemented-boundary and deployment-and-proof passages against infra/main-vm/env.example and the SecretStore factory in packages/ge-core/src/ge_core/adapters/factory.py. Review fix (2026-10-03, round 4): read them against infra/main-vm/env.example; the deployed deploy.env secret was not read. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; vaulting is unchanged."
   status: pass
