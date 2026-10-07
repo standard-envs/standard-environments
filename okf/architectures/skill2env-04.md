@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
   by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T01:17:00Z"
-  method: "Scoped default-authoring correction: read the changed runner account fallback, optional image settings, on-demand builder and cleanup passages against config.py, creator_image.py and both phase runtimes. The affected core/API/worker suite passes 1,457 checks with two deselected; scoped Ruff and five-file mypy pass. The real default helper build and Codex 0.146.0 fake-login startup probe pass with owned-resource cleanup, no model call and no cloud job. A fresh native-login local creation and actual-result portfolio/benchmark import passed. Its requested normal trial failed an authored Dockerfile test-count assertion before solver execution; no reward was produced. Read the newly added evidence passages against the retained receipts and actual task recipes. Hosted and browser acceptance remain pending. Earlier evidence: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  at: "2026-10-07T01:53:57Z"
+  method: "Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -105,3 +105,9 @@ Fresh local default authoring completed with no creator-image override or cloud
 job. The generated task's separate recipes and structural evidence were retained;
 a requested ordinary trial exposed an incorrect authored test-count assertion
 before solver execution. No runtime-validation success or reward is claimed.
+
+A separate manual task repair preserves the original failed version and its build
+guard. Its normal local Harbor trial built both agent/world and grader recipes,
+executed Codex and produced six mixed rewards without a trial exception. Both build
+journals record completed cleanup. This proves local execution of that repaired
+task, not automatic repair, an all-pass task, or hosted isolation acceptance.

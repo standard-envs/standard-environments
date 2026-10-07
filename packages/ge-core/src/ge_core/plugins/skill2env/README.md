@@ -129,13 +129,42 @@ An explicitly requested normal Harbor trial then failed while building the
 unaltered task. Its Dockerfile requires at least four discovered public tests,
 but the fixture contains three. The solver did not execute and no reward was
 produced. The original task and failed trial remain retained; saving a draft does
-not certify that its recipes build. Fixing this authored task, explicit app
-project/commit input and hosted acceptance remain pending.
+not certify that its recipes build.
+
+A separately retained manual repair adds one public test that middleware rethrows
+the original application exception. It keeps the Dockerfile's four-test guard and
+the grading criteria unchanged. Because the added baseline file changes the planted
+Git history, the private answer key records the new image's actual base/head hashes.
+The original task and failed trial are unchanged. All four public tests pass inside
+the repaired world image.
+
+Normal local Harbor trial `ed20bcb1-ad2e-4195-aec2-d21848df0625` ran Codex
+`0.160.0`, model `openai/gpt-5.6-sol`, against repaired task digest
+`sha256:058515596606602f4eb177275cd87f0a702e66b682a8b5f3751b432985d40d59`.
+Both task images built, the solver submitted its review, and the separate grader
+completed without a trial exception. No Oracle/NOP was run first.
+
+| Grading metric | Actual reward |
+| --- | --- |
+| Contract and decision | 0.8571428571428571 |
+| Coverage requirements | 0 |
+| Evidence traceability | 0.5 |
+| Precision on controls | 1 |
+| Root cause identification | 0.6666666666666666 |
+| Senior escalation | 1 |
+
+These are mixed solver results, not a full-score acceptance or proof of improvement
+from supplying the skill. Both owned builders and job credential copies were cleaned;
+the original native login was unchanged. Explicit app project/commit input and
+hosted/browser acceptance remain pending.
 
 Evidence is under `~/.cache/skill2env/default-authoring-20261007/fresh-conversion-v2`:
 `receipt.json`, `task-inspection.json`, `portfolio-receipt.json` and
 `solver-outcome.json`. The earlier failed local job is preserved beside it;
 selecting GE's trusted helper platform corrected its ARM64 sidecar-pull failure.
+The separate repair keeps `repair-v1/build-receipt.json`, `repair-integrity.json`
+and `solver-receipt.json`, with the Harbor result and grader diagnostics beneath
+`repair-v1/solver-work`.
 
 An earlier conversion's **Use this skill again** button selects its retained
 source snapshot. It does not download a newer GitHub revision or upload files again.

@@ -97,7 +97,7 @@ class ConversionHandle(BaseModel):
 
 
 class Skill2EnvGcpRunner:
-    """Use distinct Batch VMs, identities, and completion receipts for each phase."""
+    """Use separate Batch VMs and completion receipts for each phase."""
 
     def __init__(
         self,
