@@ -63,6 +63,8 @@ async def test_to_request_never_sends_zero_max_seq_length_and_maps_lanes() -> No
         "n_parallel": 4,
         "force_cancel_active": False,
         "load_request_id": "req-1",
+        # Always sent: left out, Studio keeps the previous load's arguments.
+        "llama_extra_args": [],
     }
     assert body["max_seq_length"] != 0
 

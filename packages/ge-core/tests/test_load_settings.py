@@ -48,6 +48,34 @@ def test_a_load_that_set_only_arguments_reports_them_and_the_two_modes() -> None
     }
 
 
+def test_a_load_that_set_every_setting_reports_all_four() -> None:
+    # Recorded 2026-10-07 from a load that sent q8_0, off, manual and two options.
+    assert reported_load_settings(_status("v1_status_loaded_all_settings.json")) == {
+        "cache_type_kv": "q8_0",
+        "speculative_type": "off",
+        "gpu_memory_mode": "manual",
+        "llama_extra_args": ("--top-k", "1", "--seed", "42"),
+    }
+
+
+def test_a_load_that_cleared_its_arguments_reports_none() -> None:
+    # Recorded 2026-10-07 from the reload that sent `llama_extra_args: []`.
+    assert reported_load_settings(_status("v1_status_loaded_cleared.json")) == {
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+    }
+
+
+def test_a_request_without_arguments_says_so() -> None:
+    """Measured 2026-10-07: a reload that leaves the list out keeps the last load's."""
+    assert load_request_fields({}) == {"llama_extra_args": []}
+    assert load_request_fields(None) == {"llama_extra_args": []}
+    assert load_request_fields({"cache_type_kv": "q8_0"}) == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": [],
+    }
+
+
 def test_a_load_that_set_nothing_reports_only_the_two_modes() -> None:
     # Recorded 2026-10-07: null KV cache type and null requested arguments.
     assert reported_load_settings(_status("v1_status_loaded_no_settings.json")) == {
@@ -94,7 +122,10 @@ def test_a_new_registry_row_is_parsed_with_no_parser_change(
     body = _status("v1_status_loaded_no_settings.json")
     body["requested_load_mode"] = "mlock"
     assert reported_load_settings(body)["load_mode"] == "mlock"
-    assert load_request_fields({"load_mode": "mlock"}) == {"load_mode": "mlock"}
+    assert load_request_fields({"load_mode": "mlock"}) == {
+        "llama_extra_args": [],
+        "load_mode": "mlock",
+    }
 
 
 def test_request_fields_use_each_settings_request_key() -> None:

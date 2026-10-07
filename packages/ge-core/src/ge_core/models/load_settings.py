@@ -116,14 +116,15 @@ def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | 
 def load_request_fields(
     values: Mapping[str, str | tuple[str, ...]] | None,
 ) -> dict[str, Any]:
-    """The `/v1/load` keys for the set values, in registry order."""
+    """The `/v1/load` keys in registry order: each set text value and every argument
+    list, empty when unset, since a reload that leaves one out keeps the last load's."""
     fields: dict[str, Any] = {}
     for setting in LOAD_SETTINGS:
         value = (values or {}).get(setting.name)
-        if value:
-            fields[setting.request_key] = (
-                value if isinstance(value, str) else list(value)
-            )
+        if setting.kind == "tokens":
+            fields[setting.request_key] = list(value or ())
+        elif value:
+            fields[setting.request_key] = value
     return fields
 
 

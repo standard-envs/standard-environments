@@ -504,9 +504,11 @@ async def test_the_automatic_load_sends_the_settings_the_model_was_last_loaded_w
     assert model.load_settings["llama_extra_args"] == ("--top-k", "1")
 
 
-async def test_the_automatic_load_of_a_model_with_no_settings_sends_none(
+async def test_the_automatic_load_of_a_model_with_no_settings_clears_arguments(
     session, users
 ) -> None:
+    """No setting is sent but the empty argument list, which stops Studio keeping
+    the previous load's (measured 2026-10-07)."""
     alias = "sh-00000121-model"
     endpoint, _model = await _endpoint(
         session,
@@ -536,7 +538,9 @@ async def test_the_automatic_load_of_a_model_with_no_settings_sends_none(
         "n_parallel",
         "force_cancel_active",
         "load_request_id",
+        "llama_extra_args",
     }
+    assert sent["llama_extra_args"] == []
 
 
 async def test_a_stored_argument_studio_refuses_fails_the_job_with_its_message(
