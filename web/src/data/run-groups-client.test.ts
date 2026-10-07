@@ -185,6 +185,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
         unavailable_count: 4,
         recoverable_count: 2,
         retryable_estimated_usd: "4.5",
+        regradable_count: 1,
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -200,6 +201,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     unavailableCount: 4,
     recoverableCount: 2,
     retryableEstimatedUsd: "4.5",
+    regradableCount: 1,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),
@@ -1035,6 +1037,39 @@ it("retries failed group slots through the operator boundary and retains respons
     skippedReasons: { refused: 1 },
     skippedDetails: { "docker refused at retry: image(s) 'env:1'": 1 },
   });
+});
+
+it("sends a regrade as its own action and a rerun with no action at all", async () => {
+  const fetchMock = vi.fn(() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          group_id: GROUP_ID,
+          affected_count: 1,
+          created_count: 1,
+          skipped_count: 0,
+          replayed: false,
+          replacement_job_ids: [],
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const intent = {
+    idempotencyKey: "one-intent",
+    reasonCodes: ["platform_failure"],
+    maxReplacements: 256,
+  } as const;
+
+  await retryRunGroupFailures(GROUP_ID, { ...intent, action: "regrade" });
+  await retryRunGroupFailures(GROUP_ID, intent);
+
+  const bodies = fetchMock.mock.calls.map(
+    (call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)),
+  );
+  expect(bodies[0]).toMatchObject({ action: "regrade", max_replacements: 256 });
+  expect(bodies[1]).not.toHaveProperty("action");
 });
 
 it("names a custom benchmark as the only task source", async () => {

@@ -245,6 +245,7 @@ const operatorRetryStateWireSchema = z.object({
   unavailable_count: z.number().int().nonnegative(),
   // 445: optional so an API one release behind still parses.
   recoverable_count: z.number().int().nonnegative().optional().default(0),
+  regradable_count: z.number().int().nonnegative().optional().default(0),
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -513,12 +514,16 @@ export interface RunGroupOperatorRetryState {
   readonly recoverableCount: number;
   /** 458: the estimated cost of replacing every retryable slot. */
   readonly retryableEstimatedUsd: string;
+  /** The retryable runs a regrade would grade again without running the agent. */
+  readonly regradableCount: number;
 }
 
 export interface RetryRunGroupFailuresInput {
   readonly idempotencyKey: string;
   readonly reasonCodes: readonly OperatorRunGroupRetryReason[];
   readonly maxReplacements: number;
+  /** Omitted for a rerun; `regrade` grades the retained agent output again. */
+  readonly action?: "regrade";
 }
 
 export interface SubmitRunGroupInput {
@@ -829,6 +834,7 @@ export async function fetchRunGroupRetryState(
     unavailableCount: wire.unavailable_count,
     recoverableCount: wire.recoverable_count,
     retryableEstimatedUsd: wire.retryable_estimated_usd,
+    regradableCount: wire.regradable_count,
   };
 }
 
@@ -994,6 +1000,7 @@ export async function retryRunGroupFailures(
       idempotency_key: input.idempotencyKey,
       reason_codes: input.reasonCodes,
       max_replacements: input.maxReplacements,
+      action: input.action,
     }),
   });
   const payload: unknown = await response.json().catch(() => null);
