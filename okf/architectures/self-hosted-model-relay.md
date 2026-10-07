@@ -357,6 +357,13 @@ rows are never rewritten.
   which also resolves a route admitted before the change, whose model is the alias.
   Whether a route is self-hosted is decided from that entry too (platform spend, the
   run page, round completion), so one rule covers both shapes.
+- Since 2026-10-06 the route's frozen context length reaches the agent. When the
+  launch's compaction switch is on (the default) and the agent's registry row states a
+  compaction setting, the route records `compaction` true and the agent is told to
+  compact at 90% of that length, in its own setting. Before this the length reached
+  nothing, and an agent that did not know the model assumed its own window (Claude Code
+  200,000, litellm-based agents 1,000,000) and ran into the server's limit.
+  `run-submission.md` "Compaction switch" has the rules.
 - `REWARDKIT_JUDGE = openai/<alias>` is accepted only for a certified alias
   and only on a gateway-routed job; the worker passes it as `extra_models`
   when minting the key, and the verifier receives `OPENAI_BASE_URL` plus the

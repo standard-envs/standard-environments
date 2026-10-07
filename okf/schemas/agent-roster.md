@@ -224,6 +224,10 @@ default, the roster no longer hides the native path. Each item carries:
   `max_turns`). Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the
   list to `AgentRosterEntry.launchOptions` and renders one control per row.
+- `compaction` (2026-10-06): true when the agent's registry row states a compaction
+  setting (`harness_takes_compaction`). The web maps it to `AgentRosterEntry.compaction`
+  (absent when false) and shows the launch form's compaction checkbox on a card only
+  when it is true and the picked self-hosted model states a context length.
 - `accepts_model_effort` (2026-09-14): true when the agent's provider row names
   a Harbor reasoning-effort kwarg (`effort_agent_kwarg`, codex and agy today), which is
   the same as a `launch_options` row bound to `efforts`. It is the alias flag

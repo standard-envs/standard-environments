@@ -1320,6 +1320,59 @@ Toolchain refusal diagnostics state the mismatch and required compatible image. 
 
 Single-job and run-group launch preflight share the registered lane readiness helper. It admits repairable runner-image refusals only for bootstrap image lanes, preserving ordinary readiness refusals for host lanes; the readiness response keeps the original reasons for the preparation UI.
 
+## Compaction switch (2026-10-06)
+
+A launch carries `compaction` (boolean, default true) on `POST /jobs` and on a run
+group's `run`. On asks that each agent be told to compact at N = floor(0.9 x C), where
+C is the run's frozen context length (`job_gateway_routes.model_context_length`). Off
+sends nothing.
+
+`job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not null, default false)
+holds what was applied, not what was asked. `_platform_gateway_intent` sets it true only
+when the request asked for it, the route froze a context length, and at least one agent
+in the job has a compaction setting on its registry row (`harness_takes_compaction`). A
+hosted model freezes no context length, so its route is always false, and so is every
+route from before the column.
+
+When it is true, `task_job_config` freezes each such agent's row setting into the job
+config as `gateway_compaction: {<agent name>: {env, kwargs, reserve, ratio}}`, as
+templates, beside `gateway_channel` (Harbor ignores the key; the batch manifest carries
+the whole config). The job keeps one shared channel, so an order that mixes agents on
+one model is still one job. `_fanout_config` drops the key when it compares a duplicate
+request. The worker puts the context length on `GatewayRuntime.context_length` only
+when the route's column is true; the runner then fills each agent's templates and hands
+the values to the supervisor per agent name, and `_inject_channels` applies them to that
+agent's entry only, after the shared channel values. `platform-gateway.md` and
+`harbor-harness-matrix.md` state the blanks and what each agent is sent.
+
+What follows the route's value:
+
+- The two retry clones copy it, with the job config.
+- An active job and a new request on the same task compare the applied value, so the
+  other choice is refused as `active job has incompatible intent: gateway_route`.
+- A run group drops the field from its intent digest when it is true, so digests stored
+  before the field replay unchanged; false is part of the intent. A self-hosted child's
+  comparison snapshot (`_frozen_build`) carries `compaction` only when it is on.
+- Round completion replays a round with `compaction: false` only when the source route
+  froze a context length and applied none; a hosted round keeps the default.
+
+The record: a route that applied compaction adds `compact_at` (N) to the evaluation
+configuration's `model_parameters`, so on and off are different configurations and no
+earlier digest moves. `evaluation_config` expects, in a trial's stored agent config, the
+channel's values plus that agent's own row setting filled with the route's context
+length. A trial whose values differ from its route (present when the route applied
+none, absent or different when it applied them) has no evaluation configuration and is
+shown unresolved. This holds on both lanes, docker and gcpbatch, because both launch
+through `LocalRunner`. The check reads today's registry row, not the copy the job
+froze, so changing a row's setting later leaves earlier trials with the switch on
+unresolved, as changing a channel value does.
+
+The launch form shows a "Compact before the context window fills" checkbox on a card
+when the roster row has `compaction: true` and the picked self-hosted model states a
+context length. It starts checked. One gateway job has one route, so toggling it moves
+every card in the order, and the request carries `compaction: false` only when it is
+off; a card that does not offer the switch never sends it.
+
 ## Declared GPUs (2026-10-02)
 
 A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows.

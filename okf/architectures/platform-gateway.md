@@ -116,6 +116,26 @@ The VM runner rebuilds a docker-lane `JobSpec` from the payload, so the address
 is used verbatim inside the VM. There is no translation step on the VM, which
 is why the worker has to hand it a routable origin.
 
+`GatewayRuntime` also carries `context_length` (2026-10-06): the worker sets it to the
+route's frozen context length when `job_gateway_routes.compaction` is true and leaves it
+None otherwise, and `SecretPayload.gateway_runtime` carries it to the VM unchanged (a
+payload from before the field loads with None). It is not part of the shared channel:
+`as_env` and `agent_kwargs_for` do not read it. `LocalRunner._credential_channels` uses
+it to fill each agent's own compaction setting, frozen in the job config as
+`gateway_compaction`, and returns the values as `RoleCredentialChannel.per_agent`, keyed
+by agent name. `harbor_process._inject_channels` applies an entry's own env and kwargs
+after the shared ones, to that entry only. A frozen setting of the wrong shape refuses
+the launch.
+
+The blanks a setting's templates may name, from the context length C and the row's
+`reserve` and `ratio`: `{context_length}` = C, `{compact_at}` = N = floor(0.9 x C),
+`{compact_reserve}` = C - N, `{compact_fraction}` = 0.9 (`COMPACT_FRACTION`, the one
+constant), and `{compact_window}` = max(N + reserve, ceil(N / ratio)), the window to tell
+an agent whose own rule fires below the window it is told. `{base_url}` and
+`{gateway_model}` are filled as in a channel. In a kwarg, a string that is exactly one
+blank becomes the number; env values are text. A template that names any other blank
+is refused when the row is built (`ge_core/harbor/compaction.py`).
+
 ## The lane registry
 
 `MeterSettings.litellm_runtime_base_urls` is a `dict[lane -> origin]`; a lane

@@ -471,3 +471,39 @@ Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown
 Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
 
 Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it polls every 3 s, and after 120 s it says the main VM has not listed this sign-in's models yet; a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row every 3 s and adds the card once a list lands, or says the main VM has not listed it after 120 s. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried.
+
+## Compaction settings per agent (2026-10-06)
+
+A registry row may state a `compaction` setting (`CompactionSetting` in
+`ge_core/harbor/compaction.py`): env and kwargs templates for that agent alone, plus two
+numbers for an agent that only takes a window, `reserve` (tokens it keeps free below the
+window before it compacts) and `ratio` (a share of the window at which it also
+compacts). The setting is not part of the row's gateway channel. Every row lands on
+N = floor(0.9 x C); an agent with a real trigger setting is given N, and a window-only
+agent is told the window that puts its own rule on N. Values below are for
+C = 128,000, where N = 115,200.
+
+| Agent | Sent | Why it lands on N | Read in |
+| --- | --- | --- | --- |
+| claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS=148200` (reserve 33,000) | it compacts at its window less 20,000 held for output and a 13,000 buffer; the second variable is the window of a model name it does not know, which is otherwise 200,000 | local Claude Code 2.1.292 binary; the first variable compacted in a live probe at 2.1.291 |
+| codex | kwarg `config` with `model_context_window=128000`, `model_auto_compact_token_limit=115200` | the second key is its token trigger | Harbor `codex.py` (the `config` argument); key names in the local codex 0.160.0 binary |
+| terminus-2 | kwargs `model_info.max_input_tokens=128000`, `proactive_summarization_threshold=12800` | it summarizes once fewer than the threshold are free | Harbor `terminus_2.py`, `lite_llm.py` |
+| opencode | kwarg `opencode_config`: the model's `limit` `{context: 128000, input: 128000, output: 0}` and `compaction.reserved=12800` | it compacts at `limit.input` less `compaction.reserved`; a `limit` must state `output`, and 0 is its own value for a model with no limits | Harbor `opencode.py`; local opencode 1.14.26 binary |
+| kimi-cli | env `KIMI_MODEL_MAX_CONTEXT_SIZE=165200` (reserve 50,000, ratio 0.85) | it compacts at 0.85 of the window or 50,000 below it, whichever is first | Harbor `kimi_cli.py`; published kimi-cli 1.52.0 |
+| kimi-code | the same variable and numbers | the same two rules | published @moonshot-ai/kimi-code 2.1.1 |
+| computer-1 | kwarg `model_info.max_input_tokens=123200` (reserve 8,000) | it compacts once fewer than a fixed 8,000 tokens are free | Harbor `computer_1.py`, `compaction.py` |
+| goose | env `GOOSE_CONTEXT_LIMIT=128000`, `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` | it compacts once usage passes that share of the limit | goose `context_mgmt/mod.rs` and its environment-variables page, read 2026-10-06 |
+
+Limits of what was read. None of these was measured in a sandbox: the binaries and
+packages are the ones on a developer machine or the vendor's latest release, and Harbor
+installs kimi-cli, kimi-code, opencode and goose without a version this repo pins. The
+kimi window is exact for C up to 314,814 and within one token above, where the ratio
+rule binds. A row ships only after one live run of its agent compacts at N.
+
+No row, and why: hermes, pi, qwen-coder and vibe keep the setting in a config file
+Harbor's adapter does not write; deerflow's fraction is fixed at 0.8 in Harbor; cline-cli
+and copilot-cli compact by themselves with no setting; swe-agent errors at its limit and
+does not compact; for openhands, openhands-sdk, aider, openclaw, mcode, mini-swe-agent,
+trae-agent, dspy-rlm, nemo-agent, mimo and grok-build no trigger setting was found.
+The next agent costs one `compaction` entry on its row and one live run, with no code,
+when Harbor already hands that agent an env value or an argument.
