@@ -237,6 +237,9 @@ container isolation arguments. The bundle adapter counts lines in bounded chunks
 while preserving byte digests. The UI credits NVIDIA Research and links upstream;
 SkillHub sources retain their original licenses instead of inheriting NVIDIA's.
 
+The shared planner/creator brief renders the supplied assignment as escaped task data;
+it cannot override the host role, output contract or credential rules.
+
 The adapted creator prompt requires regular task files, necessary distribution
 metadata, pinned dependencies, precreated artifact directories, and explicit
 control-case requirements when they affect reward. Retained project tests require
