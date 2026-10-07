@@ -266,6 +266,7 @@ async def _replayed_launch(
             kwargs.pop(name, None)
     credentials = dict(snapshot.credentials)
     route = job.model_route
+    gateway_route = job.gateway_route
     targets = (
         [
             ModelTargetRequest(
@@ -296,6 +297,18 @@ async def _replayed_launch(
         targets=targets,
         agent_options=kwargs,
         continue_until_budget=continues,
+        # Off for the round's agent only when its run had a window and sent it no
+        # setting; a hosted round says nothing, so its completion's digest stays.
+        # Review 761: a row removed or re-ranged since the round is not refused here;
+        # the replay runs off and fills no digest (a refusal is the owner's call).
+        compaction=(
+            {configuration.harness: False}
+            if gateway_route is not None
+            and gateway_route.model_context_length is not None
+            and configuration.harness
+            not in (job.harbor_job_config.get("gateway_compaction") or {})
+            else {}
+        ),
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,
         credential_id=await _own_credential(

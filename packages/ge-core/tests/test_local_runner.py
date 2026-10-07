@@ -4230,3 +4230,135 @@ def test_source_recovery_never_crosses_runtime_liveness_fence(
     with pytest.raises(UnsafeRuntimeState):
         runner._submit_sync(spec)
     assert calls == []
+
+
+_SELF_HOSTED = "self-hosted/qwen/qwen3.8-27b"
+# Settings shaped like the real registry rows: a nested numeric kwarg, a share of
+# the window the agent assumes, and a variable the agent fires a reserve below.
+_CODEX_SETTING = {
+    "env": {},
+    "kwargs": {"config": {"model_auto_compact_token_limit": "{compact_at}"}},
+    "reserve": 0,
+    "assumed_window": None,
+    "least_context": 0,
+    "most_context": 272_000,
+}
+_GOOSE_SETTING = {
+    "env": {"GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_share}"},
+    "kwargs": {},
+    "reserve": 0,
+    "assumed_window": 128_000,
+    "least_context": 0,
+    "most_context": 142_222,
+}
+_CLAUDE_SETTING = {
+    "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}"},
+    "kwargs": {},
+    "reserve": 33_000,
+    "assumed_window": None,
+    "least_context": 74_445,
+    "most_context": 185_555,
+}
+_CODEX_VALUES = {"kwargs": {"config": {"model_auto_compact_token_limit": 115_200}}}
+_GOOSE_VALUES = {"env": {"GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}}
+_CLAUDE_VALUES = {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}}
+
+
+def _compacting_spec(
+    agents: list[str], settings: dict[str, Any], context_length: int | None
+) -> JobSpec:
+    """A self-hosted gateway job as `task_job_config` freezes it: every agent on
+    one model and one channel, each agent's own setting under its name."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    return _spec(
+        harbor_job_config={
+            "agents": [
+                {"name": name, "model_name": f"openai/{_SELF_HOSTED}"}
+                for name in agents
+            ],
+            "gateway_channel": _GOOSE_FROZEN_CHANNEL,
+            "gateway_compaction": settings,
+        },
+        gateway_runtime=GatewayRuntime(
+            key="sk-gw-runtime",
+            base_url="https://gw.test",
+            context_length=context_length,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("agents", "settings", "own"),
+    [
+        # One agent with a setting, one without.
+        (["codex", "opencode"], {"codex": _CODEX_SETTING}, {"codex": _CODEX_VALUES}),
+        # Two agents with different settings.
+        (
+            ["goose", "claude-code"],
+            {"goose": _GOOSE_SETTING, "claude-code": _CLAUDE_SETTING},
+            {"goose": _GOOSE_VALUES, "claude-code": _CLAUDE_VALUES},
+        ),
+        # Neither has one.
+        (["opencode", "terminus-2"], {}, {}),
+    ],
+)
+def test_each_gateway_agent_entry_gets_only_its_own_compaction_values(
+    tmp_path: Path,
+    agents: list[str],
+    settings: dict[str, Any],
+    own: dict[str, dict[str, Any]],
+) -> None:
+    """One job, one shared channel: every entry gets the channel's values, and an
+    entry gets compaction values only when its own name has a frozen setting."""
+    from ge_core.harbor_process import _inject_channels
+
+    spec = _compacting_spec(agents, settings, 128_000)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    channel, gateway_model = runner._gateway_delivery(spec)
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config = json.loads(json.dumps(spec.harbor_job_config))
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+
+    assert channel is not None and gateway_model == _SELF_HOSTED
+    shared = {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    assert [entry["name"] for entry in config["agents"]] == agents
+    for entry in config["agents"]:
+        expected = own.get(entry["name"], {})
+        assert entry["env"] == {**shared, **expected.get("env", {})}
+        assert entry.get("kwargs", {}) == expected.get("kwargs", {})
+
+
+def test_a_gateway_job_without_a_context_length_sends_no_compaction_values(
+    tmp_path: Path,
+) -> None:
+    """Compaction off: the worker sets no context length on the runtime."""
+    spec = _compacting_spec(["codex", "goose"], {"goose": _GOOSE_SETTING}, None)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert agent_channel.per_agent == {}
+    assert agent_channel.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [["goose"], {"goose": "on"}, {"goose": {"env": {"A": "{no_such_blank}"}}}],
+)
+def test_a_frozen_compaction_setting_of_the_wrong_shape_refuses_the_launch(
+    tmp_path: Path, settings: Any
+) -> None:
+    """A frozen setting the runner cannot read stops the launch."""
+    spec = _compacting_spec(["goose"], settings, 128_000)
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="gateway compaction"):
+        runner._credential_channels(spec, runner.job_dir(spec.job_id))

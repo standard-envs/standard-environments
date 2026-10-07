@@ -4,16 +4,16 @@ title: "Reviewed Harbor wheel acceptance at 104d81c8"
 description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [research, harbor, wheels, acceptance]
-timestamp: "2026-09-30T23:59:00+00:00"
+timestamp: "2026-10-07T12:30:49Z"
 status: stable
 sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
   - "okf/research/wheel-104d81c8-evidence/trace-review.json"
 verified:
-  by: "harbor-codex-continuation-pin"
-  at: "2026-09-30T23:59:00Z"
-  method: "Pin-bump ruling (2026-09-30): read against provider_support (digests now runtime provenance) and harness_registry proof admission; this receipt's proofs remain in gateway-smokes.json and stay admitted at 92832cdd."
-  details: "Earlier: Harbor fork chain (2026-09-30): the What was built section now says the harbor wheel digest in wheel-hashes-104d81c8.json equals the archive hash prod's control-plane install recorded, checked against the probe value, and links okf/architectures/harbor-fork-chain.md; nothing else in the receipt was re-verified. Earlier: Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
+  by: "claude/agent-compaction-switch"
+  at: "2026-10-07T12:30:18Z"
+  method: "Compaction switch (2026-10-07): provider_support.py gained a compaction field on its rows and three accessors; read this note's sentences that cite the file (the rows are re-checked by rederive_harness_provider_support; no per-module digests are kept) against it, and the change touches neither the gate symbols, source fragments, routes nor digests the note describes; the rest of the body was not re-read. Earlier: Pin-bump ruling (2026-09-30): read against provider_support (digests now runtime provenance) and harness_registry proof admission; this receipt's proofs remain in gateway-smokes.json and stay admitted at 92832cdd."
+  details: "Compaction switch (2026-10-07): attested only, no text changed. Earlier: Earlier: Harbor fork chain (2026-09-30): the What was built section now says the harbor wheel digest in wheel-hashes-104d81c8.json equals the archive hash prod's control-plane install recorded, checked against the probe value, and links okf/architectures/harbor-fork-chain.md; nothing else in the receipt was re-verified. Earlier: Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
   status: pass
 stale_after: "2027-03-09"
 related:

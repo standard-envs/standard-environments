@@ -8,15 +8,15 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-30T23:30:00Z"
+timestamp: "2026-10-07T12:30:49Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
-  by: "harbor-codex-continuation-pin"
-  at: "2026-09-30T23:30:00Z"
-  method: "Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable red before, green after; the committed ledger proves the same 39 harnesses at 92832cdd."
+  by: "claude/agent-compaction-switch"
+  at: "2026-10-07T12:30:18Z"
+  method: "Compaction switch (2026-10-07): provider_support.py gained a compaction field on its rows and three accessors; read this note's sentences that cite the file (the rows are re-checked by rederive_harness_provider_support; no per-module digests are kept) against it, and the change touches neither the gate symbols, source fragments, routes nor digests the note describes; the rest of the body was not re-read. Earlier: Proof admission (2026-09-30): read against harness_registry._apply_gateway_smoke_proofs; test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable red before, green after; the committed ledger proves the same 39 harnesses at 92832cdd."
   status: pass
 stale_after: "2027-09-02"
 related:

@@ -24,7 +24,10 @@ from ge_api.services.evaluation_config import (
     judge_model_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_lineage import (
+    FROZEN_COMPACTION,
+    FrozenCompaction,
     ModelParameters,
+    frozen_settings,
     self_hosted_route_facts,
 )
 from ge_core.models.credential import (
@@ -87,6 +90,7 @@ async def backfill_evaluation_configs(
     judge_credential_ids_by_job: dict[UUID, UUID] = {}
     source_job_ids: set[UUID] = set()
     route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
+    frozen_by_job: dict[UUID, FrozenCompaction | None] = {}
     if job_ids:
         job_query = (
             sa.select(
@@ -125,6 +129,10 @@ async def backfill_evaluation_configs(
                 harbor_job_config,
             ) in job_rows
         }
+        frozen_by_job = {
+            row_job_id: frozen_settings(config.get("gateway_compaction"))
+            for row_job_id, (_, _, config) in execution_by_job.items()
+        }
         source_job_ids = {
             source_agent_job_id
             for _, source_agent_job_id in lineage_by_job.values()
@@ -135,6 +143,7 @@ async def backfill_evaluation_configs(
                 sa.select(
                     JobSubmission.job_id,
                     JobGatewayRoute.model_quantization,
+                    FROZEN_COMPACTION,
                 )
                 .outerjoin(
                     JobGatewayRoute,
@@ -142,10 +151,9 @@ async def backfill_evaluation_configs(
                 )
                 .where(JobSubmission.job_id.in_(source_job_ids))
             )
-            source_quantizations_by_job = {
-                source_job_id: model_quantization
-                for source_job_id, model_quantization in source_rows
-            }
+            for source_job_id, model_quantization, frozen in source_rows:
+                source_quantizations_by_job[source_job_id] = model_quantization
+                frozen_by_job[source_job_id] = frozen_settings(frozen)
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -235,9 +243,8 @@ async def backfill_evaluation_configs(
         ):
             agent_credential_job_id = source_agent_job_id
         # A regrade's model facts are its source agent job's, as its quantization is.
-        agent_route = route_facts.get(
-            source_agent_job_id or trial.job_id or UUID(int=0), (None, None)
-        )
+        agent_job_id = source_agent_job_id or trial.job_id or UUID(int=0)
+        agent_route = route_facts.get(agent_job_id, (None, None))
         try:
             judge_credential_source = (
                 judge_sources_by_job.get(trial.job_id)
@@ -257,6 +264,7 @@ async def backfill_evaluation_configs(
                 model_quantization=model_quantization,
                 judge_model_quantization=judge_model_quantization,
                 model_parameters=agent_route[1],
+                compaction_settings=frozen_by_job.get(agent_job_id),
                 self_hosted_model=agent_route[0],
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=(

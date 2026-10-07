@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.credential_channel import read_role_credential_channel
+from ge_core.credential_channel import (
+    RoleCredentialChannel,
+    read_role_credential_channel,
+)
 
 
 def _channel(path: Path, payload: object, *, mode: int = 0o600) -> Path:
@@ -50,3 +53,55 @@ def test_consumes_channel_after_read(tmp_path: Path) -> None:
     read_role_credential_channel(path, consume=True)
 
     assert not path.exists()
+
+
+def test_per_agent_values_round_trip_through_the_payload() -> None:
+    """The shape `LocalRunner._credential_channels` builds for a gateway job."""
+    channel = RoleCredentialChannel(
+        env={"OPENAI_API_KEY": "sk-gw"},
+        per_agent={
+            "codex": {
+                "env": {},
+                "kwargs": {"config": {"model_context_window": 128000}},
+            },
+            "goose": {"env": {"GOOSE_CONTEXT_LIMIT": "128000"}, "kwargs": {}},
+        },
+    )
+
+    payload = json.loads(json.dumps(channel.to_payload()))
+
+    assert RoleCredentialChannel.from_payload(payload) == channel
+    assert bool(RoleCredentialChannel(per_agent={"goose": {"env": {"A": "1"}}}))
+    # Values stay out of the text a log may carry; agent names are not secret.
+    assert "128000" not in repr(channel) and "goose" in repr(channel)
+
+
+def test_a_payload_from_before_per_agent_values_still_loads() -> None:
+    """What `to_payload` wrote before the field: env and unset, kwargs when set."""
+    channel = RoleCredentialChannel.from_payload(
+        {"env": {"OPENAI_API_KEY": "sk-gw"}, "unset": [], "kwargs": {"a": 1}}
+    )
+
+    assert channel.per_agent == {}
+    assert "per_agent" not in channel.to_payload()
+
+
+@pytest.mark.parametrize(
+    "per_agent",
+    [
+        {"": {"env": {"A": "1"}}},
+        {"goose": ["A"]},
+        {"goose": {"env": {"A": 1}}},
+        {"goose": {"env": {"A": ""}}},
+        {"goose": {"kwargs": ["a"]}},
+        {"goose": {"unset": ["A"]}},
+    ],
+)
+def test_rejects_per_agent_values_of_the_wrong_shape(per_agent) -> None:
+    """A per-agent entry that is not env and kwargs by agent name is refused."""
+    with pytest.raises(ValueError, match="per-agent"):
+        RoleCredentialChannel(per_agent=per_agent)
+    with pytest.raises(ValueError, match="per-agent"):
+        RoleCredentialChannel.from_payload(
+            {"env": {}, "unset": [], "per_agent": per_agent}
+        )
