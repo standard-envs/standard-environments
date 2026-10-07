@@ -1530,6 +1530,10 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_OUTCOME_KEY] = "failed"
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
+        # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
+        # graded timeout made model calls and its empty answer is known to be the agent
+        # running out of time, so it earns 0; `no_answer` voids an empty answer with no
+        # known cause, and a timeout with no model calls still fails above.
         score_reason = (
             None if scored_timeout else classify_score_reason(evidence.reward_details)
         )
