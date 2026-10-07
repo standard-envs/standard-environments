@@ -45,6 +45,7 @@ from ge_core.adapters.studio_control import (
     status as fetch_status,
 )
 from ge_core.config import Settings
+from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
@@ -66,6 +67,7 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
+_SCRUB_WINDOW = 2 * MAX_ARGUMENT_CHARACTERS
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
 
@@ -135,8 +137,11 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
 def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
     """Scrub, then bound, a Studio-supplied error before it is retained: the
     endpoint controls the text and may echo the key it was sent (423 security)."""
-    message = scrub(message, secrets)
-    if len(message) <= _MAX_ERROR_LENGTH:
+    # The endpoint sizes the text and a load's arguments can be thousands of values,
+    # so only a head long enough to hold the whole argument list twice is scrubbed.
+    cut = len(message) > _SCRUB_WINDOW
+    message = scrub(message[:_SCRUB_WINDOW], secrets)
+    if len(message) <= _MAX_ERROR_LENGTH and not cut:
         return message
     return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
 

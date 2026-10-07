@@ -28,6 +28,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     Resolver,
     _probe_target,
+    owned_alias_facts,
     self_hosted_route_refusal,
 )
 from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
@@ -358,36 +359,29 @@ async def _record_held_speed_settings(session: AsyncSession, job_id: UUID) -> No
     """Stamp an admitted route with the speed-only settings and lanes its model holds
     now: the run starts on those, whatever the model held when it was queued."""
     route = await session.get(JobGatewayRoute, job_id)
-    if route is None:
+    job = await session.get(JobSubmission, job_id)
+    if route is None or job is None:
         return
-    model = (
-        (
-            await session.execute(
-                sa.select(EndpointModel).where(
-                    sa.or_(
-                        EndpointModel.gateway_alias == route.entry_model,
-                        EndpointModel.legacy_gateway_alias == route.entry_model,
-                    ),
-                    EndpointModel.disappeared_at.is_(None),
-                )
-            )
-        )
-        .scalars()
-        .first()
+    # The submitter's own model, read as the frozen-route check reads it.
+    facts = await owned_alias_facts(
+        session,
+        user_id=job.submitted_by or "",
+        aliases=[route.entry_model],
+        require_live=False,
     )
-    if model is None:
+    held = facts.get(route.entry_model)
+    if held is None:
         return
-    held = model.load_settings
     speed = {
-        setting.name: held[setting.name]
+        setting.name: held.load_settings[setting.name]
         for setting in LOAD_SETTINGS
-        if not setting.configuration and setting.name in held
+        if not setting.configuration and setting.name in held.load_settings
     }
     route.model_load_settings = {
         **configuration_settings(route.model_load_settings),
         **speed,
     }
-    route.model_parallel_slots = model.parallel_slots
+    route.model_parallel_slots = held.parallel_slots
     await session.flush()
 
 

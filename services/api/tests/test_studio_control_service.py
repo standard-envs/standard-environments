@@ -28,6 +28,29 @@ def test_truncate_error_bounds_a_long_message() -> None:
     assert truncated.endswith("[truncated]")
 
 
+def test_truncate_error_scrubs_only_the_head_of_an_endpoint_sized_message(
+    monkeypatch,
+) -> None:
+    """The endpoint sizes the text and a load's arguments can be thousands of values,
+    so the scrub reads a bounded head and the result still says it was cut."""
+    from ge_api.services import studio_control
+
+    scrubbed: list[int] = []
+
+    def recording_scrub(text: str, secrets=()) -> str:
+        """Record how much text the scrubber was handed."""
+        scrubbed.append(len(text))
+        return text
+
+    monkeypatch.setattr(studio_control, "scrub", recording_scrub)
+    result = studio_control._truncate_error("x" * 2_000_000, ("a-long-value-1",))
+
+    assert scrubbed[0] <= 100_000
+    assert scrubbed == [studio_control._SCRUB_WINDOW]
+    assert result.endswith("...[truncated]")
+    assert len(result) == studio_control._MAX_ERROR_LENGTH
+
+
 def test_truncate_error_leaves_a_short_message_untouched() -> None:
     from ge_api.services.studio_control import _truncate_error
 
