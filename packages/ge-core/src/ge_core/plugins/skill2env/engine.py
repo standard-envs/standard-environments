@@ -1,4 +1,4 @@
-"""Two-phase NVIDIA conversion with trusted, exact-version Harbor acceptance."""
+"""Private NVIDIA task creation and requested exact-version Harbor validation."""
 
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ from ge_core.plugins.skill2env._upstream.validation import (
     reward_passes,
 )
 from ge_core.plugins.skill2env.contracts import (
+    CREATION_SUMMARY,
     MAX_CANDIDATE_BYTES,
     MAX_CANDIDATE_FILES,
     MAX_VARIANTS,
@@ -150,6 +151,7 @@ def generate_candidates(
                     bundle=bundle,
                     creator_result=run.result,
                     axes=effective_axes,
+                    check_grading_separation=False,
                 )
                 if not checked.ok:
                     attempt.update(status="failed", reason_code="postcheck_failed")
@@ -280,9 +282,12 @@ async def validate_candidates(
     *,
     auditor: TaskAuditor | None = None,
     build_allowed_hosts: tuple[str, ...] = (),
+    run_trials: bool = True,
 ) -> GenerationResult:
-    """Retain exact bytes passing credential-free Oracle and NOP trials."""
-    if auditor is None:
+    """Retain structurally checked bytes, optionally requiring Oracle/NOP evidence."""
+    if request.revalidate_task_id and not run_trials:
+        raise ValueError("explicit revalidation requires Harbor trials")
+    if run_trials and auditor is None:
         raise ValueError("a secured Harbor auditor is required")
     await asyncio.to_thread(
         validate_regular_tree,
@@ -417,25 +422,31 @@ async def validate_candidates(
                 creator_result=CreatorResult(
                     "created", None, None, "", [], [], "no-network", []
                 ),
+                check_grading_separation=run_trials,
             )
             if not checked.ok:
                 raise ValueError("candidate failed deterministic quality checks")
-            report = await asyncio.to_thread(
-                auditor.audit,
-                root,
-                audit_dir=work_dir / "audit" / str(variant),
-            )
-            if (
-                not report.ok
-                or not reward_passes(report.oracle_reward)
-                or reward_mean(report.nop_reward) != 0
-            ):
-                candidate.status = (
-                    "infra_failed" if report.status == "infra_failed" else "failed"
+            report = None
+            if run_trials:
+                assert auditor is not None
+                report = await asyncio.to_thread(
+                    auditor.audit,
+                    root,
+                    audit_dir=work_dir / "audit" / str(variant),
                 )
-                candidate.reason_code = report.reason_code or "harbor_quality_failed"
-                candidates.append(candidate)
-                continue
+                if (
+                    not report.ok
+                    or not reward_passes(report.oracle_reward)
+                    or reward_mean(report.nop_reward) != 0
+                ):
+                    candidate.status = (
+                        "infra_failed" if report.status == "infra_failed" else "failed"
+                    )
+                    candidate.reason_code = (
+                        report.reason_code or "harbor_quality_failed"
+                    )
+                    candidates.append(candidate)
+                    continue
             if request.revalidate_task_id:
                 (root / "task.toml").write_bytes(original_config)
                 if await asyncio.to_thread(task_digest, root) != before_digest:
@@ -466,9 +477,14 @@ async def validate_candidates(
                 "variant": variant,
                 "task_digest": digest,
                 "archive_digest": stored.digest,
-                **PASSING_VALIDATION_SUMMARY,
-                "harbor": report.to_dict(),
+                **(
+                    PASSING_VALIDATION_SUMMARY
+                    if report is not None
+                    else CREATION_SUMMARY
+                ),
             }
+            if report is not None:
+                evidence["harbor"] = report.to_dict()
             try:
                 receipt = await storage.put_bytes(
                     json.dumps(evidence, sort_keys=True).encode()

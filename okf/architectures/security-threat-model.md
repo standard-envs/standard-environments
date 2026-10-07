@@ -685,3 +685,11 @@ reads. Native rotations require the launch account and credential shape; invalid
 rotation cannot wedge cleanup. Successor insertions and subsequent version links
 inherit generated private lineage. Sharing locks selected jobs against purge;
 per-run purge outcomes remain durable if later deletion fails.
+
+Trusted Batch launchers can override an image entrypoint to select the registered
+Skill2Env module through the common GE bootstrap. Task files and user options
+do not supply that command. Image inspection still verifies the selected image's
+provider bootstrap, contract and signed replacement authority before launch.
+The ordinary Batch image and explicit conversion-image overrides keep their own
+publication authorities. Source-built private task execution requires an exact
+runtime receipt; it grants no publication or sharing approval.

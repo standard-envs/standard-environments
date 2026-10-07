@@ -41,12 +41,21 @@ class TaskCreationPlugin:
         )
 
     def image_references(self, settings: Settings) -> tuple[str, ...]:
-        """Read only the operator's registered phase-image settings."""
-        configured = getattr(settings, self.plugin_id, None)
+        """Read phase overrides or the registered lane's ordinary runner image."""
         return tuple(
             reference
-            for _, field in self.runner_images
-            if (reference := getattr(configured, field, None))
+            for phase, _ in self.runner_images
+            if (reference := self.image_reference(settings, phase))
+        )
+
+    def image_reference(self, settings: Settings, phase: str) -> str:
+        """Resolve a phase override before the execution lane's runner image."""
+        configured = getattr(settings, self.plugin_id, None)
+        lane = getattr(settings, self.environment, None)
+        return str(
+            getattr(configured, dict(self.runner_images)[phase], None)
+            or getattr(lane, "runner_image", None)
+            or ""
         )
 
     def image_policy_key(self, phase: str) -> str:

@@ -1,4 +1,4 @@
-"""Runtime receipts grant local Docker execution without widening hosted admission."""
+"""Exact runtime receipts admit private source tasks through normal execution lanes."""
 
 import shutil
 from datetime import UTC, datetime
@@ -152,8 +152,8 @@ async def resolve(case, session, task, group, provider, publisher, liveness):
 
 
 @pytest.mark.parametrize("group", [False, True])
-async def test_private_runtime_receipt_cannot_admit_gcp_sources(admission_case, group):
-    """A valid private receipt refuses hosted source builds before external work."""
+async def test_private_runtime_receipt_admits_gcp_sources(admission_case, group):
+    """A validated private draft uses the normal pinned-base cloud build path."""
     case = admission_case
     publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
     async with case.factory() as session:
@@ -170,14 +170,50 @@ async def test_private_runtime_receipt_cannot_admit_gcp_sources(admission_case, 
         before = await session.scalar(
             sa.select(sa.func.count()).select_from(JobSubmission)
         )
-        with pytest.raises(
-            JobSubmissionRefused, match="published, accepted task version"
-        ):
-            await resolve(case, session, task, group, "gcpbatch", publisher, liveness)
+        resolved = await resolve(
+            case, session, task, group, "gcpbatch", publisher, liveness
+        )
+        expected = {
+            "project_id": "test-project",
+            "region": "us-central1",
+            "images": {"alpine:3": PINNED},
+        }
+        if group:
+            assert isinstance(resolved, SandboxPreflightPending)
+            assert resolved.environment_kwargs == expected
+            liveness.assert_not_awaited()
+        else:
+            assert resolved == ("gcpbatch", expected)
+            liveness.assert_awaited_once_with({PINNED})
+        assert task.state == ReviewState.DRAFT
+        assert task.visibility == TaskVisibility.PRIVATE
+        assert origin.security_approved_at is None
         assert (
             await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
             == before
         )
+    publisher.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize("invalid", ["missing_receipt", "missing_evidence"])
+async def test_invalid_generated_receipt_refuses_before_external_work(
+    admission_case, provider, group, invalid
+):
+    """Neither lane admits an incompletely validated generated version."""
+    case = admission_case
+    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
+    async with case.factory() as session:
+        task = await session.get(Task, case.task_id)
+        origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+        if invalid == "missing_receipt":
+            origin.validated_at = None
+        else:
+            origin.evidence_digest = None
+        await session.flush()
+        with pytest.raises(JobSubmissionRefused, match="requires revalidation"):
+            await resolve(case, session, task, group, provider, publisher, liveness)
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()
 
@@ -228,3 +264,46 @@ async def test_private_runtime_receipt_keeps_docker_admission(admission_case, gr
     )
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+async def test_private_creation_can_request_first_trial(
+    admission_case, provider, group
+):
+    """An exact creation receipt permits a first trial without preexisting rewards."""
+    import json
+
+    from ge_api.db.tables.skill2env import Skill2EnvGeneration
+    from ge_core.plugins.skill2env.contracts import CREATION_SUMMARY
+
+    case = admission_case
+    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
+    async with case.factory() as session:
+        task = await session.get(Task, case.task_id)
+        origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+        generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+        evidence = {
+            "job_id": str(generation.job_id),
+            "variant": 0,
+            "task_digest": task.digest,
+            "archive_digest": task.archive_digest,
+            **CREATION_SUMMARY,
+        }
+        receipt = await case.storage.put_bytes(json.dumps(evidence).encode())
+        origin.evidence_digest = receipt.digest
+        origin.validated_at = None
+        await session.flush()
+        resolved = await resolve(
+            case, session, task, group, provider, publisher, liveness
+        )
+        if provider == "gcpbatch" and group:
+            assert isinstance(resolved, SandboxPreflightPending)
+            assert resolved.environment_kwargs["images"] == {"alpine:3": PINNED}
+        else:
+            assert resolved[0] == provider
+            key = "source_build_images" if provider == "docker" else "images"
+            assert resolved[1][key] == {"alpine:3": PINNED}
+        assert origin.validated_at is None and origin.security_approved_at is None
+        assert task.state == ReviewState.DRAFT
+    publisher.assert_not_awaited()

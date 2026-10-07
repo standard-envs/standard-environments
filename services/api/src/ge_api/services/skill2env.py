@@ -51,6 +51,7 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationOptions,
     GenerationResult,
     SkillSource,
+    is_creation_evidence,
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -457,6 +458,7 @@ async def _complete_generation(
         )
     ):
         raise Skill2EnvRefused("revalidation differs from its frozen exact version")
+    runtime_validated_variants = set()
     for candidate in result.candidates:
         if candidate.status != "retained":
             continue
@@ -469,19 +471,29 @@ async def _complete_generation(
                 "retained candidate lacks immutable validation evidence"
             )
         evidence = await _read_evidence(storage, candidate.evidence_digest)
-        expected = {
+        binding = {
             "task_digest": candidate.task_digest,
             "archive_digest": candidate.archive_digest,
             "job_id": str(job.job_id),
             "variant": candidate.variant,
-            **PASSING_VALIDATION_SUMMARY,
         }
         if not isinstance(evidence, dict) or any(
-            evidence.get(key) != value for key, value in expected.items()
+            evidence.get(key) != value for key, value in binding.items()
         ):
             raise Skill2EnvRefused(
                 "candidate validation evidence does not match its exact bytes"
             )
+        runtime_validated = all(
+            evidence.get(key) == value
+            for key, value in PASSING_VALIDATION_SUMMARY.items()
+        )
+        created = is_creation_evidence(evidence)
+        if not runtime_validated and (revalidation is not None or not created):
+            raise Skill2EnvRefused(
+                "candidate validation evidence does not match its exact bytes"
+            )
+        if runtime_validated:
+            runtime_validated_variants.add(candidate.variant)
     for candidate in result.candidates:
         if candidate.status != "retained":
             continue
@@ -549,7 +561,11 @@ async def _complete_generation(
                 digest=task.digest,
                 generation_id=generation.generation_id,
                 evidence_digest=candidate.evidence_digest,
-                validated_at=datetime.now(UTC),
+                validated_at=(
+                    datetime.now(UTC)
+                    if candidate.variant in runtime_validated_variants
+                    else None
+                ),
             )
         )
         draft.base_task_id = task.task_id
@@ -586,6 +602,53 @@ async def runtime_validated_tasks(
         for task_id, digest in tasks
         if (origin := origins.get(task_id)) is not None
     }
+
+
+async def runnable_generated_tasks(
+    session: AsyncSession,
+    storage: ObjectStorage | None,
+    tasks: Sequence[tuple[UUID, str | None]],
+) -> dict[tuple[UUID, str | None], bool]:
+    """Admit unchanged creations for first trials without claiming validation."""
+    admitted = await runtime_validated_tasks(session, tasks)
+    pending = {key for key, ready in admitted.items() if not ready}
+    if storage is None or not pending:
+        return admitted
+    rows = await session.execute(
+        sa.select(Skill2EnvTaskOrigin, Task.archive_digest, Skill2EnvGeneration.job_id)
+        .join(Task, Task.task_id == Skill2EnvTaskOrigin.task_id)
+        .join(
+            Skill2EnvGeneration,
+            Skill2EnvGeneration.generation_id == Skill2EnvTaskOrigin.generation_id,
+        )
+        .where(Skill2EnvTaskOrigin.task_id.in_({task_id for task_id, _ in pending}))
+    )
+    origins = {
+        origin.task_id: (origin, archive, job_id) for origin, archive, job_id in rows
+    }
+    for task_id, digest in pending:
+        if task_id not in origins:
+            continue
+        origin, archive, job_id = origins[task_id]
+        ready = False
+        if (
+            origin.digest == digest
+            and origin.evidence_digest is not None
+            and origin.validated_at is None
+        ):
+            try:
+                evidence = await _read_evidence(storage, origin.evidence_digest)
+                ready = (
+                    isinstance(evidence, dict)
+                    and is_creation_evidence(evidence)
+                    and evidence.get("job_id") == str(job_id)
+                    and evidence.get("task_digest") == digest
+                    and evidence.get("archive_digest") == archive
+                )
+            except (ValueError, FileNotFoundError):
+                ready = False
+        admitted[task_id, digest] = ready
+    return admitted
 
 
 async def runtime_validated(session: AsyncSession, task_id: UUID, digest: str) -> bool:

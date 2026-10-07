@@ -57,11 +57,14 @@ def test_absent_docker_identities_remain_optional():
     )
 
 
-def test_hosted_phase_identity_presence_and_distinctness_remain_required():
-    """Syntactically valid identities still require separate hosted accounts."""
+def test_hosted_phase_accounts_can_reuse_the_normal_runner_identity():
+    """Standalone settings need an identity, while normal lane fallback is supported."""
     missing = Skill2EnvSettings().missing()
     assert set(_FIELDS).issubset(missing)
     settings = Skill2EnvSettings(
         generation_service_account=_ACCOUNT, validation_service_account=_ACCOUNT
     )
-    assert "distinct_service_accounts" in settings.missing()
+    assert "distinct_service_accounts" not in settings.missing()
+    assert not set(_FIELDS).intersection(
+        Skill2EnvSettings().missing(runner_service_account=_ACCOUNT)
+    )

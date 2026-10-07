@@ -451,6 +451,7 @@ async def test_revalidation_uses_job_scoped_container_names(tmp_path, monkeypatc
 
     async def validate(request, work, candidates, storage, **kwargs):
         """Inspect the isolated handoff before any Docker execution."""
+        assert kwargs["run_trials"] is True
         inventory = json.loads((candidates / "inventory.json").read_text())
         name = inventory["attempts"][0]["path"]
         assert name == f"generation-{request.job_id.hex}-v0"

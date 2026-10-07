@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
 verified:
-  by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:30:00Z"
-  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T01:53:57Z"
+  method: "Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -39,7 +39,9 @@ covers:
   - "packages/ge-core/tests/test_config_factory.py"
 ---
 
-Explicit Docker conversion requires a local development deployment, local storage, immutable Codex and egress sidecar image references, and the isolation policy. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze its digest and include it in a trusted copy of Harbor's sidecar context inside the dedicated phase process. They stage pin-specific names for GE's creator network and the daemon's native platform before network use; different pins do not overwrite each other's aliases. The original process context is restored after the phase. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
+Explicit Docker conversion requires a local development deployment, local storage and an immutable egress sidecar. Isolation policy version 1 is the default. The execution host builds the bundled authoring Dockerfile and locked CLI dependencies through GE's source builder unless an immutable Codex image override is configured. Only the helper recipe and npm manifests enter that build context; cleanup removes its owned build state and image after authoring. Local readiness reads the existing `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` setting; both phases freeze its digest and include it in a trusted copy of Harbor's sidecar context inside the dedicated phase process. They stage pin-specific names for GE's creator network and the daemon's native platform before network use; different pins do not overwrite each other's aliases. The original process context is restored after the phase. Its durable process journal supports worker adoption without duplicate creation. Creator and validator are separate processes; cancellation stops them and removes only their owned Docker resources before recording completion.
+
+The local packaging phase saves new private creations without launching Oracle/NOP. It requests those trials only for explicit revalidation; creation receipts cannot set a runtime-validation timestamp. The task still defines its own agent/world and separate grader Dockerfiles for later ordinary execution.
 
 The host-boundary registry records local run-folder ownership, local CAS-root handoff and phase archive materialisation. These entries describe the explicit Docker execution host; they do not approve hosted provisioning.
 
@@ -63,3 +65,22 @@ A teardown failure persists the intended terminal outcome as `cleanup_status` wh
 The sandbox probe inherits the creator job label and mounts only `NOT_A_CREDENTIAL` canary bytes. A mocked command inspection verifies both facts; native login is never used by the probe.
 
 The package configuration test supplies an immutable sidecar reference to `Skill2EnvSettings.missing`, matching the deployment setting used by local readiness. It also asserts that omitting the sidecar reports `egress_sidecar_image`; local execution still requires no cloud identity.
+
+Local staging selects `linux/amd64` for the trusted egress helper, matching GE's
+source-builder helper contract, even when the Docker daemon is ARM64. Task and
+authoring image platform selection remain their normal Docker build behavior.
+The before-fix local conversion stopped at sidecar pull with no matching ARM64
+manifest; its credential copy was cleaned and the user's login file was unchanged.
+
+The retry completed fresh planner/creator execution and packaging with the
+default built image. The original login file was unchanged and owned credential
+copies were removed. The retained Sentry-style task is a generated fixture; its
+later explicitly requested trial failed an authored Dockerfile assertion before
+a solver ran. The README records both the successful creation and failed trial.
+
+A separately retained manual repair of the fresh generated task completed normal
+local Harbor trial `ed20bcb1-ad2e-4195-aec2-d21848df0625`. Both task recipes built,
+Codex submitted its review and the separate grader produced six mixed rewards;
+coverage scored zero, so this is execution evidence without a full-score claim.
+The original failed task is intact. Owned builders and login copies were cleaned,
+and the native login was unchanged. The README records exact digests and scores.

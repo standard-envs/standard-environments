@@ -340,6 +340,8 @@ class TaskImageBuilder:
                 refs.add(ref)
             elif dep in self.registry_images.values():
                 refs.add(dep)
+        # Per-stage `FROM --platform` selectors are not kept in `dependencies`: bases
+        # are intersected without them, and bases sharing no platform are refused.
         offered: list[set[str]] = [{p} for p in chosen]
         for ref in sorted(refs):
             try:

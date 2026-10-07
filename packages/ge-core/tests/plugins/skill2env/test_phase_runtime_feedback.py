@@ -137,6 +137,7 @@ def phase_probe(tmp_path, monkeypatch):
 
     async def validate(request, work, candidates, storage, **kwargs):
         """Return a bound validation receipt without Harbor infrastructure."""
+        assert kwargs["run_trials"] == (request.revalidate_task_id is not None)
         probe.events.append("validator")
         return GenerationResult(
             job_id=request.job_id,

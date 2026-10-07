@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
 verified:
-  by: "claude/skill2env-allowlist-row"
-  at: "2026-10-06T00:24:05Z"
-  method: "Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the operator's host allowlist and the phase runtime's trial runner; no sentence names the row's function. Earlier: PR 681: read shared validation CPU/RAM constants and creator allocation against settings/runtime. Candidate acceptance and per-task bounds remain unchanged. All 1464 affected checks pass with one Docker case excluded. The real local fake-login filesystem and private-network controls pass separately; no new Harbor conversion, model call or cloud acceptance is claimed."
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T00:54:08Z"
+  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the operator's host allowlist and the phase runtime's trial runner; no sentence names the row's function. Earlier: PR 681: read shared validation CPU/RAM constants and creator allocation against settings/runtime. Candidate acceptance and per-task bounds remain unchanged. All 1464 affected checks pass with one Docker case excluded. The real local fake-login filesystem and private-network controls pass separately; no new Harbor conversion, model call or cloud acceptance is claimed."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -23,7 +23,7 @@ covers:
   - "packages/ge-core/tests/plugins/skill2env/test_engine.py"
 ---
 
-The creator emits bounded task variants. Trusted validation checks the exact candidate bytes, approves immutable base images, and runs Harbor Oracle and NOP. An accepted runtime receipt does not approve publication or establish verifier tamper resistance.
+The creator emits bounded task variants with agent/world and separate grader Dockerfiles. New creations retain structurally checked bytes and immutable image dependencies as private drafts, without Oracle/NOP trials or a validation timestamp. Explicit revalidation runs Oracle/NOP on the exact version. Neither receipt approves publication or establishes verifier tamper resistance.
 
 Creator memory limits and the fixed Harbor validation CPU/RAM limits live in the lightweight contracts module shared by settings and phase execution. This allocation check adds no Harbor import to readiness and changes neither candidate acceptance nor its task-size bounds.
 
@@ -31,7 +31,7 @@ Generation observes creator futures in completion order so an unexpected failure
 
 Progress notifications are advisory: an unavailable observer logs a bounded warning without cancelling completed creator work. Revalidation compares both Harbor content and the canonical layered archive before calling Harbor, including executable modes omitted from the content hash. Refusal tests cover changed task and archive digests, enabled runtime networking and a missing Dockerfile; no rejected case reaches Harbor or receives a retained archive or evidence receipt.
 
-Accepted evidence records Oracle/NOP and schema checks. It leaves `quality_check_passed` false because this authoring audit does not run Harbor analyze; public review still requires that separate check.
+Private creation permits shared starting data in the world and grader without applying the byte-identical grading-copy gate; explicit validation retains that gate. Credential and private-source provenance checks remain active. Creation evidence records structural checks and explicitly leaves runtime validation false, without reward fields. Requested validation evidence records Oracle/NOP and schema checks. It leaves `quality_check_passed` false because this authoring audit does not run Harbor analyze; public review still requires that separate check.
 
 Revalidation reads the edited task’s build policy and refuses hosts outside the operator allowlist before calling Harbor. Approved subsets retain their exact task and archive digests.
 
