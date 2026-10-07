@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryRequest,
     RunGroupTask,
     Trial,
+    User,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.services.credentials import (
@@ -52,6 +53,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     dead_sandbox_image_reason,
     pending_publish_hold,
+    regrade_root_trial,
     retry_grading_job,
     run_spend_cap_usd,
     sandbox_preflight_hold,
@@ -1203,6 +1205,13 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
+async def _owner_principal(session: AsyncSession, user_id: str) -> Principal:
+    """The run's owner with their own role, so the task page's visibility rule is
+    theirs and not that of an admin who pressed the button."""
+    role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
+    return Principal(user_id=user_id, role=role or Role.CONTRIBUTOR)
+
+
 async def _trial_regrade_job(
     session: AsyncSession,
     trial_id: UUID,
@@ -1215,6 +1224,20 @@ async def _trial_regrade_job(
     """Queue the task page's regrade of one trial for the run's *owner*, under
     every refusal it applies, and word a refusal as a run-group one."""
     try:
+        trial = await session.get(Trial, trial_id)
+        root = await regrade_root_trial(session, trial) if trial is not None else None
+        if root is not None and await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.retry_of_trial_id == root.trial_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .limit(1)
+        ):
+            # The task page hands that job back; a slot takes only a job made for it.
+            raise RunGroupRefused(
+                "a regrade of this run's trial is already queued or running"
+            )
         return await retry_grading_job(
             session,
             trial_id,
@@ -1461,7 +1484,7 @@ async def _create_run_group_attempt_replacement(
             session,
             regrade_trial_id,
             # A retry runs for the run's owner, whoever was allowed to press it.
-            principal.model_copy(update={"user_id": source.submitted_by}),
+            await _owner_principal(session, source.submitted_by or principal.user_id),
             regrade,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,

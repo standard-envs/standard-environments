@@ -20,6 +20,7 @@ from ge_api.services.run_group_retries import _operator_retry_request_digest
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import SystemErrorKind
@@ -359,3 +360,60 @@ def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
     assert rerun != _operator_retry_request_digest(
         group_id=group_id, reason_codes=reasons, max_replacements=8, regrade=True
     )
+
+
+async def test_an_admins_regrade_keeps_the_owners_task_visibility(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """The regrade is the owner's, so a task the owner can no longer see is refused
+    as the task page would refuse it, even when an admin presses the button."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-hidden", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "hidden-1",
+            "max_replacements": 8,
+            "action": "regrade",
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == {f"no task {tasks[0].task_id}": 1}
+
+
+async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """A regrade already queued from the task page stays outside the group: the
+    slot keeps its failed run and the panel says why."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-taken", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+    standalone = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert standalone.status_code == 202, standalone.text
+
+    response = await _regrade(client, group_id, "regrade-taken-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == {
+        "a regrade of this run's trial is already queued or running": 1
+    }
+    current = list(
+        await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
+    )
+    assert current == [jobs[0].job_id]

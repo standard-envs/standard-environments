@@ -468,7 +468,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   run that executed the agent, never the regrade job (`_agent_run_source`). A refusal
   skips that run and is returned in `skipped_details`. The request digest names the action only for a regrade, so one key
   cannot stand for both and a rerun's stored keys still replay. Whoever may retry the
-  group may regrade it: the regrade job is queued for the run's owner, as a rerun is.
+  group may regrade it: the regrade job is queued for the run's owner with the owner's
+  own role (`_owner_principal`), so the task page's visibility rule is the owner's even
+  when an admin presses the button. On every lane, a run whose trial already has a
+  regrade queued or running from the task page is skipped with "a regrade of this run's
+  trial is already queued or running": a slot takes only a job made for it.
 - **A retry says why it skipped a run** (ticket 458, run group `8f46380b`, 2026-09-21: a
   retry that created nothing answered 202 with no reason). `retry_run_group_failures`
   counts each skipped slot under a code in `skipped_reasons`: a `RunGroupRetryExhausted`
