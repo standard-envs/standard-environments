@@ -193,7 +193,7 @@ def decide_retry_schedule(
         raise ValueError("max_retries must be a non-negative integer")
     _require_spend(cumulative_spend_usd, "cumulative_spend_usd")
     _require_spend(estimated_next_spend_usd, "estimated_next_spend_usd")
-    # No ceiling means no spend check: an operator retry carries none.
+    # An operator retry carries no ceiling, and then there is no spend check.
     if spend_ceiling_usd is not None:
         _require_spend(spend_ceiling_usd, "spend_ceiling_usd")
     if not isinstance(base_delay, timedelta):

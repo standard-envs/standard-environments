@@ -1108,8 +1108,8 @@ _REPLACEMENT_SOURCE_LOADS = (
 async def _agent_run_source(
     session: AsyncSession, slot: RunGroupAttemptSlot, grading: JobSubmission
 ) -> tuple[JobSubmission, int]:
-    """The run in this slot's lineage whose agent output *grading* regraded, with its
-    attempt number: the config an operator's rerun of a grading-only job clones."""
+    """The run in this slot whose agent output *grading* regraded, and its attempt
+    number. An operator's rerun of a grading-only job clones this run's config."""
     row = (
         await session.execute(
             sa.select(JobSubmission, RunGroupAttemptExecution.attempt_number)

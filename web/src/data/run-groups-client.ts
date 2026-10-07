@@ -740,7 +740,7 @@ export async function fetchRunGroupCohort(
     { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
-  // 409 is the API's answer for a finished group with failed runs: a state, not a fault.
+  // The API answers 409 for a finished group with failed runs; the panel shows it as a state.
   if (response.status === 409) {
     return { ineligibleReason: requestErrorDetail(payload, 409, "Run group") };
   }
