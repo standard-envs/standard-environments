@@ -3,14 +3,18 @@ import { cookies } from "next/headers";
 
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
 import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
-import { DEV_USER_COOKIE } from "@/lib/identity-store";
+import { devUserCookieName } from "@/lib/identity-store";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** TM-01: the dev bridge answers loopback callers only; `next dev -H 127.0.0.1` is the first fence. */
 function loopbackCaller(request: Request): boolean {
-  const host = request.headers.get("host") ?? new URL(request.url).host;
-  return LOOPBACK_HOSTS.has(host.replace(/:\d+$/, ""));
+  return LOOPBACK_HOSTS.has(callerHost(request).replace(/:\d+$/, ""));
+}
+
+/** The host and port the browser addressed, which is the origin its identity belongs to. */
+function callerHost(request: Request): string {
+  return request.headers.get("host") ?? new URL(request.url).host;
 }
 
 /**
@@ -32,7 +36,8 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
   if (!loopbackCaller(request)) return Response.json({ detail: "The development identity bridge serves loopback callers only" }, {
     status: 403, headers: { "Cache-Control": "no-store" },
   });
-  const devUserId = (await cookies()).get(DEV_USER_COOKIE)?.value ?? "dev-contributor";
+  const port = /:(\d+)$/.exec(callerHost(request))?.[1] ?? "";
+  const devUserId = (await cookies()).get(devUserCookieName(port))?.value ?? "dev-contributor";
   return forwardDevHeaderRequest(request, path, authConfiguration(), devUserId);
 }
 
