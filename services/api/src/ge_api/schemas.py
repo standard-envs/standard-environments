@@ -2719,6 +2719,10 @@ class AgentRosterRead(BaseModel):
     #: The agent's registry row names a compaction setting, so a run on a model
     #: with a context window may ask for it (`compaction` on the launch request).
     compaction: bool = False
+    #: The context lengths that setting lands on 90% for; outside them a launch
+    #: sends the agent nothing, so the form offers no switch there.
+    compaction_least_context: int = 0
+    compaction_most_context: int | None = None
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

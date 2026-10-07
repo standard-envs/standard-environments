@@ -98,6 +98,7 @@ def test_a_payload_from_before_per_agent_values_still_loads() -> None:
     ],
 )
 def test_rejects_per_agent_values_of_the_wrong_shape(per_agent) -> None:
+    """A per-agent entry that is not env and kwargs by agent name is refused."""
     with pytest.raises(ValueError, match="per-agent"):
         RoleCredentialChannel(per_agent=per_agent)
     with pytest.raises(ValueError, match="per-agent"):

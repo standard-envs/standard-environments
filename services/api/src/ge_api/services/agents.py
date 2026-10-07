@@ -53,10 +53,10 @@ from ge_core.harbor.launch_options import (
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
+    compaction_setting_for,
     harness_accepts_provider,
     harness_is_credentialless,
     harness_key_path_is_reachable,
-    harness_takes_compaction,
 )
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -412,6 +412,19 @@ async def _native_catalog_for(
             state=ModelCatalogState.CREDENTIAL_DERIVED, choices=list(static.choices)
         )
     return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
+
+
+def _compaction_facts(harness: str) -> dict[str, Any]:
+    """The roster's compaction fields for a harness: whether its row states a
+    setting, and the context lengths that setting lands on."""
+    setting = compaction_setting_for(harness)
+    if setting is None:
+        return {"compaction": False}
+    return {
+        "compaction": True,
+        "compaction_least_context": setting.least_context,
+        "compaction_most_context": setting.most_context,
+    }
 
 
 async def list_agent_roster(
@@ -887,7 +900,7 @@ async def list_agent_roster(
                     harness_version_window if include_models else None,
                 ),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
-                compaction=harness_takes_compaction(definition.name),
+                **_compaction_facts(definition.name),
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(

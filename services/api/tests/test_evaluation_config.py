@@ -1305,6 +1305,7 @@ def _claude_run(own_env: dict[str, str], parameters: dict | None):
 def test_a_trial_with_its_agents_compaction_values_resolves_and_states_compact_at() -> (
     None
 ):
+    """A trial holding its agent's filled env resolves and keeps `compact_at`."""
     resolved = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
 
     assert resolved is not None
@@ -1357,6 +1358,7 @@ def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration()
 def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
     own_env: dict[str, str], parameters: dict | None
 ) -> None:
+    """Another value, or values on a route that applied none, are unresolved."""
     assert _claude_run(own_env, parameters) is None
 
 
@@ -1364,9 +1366,8 @@ _QWEN = "self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF"
 
 
 def _terminus_run(kwargs: dict, parameters: dict | None):
-    """A terminus-2 run on the OpenAI channel as ingest stores it since 2026-10-06:
-    `config.agent.model_name` is the model's own name, with no `openai/` prefix
-    (`results.py`, the `_canonical_model_name` rewrite)."""
+    """A terminus-2 run as ingest stores it since 2026-10-06: `model_name` is the
+    model's own name, with no `openai/` prefix (`_canonical_model_name`)."""
     trial = _self_hosted_trial(
         "terminus-2",
         "2.0.0",
@@ -1395,6 +1396,7 @@ def _summarize_below(free: int) -> dict:
 
 
 def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
+    """A trial holding its agent's filled kwarg resolves and differs from off."""
     resolved = _terminus_run(_summarize_below(884800), _COMPACTED)
     off = _terminus_run({}, {"context_length": 128000})
 
@@ -1414,7 +1416,75 @@ def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
 def test_a_trial_whose_compaction_kwargs_differ_from_its_route_is_unresolved(
     kwargs: dict, parameters: dict
 ) -> None:
+    """Another kwarg value, or one on a route that applied none, is unresolved."""
     assert _terminus_run(kwargs, parameters) is None
+
+
+def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dict):
+    """A self-hosted run of an agent on the OpenAI channel, stored under the model's
+    own name; `agent` adds that agent's own env and kwargs to the entry."""
+    trial = _self_hosted_trial(
+        harness,
+        version,
+        {"name": _QWEN, "provider": "self-hosted"},
+        {
+            "model_name": _QWEN,
+            **{name: value for name, value in agent.items() if name != "env"},
+            "env": {
+                "OPENAI_API_KEY": "[redacted:credential]",
+                "OPENAI_BASE_URL": "https://gateway.example/v1",
+                **agent.get("env", {}),
+            },
+        },
+    )
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=_QWEN,
+        uses_gateway_route=True,
+        model_parameters=parameters,
+    )
+
+
+def test_a_compaction_variable_harbor_redacts_still_resolves() -> None:
+    """Harbor stores aider's `..._TOKENS` variable as `****` (its sensitive-name
+    rule), so the record accepts that redaction of the value the row sends."""
+    own = {"OPENAI_API_BASE": "https://gateway.example/v1"}
+    stored = _openai_channel_run(
+        "aider",
+        "0.86.2",
+        {"env": {**own, "AIDER_MAX_CHAT_HISTORY_TOKENS": "****"}},
+        _COMPACTED,
+    )
+    other = _openai_channel_run(
+        "aider",
+        "0.86.2",
+        {"env": {**own, "AIDER_MAX_CHAT_HISTORY_TOKENS": "[redacted:credential]"}},
+        _COMPACTED,
+    )
+
+    assert stored is not None
+    assert stored[0]["model_parameters"] == _COMPACTED
+    assert other is None
+
+
+def test_a_self_hosted_agent_with_fixed_channel_kwargs_resolves() -> None:
+    """grok-build's channel fixes a `grok_config` kwarg filled with the gateway model;
+    a run stored under the model's own name still matches it, compaction included."""
+    from ge_core.harbor.provider_support import gateway_channel_for
+
+    fixed = gateway_channel_for("grok-build").agent_kwargs_for(
+        base_url="https://gateway.example", gateway_model=_QWEN
+    )
+    stored = _openai_channel_run(
+        "grok-build",
+        "1.0.46",
+        {"kwargs": fixed, "env": {"GROK_AUTO_COMPACT_THRESHOLD_PERCENT": "57"}},
+        _COMPACTED,
+    )
+
+    assert stored is not None
+    assert stored[0]["model_parameters"] == _COMPACTED
 
 
 def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:

@@ -533,9 +533,9 @@ Limits of what was read. Each value above was read in the vendor's source or pac
 version named, on 2026-10-06 and 2026-10-07, and Harbor installs these agents at their
 newest release unless a version is pinned. Claude Code's row was run live on 2026-10-07
 (2.1.292, a 128,000 model, 14 files of about 10,000 tokens): it compacted at 122,470 and
-123,520 tokens and finished with no overflow. No other row has been run live. A card's
-compaction checkbox still shows when the model's context length is outside the row's
-range; nothing is sent there.
+123,520 tokens and finished with no overflow. No other row has been run live. The roster
+carries each row's range, so a card offers the checkbox only for a model whose context
+length the row lands on.
 
 The next agent costs one `compaction` entry on its row and one live run, with no code,
 when Harbor already hands that agent an env value or an argument.

@@ -574,6 +574,9 @@ export interface AgentVerdict {
   /** The agent's registry row names a compaction setting, so a run on a model
    *  with a context window may be told to compact against it. */
   readonly compaction?: boolean;
+  /** The context lengths that setting lands on; outside them nothing is sent. */
+  readonly compactionLeastContext?: number;
+  readonly compactionMostContext?: number | null;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

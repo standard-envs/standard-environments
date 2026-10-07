@@ -65,7 +65,7 @@ export function withLaunchOption(
 }
 
 /** The compaction switch is offered when the agent's row takes a setting and the
- *  picked self-hosted model states the context window to compact against. */
+ *  picked self-hosted model's context length is one that setting lands on. */
 export function offersCompaction(
   agent: AgentRosterEntry | undefined,
   target: RunTargetSelection,
@@ -74,7 +74,10 @@ export function offersCompaction(
   const model = agent.selfHostedModels?.models?.find(
     (candidate) => candidate.providerModelId === target.providerModelId,
   );
-  return Boolean(model?.contextLength);
+  const length = model?.contextLength;
+  if (!length) return false;
+  const most = agent.compactionMostContext ?? null;
+  return length >= (agent.compactionLeastContext ?? 0) && (most === null || length <= most);
 }
 
 /** Switch a target's compaction; on is the default and is stored as absent. */

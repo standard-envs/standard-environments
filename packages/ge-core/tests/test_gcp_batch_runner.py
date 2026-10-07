@@ -288,9 +288,8 @@ def _typed(handle: RunHandle) -> GcpBatchHandle:
 async def test_a_batch_agent_entry_gets_only_its_own_compaction_values(
     tmp_path: Path,
 ) -> None:
-    """The lane's own seam: `GcpBatchRunner` writes the manifest and the secret, the
-    VM's `_build_spec` reads them, and the launch fills each agent's setting through
-    the docker lane's code. goose is on (its real row), codex is switched off."""
+    """The lane's own seam: what `GcpBatchRunner` writes, the VM's `_build_spec` reads
+    and fills with the docker lane's code. goose is on (its real row), codex is off."""
     from ge_core.adapters.local_runner import LocalHarborRunner
     from ge_core.credential_channel import RoleCredentialChannel
     from ge_core.gcp_batch.runner import _build_spec, resolve_job_config

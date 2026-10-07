@@ -209,6 +209,14 @@ def _safe_secret_value(name: str, value: str) -> bool:
     return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
 
 
+def _is_harbor_redaction_of(name: str, expected: str, stored: str) -> bool:
+    """Whether `stored` is what Harbor keeps of `expected` under a name it treats as
+    sensitive (aider's `..._TOKENS` compaction variable is stored as `****`)."""
+    from harbor.utils.env import is_sensitive_env_key, redact_sensitive_value
+
+    return is_sensitive_env_key(name) and stored == redact_sensitive_value(expected)
+
+
 def _is_canonical_uuid(value: str) -> bool:
     try:
         return str(UUID(value)) == value
@@ -300,7 +308,9 @@ def _safe_retained_env(
         if not isinstance(name, str) or not isinstance(item, str):
             return False
         if name in own_env:
-            if item != own_env[name]:
+            if item != own_env[name] and not _is_harbor_redaction_of(
+                name, own_env[name], item
+            ):
                 return False
             continue
         if name in PROVIDER_CREDENTIAL_ENV_NAMES or (
@@ -432,15 +442,22 @@ def _gateway_model(channel: GatewayChannel, requested_model: object) -> str | No
     )
 
 
+def _stored_gateway_model(channel: GatewayChannel, requested: object) -> str | None:
+    """The gateway model a stored agent entry ran on: ingest stores a self-hosted run
+    under the model's own name, any other name still carries the channel's prefix."""
+    if isinstance(requested, str) and is_self_hosted_model(requested):
+        return requested
+    return _gateway_model(channel, requested)
+
+
 def _expected_compaction(
     harness: str,
     channel: GatewayChannel | None,
     agent: Mapping[str, Any],
     context_length: int | None,
 ) -> tuple[dict[str, str], dict[str, Any]] | None:
-    """The compaction env and kwargs this agent's entry must hold: its row's setting
-    filled for that context length when the entry carries any of its names, empty when
-    it carries none (its own switch was off), None when the entry cannot be read."""
+    """The compaction env and kwargs this entry must hold: its row's setting filled, or
+    empty when it carries none of its names (switch off); None when unreadable."""
     setting = compaction_setting_for(harness) if context_length is not None else None
     if setting is None or channel is None or context_length is None:
         return {}, {}
@@ -451,14 +468,7 @@ def _expected_compaction(
     ):
         return {}, {}
     base_url = _channel_base_url(channel, env) if isinstance(env, Mapping) else None
-    requested = agent.get("model_name")
-    # Ingest stores a self-hosted run under the model's own name, which is the
-    # gateway model; any other stored name still carries the channel's prefix.
-    gateway_model = (
-        requested
-        if isinstance(requested, str) and is_self_hosted_model(requested)
-        else _gateway_model(channel, requested)
-    )
+    gateway_model = _stored_gateway_model(channel, agent.get("model_name"))
     if base_url is None or gateway_model is None:
         return None
     return setting.filled(
@@ -481,7 +491,7 @@ def _without_fixed_gateway_kwargs(
     if not isinstance(env, Mapping):
         return None
     base_url = _channel_base_url(channel, env)
-    gateway_model = _gateway_model(channel, agent.get("model_name"))
+    gateway_model = _stored_gateway_model(channel, agent.get("model_name"))
     if base_url is None or gateway_model is None:
         return None
     expected = channel.agent_kwargs_for(base_url=base_url, gateway_model=gateway_model)

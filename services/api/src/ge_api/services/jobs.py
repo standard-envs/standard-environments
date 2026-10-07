@@ -552,7 +552,9 @@ def _platform_gateway_intent(
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
         # Applied per agent, only where its card is not switched off and its row's
-        # setting lands on 90% of the window the route froze.
+        # setting lands on 90% of the window the route froze. A name this launch does
+        # not run is not refused: on is the default, so a stray key switches nothing
+        # off, and a new refusal needs the owner's yes (review, 2026-10-07).
         compaction=tuple(
             sorted(
                 harness

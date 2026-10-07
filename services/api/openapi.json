@@ -716,6 +716,22 @@
             "title": "Compaction",
             "type": "boolean"
           },
+          "compaction_least_context": {
+            "default": 0,
+            "title": "Compaction Least Context",
+            "type": "integer"
+          },
+          "compaction_most_context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction Most Context"
+          },
           "credential_choice_overflow": {
             "default": 0,
             "title": "Credential Choice Overflow",

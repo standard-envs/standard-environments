@@ -230,6 +230,9 @@ default, the roster no longer hides the native path. Each item carries:
   when it is true and the picked self-hosted model states a context length. Each card's
   checkbox is its own; the request states `compaction: {<harness>: false}` for a card
   that is off.
+- `compaction_least_context`, `compaction_most_context` (2026-10-07): the context
+  lengths that row's setting lands on 90% for (`CompactionSetting`); 0 and null mean no
+  bound. The web offers the checkbox only for a model whose context length is inside.
 - `accepts_model_effort` (2026-09-14): true when the agent's provider row names
   a Harbor reasoning-effort kwarg (`effort_agent_kwarg`, codex and agy today), which is
   the same as a `launch_options` row bound to `efforts`. It is the alias flag

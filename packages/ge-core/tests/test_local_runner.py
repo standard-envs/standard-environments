@@ -4356,6 +4356,7 @@ def test_a_gateway_job_without_a_context_length_sends_no_compaction_values(
 def test_a_frozen_compaction_setting_of_the_wrong_shape_refuses_the_launch(
     tmp_path: Path, settings: Any
 ) -> None:
+    """A frozen setting the runner cannot read stops the launch."""
     spec = _compacting_spec(["goose"], settings, 128_000)
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 

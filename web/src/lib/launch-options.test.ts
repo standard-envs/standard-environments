@@ -288,6 +288,22 @@ describe("the compaction switch", () => {
     expect(offersCompaction(undefined, picked)).toBe(false);
   });
 
+  it("is not offered when the model's context length is outside the row's range", () => {
+    // The fixture model states 40,553: inside a row with no bounds, outside these two.
+    expect(offersCompaction({ ...goose, compactionLeastContext: 74_445 }, picked)).toBe(
+      false,
+    );
+    expect(offersCompaction({ ...goose, compactionMostContext: 16_000 }, picked)).toBe(
+      false,
+    );
+    expect(
+      offersCompaction(
+        { ...goose, compactionLeastContext: 16_000, compactionMostContext: 142_222 },
+        picked,
+      ),
+    ).toBe(true);
+  });
+
   it("stores off on the target and on as absent", () => {
     const off = withCompaction(picked, false);
     expect(off).toEqual({ ...picked, compaction: false });

@@ -113,6 +113,7 @@ class RecordingLifecycle:
 
 
 def _registry(api_app, *, self_hosted_harness: str | tuple[str, ...] = "goose") -> None:
+    """Give the app a registry with each named agent proven on a self-hosted route."""
     proven = (
         {self_hosted_harness}
         if isinstance(self_hosted_harness, str)
@@ -432,6 +433,7 @@ def test_a_named_self_hosted_route_puts_its_build_in_the_group_comparison() -> N
     from ge_api.services.run_groups import _frozen_build
 
     def route(model: str, **facts: object) -> JobGatewayRoute:
+        """A self-hosted route row with the given facts."""
         return JobGatewayRoute(
             gateway_id="https://gateway.example",
             key_alias="ge-job-x",
@@ -591,6 +593,7 @@ async def _submitted_route(
 async def test_self_hosted_run_freezes_compaction_on_by_default(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose
 ) -> None:
+    """With nothing asked, a model with a window freezes its agent's setting."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
 
     route = await _submitted_route(client, session, task, alias)
@@ -615,6 +618,7 @@ async def test_self_hosted_run_freezes_compaction_on_by_default(
 async def test_self_hosted_run_freezes_compaction_off_when_asked(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose
 ) -> None:
+    """A card switched off freezes no setting and leaves the route off."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
 
     route = await _submitted_route(
@@ -625,6 +629,43 @@ async def test_self_hosted_run_freezes_compaction_off_when_asked(
     assert route.compaction is False
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None and "gateway_compaction" not in job.harbor_job_config
+
+
+async def test_a_run_group_passes_each_cards_compaction_choice_to_its_child_jobs(
+    client: httpx.AsyncClient, session, users: dict[str, str], api_app, compacting_goose
+) -> None:
+    """The run-group launch path forwards `run.compaction`: goose switched off on a
+    model with a window leaves every child job's route off and freezes no setting."""
+    from run_groups_api_support import _benchmark
+
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    dataset_id, _tasks = await _benchmark(session, count=2)
+    await session.commit()
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "compaction-off-group",
+            "run": {
+                "sandbox": {"provider": "docker"},
+                "targets": [{"harness": "goose", "provider_model_id": alias}],
+                "gateway": "litellm",
+                "compaction": {"goose": False},
+            },
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    routes = (await session.scalars(sa.select(JobGatewayRoute))).all()
+    assert len(routes) == 2
+    for route in routes:
+        assert route.model_context_length == 32768
+        assert route.compaction is False
+        job = await session.get(JobSubmission, route.job_id)
+        assert job is not None and "gateway_compaction" not in job.harbor_job_config
 
 
 async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_setting(
@@ -825,6 +866,7 @@ async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
 async def test_self_hosted_run_without_a_frozen_window_freezes_compaction_off(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose
 ) -> None:
+    """A model that states no context length gets no setting, whatever is asked."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, None)
 
     route = await _submitted_route(client, session, task, alias)
@@ -836,6 +878,7 @@ async def test_self_hosted_run_without_a_frozen_window_freezes_compaction_off(
 async def test_active_job_with_the_other_compaction_choice_is_incompatible(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose
 ) -> None:
+    """A second request with another choice is refused while the first job is active."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
     await _submitted_route(client, session, task, alias)
 
@@ -860,6 +903,7 @@ async def test_active_job_with_the_other_compaction_choice_is_incompatible(
 async def test_a_retry_keeps_the_source_route_compaction(
     client: httpx.AsyncClient, session, task, api_app, compacting_goose, compaction
 ) -> None:
+    """A retry copies the source route's column and its frozen settings."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
     created = await _submitted_route(
         client, session, task, alias, compaction=compaction
@@ -890,9 +934,11 @@ async def test_a_retry_keeps_the_source_route_compaction(
 
 
 def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
+    """The group comparison names the agents compaction was applied to."""
     from ge_api.services.run_groups import _frozen_build
 
     def route(**facts: object) -> JobGatewayRoute:
+        """A self-hosted route row with the given facts."""
         return JobGatewayRoute(
             gateway_id="https://gateway.example",
             key_alias="ge-job-x",
@@ -970,11 +1016,16 @@ def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None
 async def test_roster_flags_agents_that_take_a_compaction_setting(
     client: httpx.AsyncClient, users: dict[str, str], api_app, compacting_goose
 ) -> None:
+    """The roster says which agents take a setting and the range it lands on."""
     roster = await client.get("/agents", headers=as_user("dev-contributor"))
 
     assert roster.status_code == 200, roster.text
     rows = {row["name"]: row for row in roster.json()["items"]}
     assert rows["goose"]["compaction"] is True
+    # The real Claude Code row: the form offers its switch only inside this range.
+    assert rows["claude-code"]["compaction_least_context"] == 74_445
+    assert rows["claude-code"]["compaction_most_context"] == 185_555
+    assert rows["swe-agent"].get("compaction_most_context") is None
     assert rows["swe-agent"]["compaction"] is False
     assert rows["oracle"]["compaction"] is False
 

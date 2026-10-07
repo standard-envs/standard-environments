@@ -411,6 +411,8 @@ const agentVerdictWireSchema = z.object({
   credential_choice_overflow: z.number().int().nonnegative().default(0),
   launch_options: z.array(launchOptionWireSchema).default([]),
   compaction: z.boolean().default(false),
+  compaction_least_context: z.number().int().nonnegative().default(0),
+  compaction_most_context: z.number().int().positive().nullable().default(null),
   reason: z.string().min(1).nullable(),
   routing: harnessRoutingWireSchema,
 });
@@ -1170,7 +1172,13 @@ function agentVerdictFieldsFromWire(
     ...(agent.credential_choice_overflow > 0
       ? { credentialChoiceOverflow: agent.credential_choice_overflow }
       : {}),
-    ...(agent.compaction ? { compaction: true } : {}),
+    ...(agent.compaction
+      ? {
+          compaction: true,
+          compactionLeastContext: agent.compaction_least_context,
+          compactionMostContext: agent.compaction_most_context,
+        }
+      : {}),
     ...(agent.launch_options.length > 0
       ? {
           launchOptions: agent.launch_options.map((option) => ({

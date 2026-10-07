@@ -1884,6 +1884,7 @@ def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
 def test_a_compaction_choice_that_cannot_apply_never_moves_the_digest(
     run: dict, compaction: dict[str, bool]
 ) -> None:
+    """A card switched off that could never compact leaves the digest unchanged."""
     digest = run_groups_service.request_intent_digest
 
     assert digest(_compaction_group(run, compaction)) == digest(

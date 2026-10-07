@@ -1404,9 +1404,10 @@ when the roster row has `compaction: true` and the picked self-hosted model stat
 context length; both facts come from the roster. It starts checked and changes that
 card alone. The request carries `compaction` only for cards that offer the switch and
 have it off.
-The roster does not carry a row's range, so the checkbox also shows when the model's
-context length is outside it; the server then applies nothing for that agent, on both
-lanes, and its run's record has no `compact_at`.
+The roster carries each row's range (`compaction_least_context`,
+`compaction_most_context`), so the checkbox is not offered when the model's context
+length is outside it; the server applies nothing there either, on both lanes. A
+`compaction` key for an agent the launch does not run is ignored, not refused.
 
 ## Declared GPUs (2026-10-02)
 

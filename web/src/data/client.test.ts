@@ -3768,16 +3768,31 @@ describe("the picker's lazy roster reads", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        page([{ ...row("goose"), compaction: true }, row("codex")], {
-          models_deferred: true,
-        }),
+        page(
+          [
+            {
+              ...row("goose"),
+              compaction: true,
+              compaction_least_context: 0,
+              compaction_most_context: 142_222,
+            },
+            row("codex"),
+          ],
+          { models_deferred: true },
+        ),
       ),
     );
 
     const { verdicts } = await client.fetchAgentVerdicts();
 
-    expect(verdicts[0]).toMatchObject({ name: "goose", compaction: true });
+    expect(verdicts[0]).toMatchObject({
+      name: "goose",
+      compaction: true,
+      compactionLeastContext: 0,
+      compactionMostContext: 142_222,
+    });
     expect(verdicts[1]).not.toHaveProperty("compaction");
+    expect(verdicts[1]).not.toHaveProperty("compactionMostContext");
   });
 
   it("reads a picked OpenRouter agent with two keys and no default in full", async () => {
