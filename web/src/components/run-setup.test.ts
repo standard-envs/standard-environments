@@ -901,6 +901,37 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
     expect(runTargetRefusal(roster, [picked], result.current)).toBeNull();
   });
 
+  it("never refuses the route's retained smoke model on a lookup", async () => {
+    // An OpenRouter-native row looks the smoke id up as a native pick; its proof is the route's.
+    vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 1,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "fresh",
+    });
+    const SMOKE = "inclusionai/ling-3.0-flash-fin:free";
+    const native = {
+      ...claudeCode(true),
+      credentialProvider: "openrouter" as const,
+      routing: {
+        ...claudeCode(true).routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${SMOKE}`,
+      },
+    };
+    const smoke = { ...picked, providerModelId: SMOKE };
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", [native], [smoke]),
+    );
+
+    await waitFor(() => expect(result.current.size).toBe(1));
+    expect(runTargetRefusal([native], [smoke], result.current)).toBeNull();
+    expect(resolveRunTargets([native], [smoke], result.current)).toEqual([smoke]);
+  });
+
   it("asks nothing about a pick the embedded page already lists", () => {
     const search = vi.spyOn(client, "fetchOpenRouterModelSearch");
     search.mockClear();

@@ -67,7 +67,8 @@ function delistedTargetKey(harness: string, providerModelId: string): string {
   return `${harness}::${providerModelId}`;
 }
 
-/** A gateway pick past the embedded page that an exact lookup found delisted. */
+/** A gateway pick past the embedded page that an exact lookup found delisted; the
+ *  route's retained smoke model is never one, its proof being the route's (193). */
 function gatewayPickDelisted(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
@@ -75,6 +76,7 @@ function gatewayPickDelisted(
 ): boolean {
   return (
     target.providerModelId !== undefined &&
+    target.providerModelId !== gatewayModelId(agent) &&
     gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
     confirmedDelisted.has(delistedTargetKey(target.harness, target.providerModelId))
   );
