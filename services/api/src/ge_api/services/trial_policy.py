@@ -85,9 +85,9 @@ def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
 
 
 def completed_graded_run(
-    *, statuses: tuple[RunStatus, ...] = (RunStatus.SUCCEEDED,)
+    *, status: RunStatus = RunStatus.SUCCEEDED
 ) -> sa.ColumnElement[bool]:
-    """Jobs in the selected statuses whose authoritative trials have complete grades."""
+    """Jobs with the selected status whose authoritative trials have complete grades."""
     primary_score = (
         sa.exists()
         .where(
@@ -150,7 +150,7 @@ def completed_graded_run(
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
     return sa.and_(
-        JobSubmission.status.in_(statuses),
+        JobSubmission.status == status,
         full_inventory,
         has_trial,
         ~incomplete,

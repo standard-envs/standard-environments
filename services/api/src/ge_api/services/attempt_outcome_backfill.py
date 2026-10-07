@@ -379,7 +379,7 @@ async def _backfill_graded_timeouts(
             complete = await session.scalar(
                 sa.select(JobSubmission.job_id).where(
                     JobSubmission.job_id == identifier,
-                    completed_graded_run(statuses=(RunStatus.FAILED,)),
+                    completed_graded_run(status=RunStatus.FAILED),
                 )
             )
             if complete is None:
