@@ -2373,7 +2373,6 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
         "env": {
             "OPENAI_API_KEY": "[redacted:credential]",
             "OPENAI_BASE_URL": "https://gateway.example/v1",
-            "GOOSE_CONTEXT_LIMIT": "128000",
             "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9",
         },
     }

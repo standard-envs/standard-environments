@@ -4233,46 +4233,35 @@ def test_source_recovery_never_crosses_runtime_liveness_fence(
 
 
 _SELF_HOSTED = "self-hosted/qwen/qwen3.8-27b"
-# Settings shaped like registry rows: a nested numeric kwarg, two variables, and
-# a window-only variable with the agent's own reserve and ratio.
+# Settings shaped like the real registry rows: a nested numeric kwarg, a share of
+# the window the agent assumes, and a variable the agent fires a reserve below.
 _CODEX_SETTING = {
     "env": {},
-    "kwargs": {
-        "config": {
-            "model_context_window": "{context_length}",
-            "model_auto_compact_token_limit": "{compact_at}",
-        }
-    },
+    "kwargs": {"config": {"model_auto_compact_token_limit": "{compact_at}"}},
     "reserve": 0,
-    "ratio": 1.0,
+    "assumed_window": None,
+    "least_context": 0,
+    "most_context": 272_000,
 }
 _GOOSE_SETTING = {
-    "env": {
-        "GOOSE_CONTEXT_LIMIT": "{context_length}",
-        "GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_fraction}",
-    },
+    "env": {"GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_share}"},
     "kwargs": {},
     "reserve": 0,
-    "ratio": 1.0,
+    "assumed_window": 128_000,
+    "least_context": 0,
+    "most_context": 142_222,
 }
-_KIMI_SETTING = {
-    "env": {"KIMI_MODEL_MAX_CONTEXT_SIZE": "{compact_window}"},
+_CLAUDE_SETTING = {
+    "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}"},
     "kwargs": {},
-    "reserve": 50_000,
-    "ratio": 0.85,
+    "reserve": 33_000,
+    "assumed_window": None,
+    "least_context": 74_445,
+    "most_context": 185_555,
 }
-_CODEX_VALUES = {
-    "kwargs": {
-        "config": {
-            "model_context_window": 128_000,
-            "model_auto_compact_token_limit": 115_200,
-        }
-    }
-}
-_GOOSE_VALUES = {
-    "env": {"GOOSE_CONTEXT_LIMIT": "128000", "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}
-}
-_KIMI_VALUES = {"env": {"KIMI_MODEL_MAX_CONTEXT_SIZE": "165200"}}
+_CODEX_VALUES = {"kwargs": {"config": {"model_auto_compact_token_limit": 115_200}}}
+_GOOSE_VALUES = {"env": {"GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}}
+_CLAUDE_VALUES = {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}}
 
 
 def _compacting_spec(
@@ -4306,9 +4295,9 @@ def _compacting_spec(
         (["codex", "opencode"], {"codex": _CODEX_SETTING}, {"codex": _CODEX_VALUES}),
         # Two agents with different settings.
         (
-            ["goose", "kimi-cli"],
-            {"goose": _GOOSE_SETTING, "kimi-cli": _KIMI_SETTING},
-            {"goose": _GOOSE_VALUES, "kimi-cli": _KIMI_VALUES},
+            ["goose", "claude-code"],
+            {"goose": _GOOSE_SETTING, "claude-code": _CLAUDE_SETTING},
+            {"goose": _GOOSE_VALUES, "claude-code": _CLAUDE_VALUES},
         ),
         # Neither has one.
         (["opencode", "terminus-2"], {}, {}),

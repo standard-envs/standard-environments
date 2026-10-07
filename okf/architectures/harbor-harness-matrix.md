@@ -474,41 +474,47 @@ Each card reads its own full row at its picked release (`GET /agents?agent=&vers
 
 ## Compaction settings per agent (2026-10-06)
 
-A registry row may state a `compaction` setting (`CompactionSetting` in
-`ge_core/harbor/compaction.py`): env and kwargs templates for that agent alone, plus two
-numbers for an agent that only takes a window, `reserve` (tokens it keeps free below the
-window before it compacts) and `ratio` (a share of the window at which it also
-compacts). The setting is not part of the row's gateway channel. Every row lands on
-N = floor(0.9 x C); an agent with a real trigger setting is given N, and a window-only
-agent is told the window that puts its own rule on N. Values below are for
-C = 128,000, where N = 115,200.
+Compaction and a model's max context are two different settings. The launch sets only an
+agent's own compaction setting and never tells an agent a context size. A registry row may
+state a `compaction` setting (`CompactionSetting` in `ge_core/harbor/compaction.py`): env
+and kwargs templates for that agent alone, with the agent's own numbers. It is not part of
+the row's gateway channel. The target is N = floor(0.9 x C), where C is the context length
+the run's self-hosted model was loaded with. Values below are for C = 128,000, N = 115,200.
 
-| Agent | Sent | Why it lands on N | Read in |
-| --- | --- | --- | --- |
-| claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS=148200` (reserve 33,000) | it compacts at its window less 20,000 held for output and a 13,000 buffer; the second variable is the window of a model name it does not know, which is otherwise 200,000 | local Claude Code 2.1.292 binary; the first variable compacted in a live probe at 2.1.291 |
-| codex | kwarg `config` with `model_context_window=128000`, `model_auto_compact_token_limit=115200` | the second key is its token trigger | Harbor `codex.py` (the `config` argument); key names in the local codex 0.160.0 binary |
-| terminus-2 | kwargs `model_info.max_input_tokens=128000`, `proactive_summarization_threshold=12800` | it summarizes once fewer than the threshold are free | Harbor `terminus_2.py`, `lite_llm.py` |
-| opencode | kwarg `opencode_config`: the model's `limit` `{context: 128000, input: 128000, output: 0}` and `compaction.reserved=12800` | it compacts at `limit.input` less `compaction.reserved`; a `limit` must state `output`, and 0 is its own value for a model with no limits | Harbor `opencode.py`; local opencode 1.14.26 binary |
-| kimi-cli | env `KIMI_MODEL_MAX_CONTEXT_SIZE=165200` (reserve 50,000, ratio 0.85) | it compacts at 0.85 of the window or 50,000 below it, whichever is first | Harbor `kimi_cli.py`; published kimi-cli 1.52.0 |
-| kimi-code | the same variable and numbers | the same two rules | published @moonshot-ai/kimi-code 2.1.1 |
-| computer-1 | kwarg `model_info.max_input_tokens=123200` (reserve 8,000) | it compacts once fewer than a fixed 8,000 tokens are free | Harbor `computer_1.py`, `compaction.py` |
-| goose | env `GOOSE_CONTEXT_LIMIT=128000`, `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` | it compacts once usage passes that share of the limit | goose `context_mgmt/mod.rs` and its environment-variables page, read 2026-10-06 |
+Each agent measures its trigger against the window it assumes for a model it does not
+know, so a setting lands on N only inside a range of C. Outside the row's range the launch
+sends nothing for that agent, and the run's record states no `compact_at`.
+
+| Agent | Sent | Why it lands on N | Lands for C | Read in |
+| --- | --- | --- | --- | --- |
+| claude-code | env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=148200` | it compacts 33,000 below that variable (20,000 held for output, 13,000 buffer); the variable has a floor of 100,000 and is capped by the 200,000 it assumes | 74,445 to 185,555 | Claude Code 2.1.292 package and its settings docs; the variable compacted in a live probe at 2.1.291 |
+| codex | kwarg `config.model_auto_compact_token_limit=115200` | its own token trigger, which Codex caps at 90% of the 272,000 it assumes | up to 272,000 | `openai/codex` `rust-v0.160.1`, `protocol/src/openai_models.rs` (`auto_compact_token_limit`) |
+| goose | env `GOOSE_AUTO_COMPACT_THRESHOLD=0.9` (N / 128,000) | it compacts once usage passes that share of the 128,000 it assumes; a share of 1 or more turns compaction off | up to 142,222 | `block/goose` `v1.53.0`, `crates/goose/src/context_mgmt/mod.rs` |
+| terminus-2 | kwarg `proactive_summarization_threshold=884800` (1,000,000 - N) | it summarizes once fewer than that many tokens are free of the 1,000,000 Harbor assumes | up to 1,111,111 | Harbor 0.22.0 `agents/terminus_2/terminus_2.py`, `llms/lite_llm.py` |
+
+Agents with a compaction setting the launch cannot deliver yet, and what each needs:
+
+| Agent | Its own setting | Why no row |
+| --- | --- | --- |
+| kimi-cli | `loop_control.compaction_trigger_ratio` and `loop_control.reserved_context_size` in its config file (kimi-cli 1.52.0) | Harbor's adapter writes only `providers` and `models` there; it needs a Harbor patch |
+| kimi-code | the same two keys in `$KIMI_CODE_HOME/config.toml` (@moonshot-ai/kimi-code 2.1.1) | Harbor's adapter writes only `mcp.json`; it needs a Harbor patch |
+| opencode | `compaction.reserved` in `opencode.json` (opencode v1.18.35) | with no `limit.context` for the model its compaction is off, and that is a context size |
+| copilot-cli | env `COPILOT_BACKGROUND_COMPACTION_THRESHOLD`, a share of its window (read in the 1.0.91 binary, undocumented) | the window it assumes for an unknown model was not found, so no value can be computed |
+| computer-1 | none: it compacts once fewer than a fixed 8,000 tokens are free | Harbor `computer_1.py` has no setting for it |
 
 The switch is per agent and applies on both lanes, docker and gcpbatch: both launch
 through `LocalRunner`, and the gcpbatch lane ships the frozen settings in its phase
 manifest and the context length in its secret payload (`run-submission.md`, "Compaction
 switch").
 
-Limits of what was read. None of these was measured in a sandbox: the binaries and
-packages are the ones on a developer machine or the vendor's latest release, and Harbor
-installs kimi-cli, kimi-code, opencode and goose without a version this repo pins. The
-kimi window is exact for C up to 314,814 and within one token above, where the ratio
-rule binds. A row ships only after one live run of its agent compacts at N.
+Limits of what was read. Each value above was read in the vendor's source or package at the
+version named, on 2026-10-06, and Harbor installs these agents at their newest release
+unless a version is pinned. Only Claude Code's variable has compacted in a live run. A
+card's compaction checkbox still shows when the model's context length is outside the
+row's range; nothing is sent there.
 
-No row, and why: hermes, pi, qwen-coder and vibe keep the setting in a config file
-Harbor's adapter does not write; deerflow's fraction is fixed at 0.8 in Harbor; cline-cli
-and copilot-cli compact by themselves with no setting; swe-agent errors at its limit and
-does not compact; for openhands, openhands-sdk, aider, openclaw, mcode, mini-swe-agent,
-trae-agent, dspy-rlm, nemo-agent, mimo and grok-build no trigger setting was found.
-The next agent costs one `compaction` entry on its row and one live run, with no code,
-when Harbor already hands that agent an env value or an argument.
+Not yet read in their own repositories: hermes, pi, qwen-coder, vibe, deerflow, cline-cli,
+swe-agent, mini-swe-agent, openhands, openhands-sdk, aider, openclaw, mcode, trae-agent,
+dspy-rlm, nemo-agent, mimo and grok-build. The next agent costs one `compaction` entry on
+its row and one live run, with no code, when Harbor already hands that agent an env value
+or an argument.

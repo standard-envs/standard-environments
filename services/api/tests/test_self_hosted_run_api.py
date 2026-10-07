@@ -605,7 +605,9 @@ async def test_self_hosted_run_freezes_compaction_on_by_default(
             "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
             "kwargs": {},
             "reserve": 0,
-            "ratio": 1.0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
         }
     }
 
@@ -645,7 +647,7 @@ async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_settin
         replace(PINNED_HARNESS_PROVIDER_SUPPORT["opencode"], compaction=None),
     )
     give_compaction_setting("goose")
-    threshold = {"proactive_summarization_threshold": "{compact_reserve}"}
+    threshold = {"proactive_summarization_threshold": "{compact_at}"}
     give_compaction_setting("terminus-2", kwargs=threshold)
 
     created = await client.post(
@@ -672,9 +674,18 @@ async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_settin
             "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
             "kwargs": {},
             "reserve": 0,
-            "ratio": 1.0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
         },
-        "terminus-2": {"env": {}, "kwargs": threshold, "reserve": 0, "ratio": 1.0},
+        "terminus-2": {
+            "env": {},
+            "kwargs": threshold,
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        },
     }
     route = await session.get(JobGatewayRoute, job.job_id)
     assert route is not None and route.compaction is True

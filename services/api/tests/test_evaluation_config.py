@@ -1272,10 +1272,7 @@ def test_a_self_hosted_run_compares_by_model_quant_and_every_frozen_parameter() 
 
 
 _COMPACTED = {"context_length": 128000, "compact_at": 115200}
-_CLAUDE_WINDOW = {
-    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200",
-    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "148200",
-}
+_CLAUDE_WINDOW = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}
 
 
 def _claude_run(own_env: dict[str, str], parameters: dict | None):
@@ -1342,7 +1339,7 @@ def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration()
     assert off_in_job is not None and off_in_job == off
     assert on is not None and on[1] != off_in_job[1]
     assert "compact_at" not in off_in_job[0]["model_parameters"]
-    assert _opencode_run({}, _COMPACTED) == _opencode_run(
+    assert _terminus_run({}, _COMPACTED) == _terminus_run(
         {}, {"context_length": 128000}
     )
 
@@ -1350,9 +1347,8 @@ def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration()
 @pytest.mark.parametrize(
     ("own_env", "parameters"),
     [
-        # The route applied compaction and the trial shows another value, or a part.
-        ({**_CLAUDE_WINDOW, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"}, _COMPACTED),
-        ({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}, _COMPACTED),
+        # The route applied compaction and the trial shows another value.
+        ({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"}, _COMPACTED),
         # The route applied none and the trial shows values anyway.
         (_CLAUDE_WINDOW, {"context_length": 128000}),
         (_CLAUDE_WINDOW, None),
@@ -1367,13 +1363,13 @@ def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
 _QWEN = "self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF"
 
 
-def _opencode_run(kwargs: dict, parameters: dict | None):
-    """An opencode run on the OpenAI channel as ingest stores it since 2026-10-06:
+def _terminus_run(kwargs: dict, parameters: dict | None):
+    """A terminus-2 run on the OpenAI channel as ingest stores it since 2026-10-06:
     `config.agent.model_name` is the model's own name, with no `openai/` prefix
     (`results.py`, the `_canonical_model_name` rewrite)."""
     trial = _self_hosted_trial(
-        "opencode",
-        "1.18.31",
+        "terminus-2",
+        "2.0.0",
         {"name": _QWEN, "provider": "self-hosted"},
         {
             "model_name": _QWEN,
@@ -1393,20 +1389,14 @@ def _opencode_run(kwargs: dict, parameters: dict | None):
     )
 
 
-def _opencode_limits(reserved: int) -> dict:
-    """What opencode's row sends at 128,000 tokens, with the reserve given."""
-    limit = {"context": 128000, "input": 128000, "output": 0}
-    return {
-        "opencode_config": {
-            "provider": {"openai": {"models": {_QWEN: {"limit": limit}}}},
-            "compaction": {"reserved": reserved},
-        }
-    }
+def _summarize_below(free: int) -> dict:
+    """What terminus-2's row sends: the free tokens below which it summarizes."""
+    return {"proactive_summarization_threshold": free}
 
 
 def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
-    resolved = _opencode_run(_opencode_limits(12800), _COMPACTED)
-    off = _opencode_run({}, {"context_length": 128000})
+    resolved = _terminus_run(_summarize_below(884800), _COMPACTED)
+    off = _terminus_run({}, {"context_length": 128000})
 
     assert resolved is not None and off is not None
     assert resolved[0]["model_parameters"] == _COMPACTED
@@ -1417,14 +1407,14 @@ def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "parameters"),
     [
-        (_opencode_limits(20000), _COMPACTED),
-        (_opencode_limits(12800), {"context_length": 128000}),
+        (_summarize_below(8000), _COMPACTED),
+        (_summarize_below(884800), {"context_length": 128000}),
     ],
 )
 def test_a_trial_whose_compaction_kwargs_differ_from_its_route_is_unresolved(
     kwargs: dict, parameters: dict
 ) -> None:
-    assert _opencode_run(kwargs, parameters) is None
+    assert _terminus_run(kwargs, parameters) is None
 
 
 def test_a_self_hosted_runs_frozen_reasoning_is_its_recorded_effort() -> None:

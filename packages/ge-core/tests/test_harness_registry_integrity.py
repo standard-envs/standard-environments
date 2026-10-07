@@ -1201,75 +1201,51 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
 @pytest.mark.parametrize(
     ("harness", "env", "kwargs"),
     [
-        (
-            "claude-code",
-            {
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200",
-                "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "148200",
-            },
-            {},
-        ),
-        (
-            "codex",
-            {},
-            {
-                "config": {
-                    "model_context_window": 128000,
-                    "model_auto_compact_token_limit": 115200,
-                }
-            },
-        ),
-        (
-            "terminus-2",
-            {},
-            {
-                "model_info": {"max_input_tokens": 128000},
-                "proactive_summarization_threshold": 12800,
-            },
-        ),
-        (
-            "opencode",
-            {},
-            {
-                "opencode_config": {
-                    "provider": {
-                        "openai": {
-                            "models": {
-                                "self-hosted/lab/model": {
-                                    "limit": {
-                                        "context": 128000,
-                                        "input": 128000,
-                                        "output": 0,
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "compaction": {"reserved": 12800},
-                }
-            },
-        ),
-        ("kimi-cli", {"KIMI_MODEL_MAX_CONTEXT_SIZE": "165200"}, {}),
-        ("kimi-code", {"KIMI_MODEL_MAX_CONTEXT_SIZE": "165200"}, {}),
-        ("computer-1", {}, {"model_info": {"max_input_tokens": 123200}}),
-        (
-            "goose",
-            {"GOOSE_CONTEXT_LIMIT": "128000", "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"},
-            {},
-        ),
+        ("claude-code", {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}, {}),
+        ("codex", {}, {"config": {"model_auto_compact_token_limit": 115200}}),
+        ("terminus-2", {}, {"proactive_summarization_threshold": 884800}),
+        ("goose", {"GOOSE_AUTO_COMPACT_THRESHOLD": "0.9"}, {}),
     ],
 )
 def test_row_tells_its_agent_when_to_compact(
     harness: str, env: dict[str, str], kwargs: dict[str, object]
 ) -> None:
-    """What each row sends for a 128,000-token model, where N is 115,200: a real
-    trigger setting gets N, a window-only agent gets N plus its own reserve."""
+    """What each row sends for a 128,000-token model, where N is 115,200: the
+    agent's own compaction setting and nothing else."""
     setting = provider_support.compaction_setting_for(harness)
 
     assert setting is not None
+    assert setting.lands(128_000)
     assert setting.filled(
         128_000, base_url="https://gw.test/v1", gateway_model="self-hosted/lab/model"
     ) == (env, kwargs)
+
+
+@pytest.mark.parametrize("harness", ["opencode", "kimi-cli", "kimi-code", "computer-1"])
+def test_an_agent_whose_only_lever_is_a_context_size_states_no_setting(
+    harness: str,
+) -> None:
+    """No row tells an agent a context size to make it compact: these agents need
+    one (or a config file Harbor does not write), so their rows state nothing."""
+    assert provider_support.compaction_setting_for(harness) is None
+
+
+def test_no_compaction_setting_names_a_context_size() -> None:
+    """A model's max context is not a compaction setting, so no row sends one."""
+    context_names = (
+        "CONTEXT_TOKENS",
+        "CONTEXT_LIMIT",
+        "CONTEXT_SIZE",
+        "context_window",
+    )
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        if row.compaction is None:
+            continue
+        sent = json.dumps([row.compaction.env, row.compaction.kwargs])
+        assert not any(name in sent for name in context_names), harness
+        assert "max_input_tokens" not in sent and "limit" not in sent.replace(
+            "token_limit", ""
+        ), harness
 
 
 def test_no_compaction_setting_collides_with_its_rows_channel() -> None:

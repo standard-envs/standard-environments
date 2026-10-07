@@ -1325,15 +1325,18 @@ Single-job and run-group launch preflight share the registered lane readiness he
 The switch is per agent. A launch carries `compaction` on `POST /jobs` and on a run
 group's `run`: a map of harness to boolean, in the shape `harness_versions` uses for a
 per-card value. An agent left out is on, so a request states only the cards that are
-off (`{"opencode": false}`). On asks that the agent be told to compact at
+off (`{"codex": false}`). On asks that the agent be told to compact at
 N = floor(0.9 x C), where C is the run's frozen context length
-(`job_gateway_routes.model_context_length`). Off sends that agent nothing.
+(`job_gateway_routes.model_context_length`), through its own compaction setting; the
+context length itself is never sent to an agent. Off sends that agent nothing.
 
 Compaction is applied to an agent only when its card is not off, the route froze a
-context length, and its registry row states a compaction setting
-(`harness_takes_compaction`). `_platform_gateway_intent` works that out per agent.
+context length, and its registry row states a compaction setting that lands on N for
+that length (`compaction_lands`; each row states its range, in
+`harbor-harness-matrix.md`). `_platform_gateway_intent` works that out per agent.
 `task_job_config` freezes each such agent's row setting into the job config as
-`gateway_compaction: {<agent name>: {env, kwargs, reserve, ratio}}`, as templates,
+`gateway_compaction: {<agent name>: {env, kwargs, reserve, assumed_window,
+least_context, most_context}}`, as templates,
 beside `gateway_channel` (Harbor ignores the key). An agent that is off, or has no
 setting, has no entry. `job_gateway_routes.compaction` (migration `f1c62d8a3e47`, not
 null, default false) is the job-level fact: true when at least one agent has an entry.
@@ -1391,6 +1394,9 @@ when the roster row has `compaction: true` and the picked self-hosted model stat
 context length; both facts come from the roster. It starts checked and changes that
 card alone. The request carries `compaction` only for cards that offer the switch and
 have it off.
+The roster does not carry a row's range, so the checkbox also shows when the model's
+context length is outside it; the server then applies nothing for that agent, on both
+lanes, and its run's record has no `compact_at`.
 
 ## Declared GPUs (2026-10-02)
 

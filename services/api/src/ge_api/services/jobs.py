@@ -137,8 +137,8 @@ from ge_core.harbor.launch_options import (
     admit_launch_options,
 )
 from ge_core.harbor.provider_support import (
+    compaction_lands,
     compaction_setting_for,
-    harness_takes_compaction,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
@@ -551,15 +551,14 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
-        # Applied per agent, only where there is a window to compact against, its
-        # card is not switched off and its row states a setting.
+        # Applied per agent, only where its card is not switched off and its row's
+        # setting lands on 90% of the window the route froze.
         compaction=tuple(
             sorted(
                 harness
                 for harness in set(harnesses)
-                if model_context_length is not None
-                and (compaction or {}).get(harness, True)
-                and harness_takes_compaction(harness)
+                if (compaction or {}).get(harness, True)
+                and compaction_lands(harness, model_context_length)
             )
         ),
         model_supports_reasoning=reasoning[0],

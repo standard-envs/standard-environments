@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from math import ceil, floor
+from math import floor
 from string import Formatter
 from typing import Any
 
@@ -20,22 +20,26 @@ _ROUTE_BLANKS = frozenset({"base_url", "gateway_model"})
 
 
 def compaction_values(
-    context_length: int, *, reserve: int = 0, ratio: float = 1.0
+    context_length: int, *, reserve: int = 0, assumed_window: int | None = None
 ) -> dict[str, int | float]:
     """The blanks a template may name, computed from a run's context length and
-    the agent's own trigger arithmetic (its reserve and ratio)."""
+    the agent's own numbers; no value here is a context size the agent is told."""
     compact_at = floor(COMPACT_FRACTION * context_length)
-    return {
-        "context_length": context_length,
+    values: dict[str, int | float] = {
         "compact_at": compact_at,
-        "compact_reserve": context_length - compact_at,
-        "compact_fraction": COMPACT_FRACTION,
-        # The window to tell an agent whose own rule fires below what it is told.
-        "compact_window": max(compact_at + reserve, ceil(compact_at / ratio)),
+        # For a setting the agent triggers a fixed `reserve` below.
+        "compact_window": compact_at + reserve,
     }
+    if assumed_window is not None:
+        # For a setting measured against the window the agent assumes by itself.
+        values["compact_share"] = compact_at / assumed_window
+        values["compact_free"] = assumed_window - compact_at
+    return values
 
 
-_BLANKS = frozenset(compaction_values(0))
+#: Every blank a setting may name; the last two need the row's `assumed_window`.
+_BLANKS = frozenset({"compact_at", "compact_window", "compact_share", "compact_free"})
+_ASSUMED_BLANKS = frozenset({"compact_share", "compact_free"})
 
 
 def _named(template: Any) -> set[str]:
@@ -66,6 +70,11 @@ def _fill(
     return node
 
 
+def _whole(value: Any) -> int | None:
+    """A frozen optional number read back as an int, None kept."""
+    return None if value is None else int(value)
+
+
 @dataclass(frozen=True)
 class CompactionSetting:
     """How one agent is told to compact: templates for its own variables and
@@ -75,10 +84,13 @@ class CompactionSetting:
     env: Mapping[str, str] = field(default_factory=dict)
     #: Harbor `agents[].kwargs` for this agent's entry; templates, nested allowed.
     kwargs: Mapping[str, Any] = field(default_factory=dict)
-    #: Tokens the agent keeps free below the window it is told before it compacts.
+    #: Tokens the agent keeps free below its compaction setting before it compacts.
     reserve: int = 0
-    #: The share of the told window at which the agent also compacts; 1 for none.
-    ratio: float = 1.0
+    #: The window the agent assumes for a model it does not know; never sent.
+    assumed_window: int | None = None
+    #: The context lengths this setting lands on 90% for; outside them nothing is sent.
+    least_context: int = 0
+    most_context: int | None = None
 
     def __post_init__(self) -> None:
         """Refuse a setting that sends nothing, has impossible numbers, or names
@@ -87,11 +99,23 @@ class CompactionSetting:
         object.__setattr__(self, "kwargs", json.loads(json.dumps(dict(self.kwargs))))
         if not self.env and not self.kwargs:
             raise ValueError("compaction setting must name an env or a kwarg")
-        if self.reserve < 0 or not 0 < self.ratio <= 1:
-            raise ValueError("compaction reserve and ratio are out of range")
-        unknown = _named([self.env, self.kwargs]) - _BLANKS - _ROUTE_BLANKS
+        if self.reserve < 0 or (
+            self.assumed_window is not None and self.assumed_window < 1
+        ):
+            raise ValueError("compaction reserve and assumed window are out of range")
+        named = _named([self.env, self.kwargs])
+        unknown = named - _BLANKS - _ROUTE_BLANKS
         if unknown:
             raise ValueError(f"compaction setting names unknown blanks: {unknown}")
+        if named & _ASSUMED_BLANKS and self.assumed_window is None:
+            raise ValueError("compaction setting needs the agent's assumed window")
+
+    def lands(self, context_length: int) -> bool:
+        """Whether this setting makes the agent compact at 90% of that context
+        length; outside the row's stated range it cannot, and nothing is sent."""
+        return self.least_context <= context_length and (
+            self.most_context is None or context_length <= self.most_context
+        )
 
     def __hash__(self) -> int:
         """Hash by content, as `GatewayChannel` does, since the fields are mappings."""
@@ -103,7 +127,7 @@ class CompactionSetting:
         """This agent's env and kwargs for a run with that context length; kwargs
         keep numbers, env values are text."""
         numbers = compaction_values(
-            context_length, reserve=self.reserve, ratio=self.ratio
+            context_length, reserve=self.reserve, assumed_window=self.assumed_window
         )
         known = {**values, **numbers}
         env = {
@@ -117,7 +141,9 @@ class CompactionSetting:
             "env": dict(self.env),
             "kwargs": dict(self.kwargs),
             "reserve": self.reserve,
-            "ratio": self.ratio,
+            "assumed_window": self.assumed_window,
+            "least_context": self.least_context,
+            "most_context": self.most_context,
         }
 
     @classmethod
@@ -131,5 +157,7 @@ class CompactionSetting:
             env={str(name): str(item) for name, item in env.items()},
             kwargs=dict(kwargs),
             reserve=int(value.get("reserve", 0)),
-            ratio=float(value.get("ratio", 1.0)),
+            assumed_window=_whole(value.get("assumed_window")),
+            least_context=int(value.get("least_context", 0)),
+            most_context=_whole(value.get("most_context")),
         )

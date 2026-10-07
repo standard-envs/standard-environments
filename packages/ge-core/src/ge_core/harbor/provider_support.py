@@ -38,6 +38,7 @@ __all__ = [
     "KeyResolution",
     "harness_accepts_provider",
     "credentialless_harnesses",
+    "compaction_lands",
     "compaction_setting_for",
     "gateway_channel_for",
     "harness_is_credentialless",
@@ -184,6 +185,16 @@ def compaction_setting_for(harness: str) -> CompactionSetting | None:
 def harness_takes_compaction(harness: str) -> bool:
     """Whether this harness's row states a compaction setting."""
     return compaction_setting_for(harness) is not None
+
+
+def compaction_lands(harness: str, context_length: int | None) -> bool:
+    """Whether this harness's setting makes it compact at 90% of that context length."""
+    setting = compaction_setting_for(harness)
+    return (
+        setting is not None
+        and context_length is not None
+        and setting.lands(context_length)
+    )
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
@@ -811,13 +822,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
-            # Harbor's own arguments: the window litellm is told for the model, and
-            # the free tokens below which the agent summarizes.
+            # Harbor's own argument: the free tokens below which it summarizes,
+            # counted against the 1,000,000 Harbor assumes for a model it does not know.
             compaction=CompactionSetting(
-                kwargs={
-                    "model_info": {"max_input_tokens": "{context_length}"},
-                    "proactive_summarization_threshold": "{compact_reserve}",
-                }
+                kwargs={"proactive_summarization_threshold": "{compact_free}"},
+                assumed_window=1_000_000,
+                most_context=1_111_111,
             ),
         ),
         _row(
@@ -841,14 +851,13 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "access.configured_base_url)",
                 'if "ANTHROPIC_BASE_URL" in env and "ANTHROPIC_MODEL" in env:',
             ),
-            # It compacts 33,000 below its window (20,000 held for output, 13,000
-            # buffer); the second variable is the window of a model it does not know.
+            # Its compaction variable only: it compacts 33,000 below it (20,000 held
+            # for output, 13,000 buffer), from 100,000 up to the 200,000 it assumes.
             compaction=CompactionSetting(
-                env={
-                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}",
-                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "{compact_window}",
-                },
+                env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "{compact_window}"},
                 reserve=33_000,
+                least_context=74_445,
+                most_context=185_555,
             ),
         ),
         _row(
@@ -966,15 +975,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'config["openai_base_url"] = openai_base_url',
                 'model = self.model_name.split("/", 1)[-1]',
             ),
-            # Codex's own config keys, written to config.toml by Harbor: the window
-            # it assumes and the token count at which it compacts.
+            # Codex's own compaction key, written to config.toml by Harbor; Codex caps
+            # it at 90% of the 272,000 it assumes for a model it does not know.
             compaction=CompactionSetting(
-                kwargs={
-                    "config": {
-                        "model_context_window": "{context_length}",
-                        "model_auto_compact_token_limit": "{compact_at}",
-                    }
-                }
+                kwargs={"config": {"model_auto_compact_token_limit": "{compact_at}"}},
+                most_context=272_000,
             ),
         ),
         _row(
@@ -1110,13 +1115,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"GOOSE_PROVIDER": provider',
                 "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
             ),
-            # goose's own variables: the window it assumes and the share of it
-            # past which it compacts.
+            # goose's own compaction variable: a share of the 128,000 it assumes for a
+            # model it does not know; a share of 1 or more turns its compaction off.
             compaction=CompactionSetting(
-                env={
-                    "GOOSE_CONTEXT_LIMIT": "{context_length}",
-                    "GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_fraction}",
-                }
+                env={"GOOSE_AUTO_COMPACT_THRESHOLD": "{compact_share}"},
+                assumed_window=128_000,
+                most_context=142_222,
             ),
         ),
         _row(
@@ -1247,13 +1251,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 # Kimi Code otherwise reserves the entire window for output.
                 extra_env={"KIMI_MODEL_MAX_OUTPUT_SIZE": "16384"},
             ),
-            # Window only, read by the CLI itself: it compacts at 0.85 of the
-            # window or 50,000 below it, whichever is first.
-            compaction=CompactionSetting(
-                env={"KIMI_MODEL_MAX_CONTEXT_SIZE": "{compact_window}"},
-                reserve=50_000,
-                ratio=0.85,
-            ),
         ),
         _row(
             "kimi-cli",
@@ -1292,13 +1289,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 '"type": "openai_legacy"',
             ),
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
-            # Window only: it compacts at 0.85 of the window or 50,000 below it,
-            # whichever is first, and Harbor writes this variable to its config.
-            compaction=CompactionSetting(
-                env={"KIMI_MODEL_MAX_CONTEXT_SIZE": "{compact_window}"},
-                reserve=50_000,
-                ratio=0.85,
-            ),
         ),
         _row(
             "langgraph",
@@ -1442,28 +1432,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
-            ),
-            # opencode compacts at limit.input less compaction.reserved. Its schema
-            # requires output; 0 is its own value for a model with no limits.
-            compaction=CompactionSetting(
-                kwargs={
-                    "opencode_config": {
-                        "provider": {
-                            "openai": {
-                                "models": {
-                                    "{gateway_model}": {
-                                        "limit": {
-                                            "context": "{context_length}",
-                                            "input": "{context_length}",
-                                            "output": 0,
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        "compaction": {"reserved": "{compact_reserve}"},
-                    }
-                }
             ),
         ),
         _row(
@@ -1704,12 +1672,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "if llm_kwargs.get(name) is None:",
                 "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
-            ),
-            # Window only: it compacts once fewer than a fixed 8,000 tokens are
-            # free in the window litellm is told for the model.
-            compaction=CompactionSetting(
-                kwargs={"model_info": {"max_input_tokens": "{compact_window}"}},
-                reserve=8_000,
             ),
         ),
         _row(

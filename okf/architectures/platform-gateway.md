@@ -128,14 +128,17 @@ after the shared ones, to that entry only; an agent whose card is off has no fro
 setting and gets the shared values alone. A frozen setting of the wrong shape refuses the
 launch. The docker and gcpbatch lanes share this path.
 
-The blanks a setting's templates may name, from the context length C and the row's
-`reserve` and `ratio`: `{context_length}` = C, `{compact_at}` = N = floor(0.9 x C),
-`{compact_reserve}` = C - N, `{compact_fraction}` = 0.9 (`COMPACT_FRACTION`, the one
-constant), and `{compact_window}` = max(N + reserve, ceil(N / ratio)), the window to tell
-an agent whose own rule fires below the window it is told. `{base_url}` and
+The blanks a setting's templates may name, from the context length C and the row's own
+numbers: `{compact_at}` = N = floor(0.9 x C) (`COMPACT_FRACTION`, the one constant);
+`{compact_window}` = N + `reserve`, for a setting the agent fires a fixed reserve below;
+and, measured against the row's `assumed_window` (the window the agent assumes for a model
+it does not know), `{compact_share}` = N / assumed and `{compact_free}` = assumed - N. No
+blank is a context size: the launch never tells an agent one. `{base_url}` and
 `{gateway_model}` are filled as in a channel. In a kwarg, a string that is exactly one
-blank becomes the number; env values are text. A template that names any other blank
-is refused when the row is built (`ge_core/harbor/compaction.py`).
+blank becomes the number; env values are text. A template that names any other blank is
+refused when the row is built, and a row states the context lengths its setting lands on
+(`least_context`, `most_context`); outside them nothing is frozen for that agent
+(`ge_core/harbor/compaction.py`).
 
 ## The lane registry
 

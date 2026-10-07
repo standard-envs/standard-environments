@@ -360,7 +360,6 @@ async def test_a_batch_agent_entry_gets_only_its_own_compaction_values(
     by_name = {e["name"]: e for e in injected[BatchPhase.AGENT]["agents"]}
     assert by_name["goose"]["env"] == {
         **shared,
-        "GOOSE_CONTEXT_LIMIT": "128000",
         "GOOSE_AUTO_COMPACT_THRESHOLD": "0.9",
     }
     assert by_name["codex"]["env"] == shared and "kwargs" not in by_name["codex"]
