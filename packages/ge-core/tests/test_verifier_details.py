@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.harbor.reward_details import parse_reward_details
+from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
@@ -481,3 +481,41 @@ def test_a_score_map_of_another_shape_is_refused(
 
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(verifier, task_dir=None)
+
+
+def test_text_no_store_can_hold_is_made_harmless_before_it_is_stored(
+    tmp_path: Path,
+) -> None:
+    """A NUL or a lone surrogate in a grader's text (a judge's cut-off emoji) would
+    fail the insert or the UTF-8 bound; both are gone from the stored row."""
+    document = json.loads(
+        '{"score": 0.5, "notes": "cut \\ud83d off\\u0000 here",'
+        ' "judge": "claude\\u0000-code", "breakdown": {"quality": 1.0}}'
+    )
+    verifier = _trial(tmp_path, "grading_details.json", document)
+
+    details = collect_verifier_details(verifier, task_dir=None)
+    assert details is not None
+    (row,) = parse_reward_details(details)
+
+    for text in (row.reasoning, row.judge_agent):
+        assert text is not None and "\x00" not in text
+        assert text.encode("utf-8").decode("utf-8") == text
+    assert row.reasoning is not None and row.reasoning.startswith("cut ")
+    assert row.judge_agent == "claude-code"
+
+
+@pytest.mark.parametrize("name", ["qual\\u0000ity", "qual\\ud800ity"])
+def test_a_criterion_id_no_store_can_hold_is_refused_as_invalid_details(
+    name: str,
+) -> None:
+    """An id is identity, so it is never rewritten: ingest refuses the document
+    with the one error it catches."""
+    details = json.loads(
+        '{"reward": {"score": 0.5, "criteria":'
+        f' [{{"id": "{name}", "name": "quality", "value": 1.0, "weight": 1.0}}]}}}}'
+    )
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details({json.loads(f'"{name}"'): details["reward"]})

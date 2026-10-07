@@ -52,17 +52,25 @@ def _number(value: object, *, field: str) -> float:
     return number
 
 
+def _storable(text: str) -> bool:
+    """Whether a text column can hold *text* as written: no NUL, valid UTF-8."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
 def _bounded(value: object, scrub: Callable[[str], str]) -> str | None:
+    """*value* as scrubbed text of at most `MAX_TEXT_BYTES`, with what no text column
+    can hold made harmless: NULs dropped, lone surrogates replaced."""
     if value is None:
         return None
     if isinstance(value, str):
         text = value
     else:
         text = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    safe = scrub(text)
-    encoded = safe.encode("utf-8")
-    if len(encoded) <= MAX_TEXT_BYTES:
-        return safe
+    encoded = scrub(text).replace("\x00", "").encode("utf-8", errors="replace")
     return encoded[:MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
 
 
@@ -94,6 +102,8 @@ def parse_reward_details(
     for raw_dimension, raw_detail in document.items():
         if not isinstance(raw_dimension, str) or not raw_dimension:
             raise InvalidRewardDetails("reward dimension must be a non-empty string")
+        if not _storable(raw_dimension):
+            raise InvalidRewardDetails("reward dimension is not storable text")
         dimension = scrub(raw_dimension)
         if dimension != raw_dimension:
             raise InvalidRewardDetails(
@@ -135,6 +145,8 @@ def parse_reward_details(
                     raise InvalidRewardDetails(
                         "criterion id must be a non-empty string"
                     )
+                if not _storable(criterion_id):
+                    raise InvalidRewardDetails("criterion id is not storable text")
                 if scrub(criterion_id) != criterion_id:
                     raise InvalidRewardDetails(
                         "criterion id contains credential material; "

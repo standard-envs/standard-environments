@@ -912,7 +912,12 @@ scores at all is the dimension's note. Ingest catches only `InvalidVerifierDetai
 converter refuses, and never raises on, a total that is not a finite number (a JSON integer
 too large for a float included), more than `MAX_SCORE_MAP_ENTRIES` (200) scores, since the
 one rationale is stored on each, and a name over `MAX_CHECK_NAME_CHARS`, since the name is
-the stored id. PinchBench's `grading_details.json` is the first row
+the stored id. The same holds one step later, for every format: `parse_reward_details`
+raised `UnicodeEncodeError` on a lone surrogate in any grader text (a judge's emoji cut in
+half), and a NUL would have failed the row's insert. `_bounded` now drops NULs and replaces
+lone surrogates in the text it stores, and a criterion id or dimension name that holds either
+is refused as `InvalidRewardDetails`, because identity is never rewritten. PinchBench's
+`grading_details.json` is the first row
 (`breakdown`, `score`, `notes`, `judge`, `judge_model`, as `pb_grade.py` writes them in the
 `pinchbench-grader` image). Until that row existed its trials showed a score with nothing
 behind it, though the grader had written four scores and the judge's notes (trial
