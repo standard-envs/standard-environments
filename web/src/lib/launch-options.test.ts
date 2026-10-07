@@ -14,6 +14,8 @@ import {
   launchOptionRefusal,
   launchOptionRequired,
   offeredLaunchOptions,
+  offersCompaction,
+  withCompaction,
   withLaunchOption,
 } from "./launch-options";
 
@@ -250,5 +252,60 @@ describe("launchOptionRefusal", () => {
     expect(
       launchOptionRefusal(codex, { ...target, options: { stream: "yes" } }),
     ).toBe("Launch option stream is on or off.");
+  });
+});
+
+describe("the compaction switch", () => {
+  const ALIAS = "sh-0123abcd-qwen";
+  const windowed = { ...catalogModel(ALIAS), contextLength: 40_553 };
+  const goose: AgentRosterEntry = {
+    ...codex,
+    name: "goose",
+    compaction: true,
+    selfHostedModels: {
+      state: "gateway_proven",
+      freshness: "fresh",
+      choices: [ALIAS, "sh-0123abcd-bare"],
+      models: [windowed, catalogModel("sh-0123abcd-bare")],
+    },
+  };
+  const picked: RunTargetSelection = {
+    harness: "goose",
+    providerModelId: ALIAS,
+    gateway: "litellm",
+  };
+
+  it("is offered for a self-hosted model with a context window on an agent that takes a setting", () => {
+    expect(offersCompaction(goose, picked)).toBe(true);
+  });
+
+  it("is not offered without the agent's flag, a window, or a self-hosted pick", () => {
+    expect(offersCompaction({ ...goose, compaction: false }, picked)).toBe(false);
+    expect(
+      offersCompaction(goose, { ...picked, providerModelId: "sh-0123abcd-bare" }),
+    ).toBe(false);
+    expect(offersCompaction(goose, { ...picked, providerModelId: "gpt-5.5" })).toBe(false);
+    expect(offersCompaction(undefined, picked)).toBe(false);
+  });
+
+  it("stores off on the target and on as absent", () => {
+    const off = withCompaction(picked, false);
+    expect(off).toEqual({ ...picked, compaction: false });
+    expect(withCompaction(off, true)).toEqual(picked);
+  });
+
+  it("stays off when the card's target is rebuilt for another model", () => {
+    expect(
+      carryLaunchOptions(goose, withCompaction(picked, false), {
+        harness: "goose",
+        providerModelId: "sh-0123abcd-bare",
+        gateway: "litellm",
+      }),
+    ).toEqual({
+      harness: "goose",
+      providerModelId: "sh-0123abcd-bare",
+      gateway: "litellm",
+      compaction: false,
+    });
   });
 });

@@ -541,6 +541,8 @@ export interface SubmitRunGroupInput {
     readonly maxSpendPerRunUsd?: number;
     /** Continue until budget on every task; absent keeps each task's default. */
     readonly continueUntilBudget?: boolean;
+    /** False sends no compaction setting to the agent; absent is on. */
+    readonly compaction?: boolean;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
@@ -850,6 +852,7 @@ function runBody(run: SubmitRunGroupInput["run"]) {
     ...(run.continueUntilBudget !== undefined
       ? { continue_until_budget: run.continueUntilBudget }
       : {}),
+    ...(run.compaction === false ? { compaction: false } : {}),
     automatic_retry: {
       max_retries: run.automaticRetryMaxRetries ?? 1,
     },

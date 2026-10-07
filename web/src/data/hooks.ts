@@ -321,6 +321,7 @@ export function usePlatformRun(
       sandbox,
       gateway,
       continueUntilBudget,
+      compaction,
     }: RunLaunchRequest) => {
       const requestKey = `${subjectKey}\u0000${devUserId}`;
       setPending((current) => ({
@@ -354,6 +355,7 @@ export function usePlatformRun(
           ...(sandbox ? { sandbox } : {}),
           ...(gateway ? { gateway } : {}),
           ...(continueUntilBudget !== undefined ? { continueUntilBudget } : {}),
+          ...(compaction === false ? { compaction } : {}),
         });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(subjectKey, devUserId),

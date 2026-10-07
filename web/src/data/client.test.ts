@@ -2035,6 +2035,43 @@ describe("platform jobs", () => {
     },
   );
 
+  it("sends compaction only when it is switched off", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(async (url: string) =>
+        url.includes("/jobs")
+          ? new Response(
+              JSON.stringify({
+                job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+                submitted_at: "2026-10-06T09:00:00Z",
+                kind: "harbor_run",
+                status: "pending",
+                trial_ids: [],
+              }),
+              { status: 202 },
+            )
+          : new Response(
+              JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+              { status: 200 },
+            ),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const base = {
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      targets: [{ harness: "goose", providerModelId: "sh-0123abcd-qwen" }],
+      gateway: "litellm" as const,
+    };
+
+    await client.startRun({ ...base, compaction: false });
+    await client.startRun(base);
+
+    const bodies = fetch.mock.calls
+      .filter(([url]) => String(url).includes("/jobs"))
+      .map(([, init]) => JSON.parse((init as RequestInit).body as string));
+    expect(bodies[0].compaction).toBe(false);
+    expect(bodies[1]).not.toHaveProperty("compaction");
+  });
+
   it("sends agent_options beside a single exact target (PR 388 walkthrough)", async () => {
     const fetch = vi
       .fn()
@@ -3723,6 +3760,22 @@ describe("the picker's lazy roster reads", () => {
       expect(verdict).not.toHaveProperty("modelCatalog");
       expect(verdict).not.toHaveProperty("modelsDeferred");
     }
+  });
+
+  it("reads the roster's compaction flag, absent when the row takes no setting", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([{ ...row("goose"), compaction: true }, row("codex")], {
+          models_deferred: true,
+        }),
+      ),
+    );
+
+    const { verdicts } = await client.fetchAgentVerdicts();
+
+    expect(verdicts[0]).toMatchObject({ name: "goose", compaction: true });
+    expect(verdicts[1]).not.toHaveProperty("compaction");
   });
 
   it("reads a picked OpenRouter agent with two keys and no default in full", async () => {

@@ -61,7 +61,11 @@ import {
   rowNamed,
   withHarnessVersion,
 } from "@/lib/harness-versions";
-import { carryLaunchOptions } from "@/lib/launch-options";
+import {
+  carryLaunchOptions,
+  offersCompaction,
+  withCompaction,
+} from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
@@ -1908,6 +1912,28 @@ export function AgentSelector({
                   </>
                 ) : null}
               </div>
+              {offersCompaction(agent, target) ? (
+                <label
+                  data-launch-step="compaction"
+                  className="flex items-center gap-2 font-mono text-[10.5px] text-faint"
+                  title="Tell the agent to compact its history before it reaches this model's context window."
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`${target.harness} compaction`}
+                    checked={target.compaction !== false}
+                    // One gateway job has one route, so the switch moves every card.
+                    onChange={(event) =>
+                      onTargetsChange(
+                        targets.map((item) =>
+                          withCompaction(item, event.target.checked),
+                        ),
+                      )
+                    }
+                  />
+                  Compact before the context window fills
+                </label>
+              ) : null}
               {selfHostedTarget && endpoints && onSetModelSampling
                 ? (() => {
                     const found = findSelfHostedModel(

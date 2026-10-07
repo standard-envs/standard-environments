@@ -17,6 +17,7 @@ import {
   agentUsesGatewayRoute,
   gatewayModelId,
 } from "@/lib/harness-routing";
+import { offersCompaction } from "@/lib/launch-options";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -171,6 +172,8 @@ export interface RunLaunchRequest {
   gateway?: "litellm";
   /** An explicit continuation pick; absent takes the task's default. */
   continueUntilBudget?: boolean;
+  /** False when a card that offers the compaction switch has it off. */
+  compaction?: boolean;
 }
 
 type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;
@@ -295,6 +298,14 @@ export function configuredRunRequest({
         sandbox: sandboxProvider,
         ...(sandboxDiskGb !== undefined ? { sandboxDiskGb } : {}),
         gateway: "litellm",
+        // One gateway job has one route, so a card's off is the job's.
+        ...(selectedTargets.some(
+          (target, index) =>
+            target.compaction === false &&
+            offersCompaction(selectedAgents[index], target),
+        )
+          ? { compaction: false }
+          : {}),
       }
     : routed
       ? {

@@ -725,6 +725,42 @@ async function readBack(extra: Record<string, unknown>) {
   });
 }
 
+it("sends compaction only when it is switched off", async () => {
+  const fetchMock = vi.fn().mockImplementation(
+    async () =>
+      new Response(JSON.stringify(groupWire()), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const run = {
+    targets: [{ harness: "goose", providerModelId: "sh-0123abcd-qwen" }],
+    gateway: "litellm" as const,
+    nAttempts: 1,
+    sandbox: "docker" as const,
+  };
+
+  await submitRunGroup({
+    source: datasetSource(DATASET_ID),
+    selection: { mode: "all" },
+    idempotencyKey: "compaction-off",
+    run: { ...run, compaction: false },
+  });
+  await submitRunGroup({
+    source: datasetSource(DATASET_ID),
+    selection: { mode: "all" },
+    idempotencyKey: "compaction-default",
+    run,
+  });
+
+  const bodies = fetchMock.mock.calls.map(([, init]) =>
+    JSON.parse((init as RequestInit).body as string),
+  );
+  expect(bodies[0].run.compaction).toBe(false);
+  expect(bodies[1].run).not.toHaveProperty("compaction");
+});
+
 it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
   const response = groupWire();
   const comparisonId = "9f7c1e2a-0000-4000-8000-000000000001";

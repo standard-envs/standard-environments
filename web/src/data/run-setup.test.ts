@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 
-import { judgeSelectionEnvironment } from "./run-setup";
+import { configuredRunRequest, judgeSelectionEnvironment } from "./run-setup";
 
 // agy's judge list after the 2026-10-02 fold: one base, its tiers, no default tier.
 const agy: JudgeSourceCatalog = {
@@ -30,5 +31,75 @@ describe("judgeSelectionEnvironment", () => {
       REWARDKIT_MODEL: "gemini-3.8-flash",
       AGY_MODEL_EFFORT: "high",
     });
+  });
+});
+
+describe("configuredRunRequest and the compaction switch", () => {
+  const ALIAS = "sh-0123abcd-qwen";
+  // A roster row as `agentRosterFromWire` builds it for a self-hosted model.
+  const goose: AgentRosterEntry = {
+    name: "goose",
+    state: "available",
+    credentialKinds: [],
+    compaction: true,
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["openai"],
+      credentialChannel: "model_connection",
+      evidenceFreshness: "fresh",
+      selfHostedSmokeProven: true,
+    },
+    modelCatalog: { state: "unknown", choices: [] },
+    selfHostedModels: {
+      state: "gateway_proven",
+      freshness: "fresh",
+      choices: [ALIAS],
+      models: [
+        {
+          providerModelId: ALIAS,
+          harborModelName: `openai/${ALIAS}`,
+          displayName: "Qwen",
+          contextLength: 40_553,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: [],
+          isFree: true,
+          available: true,
+        },
+      ],
+    },
+  };
+  const target: RunTargetSelection = {
+    harness: "goose",
+    providerModelId: ALIAS,
+    gateway: "litellm",
+  };
+  const request = (roster: readonly AgentRosterEntry[], picked: RunTargetSelection) =>
+    configuredRunRequest({
+      roster,
+      selectedTargets: [picked],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+    });
+
+  it("sends compaction off only when the card switched it off", () => {
+    expect(request([goose], { ...target, compaction: false })).toMatchObject({
+      gateway: "litellm",
+      compaction: false,
+    });
+    expect(request([goose], target)).not.toHaveProperty("compaction");
+  });
+
+  it("sends nothing for an off left on a card that no longer offers the switch", () => {
+    const plain = { ...goose, compaction: false };
+    expect(request([plain], { ...target, compaction: false })).not.toHaveProperty(
+      "compaction",
+    );
   });
 });
