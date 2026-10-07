@@ -1831,6 +1831,27 @@ def test_an_unset_max_concurrency_keeps_the_pre_upgrade_intent_digest() -> None:
     )
 
 
+def test_default_compaction_keeps_the_pre_upgrade_intent_digest() -> None:
+    """Compaction on is the default and stays out of the digest; off is intent."""
+    body = RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(uuid4()),
+            "selection": {"mode": "all"},
+            "idempotency_key": "compaction-digest",
+            "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+        }
+    )
+    assert body.run.compaction is True
+    assert "compaction" not in run_groups_service._canonical_run_intent(body)["run"]
+    off = body.model_copy(
+        update={"run": body.run.model_copy(update={"compaction": False})}
+    )
+    assert run_groups_service._canonical_run_intent(off)["run"]["compaction"] is False
+    assert run_groups_service.request_intent_digest(
+        off
+    ) != run_groups_service.request_intent_digest(body)
+
+
 async def test_run_group_refuses_a_non_positive_max_concurrency(
     client, session, users
 ) -> None:

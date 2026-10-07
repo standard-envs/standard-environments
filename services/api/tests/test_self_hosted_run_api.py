@@ -547,6 +547,169 @@ async def test_a_retry_keeps_the_frozen_context_window_and_refuses_once_it_chang
     assert "context window changed from 32768 to 8192" in refused.text
 
 
+async def _self_hosted_alias_with_window(
+    client: httpx.AsyncClient, session, api_app, context_length: int | None
+) -> str:
+    """One connected model's alias, its window set as a server refresh sets it."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(context_length=context_length)
+    )
+    await session.commit()
+    return alias
+
+
+async def _submitted_route(
+    client: httpx.AsyncClient, session, task, alias: str, **body: Any
+) -> JobGatewayRoute:
+    """Submit one goose run on *alias* and return the route it froze."""
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            **body,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    route = await session.get(JobGatewayRoute, UUID(created.json()["job_id"]))
+    assert route is not None
+    return route
+
+
+async def test_self_hosted_run_freezes_compaction_on_by_default(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+
+    route = await _submitted_route(client, session, task, alias)
+
+    assert route.model_context_length == 32768
+    assert route.compaction is True
+
+
+async def test_self_hosted_run_freezes_compaction_off_when_asked(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+
+    route = await _submitted_route(client, session, task, alias, compaction=False)
+
+    assert route.model_context_length == 32768
+    assert route.compaction is False
+
+
+async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Aider's row names no compaction blank, so on is asked and nothing applies."""
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    _registry(api_app, self_hosted_harness="aider")
+
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert created.status_code == 202, created.text
+    route = await session.get(JobGatewayRoute, UUID(created.json()["job_id"]))
+    assert route is not None and route.model_context_length == 32768
+    assert route.compaction is False
+
+
+async def test_self_hosted_run_without_a_frozen_window_freezes_compaction_off(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    alias = await _self_hosted_alias_with_window(client, session, api_app, None)
+
+    route = await _submitted_route(client, session, task, alias)
+
+    assert route.model_context_length is None
+    assert route.compaction is False
+
+
+async def test_active_job_with_the_other_compaction_choice_is_incompatible(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose
+) -> None:
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    await _submitted_route(client, session, task, alias)
+
+    other = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "compaction": False,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert other.status_code == 409, other.text
+    assert other.json()["detail"] == (
+        "active job has incompatible intent: gateway_route"
+    )
+
+
+@pytest.mark.parametrize("compaction", [True, False])
+async def test_a_retry_keeps_the_source_route_compaction(
+    client: httpx.AsyncClient, session, task, api_app, compacting_goose, compaction
+) -> None:
+    alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
+    created = await _submitted_route(
+        client, session, task, alias, compaction=compaction
+    )
+    source = await session.get(JobSubmission, created.job_id)
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.commit()
+
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobGatewayRoute, UUID(retried.json()["job_id"]))
+    assert clone is not None and clone.compaction is compaction
+
+
+def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
+    from ge_api.services.run_groups import _frozen_build
+
+    def route(**facts: object) -> JobGatewayRoute:
+        return JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model="self-hosted/qwen/qwen3.8-27b",
+            deployment_alias="sh-1a2b3c4d-qwen",
+            secret_ref="secret://gateway/x",
+            model_context_length=32768,
+            **facts,
+        )
+
+    assert _frozen_build(route(compaction=True)) == (
+        ("compaction", True),
+        ("context_length", 32768),
+    )
+    # Off reads as a route from before the switch, so those digests do not move.
+    assert _frozen_build(route(compaction=False)) == (("context_length", 32768),)
+    assert _frozen_build(route()) == (("context_length", 32768),)
+
+
 def test_replacement_routes_keep_the_judge_alias() -> None:
     from decimal import Decimal
 
@@ -576,6 +739,29 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone.model_context_length == 32768
     assert clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
+
+
+@pytest.mark.parametrize("compaction", [True, False])
+def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None:
+    """A run group's retry clones the route; the columns are a self-hosted route's
+    as `PlatformGatewayIntent.route_row` writes them."""
+    from ge_api.services.run_group_retries import _clone_gateway_route
+
+    source = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias="ge-job-x",
+        model="self-hosted/qwen/qwen3.8-27b",
+        deployment_alias="sh-1a2b3c4d-qwen",
+        model_context_length=32768,
+        compaction=compaction,
+        protocol="openai_compatible",
+        token_id=None,
+        secret_ref="secret://gateway/x",
+    )
+
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
+
+    assert clone is not None and clone.compaction is compaction
 
 
 async def test_unknown_gguf_quantization_is_visible_but_cannot_run(

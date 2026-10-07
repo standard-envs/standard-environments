@@ -252,6 +252,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
     if body.run.continue_until_budget is None:
         run.pop("continue_until_budget", None)  # the task default keeps older digests
+    if body.run.compaction:
+        run.pop("compaction", None)  # compaction on, the default, keeps older digests
     options = dict(run.get("agent_options") or {})
     targets = body.run.targets or []
     harness = (
@@ -502,14 +504,16 @@ def _frozen_sampling(route: object, name: str) -> tuple[tuple[str, float | int],
 
 
 def _frozen_build(route: object) -> tuple[tuple[str, str | int], ...]:
-    """The quantization and context window a self-hosted route froze under the
-    model's own name; empty for any other route, and for one admitted by alias."""
+    """The quantization, context window and compaction a self-hosted route froze under
+    the model's own name; empty for any other route, and for one admitted by alias."""
     model = getattr(route, "model", None)
     if not isinstance(model, str) or not is_self_hosted_model(model):
         return ()
     build = {
         "quantization": getattr(route, "model_quantization", None),
         "context_length": getattr(route, "model_context_length", None),
+        # Off reads as a route from before the switch, so those digests do not move.
+        "compaction": getattr(route, "compaction", None) or None,
     }
     return tuple(sorted((k, v) for k, v in build.items() if v is not None))
 

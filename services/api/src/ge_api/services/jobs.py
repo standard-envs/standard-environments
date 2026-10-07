@@ -135,6 +135,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
+from ge_core.harbor.provider_support import harness_takes_compaction
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
@@ -289,6 +290,8 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
+    #: The run's agents are told to compact against that window (applied, not asked).
+    compaction: bool = False
     model_supports_reasoning: bool | None = None
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
@@ -320,6 +323,7 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            self.compaction,
         )
 
     def route_row(
@@ -338,6 +342,7 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
+            compaction=self.compaction,
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
@@ -434,6 +439,7 @@ def _platform_gateway_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts] | None = None,
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
+    compaction: bool = True,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
@@ -541,6 +547,13 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
+        # Applied only where there is a window to compact against and an agent
+        # whose row names a setting; asked-for-on elsewhere sends nothing.
+        compaction=(
+            compaction
+            and model_context_length is not None
+            and any(harness_takes_compaction(harness) for harness in harnesses)
+        ),
         model_supports_reasoning=reasoning[0],
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
@@ -909,6 +922,7 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        compaction=source.compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
@@ -2460,6 +2474,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            active.gateway_route.compaction,
         )
         if active.gateway_route is not None
         else None
@@ -2735,6 +2750,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     continue_until_budget: bool | None = None,
     max_spend_per_run_usd: float | None = None,
+    compaction: bool = True,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -2858,6 +2874,7 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            compaction=compaction,
         )
     if (
         not may_spend_platform

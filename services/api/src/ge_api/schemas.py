@@ -662,6 +662,9 @@ class JobSubmitRequest(BaseModel):
     #: Keep each supporting agent working until its time budget; None takes the
     #: task's default (`[metadata.ge] continue_until_budget`, else long-horizon).
     continue_until_budget: bool | None = None
+    #: Tell an agent that takes a compaction setting to compact against the model's
+    #: frozen context window; false sends none and is a different configuration.
+    compaction: bool = True
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
@@ -790,6 +793,8 @@ class RunGroupLaunchRequest(BaseModel):
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     #: Same as `JobSubmitRequest`; None takes each task's own default.
     continue_until_budget: bool | None = None
+    #: Same as `JobSubmitRequest`, applied to every child job.
+    compaction: bool = True
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
