@@ -1348,15 +1348,19 @@ def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
     assert _claude_run(own_env, parameters) is None
 
 
+_QWEN = "self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF"
+
+
 def _opencode_run(kwargs: dict, parameters: dict | None):
-    """The opencode trial of job cb94b2ff, stored under its gateway alias, with
-    the agent's own kwargs beside it."""
+    """An opencode run on the OpenAI channel as ingest stores it since 2026-10-06:
+    `config.agent.model_name` is the model's own name, with no `openai/` prefix
+    (`results.py`, the `_canonical_model_name` rewrite)."""
     trial = _self_hosted_trial(
         "opencode",
         "1.18.31",
-        {"name": _QWEN_ALIAS, "provider": "openai"},
+        {"name": _QWEN, "provider": "self-hosted"},
         {
-            "model_name": f"openai/{_QWEN_ALIAS}",
+            "model_name": _QWEN,
             "kwargs": kwargs,
             "env": {
                 "OPENAI_API_KEY": "[redacted:credential]",
@@ -1367,8 +1371,8 @@ def _opencode_run(kwargs: dict, parameters: dict | None):
     return evaluation_config(
         trial,
         credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=_QWEN,
         uses_gateway_route=True,
-        self_hosted_model="self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF",
         model_parameters=parameters,
     )
 
@@ -1378,7 +1382,7 @@ def _opencode_limits(reserved: int) -> dict:
     limit = {"context": 128000, "input": 128000, "output": 0}
     return {
         "opencode_config": {
-            "provider": {"openai": {"models": {_QWEN_ALIAS: {"limit": limit}}}},
+            "provider": {"openai": {"models": {_QWEN: {"limit": limit}}}},
             "compaction": {"reserved": reserved},
         }
     }

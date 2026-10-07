@@ -445,7 +445,14 @@ def _expected_compaction(
         return {}, {}
     env = agent.get("env")
     base_url = _channel_base_url(channel, env) if isinstance(env, Mapping) else None
-    gateway_model = _gateway_model(channel, agent.get("model_name"))
+    requested = agent.get("model_name")
+    # Ingest stores a self-hosted run under the model's own name, which is the
+    # gateway model; any other stored name still carries the channel's prefix.
+    gateway_model = (
+        requested
+        if isinstance(requested, str) and is_self_hosted_model(requested)
+        else _gateway_model(channel, requested)
+    )
     if base_url is None or gateway_model is None:
         return None
     return setting.filled(
