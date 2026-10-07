@@ -118,7 +118,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   `reasoning_style` and `reasoning_always_on` (how the server says the template
   switches reasoning; see Reasoning per model),
   `context_length`, `loaded`, `requested_load_options` (the explicit Studio load
-  preference, retained on failure separately from observed facts),
+  preference, retained on failure separately from observed facts; a validated
+  upstream request document replayed whole, never queried into by SQL),
   `model_format`, `quantization`, `declared_quantization` (owner-typed when
   the server advertises none; a probed value wins; runs pin the effective
   one), `sampling_temperature`, `sampling_top_p`, `sampling_top_k` (the owner's

@@ -60,10 +60,15 @@ Exact-version benchmark append validates task ownership against the benchmark ow
 
 Forks with generated lineage remain private drafts with a new unapproved origin, even when the parent has security approval and accepted review state. Ordinary accepted task forks retain their existing state inheritance. Database publication guards stay unchanged; generated fork approval is never copied from the parent.
 
-After rebasing onto main, revision `2ea34cde8901` followed `d3f4a7b9c015`. #737's gateway login models migration (`e6a1c4d8b702`) also followed `d3f4a7b9c015`, so main had two heads until revision `b980fe205c1b` merged them with no schema operations. The runtime readiness head is `b980fe205c1b`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
+After rebasing onto main, revision `2ea34cde8901` followed `d3f4a7b9c015`. #737's gateway login models migration (`e6a1c4d8b702`) also followed `d3f4a7b9c015`, so main had two heads until revision `b980fe205c1b` merged them with no schema operations. That merge set the runtime readiness head to `b980fe205c1b`. Local single-head, migration round-trip and ORM-drift checks pass on an isolated test database.
 
 Revalidation refuses a foreign owner's immutable source before queueing a job. Same-owner revalidation remains credential-free. Local conversion readiness uses the configured digest-pinned egress sidecar as well as the Codex image.
 
 Unapproved generated runs remain owner-only. Explicit security approval restores ordinary task/run visibility rules; private tasks remain private. Grade completeness is independent of retention, so an owner's explicit graded purged-history request still returns audit rows. Public projections and benchmark run counts continue to exclude purged jobs.
 
 Conversion admission requires the requested effort to appear in the selected model catalog, including models with no supported effort flag. Unsupported efforts refuse before credential refresh or queueing.
+
+The Studio settings migration advances the runtime readiness head to
+`f8b52da03c69`. Its saved request document joins the validated whole-document
+JSONB exceptions in the shared migration test; conversion retention guards remain
+covered by their migration tests.
