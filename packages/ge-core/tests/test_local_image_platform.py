@@ -573,9 +573,9 @@ async def test_a_single_image_base_contributes_its_config_platform(
 
 
 def test_a_native_image_still_conflicts_with_a_declared_other_platform() -> None:
-    """A service declaring amd64 over an arm64-only alias is refused."""
+    """A service declaring amd64 over an image staged as arm64 is refused."""
     services = {"main": {"image": LOCAL, "platform": "linux/amd64"}}
-    with pytest.raises(ImagePlatformUnavailable, match="declares platform"):
+    with pytest.raises(ImagePlatformUnavailable, match="staged as linux/arm64"):
         pin_overlay({LOCAL: REMOTE}, services, {REMOTE: ARM}, ARM)
 
 
@@ -597,5 +597,6 @@ def test_a_central_single_manifest_image_is_checked_after_the_pull() -> None:
         out = {"manifest": '{"config": {}}', "buildx": BUILDX_NATIVE_ONLY}.get(verb, "")
         return subprocess.CompletedProcess(argv, 0, out, "")
 
-    with pytest.raises(LocalImageUnavailable):
+    with pytest.raises(LocalImageUnavailable, match="does not carry"):
         stage_local_images({LOCAL: REMOTE}, run=run, host=ARM)
+    assert state["pulled"]

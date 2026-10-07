@@ -172,7 +172,7 @@ def pin_overlay(
         ):
             raise ImagePlatformUnavailable(
                 f"service {name} declares platform {declared_platform} but its "
-                f"image only runs as {platform}"
+                f"image is staged as {platform}"
             )
         if platform and platform != native:
             pin["platform"] = platform

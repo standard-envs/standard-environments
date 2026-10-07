@@ -340,9 +340,8 @@ class TaskImageBuilder:
                 refs.add(ref)
             elif dep in self.registry_images.values():
                 refs.add(dep)
-        # Per-stage `FROM --platform` selectors are not kept in `dependencies`, so a
-        # Dockerfile mixing differing selectors is refused here, not built; the
-        # local lane builds one platform per recipe (the service `platform`).
+        # Per-stage `FROM --platform` selectors are not kept in `dependencies`: bases
+        # are intersected without them, and bases sharing no platform are refused.
         offered: list[set[str]] = [{p} for p in chosen]
         for ref in sorted(refs):
             try:
