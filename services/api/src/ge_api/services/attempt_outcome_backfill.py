@@ -306,7 +306,10 @@ async def _backfill_graded_timeouts(
     """Clear historical timeout errors only when persisted primary grading succeeded."""
     query = (
         sa.select(Trial)
-        .where(Trial.exception_type == AGENT_TIMEOUT)
+        .where(
+            Trial.exception_type == AGENT_TIMEOUT,
+            ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
+        )
         .order_by(Trial.trial_id)
     )
     if job_id is not None:

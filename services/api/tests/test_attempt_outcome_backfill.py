@@ -505,3 +505,52 @@ async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
     assert report.graded_timeout_trial_ids == []
     assert trial.exception_type == "AgentTimeoutError"
+
+
+async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
+    session, users
+):
+    """Preclassified failures cannot consume the timeout repair page and skip grades."""
+    eligible = _trial(
+        412,
+        trial_id=UUID(int=102),
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        },
+    )
+    failed = _trial(
+        412,
+        trial_id=UUID(int=101),
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            ATTEMPT_OUTCOME_KEY: "failed",
+        },
+    )
+    for trial in (eligible, failed):
+        trial.exception_type = "AgentTimeoutError"
+        trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+        session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=eligible.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    session.add(
+        TrialReward(
+            trial_id=failed.trial_id,
+            dimension="reward",
+            status="errored",
+            error="agent_environment_error",
+            kind="agent_failed",
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, include_graded_timeouts=True, limit=1
+    )
+    assert report.graded_timeout_trial_ids == [eligible.trial_id]
+    assert eligible.exception_type is None
+    assert failed.exception_type == "AgentTimeoutError"
