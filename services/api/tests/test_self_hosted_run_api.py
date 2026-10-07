@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -623,13 +624,24 @@ async def test_self_hosted_run_freezes_compaction_off_when_asked(
 
 
 async def test_a_mixed_order_on_one_model_is_one_job_with_each_agents_own_setting(
-    client: httpx.AsyncClient, session, task, api_app, give_compaction_setting
+    client: httpx.AsyncClient,
+    session,
+    task,
+    api_app,
+    give_compaction_setting,
+    monkeypatch,
 ) -> None:
     """Three agents on one self-hosted model share one job and one channel; the
     config freezes a setting only under the name of an agent whose row has one."""
     alias = await _self_hosted_alias_with_window(client, session, api_app, 32768)
     agents = ["goose", "opencode", "terminus-2"]
     _registry(api_app, self_hosted_harness=tuple(agents))
+    # The one without: its row states no setting, whatever the registry ships.
+    monkeypatch.setitem(
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        "opencode",
+        replace(PINNED_HARNESS_PROVIDER_SUPPORT["opencode"], compaction=None),
+    )
     give_compaction_setting("goose")
     threshold = {"proactive_summarization_threshold": "{compact_reserve}"}
     give_compaction_setting("terminus-2", kwargs=threshold)
