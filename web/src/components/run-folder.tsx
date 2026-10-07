@@ -34,12 +34,25 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Valid JSON text indented by two spaces: strings are decoded as `JSON.stringify`
- * shows them, and every other token (a number too large for a JS number) is kept as written. */
+/** Past this nesting or this length, indenting costs more than it helps: the text stays raw. */
+const MAX_JSON_DEPTH = 64;
+const MAX_INDENTED_CHARS = 8 * 1024 * 1024;
+
+/** Valid JSON text indented by two spaces: strings are decoded as `JSON.stringify` shows them,
+ * every other token is kept as written. Throws a RangeError past either limit above. */
 function indentJson(text: string): string {
   const out: string[] = [];
   let depth = 0;
+  let size = 0;
+  /** Appends *parts* to the result, refusing one that outgrows the length limit. */
+  const emit = (...parts: string[]) => {
+    for (const part of parts) size += part.length;
+    if (size > MAX_INDENTED_CHARS) throw new RangeError("indented JSON is too long");
+    out.push(...parts);
+  };
+  /** A line break indented to the current depth. */
   const line = () => `\n${"  ".repeat(depth)}`;
+  /** The index of the first character at or after *from* that is not white space. */
   const skipSpace = (from: number) => {
     let at = from;
     while (/\s/.test(text[at] ?? "")) at += 1;
@@ -50,26 +63,27 @@ function indentJson(text: string): string {
     if (char === '"') {
       let end = at + 1;
       while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-      out.push(JSON.stringify(JSON.parse(text.slice(at, end + 1))));
+      emit(JSON.stringify(JSON.parse(text.slice(at, end + 1))));
       at = end;
     } else if (char === "{" || char === "[") {
       const next = skipSpace(at + 1);
       if (text[next] === "}" || text[next] === "]") {
-        out.push(char, text[next]);
+        emit(char, text[next]);
         at = next;
       } else {
         depth += 1;
-        out.push(char, line());
+        if (depth > MAX_JSON_DEPTH) throw new RangeError("JSON is nested too deeply");
+        emit(char, line());
       }
     } else if (char === "}" || char === "]") {
       depth -= 1;
-      out.push(line(), char);
+      emit(line(), char);
     } else if (char === ",") {
-      out.push(char, line());
+      emit(char, line());
     } else if (char === ":") {
-      out.push(": ");
+      emit(": ");
     } else {
-      out.push(char);
+      emit(char);
     }
   }
   return out.join("");

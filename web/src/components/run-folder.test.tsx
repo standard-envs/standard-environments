@@ -115,6 +115,17 @@ it("indents JSON without changing a number it cannot hold", () => {
   );
 });
 
+it("leaves JSON as written when indenting it would blow up", () => {
+  // Indentation grows with depth at every delimiter: 1,000 levels is millions of spaces.
+  const deep = `${"[".repeat(1_000)}1${"]".repeat(1_000)}`;
+  expect(readable(deep, "application/json", false)).toBe(deep);
+  // Within the depth limit, many short items on deep lines still outgrow the size limit.
+  const wide = `${"[".repeat(64)}${Array(100_000).fill("1").join(",")}${"]".repeat(64)}`;
+  expect(readable(wide, "application/json", false)).toBe(wide);
+  const fine = `${"[".repeat(64)}1${"]".repeat(64)}`;
+  expect(readable(fine, "application/json", false)).not.toBe(fine);
+});
+
 it("fetches one directory at a time, only when it is expanded", async () => {
   const user = userEvent.setup();
   const fetchSpy = renderFolder(folder);
