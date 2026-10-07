@@ -1363,6 +1363,35 @@ async def test_other_exceptions_keep_effective_error_even_with_reward(
     assert trial.exception_type == exception_type
 
 
+async def test_timeout_admission_reads_the_sanitised_reward_errors(session, users):
+    """A sidecar too deep to sanitise is an invalid error, so the timeout stays failed
+    instead of clearing its error beside an errored verifier row."""
+    from ge_api.services.results import _TrialEvidence
+
+    deep: dict = {}
+    for _ in range(200):
+        deep = {"nested": deep}
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.5})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    errors = {
+        "reward": {
+            "status": "errored",
+            "error": "superseded",
+            "kind": "aggregate",
+            "meta": deep,
+        }
+    }
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested", reward_errors=errors),
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
 @pytest.mark.parametrize(
     "reward_errors",
     [

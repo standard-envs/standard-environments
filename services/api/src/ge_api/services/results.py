@@ -1442,7 +1442,7 @@ async def ingest_trial_result(
     ) and graded_agent_timeout(
         scrubbed_trial,
         agent_record=evidence.agent_record,
-        reward_errors=evidence.reward_errors,
+        reward_errors=reward_errors,
     )
     attempt_failure = (
         (None if scored_timeout else classify_agent_record(evidence.agent_record))
