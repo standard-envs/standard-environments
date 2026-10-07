@@ -11,12 +11,12 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-09-28T22:00:00Z"
+timestamp: "2026-10-06T23:49:26Z"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
-  details: "OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
-  method: "OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
+  by: "claude/onboarding-docs"
+  at: "2026-10-06T23:49:26Z"
+  details: "Developer onboarding recovered from PR 604 (2026-10-06): the mode list gains Developer mode and calls the isolated block one for experiments, as the template now does; the authentication section names the two registered web ports. PR 604's shortening of this runbook to four sections was not taken. Earlier: OKF sweep (2026-10-02): The description, section 1 database paragraph, the mise task names, the Temporal endpoint note and the browser-check sentence now match the repo. The unsupported worker-refuses-without-secret-store clause is replaced by where the file and KMS vaults live. Review fix (2026-10-03): the port table names mise run dev, mise run web and mise run worker as three tasks."
+  method: "Developer onboarding recovered from PR 604 (2026-10-06): read the mode list and the authentication section against .env.local.example's three blocks, CONTRIBUTING.md and local-workos-setup.md (callbacks registered for ports 3000 and 3028). Sections 1 to 13 were not re-read. Earlier: OKF sweep (2026-10-02): Read the note's description, authentication, port, database, Temporal and port-squatter passages against .env.local.example, mise.toml, services/api/src/ge_api/settings.py, packages/ge-core/src/ge_core/adapters/factory.py and local_secrets.py, services/worker/src/ge_worker/main.py and the Settings secrets block in packages/ge-core/src/ge_core/config.py. Review fix (2026-10-03): read it against the dev, web and worker tasks in mise.toml. Earlier: Main VM layer 3 (2026-09-28): added the shared/isolated mode section, read against .env.local.example, mise.toml dev:db and Settings.local_temporal_is_loopback (test_config_factory D6 tests red then green). Earlier: Invite friends (2026-09-25): read against next.config.ts and src/next-config.test.ts (2 green). Earlier: Next.js configuration inspection and synthetic built-app auth regressions"
   status: pass
 ---
 
@@ -27,20 +27,23 @@ stack keeps running. Everything below was learned on ticket 164 (PR #210) on
 2026-09-02, where each gap in turn made the launcher look like a code
 regression when it was runtime wiring.
 
-## After the main VM cutover: shared or isolated mode
+## After the main VM cutover: developer, shared or isolated mode
 
 Production runs on the main VM ([runbook](main-vm.md)); a local stack is never
 production. `.env.local.example` has one block per mode, copied into the root `.env`:
 
+- **Developer** (new contributors): the same Cloud SQL database, GCS store and KMS vault,
+  signed in through WorkOS as yourself and reached through a developer identity the owner
+  provisions; [Contributing](../../CONTRIBUTING.md) is the setup guide.
 - **Shared** (the owner): production's Cloud SQL database, GCS store and KMS vault, with
   `GE_DEPLOYMENT_NAME=local-<user>`. Job rows are scoped by deployment, so the local
   dispatcher and sweeps touch only this machine's rows; every machine or worktree that
   runs a worker needs its own name.
-- **Isolated** (friends, and branches that add a migration): `mise run dev:db` creates
+- **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
   and migrates `ge_test_dev_<user>` on the local Postgres and prints its URL; storage
   is local and the vault is the file vault.
 
-Both modes use the local Temporal dev server (`mise run temporal`, `localhost:7233`).
+Every mode uses the local Temporal dev server (`mise run temporal`, `localhost:7233`).
 With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endpoint at
 startup (`Settings.local_temporal_is_loopback`), so a local stack can never start
 workflows in production's namespace.
@@ -57,8 +60,9 @@ The dev-header instructions below apply only to local development. With
 `GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
 and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
 the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
-[WorkOS foundation runbook](workos-auth-foundation.md) with an isolated database
-and explicit web/API origins. Its route, return-path and proxy checks run in Vitest
+[WorkOS foundation runbook](workos-auth-foundation.md) with explicit web/API origins;
+the staging application has callbacks registered for web ports 3000 and 3028 only
+([local setup](local-workos-setup.md)). Its route, return-path and proxy checks run in Vitest
 (Playwright was retired on 2026-09-10); a real
 WorkOS login and production run authorization remain separate release gates.
 

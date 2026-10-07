@@ -22,7 +22,9 @@ PROD_COMPOSE = ROOT / "infra" / "main-vm" / "compose.yaml"
 DEV_TEMPLATE = ROOT / ".env.local.example"
 
 
-def template_values(path: Path, start: str, end: str) -> dict[str, str]:
+def template_values(
+    path: Path, start: str, end: str, *, uncomment: bool = False
+) -> dict[str, str]:
     """Key/value lines between two section markers, as an operator copies them."""
     values: dict[str, str] = {}
     inside = False
@@ -32,7 +34,14 @@ def template_values(path: Path, start: str, end: str) -> dict[str, str]:
             continue
         if end in line:
             break
-        if not inside or not line.strip() or line.lstrip().startswith("#"):
+        if uncomment:
+            line = line.removeprefix("# ")
+        if (
+            not inside
+            or not line.strip()
+            or line.lstrip().startswith("#")
+            or "=" not in line
+        ):
             continue
         name, _, value = line.partition("=")
         values[name.strip()] = value.split(" #")[0].strip()
@@ -66,7 +75,9 @@ def prod_values() -> dict[str, str]:
 
 def dev_template() -> dict[str, str]:
     """The owner's shared-mode block of the laptop env template."""
-    return template_values(DEV_TEMPLATE, "--- Shared mode", "--- Isolated mode")
+    return template_values(
+        DEV_TEMPLATE, "--- Shared mode", "--- Isolated mode", uncomment=True
+    )
 
 
 def template_problems(
@@ -113,6 +124,23 @@ def test_production_serves_no_host_queue() -> None:
     # worker polling a host queue between the two changes.
     assert compose_values()["GE_WORKER_SERVES"] == row.prod_value
     assert "GE_WORKER_SERVES" not in prod_template()
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        row
+        for row in DEPLOYMENT_SWITCHES
+        if row.intent is SwitchIntent.REQUIRED and row.prod_value is not None
+    ],
+    ids=lambda row: row.env,
+)
+def test_contributor_template_sets_required_scalar_switches(
+    row: DeploymentSwitch,
+) -> None:
+    """Contributor trials retain the registry's non-secret required behavior."""
+    values = template_values(DEV_TEMPLATE, "--- Developer mode", "--- Shared mode")
+    assert values.get(row.env) == row.prod_value
 
 
 def test_a_switch_off_somewhere_says_why() -> None:

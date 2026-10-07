@@ -1,15 +1,15 @@
 ---
 type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
-description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
+description: "Configure and verify the WorkOS identity adapter and browser session boundary for hosted and local development."
 status: draft
-timestamp: "2026-10-03T09:31:01Z"
+timestamp: "2026-10-06T23:49:26Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "claude/self-hosted-reasoning"
-  at: "2026-10-06T20:36:46Z"
-  method: "Attestation only (self-hosted reasoning, 2026-10-06): searched the note for sampling and reasoning; it names neither. The body was not otherwise re-read. Earlier: Attestation only (launch spend limit, 2026-10-06): RunGroupLaunchRequest gains the optional max_spend_per_run_usd, run_groups stores it, and a launch's child and replacement jobs take it as their gateway budget; searched the body for budget, cap, limit, spend, per-run and launch request and read each hit against the diff: none describes a run's gateway budget or lists the launch request's fields. Earlier: Docs folded into okf (2026-10-03): attestation only: the statement the pointer followed was not re-read against code. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
-  details: "Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; runs-client.ts changed only in the type of a run's frozen model_sampling. Earlier: Attestation only (launch spend limit, 2026-10-06): one optional launch field and its stored column; no claim in this note moves. Earlier: Docs folded into okf (2026-10-03): removed the pointer to docs/testing/frontend-audit.md, deleted with the docs/ tree."
+  by: "claude/onboarding-docs"
+  at: "2026-10-06T23:49:26Z"
+  method: "Developer onboarding recovered from PR 604 (2026-10-06): read the scope, backend and web configuration, onboarding and review sections against CONTRIBUTING.md, .env.local.example, scripts/setup_local_workos.py, local-workos-setup.md (registered localhost ports 3000 and 3028) and a 200 from the hosted sign-in page on 2026-10-06. The 2026-10-01 dashboard change and owner sign-in are the dated record PR 604 wrote; they were not repeated. Sections after Review were not re-read. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): searched the note for sampling and reasoning; it names neither. The body was not otherwise re-read. Earlier: Attestation only (launch spend limit, 2026-10-06): RunGroupLaunchRequest gains the optional max_spend_per_run_usd, run_groups stores it, and a launch's child and replacement jobs take it as their gateway budget; searched the body for budget, cap, limit, spend, per-run and launch request and read each hit against the diff: none describes a run's gateway budget or lists the launch request's fields. Earlier: Docs folded into okf (2026-10-03): attestation only: the statement the pointer followed was not re-read against code. Checked that ge-okf validate under the ge-graph strict profile passes with docs/ deleted (82 files, 0 errors, 0 warnings). Earlier: U9 (2026-10-02): searched the body for the batch bucket, batch_cas, sha256/, GE_CODE_STORE, wheels, tree location and configured_content_stores; hits only on unrelated ge-batch-vpc / image-family names; nothing this note decides changed. Earlier: OKF sweep (2026-10-02): Read the .env step and its variable table against .env.local.example and services/api/src/ge_api/settings.py. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; no auth step moves."
+  details: "Developer onboarding recovered from PR 604 (2026-10-06): the scope section describes the hosted invite-only app and key-free local PKCE sign-in in place of the 2026-09-05 branch status; the configuration sections name the shared staging client and the two env files; the collaborator section points at CONTRIBUTING.md and keeps the Dev grant and API key steps, with the env tables and start commands now in that guide. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): no note text changes; runs-client.ts changed only in the type of a run's frozen model_sampling. Earlier: Attestation only (launch spend limit, 2026-10-06): one optional launch field and its stored column; no claim in this note moves. Earlier: Docs folded into okf (2026-10-03): removed the pointer to docs/testing/frontend-audit.md, deleted with the docs/ tree."
   status: pass
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
@@ -54,19 +54,24 @@ supersedes: []
 
 ## Scope and current evidence
 
-This branch implements the backend identity seam and initial browser session/API
-bridge. It is not a production BYOK release. The local setup acceptance record
-reports a successful real-provider sign-in for the owner's staging/local worktree.
-Each collaborator must still verify their own invited identity and provider credentials.
-Account lifecycle webhooks, stronger session revocation, owner migration, automation
-tokens, production vaulting and per-run upstream isolation remain later plan units.
+GE's hosted development app uses invite-only WorkOS sign-in. The existing
+application is in WorkOS staging. On 2026-10-01 its dashboard was updated to
+allow localhost callback and sign-out URLs on ports 3000 and 3028, preserving
+the hosted defaults and initiate-login URL. New-developer local
+setup uses the same client and shared database so identity mappings remain the
+same. Local contributor sign-in uses the installed AuthKit PKCE flow without
+a WorkOS administration API key; the owner retains invitation and administration
+authority. Follow [Contributing](../../CONTRIBUTING.md#4-configure-local-workos-sign-in).
 
-Local evidence on 2026-09-05: 67 focused Python tests pass, the web unit suite passed
-1,276 tests before the final added auth-session tests (those subsequently passed in
-focused runs), five built-app Playwright auth checks pass, Python type checking passed
-over 238 source files, and the OIDC-mode Next.js build passed. These unit commands use synthetic
-signing keys/sessions; the later bounded owner login is recorded in the
-[local setup runbook](local-workos-setup.md). No merge or deployment claimed.
+Live acceptance used the owner's staging/local worktree. On 2026-10-01 at
+localhost:3028, it resolved the existing shared GE
+identity through key-free PKCE with the existing Google-backed WorkOS session, loaded Settings and existing credential metadata,
+and returned sign-out to localhost:3028/auth/signed-out. API readiness reported
+database and object storage healthy. The client-specific issuer matched the
+deployed control plane; no trial or worker execution was tested. Each collaborator must still verify their own invited identity and provider credentials. The earlier 2026-09-05 foundation tests used synthetic signing keys
+and sessions; this later bounded owner login is also recorded in the
+[local setup runbook](local-workos-setup.md). Account
+lifecycle behavior is documented in [workos-identity-lifecycle](workos-identity-lifecycle.md).
 
 The backend accepts only RS256 access tokens against the explicitly configured
 issuer and the client-specific WorkOS signing-key endpoint. It requires subject,
@@ -83,12 +88,12 @@ review queue. Existing mapped accounts keep their current contributor standing.
 
 ## Backend configuration
 
-Set these in the isolated API and worker environments:
+Set these in the API and worker environments for the checkout:
 
 | Variable | Value |
 |---|---|
 | `GE_IDENTITY__BACKEND` | `oidc` |
-| `GE_IDENTITY__WORKOS_CLIENT_ID` | The actual WorkOS test application's client ID |
+| `GE_IDENTITY__WORKOS_CLIENT_ID` | The same GE staging application client ID used by the hosted app |
 | `GE_IDENTITY__OIDC_ISSUER` | Exact hosted token issuer: `https://api.workos.com/user_management/<client-id>`; do not substitute the API base URL |
 | `GE_IDENTITY__OIDC_AUDIENCE` | Only when the application's verified token contract supplies an audience |
 | `GE_ENVIRONMENT_NAME` | The intended environment name; dev-header identity is rejected outside `local` |
@@ -112,7 +117,7 @@ the lifecycle integration lands; GE account suspension is checked from durable s
 
 ## WorkOS test application and web configuration
 
-Use the actual dashboard to create/select a test application. Configure a callback
+Use the existing GE staging application in the dashboard. Register an exact callback
 such as `http://localhost:3117/auth/callback` and a sign-out URI of
 `http://localhost:3117/auth/signed-out`. Configure the agreed login methods and session
 lifetime in WorkOS; hosting the login screen does not decide those product policies.
@@ -121,7 +126,9 @@ For this example, open the browser at `http://localhost:3117`, set
 to the callback above. Keep the browser, cookie, callback, sign-out and mutation
 origins on the same host; do not interchange `localhost` and `127.0.0.1`.
 
-Keep configuration in an ignored local environment file or deployment secret store:
+Keep backend configuration in the root `.env` and web configuration in
+`web/.env.local`, each mode 0600. Next.js does not load the root dotenv file
+automatically. Deployed configuration belongs in the deployment secret store:
 
 | Variable | Purpose |
 |---|---|
@@ -227,87 +234,24 @@ certified by these identity tests.
 
 ## Onboarding a collaborator (local dev server, OIDC)
 
-This is for a collaborator running their own copy of GE on their own machine --
-not a hosted deployment. They clone the repo, run the API and web dev servers
-locally with `GE_IDENTITY__BACKEND=oidc` against the shared dev database, and
-sign in through that local web app with their own WorkOS account.
-Use the [local setup runbook](local-workos-setup.md) for public PKCE with no
-administrative key and the same staging client-specific issuer as the hosted app.
+Follow [Contributing](../../CONTRIBUTING.md) for repository access, the
+`.env.local.example` developer block, GCP authentication, local WorkOS URLs and
+startup verification. That guide is the onboarding checklist; the sections above
+explain the authentication implementation.
 
-1. **Repo access.** The principal adds the collaborator's GitHub account to the
-   repository (it is private), and they clone it and install dependencies
-   (`uv sync`, `pnpm install` in `web/`) as for any other checkout.
+First sign-in creates a contributor with zero capabilities if the shared database
+does not already map that WorkOS subject. Hosted and local sign-in use the same
+staging client and database, so existing mappings are reused. The owner's
+`dev-admin` fixture data is not adopted automatically.
 
-2. **`.env` values from the principal.** The repo root holds `.env.local.example`
-   (a shared-mode and an isolated-mode block for the database, storage, vault and
-   Temporal; it carries no WorkOS values) and there is no `.env.example`, so
-   the principal sends the WorkOS values directly, never through a committed file. Two
-   separate processes read two separate files -- the API/CLI's `pydantic-settings`
-   reads `.env` at the **repo root**; the web dev server is a distinct Next.js
-   process and reads `web/.env.local` (Next never reads the repo-root `.env`):
+The application's initiate-login URL stays at the hosted `/auth/start`, which
+lets invitation links complete PKCE through the hosted app; a sign-in WorkOS starts
+anywhere else reaches `/auth/callback` without the `state` AuthKit checks and fails as
+`missing_auth_params`. After accepting an
+invitation, developers start local sign-in at their own web origin. Do not replace
+the shared initiate-login URL with one developer's localhost address.
 
-   **Repo-root `.env`** (API and `ge-ingest`):
-
-   | Variable | Value |
-   |---|---|
-   | `GE_API_DATABASE_URL` | The database connection string (`ApiSettings.database_url`, `services/api/src/ge_api/settings.py`); there is no default. With `GE_API_CLOUD_SQL_INSTANCE` set it names only the IAM user and database, and the app connects in-process |
-   | `GE_API_CLOUD_SQL_INSTANCE`, `GE_API_CLOUD_SQL_IMPERSONATE` | Shared mode only: the Cloud SQL instance (`project:region:name`) and the service account the gcloud login acts as there (`ApiSettings.cloud_sql_instance`, `cloud_sql_impersonate`); isolated mode points `GE_API_DATABASE_URL` at `ge_test_dev_<user>` instead |
-   | `GE_IDENTITY__BACKEND` | `oidc` |
-   | `GE_IDENTITY__WORKOS_CLIENT_ID` | The WorkOS test application's client ID |
-   | `GE_IDENTITY__OIDC_ISSUER` | `https://api.workos.com/user_management/<client-id>`, matching the hosted staging app |
-
-   **`web/.env.local`** (the Next.js dev server):
-
-   | Variable | Value |
-   |---|---|
-   | `GE_IDENTITY__BACKEND` | `oidc` (read separately here -- see step 3 on why both copies matter) |
-   | `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
-   | `WORKOS_API_KEY` | Empty for local public PKCE; administrative server keys stay owner-only |
-   | `WORKOS_COOKIE_PASSWORD` | Dedicated base64 or URL-safe random secret, at least 32 characters |
-   | `WORKOS_COOKIE_MAX_AGE` | `28800` seconds (eight hours), or a valid shorter helper-supported lifetime |
-   | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | `http://localhost:3000/auth/callback` |
-   | `GE_WEB_ORIGIN` | `http://localhost:3000` |
-   | `GE_API_INTERNAL_URL` | `http://127.0.0.1:8001` (the `mise run dev` port and helper default) |
-
-   The callback (`http://localhost:3000/auth/callback`) and sign-out
-   (`http://localhost:3000/auth/signed-out`) URIs must already be registered on
-   the WorkOS application in the dashboard, or the redirect fails closed. Its
-   initiate-login URL must be the app's `/auth/start`: a sign-in WorkOS starts (an
-   invite link) otherwise reaches `/auth/callback` without the `state` AuthKit checks,
-   and fails as `missing_auth_params`. Leave
-   `GE_ENVIRONMENT_NAME` at `local` -- dev-header identity, which this stack does
-   not use, is refused everywhere else, and nothing here requires changing it.
-
-3. **Start the API and web dev servers.** From the repo root, with the `.env`
-   values above in place:
-   ```
-   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload   # or: mise run dev
-   ```
-   and, in `web/`:
-   ```
-   pnpm dev
-   ```
-   Next's default port is 3000, matching `GE_WEB_ORIGIN` and the redirect URI
-   above; the API's CORS allowlist defaults to `http://localhost:3000`, so no
-   further configuration is needed for this pair.
-
-   `GE_IDENTITY__BACKEND=oidc` in `web/.env.local` is what makes the browser
-   route data calls through the authenticated `/api/ge` bridge instead of
-   talking to the API directly. `web/next.config.ts` reads it once at server
-   start and bakes it into the client bundle as `NEXT_PUBLIC_GE_AUTH_BACKEND`
-   (`web/src/lib/api-base.ts` branches on that baked-in value, not on
-   `GE_IDENTITY__BACKEND` itself, which the browser never sees); the same
-   `web/.env.local` value is also read directly, at request time, by
-   `web/src/lib/auth-config.ts`'s server-side route handlers. One variable,
-   set once in `web/.env.local`, covers both call sites -- nothing else to set.
-
-4. **First sign-in provisions a contributor.** The collaborator opens
-   `http://localhost:3000` and signs in with their own WorkOS account. First
-   login against the `oidc` backend creates a `users` row and an `identities`
-   mapping automatically, with role `contributor` and zero capabilities (SPEC 7,
-   ticket 401). No operator action is needed for this step.
-
-5. **The principal grants Dev.** The owner opens Settings → People and chooses
+1. **The principal grants Dev.** The owner opens Settings → People and chooses
    Make dev on the friend's row, or runs:
    ```
    ge-ingest users set-role <user_id> dev
@@ -315,7 +259,7 @@ administrative key and the same staging client-specific issuer as the hosted app
    A dev has the owner's admin reach except platform spend, invitations and role
    changes (ADR-0010); `admin` stays the owner's own account.
    This fails loudly on an unknown or inactive `user_id` rather than creating
-   or reviving one -- the account must already exist from step 4 -- and prints
+   or reviving one -- the account must already exist from first sign-in -- and prints
    the role before and after the change. It also refuses a `user_id` whose
    WorkOS identity has since been deleted and reconciled into a tombstone: the
    `users` row's `is_active` flag is untouched by that reconciliation, so the
@@ -324,7 +268,7 @@ administrative key and the same staging client-specific issuer as the hosted app
    `contributors` row (qualifying status) if first login never provisioned
    one, mirroring what a fresh sign-in does.
 
-6. **Optional: issue a durable API key** for CLI or CI use under the same
+2. **Optional: issue a durable API key** for CLI or CI use under the same
    identity (refused with the same "inactive"/deleted-identity checks as
    `set-role`, and refused entirely unless `GE_IDENTITY__BACKEND=oidc` --
    the API never accepts a key issued under `dev_header`):
@@ -359,8 +303,8 @@ administrative key and the same staging client-specific issuer as the hosted app
 Author review found and corrected a server-render cookie-write failure in the SDK's
 automatic login redirect. The built-app regression test now owns that behavior.
 Identity mapping serializes first-login creation but avoids locking every returning
-request; grants and active state are always loaded from GE. No independent review,
-real WorkOS login or production deployment is claimed by this runbook.
+request; grants and active state are always loaded from GE. The checks above are
+source/test evidence; they do not certify a developer's local WorkOS configuration.
 
 ## Per-task source builds (GE-265)
 
