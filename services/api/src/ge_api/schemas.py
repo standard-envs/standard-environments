@@ -1127,7 +1127,8 @@ class RunGroupOperatorRetryRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
     max_replacements: int = Field(ge=1, le=256)
-    spend_ceiling_usd: RetrySpendCeiling
+    #: `rerun` runs the agent again; `regrade` grades the retained agent output again.
+    action: Literal["rerun", "regrade"] = "rerun"
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1149,13 +1150,6 @@ class RunGroupOperatorRetryRequest(BaseModel):
             raise ValueError("reason_codes must be unique")
         return value
 
-    @field_validator("spend_ceiling_usd")
-    @classmethod
-    def spend_is_finite(cls, value: Decimal) -> Decimal:
-        if not value.is_finite():
-            raise ValueError("spend_ceiling_usd must be finite")
-        return value
-
 
 class RunGroupOperatorRetryRead(BaseModel):
     group_id: UUID
@@ -1166,6 +1160,8 @@ class RunGroupOperatorRetryRead(BaseModel):
     replacement_job_ids: list[UUID]
     #: 458: refusal reason to slot count, so a retry that created nothing says why.
     skipped_reasons: dict[str, int] = Field(default_factory=dict)
+    #: Each refusal's own text to its slot count, for the owner who pressed retry.
+    skipped_details: dict[str, int] = Field(default_factory=dict)
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
@@ -1175,8 +1171,10 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     unavailable_count: int = Field(ge=0)
     #: 445: failed runs whose finished result can be read again at no cost.
     recoverable_count: int = Field(default=0, ge=0)
-    #: 458: the estimated cost of replacing every retryable slot, the ceiling it needs.
+    #: 458: the estimated cost of replacing every retryable slot.
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
+    #: The retryable runs a regrade would grade again without running the agent.
+    regradable_count: int = Field(default=0, ge=0)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:

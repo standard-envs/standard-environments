@@ -20,6 +20,7 @@ import {
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
+  type RunGroupOperatorRetryResult,
 } from "@/data/run-groups-client";
 
 function targetHarnessLabel(target: RunGroup["targets"][number]): string {
@@ -190,9 +191,8 @@ function GroupRow({
 }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  // 458: null until typed in, so the limit follows the retry-state's estimate.
-  const [typedRetrySpend, setRetrySpend] = useState<string | null>(null);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
+  const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -231,43 +231,57 @@ function GroupRow({
     },
   });
   const retryableCount = retryState.data?.retryableCount ?? 0;
+  const regradableCount = retryState.data?.regradableCount ?? 0;
+  // A rerun and a regrade both replace slots, so both refresh the same reads.
+  const refreshAfterRetry = () =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["run-group", devUserId, group.groupId],
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, sourceKey(source)],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-group-lineage", devUserId, group.groupId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-group-retry-state", devUserId, group.groupId],
+      }),
+      queryClient.invalidateQueries({ queryKey: ["runs"] }),
+    ]);
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
-  const retrySpend = typedRetrySpend ?? retryEstimate;
   const retry = useMutation({
     mutationFn: () => {
       if (retryableCount === 0) {
         throw new Error("No retryable failed runs remain.");
       }
-      // A kept intent is for a resend of the same request, so a new limit is a new one.
-      if (retryIntent.current?.spendCeilingUsd !== retrySpend) {
-        retryIntent.current = null;
-      }
+      // A kept intent is for a resend of the same request after a lost response.
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
         maxReplacements: 256,
-        spendCeilingUsd: retrySpend,
       });
       return retryRunGroupFailures(group.groupId, intent);
     },
     onSuccess: async () => {
       retryIntent.current = null;
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-group-lineage", devUserId, group.groupId],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-group-retry-state", devUserId, group.groupId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["runs"] }),
-      ]);
+      await refreshAfterRetry();
+    },
+  });
+  const regrade = useMutation({
+    mutationFn: () => {
+      const intent = (regradeIntent.current ??= {
+        idempotencyKey: crypto.randomUUID(),
+        reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
+        maxReplacements: 256,
+        action: "regrade",
+      });
+      return retryRunGroupFailures(group.groupId, intent);
+    },
+    onSuccess: async () => {
+      regradeIntent.current = null;
+      await refreshAfterRetry();
     },
   });
   const recoverableCount = retryState.data?.recoverableCount ?? 0;
@@ -430,6 +444,8 @@ function GroupRow({
                   </p>
                 ) : cohort.data === undefined ? (
                   <p className="mt-1">loading cohort…</p>
+                ) : "ineligibleReason" in cohort.data ? (
+                  <p className="mt-1">{cohort.data.ineligibleReason}</p>
                 ) : (
                   <>
                     <p className="mt-1 text-muted">
@@ -556,24 +572,9 @@ function GroupRow({
             ) : null}
             {retryableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
-                <label className="grid gap-1">
-                  Retry spend limit (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    max="999999999999.99999999"
-                    step="0.00000001"
-                    value={retrySpend}
-                    onChange={(event) => {
-                      setRetrySpend(event.target.value);
-                      retryIntent.current = null;
-                    }}
-                    className="input w-24"
-                  />
-                </label>
                 <button
                   type="button"
-                  disabled={retry.isPending || !isValidRetrySpend(retrySpend)}
+                  disabled={retry.isPending}
                   onClick={() => retry.mutate()}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
@@ -584,19 +585,31 @@ function GroupRow({
                 </span>
               </div>
             ) : null}
-            {retry.data ? (
-              <span
-                role={retry.data.createdCount === 0 ? "alert" : "status"}
-                className={retry.data.createdCount === 0 ? "text-err" : "text-ok"}
-              >
-                {retry.data.affectedCount} affected · {retry.data.createdCount} created · {retry.data.skippedCount} skipped
-                {skippedReasonText(retry.data.skippedReasons)}
-                {retry.data.replayed ? " · idempotent replay" : ""}
-              </span>
-            ) : null}
+            {retry.data ? <OperatorRetryResult result={retry.data} /> : null}
             {retry.error ? (
               <span role="alert" className="text-err">
                 {retry.error.message}
+              </span>
+            ) : null}
+            {regradableCount > 0 ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <button
+                  type="button"
+                  disabled={regrade.isPending}
+                  onClick={() => regrade.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {regrade.isPending ? "Regrading…" : "Regrade"}
+                </button>
+                <span className="text-muted">
+                  {regradableCount} failed at grading; grades them again without running the agent
+                </span>
+              </div>
+            ) : null}
+            {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}
+            {regrade.error ? (
+              <span role="alert" className="text-err">
+                {regrade.error.message}
               </span>
             ) : null}
           </div>
@@ -850,15 +863,32 @@ function GroupRow({
   );
 }
 
+/** One operator retry's counts, with each refusal in its own words under them. */
+function OperatorRetryResult({ result }: { result: RunGroupOperatorRetryResult }) {
+  return (
+    <span
+      role={result.createdCount === 0 ? "alert" : "status"}
+      className={result.createdCount === 0 ? "text-err" : "text-ok"}
+    >
+      {result.affectedCount} affected · {result.createdCount} created · {result.skippedCount} skipped
+      {skippedReasonText(result.skippedReasons)}
+      {result.replayed ? " · idempotent replay" : ""}
+      {Object.entries(result.skippedDetails).map(([detail, count]) => (
+        <span key={detail} className="block break-words">
+          {count} × {detail}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** 458: API refusal codes in words; an unlisted reason shows as the API wrote it. */
 const SKIPPED_REASON_LABELS: Readonly<Record<string, string>> = {
-  spend_ceiling_exceeded: "over the spend limit",
   retry_count_exhausted: "out of retries",
   schedule_window_exceeded: "past the retry window",
   replacement_limit: "over the replacement limit",
-  retained_trials: "already hold a result",
   credential_unavailable: "credential unavailable",
-  refused: "refused by the platform (see the API log)",
+  refused: "refused by the platform",
 };
 
 function skippedReasonText(reasons: Readonly<Record<string, number>>): string {
@@ -878,14 +908,6 @@ function roundUpToCents(usd: string): string {
   if (cents === BigInt(0)) return "0";
   const text = cents.toString().padStart(3, "0");
   return `${text.slice(0, -2)}.${text.slice(-2)}`;
-}
-
-function isValidRetrySpend(value: string): boolean {
-  const match = /^(\d+)(?:\.(\d*))?$/.exec(value);
-  if (!match) return false;
-  const wholeDigits = (match[1] ?? "").replace(/^0+/, "").length;
-  const fractionalDigits = (match[2] ?? "").length;
-  return wholeDigits <= 12 && fractionalDigits <= 8;
 }
 
 function formatElapsed(seconds: number): string {

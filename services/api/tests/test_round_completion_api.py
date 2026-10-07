@@ -634,7 +634,6 @@ async def test_completion_counts_a_running_retry_as_in_flight(
             "idempotency_key": "complete-round-retry",
             "reason_codes": ["platform_failure"],
             "max_replacements": 1,
-            "spend_ceiling_usd": "100.00",
         },
         headers=as_user(OTHER),
     )
@@ -937,7 +936,6 @@ async def test_completion_carries_the_limit_when_a_retry_produced_the_round(
             "idempotency_key": "retried-round-source-retry",
             "reason_codes": ["platform_failure"],
             "max_replacements": 1,
-            "spend_ceiling_usd": "100.00",
         },
         headers=as_user(USER),
     )

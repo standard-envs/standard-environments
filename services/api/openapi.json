@@ -11853,6 +11853,13 @@
             "title": "Skipped Count",
             "type": "integer"
           },
+          "skipped_details": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped Details",
+            "type": "object"
+          },
           "skipped_reasons": {
             "additionalProperties": {
               "type": "integer"
@@ -11876,6 +11883,15 @@
         "additionalProperties": false,
         "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
         "properties": {
+          "action": {
+            "default": "rerun",
+            "enum": [
+              "rerun",
+              "regrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
           "idempotency_key": {
             "maxLength": 200,
             "minLength": 1,
@@ -11902,25 +11918,11 @@
               }
             ],
             "title": "Reason Codes"
-          },
-          "spend_ceiling_usd": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
-                "type": "string"
-              }
-            ],
-            "title": "Spend Ceiling Usd"
           }
         },
         "required": [
           "idempotency_key",
-          "max_replacements",
-          "spend_ceiling_usd"
+          "max_replacements"
         ],
         "title": "RunGroupOperatorRetryRequest",
         "type": "object"
@@ -11941,6 +11943,12 @@
             "default": 0,
             "minimum": 0.0,
             "title": "Recoverable Count",
+            "type": "integer"
+          },
+          "regradable_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Regradable Count",
             "type": "integer"
           },
           "retryable_count": {
