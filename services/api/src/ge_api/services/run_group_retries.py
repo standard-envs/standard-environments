@@ -1395,10 +1395,11 @@ async def _create_run_group_attempt_replacement(
         else _operator_retry_classification(source)
     )
     source_attempt_number = current.attempt_number
-    if (
-        operator_request_id is not None
-        and regrade is None
-        and _is_grading_replacement(source.harbor_job_config)
+    cas_regrade = _is_grading_replacement(source.harbor_job_config)
+    # A Docker regrade keeps its agents and names a trial, so no rerun may clone it.
+    local_regrade = source.retry_of_trial_id is not None and not cas_regrade
+    if regrade is None and (
+        local_regrade or (operator_request_id is not None and cas_regrade)
     ):
         # An operator's retry reruns the agent; a grading-only job has none to clone.
         source, source_attempt_number = await _agent_run_source(session, slot, source)
@@ -1631,11 +1632,8 @@ async def retry_run_group_failures(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
 ) -> OperatorRetryResult:
-    """Replace selected failed current slots under fresh operator authority; with
-    *regrade*, grade their retained agent output again instead of rerunning.
-
-    182: a replay must check the idempotency record before recomputing an
-    omitted `reason_codes` against changed state (Macroscope PR 244)."""
+    """Replace selected failed current slots under operator authority, or grade their
+    retained output again with *regrade*; a replay answers from the stored request."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (

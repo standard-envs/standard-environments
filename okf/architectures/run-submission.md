@@ -464,8 +464,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   eligibility, task digest, missing agent result, retained evidence), so every lane that
   regrade serves is served here; a Batch run that kept only its output ref takes
   `_build_frozen_grading_replacement`. Either job becomes the slot's next execution, so
-  the group's child is the regrade job. A refusal skips that run and is returned in
-  `skipped_details`. The request digest names the action only for a regrade, so one key
+  the group's child is the regrade job. When a regrade job fails, a rerun clones the
+  run that executed the agent, never the regrade job (`_agent_run_source`). A refusal
+  skips that run and is returned in `skipped_details`. The request digest names the action only for a regrade, so one key
   cannot stand for both and a rerun's stored keys still replay. Whoever may retry the
   group may regrade it: the regrade job is queued for the run's owner, as a rerun is.
 - **A retry says why it skipped a run** (ticket 458, run group `8f46380b`, 2026-09-21: a

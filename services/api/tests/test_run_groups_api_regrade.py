@@ -16,10 +16,13 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.run_group_retries import _operator_retry_request_digest
+from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_core.retry_policy import SystemErrorKind
 
 
 @pytest.fixture
@@ -284,3 +287,75 @@ async def test_one_key_cannot_stand_for_a_rerun_and_a_regrade(
     assert "another retry intent" in same_key.json()["detail"]
     assert other_key.status_code == 409, other_key.text
     assert "retry reason codes" in other_key.json()["detail"]
+
+
+async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """A Docker regrade job keeps its agents and names a trial; when it fails, Retry
+    failed clones the run that executed the agent, not the regrade job."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-then-retry", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+    regraded = await _regrade(client, group_id, "regrade-then-retry-1")
+    regrade = await session.get(
+        JobSubmission, UUID(regraded.json()["replacement_job_ids"][0])
+    )
+    _fail(regrade, stage="grader", reason="grader_transport")
+    await session.flush()
+
+    rerun = await _regrade(client, group_id, "regrade-then-retry-2", action="rerun")
+
+    assert rerun.status_code == 202, rerun.text
+    assert rerun.json()["created_count"] == 1, rerun.text
+    replacement = await session.get(
+        JobSubmission, UUID(rerun.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id is None
+    assert replacement.harbor_job_config["agents"]
+    assert not replacement.harbor_job_config.get("source_jobs")
+
+
+async def test_a_resent_regrade_key_replays_and_queues_nothing_more(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """The same regrade request sent twice is one regrade: the second is a replay."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-replay", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    first = await _regrade(client, group_id, "regrade-replay-1")
+    second = await _regrade(client, group_id, "regrade-replay-1")
+
+    assert first.json()["created_count"] == 1, first.text
+    assert second.status_code == 202, second.text
+    assert second.json()["replayed"] is True
+    assert second.json()["replacement_job_ids"] == first.json()["replacement_job_ids"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 2
+    )
+
+
+def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
+    """A rerun's digest predates `action` and must not change; a regrade's differs."""
+    group_id = uuid4()
+    reasons = (SystemErrorKind.RATE_LIMIT,)
+    rerun = _operator_retry_request_digest(
+        group_id=group_id, reason_codes=reasons, max_replacements=8, regrade=False
+    )
+    assert rerun == canonical_run_group_digest(
+        {
+            "group_id": str(group_id),
+            "reason_codes": [SystemErrorKind.RATE_LIMIT.value],
+            "max_replacements": 8,
+        }
+    )
+    assert rerun != _operator_retry_request_digest(
+        group_id=group_id, reason_codes=reasons, max_replacements=8, regrade=True
+    )
