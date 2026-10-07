@@ -247,6 +247,10 @@ def _score_map(fields: ScoreMapFields) -> Converter:
             raise InvalidVerifierDetails(f"{fields.scores!r} holds too many scores")
         total = _finite(document.get(fields.score), fields.score)
         reasoning = named(document, fields.reasoning)
+        # The note is copied to every criterion and ingest scrubs each copy in full,
+        # so the copies together may not outgrow the cap on the file itself.
+        if reasoning and len(reasoning) * len(scores) > MAX_DETAILS_BYTES:
+            raise InvalidVerifierDetails(f"{fields.reasoning!r} is too long to copy")
         criteria: list[dict[str, Any]] = []
         for name, value in scores.items():
             # The name is the criterion's stored id, so it is refused, not cut.

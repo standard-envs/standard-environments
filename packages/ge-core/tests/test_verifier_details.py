@@ -12,6 +12,7 @@ import pytest
 
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.verifier_details import (
+    MAX_DETAILS_BYTES,
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
     VerifierDetailFormat,
@@ -535,3 +536,28 @@ def test_a_criterion_id_no_store_can_hold_is_refused_as_invalid_details(
         parse_reward_details(details)
     with pytest.raises(InvalidRewardDetails):
         parse_reward_details({json.loads(f'"{name}"'): details["reward"]})
+
+
+def test_a_score_maps_note_is_bounded_across_the_criteria_it_is_copied_to(
+    tmp_path: Path,
+) -> None:
+    """The one note lands on every criterion and ingest scrubs each copy in full, so
+    the copies together may not outgrow the cap on the file itself."""
+    scores = {f"c{n}": 1.0 for n in range(200)}
+    fits = MAX_DETAILS_BYTES // len(scores)
+    kept = _trial(
+        tmp_path / "kept",
+        "grading_details.json",
+        {"score": 1.0, "notes": "n" * fits, "breakdown": scores},
+    )
+    refused = _trial(
+        tmp_path / "refused",
+        "grading_details.json",
+        {"score": 1.0, "notes": "n" * (fits + 1), "breakdown": scores},
+    )
+
+    details = collect_verifier_details(kept, task_dir=None)
+
+    assert len(details["reward"]["criteria"]) == 200
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(refused, task_dir=None)
