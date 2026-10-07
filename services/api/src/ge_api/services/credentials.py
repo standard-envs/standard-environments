@@ -192,6 +192,10 @@ async def validate_credential_material(
 ) -> None:
     """Require a positive live verdict where registration mandates a probe:
     every gateway-only key lists its row's live catalog first (460)."""
+    # Reviewed (PR 763): the save route looks up duplicates before taking the
+    # per-user probe slot for every probed provider; that order predates compute
+    # credentials and only a signed-in user flooding their own saves reaches it.
+    # Reordering admission or rate-limiting saves is the owner's decision.
     compute_kinds = compute_credential_kinds(provider)
     if compute_kinds:
         # A kind outside the row is left to registration's own shape refusal.
