@@ -126,8 +126,8 @@ export interface StudioLoadFormProps {
     endpointId: string,
     gatewayAlias: string,
   ) => Promise<StudioLoadStatus | undefined>;
-  /** Called once the poll (or the load call itself) reaches `loaded`, gives
-   *  up after retries, or reports `idle` -- every point a re-check helps. */
+  /** Reconcile cached model identity after terminal load outcomes, lost tracking,
+   *  or exhausted progress retries. */
   readonly onLoaded: () => void | Promise<void>;
   /** Mirrors whether a load is in flight, so a launch gate can refuse mid-reload. */
   readonly onActiveChange?: (active: boolean) => void;
@@ -241,10 +241,11 @@ export function StudioLoadForm({
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
 
+  /** Track a load and reconcile terminal model identity changes. */
   function schedulePoll(token: number) {
     pollTimerRef.current = setTimeout(() => {
       onLoadProgress(endpointId, model.gatewayAlias)
-        .then((next) => {
+        .then(async (next) => {
           if (pollTokenRef.current !== token) return;
           if (!next) {
             stopPolling();
@@ -255,14 +256,15 @@ export function StudioLoadForm({
           setStatus(next);
           if (next.state === "loaded") {
             stopPolling();
-            onLoaded();
+            await onLoaded();
           } else if (next.state === "failed") {
             stopPolling();
+            await onLoaded();
           } else if (next.state === "idle") {
             // The API no longer tracks this job; polling it forever would
             // never resolve, so a re-check is the only way forward.
             stopPolling();
-            onLoaded();
+            await onLoaded();
           } else {
             schedulePoll(token);
           }
@@ -294,6 +296,7 @@ export function StudioLoadForm({
     schedulePoll(pollTokenRef.current);
   }
 
+  /** Submit the standalone editor and reconcile successful or failed terminal loads. */
   async function handleLoad() {
     const request: StudioLoadRequest = {
       contextLength: contextValue,
@@ -318,7 +321,7 @@ export function StudioLoadForm({
       }
       setStatus(initial);
       if (initial.state === "loading") startPolling();
-      else if (initial.state === "loaded") onLoaded();
+      else if (initial.state === "loaded" || initial.state === "failed") await onLoaded();
     } catch (error) {
       if (pollTokenRef.current !== token) return;
       setStatus(
@@ -399,6 +402,7 @@ export function StudioLoadForm({
         }
       }
       if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+      if (next?.state === "failed") await onLoaded();
       if (next?.state !== "loaded") throw new Error(next?.error ?? "Model settings could not be verified. Try saving again.");
       setStatus(next);
       await onLoaded();

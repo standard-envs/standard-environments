@@ -27,6 +27,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     BaseModel,
     ConfigDict,
@@ -2216,7 +2217,16 @@ class EndpointUpdate(BaseModel):
         return self
 
 
-_StudioLoadSetting = Annotated[str, StringConstraints(max_length=200)]
+def _no_nul(value: str) -> str:
+    """Refuse NUL, which Postgres cannot store, before a request is persisted."""
+    if "\x00" in value:
+        raise ValueError("Studio load settings cannot contain NUL")
+    return value
+
+
+_StudioLoadSetting = Annotated[
+    str, StringConstraints(max_length=200), AfterValidator(_no_nul)
+]
 
 
 class StudioLoadRequest(BaseModel):
@@ -2240,6 +2250,8 @@ class StudioLoadRequest(BaseModel):
             raise ValueError(
                 "each llama_extra_args entry must be 200 characters or fewer"
             )
+        for item in value:
+            _no_nul(item)
         return value
 
     @model_validator(mode="after")

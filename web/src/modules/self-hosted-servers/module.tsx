@@ -351,6 +351,7 @@ function EndpointRow({
             variant="danger"
             size="sm"
             onClick={onRevoke}
+            title="Revokes this server and clears its saved model load settings; run history is retained."
             disabled={busy.has(`revoke:${endpoint.id}`)}
           >
             Revoke

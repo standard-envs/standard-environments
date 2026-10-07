@@ -786,3 +786,13 @@ through the initiating job's stable model identity. Saved JSON argument arrays a
 validated and restored as tuples before adapter replay. The four freeform load
 settings allow at most 200 characters each, and the persisted request allows at
 most 32 KiB of serialized JSON.
+
+Saved Studio requests occupy at most 512 model rows per endpoint and 8,192 per
+owner, derived from the catalog and live-endpoint limits. Counts include hidden,
+disappeared and historical revoked rows. Replacing an existing request remains
+allowed; a new request over either quota is refused before changing preferences,
+reserving the endpoint or starting network work. The admission transaction lock
+serializes competing saves across endpoints. Failed loads keep saved intent.
+Explicit server Revoke clears only requested load preferences after revoke succeeds,
+releasing this budget while retaining observed model facts and frozen run history.
+Failed revocation preserves preferences; catalog disappearance never clears them.

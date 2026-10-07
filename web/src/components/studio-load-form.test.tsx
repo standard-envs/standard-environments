@@ -585,6 +585,22 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([false, true])("reconciles a failed standalone load (polled: %s) and retains edits", async (polled) => {
+    vi.useFakeTimers();
+    const failed = {...idleStatus("failed"), error: "requested Q8_0, actual Q4_K_M"};
+    const onLoaded = vi.fn();
+    const onLoad = vi.fn().mockResolvedValue(polled ? idleStatus("loading") : failed);
+    render(<StudioLoadForm endpointId={ENDPOINT_ID} model={model()}
+      onLoad={onLoad} onUnload={vi.fn()} onLoadProgress={vi.fn().mockResolvedValue(failed)}
+      onLoaded={onLoaded} />);
+    fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
+    fireEvent.click(screen.getByRole("button", {name: /^load$/i}));
+    await vi.advanceTimersByTimeAsync(polled ? 2000 : 0);
+    expect(onLoaded).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("GGUF variant")).toHaveValue("Q8_0");
+    expect(screen.getByText(failed.error)).toBeVisible();
+  });
+
   it("gives up after four consecutive progress failures and re-checks via onLoaded", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));

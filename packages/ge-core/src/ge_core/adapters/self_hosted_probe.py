@@ -17,6 +17,7 @@ from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
+    "MAX_MODELS",
     "KIND_PROBES",
     "EndpointTransport",
     "HttpResponse",
@@ -32,7 +33,7 @@ __all__ = [
 
 _MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT = 10.0
-_MAX_MODELS = 512
+MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
 _GGUF_QUANTIZATION = re.compile(
@@ -192,7 +193,7 @@ def _model_ids_unique(models: list[ProbedModel]) -> tuple[ProbedModel, ...]:
     if len(ids) != len(set(ids)):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.model_id)
-    return tuple(models[:_MAX_MODELS])
+    return tuple(models[:MAX_MODELS])
 
 
 def _clean_id(value: object) -> str | None:

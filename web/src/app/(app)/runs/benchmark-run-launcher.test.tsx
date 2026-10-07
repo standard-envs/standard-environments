@@ -2082,7 +2082,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(certify).not.toHaveBeenCalled();
   });
 
-  it("rebinds a judge variant alias and holds the obsolete launch request", async () => {
+  it.each(["loaded", "failed"] as const)("rebinds a judge variant alias after %s settlement and holds the obsolete launch request", async (outcome) => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
@@ -2110,13 +2110,15 @@ describe("BenchmarkRunLauncher", () => {
       const original = await api.fetchEndpoints();
       vi.mocked(api.fetchEndpoints).mockResolvedValue(original.map((endpoint) => ({...endpoint,
         models: endpoint.models.map((model) => ({...model, gatewayAlias: updatedAlias,
-          contextLength: 128000, loadOptions: {...model.loadOptions!, contextLength: 128000},
+          contextLength: 128000, loadOptions: {...model.loadOptions!, contextLength: 128000,
+            requested: {contextLength: 128000, lanes: 1, ggufVariant: "Q8_0", cacheTypeKv: null,
+              speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: []}},
           harborModelName: `openai/${updatedAlias}`}))})));
       vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
         id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
         credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
       }]);
-      return {state: "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
+      return {state: original[0]!.models[0]!.gatewayAlias === alias ? outcome : "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
     const user = userEvent.setup();
@@ -2124,12 +2126,15 @@ describe("BenchmarkRunLauncher", () => {
     await user.selectOptions(screen.getByRole("combobox", {name: "judge"}), "self-hosted");
     await user.selectOptions(screen.getByRole("combobox", {name: /^judge model/}), alias);
     fireEvent.change(screen.getByLabelText("Context length"), {target: {value: "128000"}});
+    fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
     await user.click(screen.getByRole("button", {name: "Launch run group"}));
     await waitFor(() => expect(load).toHaveBeenCalledWith(expect.any(String), alias,
       expect.objectContaining({contextLength: 128000})));
     expect(submit).not.toHaveBeenCalled();
     expect(screen.getByRole("combobox", {name: /^judge model/})).toHaveValue(updatedAlias);
-    expect(screen.getByText(/Model variant updated/)).toBeVisible();
+    expect(screen.getByText(outcome === "loaded" ? /Model variant updated/ : /Model settings were not applied/)).toBeVisible();
+    expect(screen.getByLabelText("GGUF variant")).toHaveValue("Q8_0");
+    expect(screen.getByLabelText("Context length")).toHaveValue(128000);
     expect(await screen.findByRole("button", {name: "Retry launch"})).toBeEnabled();
     await user.click(screen.getByRole("button", {name: "Retry launch"}));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());

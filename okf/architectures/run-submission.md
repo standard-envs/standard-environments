@@ -865,16 +865,25 @@ After settings save, the launcher checks the Studio judge's fresh certification,
 including a judge that shares its target's editor. Invalidated certification refuses
 submission and directs the user to Servers → Certify judge; launch never certifies
 automatically. Workbench has no Studio settings editor and uses saved preferences.
-All Studio jobs compare persisted context, lanes and explicit variant with live
-loaded facts during worker admission, including models already loaded.
+Studio jobs with saved requests compare context, lanes and explicit variant with a
+successful status observation no older than 30 seconds. Failed or unreachable
+refreshes invalidate that evidence and leave the job waiting; stored database facts
+alone do not prove the request was applied. The existing 30-second successful
+observation window remains: a change made directly in Studio inside that window
+may be detected on the next refresh, not on every admission. Models without saved
+requests retain the existing best-effort lane refresh. A completed worker or API
+load that changes stored facts invalidates an older observation; admission waits
+for the next status refresh instead of failing against the superseded settings.
 
 Loads reserve `model_endpoints.studio_load_expires_at` under the worker admission
 transaction lock. Existing trials drain while new admissions wait; completion clears
 the reservation and a crashed process's reservation expires. Requested settings stay
 separate from observed facts. The route freezes entry and judge context independently
 after apply; retries preserve both windows and admission rejects known-window drift.
-A variant rename updates the selection and requires launch retry so a request
-prepared with the old alias cannot be submitted.
+A variant rename updates the selection after successful or failed load verification
+and requires launch retry so a request prepared with the old alias cannot be
+submitted. Failed verification preserves the saved requested settings in the
+rebound editor; applying or polling a standalone load also reconciles failures.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 

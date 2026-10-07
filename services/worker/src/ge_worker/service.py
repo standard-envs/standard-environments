@@ -270,6 +270,7 @@ from ge_worker.schema_gate import (
 )
 from ge_worker.settings import WorkerSettings
 from ge_worker.studio_admission import (
+    StudioLaneObservation,
     StudioTickAdmission,
     reserve_lanes,
     studio_admission_for_tick,
@@ -614,7 +615,7 @@ class JobService:
         self._studio_wait_logged: dict[UUID, str] = {}
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
-        self._studio_lane_refresh_at: dict[UUID, float] = {}
+        self._studio_lane_refresh_at: dict[UUID, StudioLaneObservation] = {}
         #: 432: one registry liveness verdict per reference for 60s, so a slow
         #: registry is probed once rather than on every tick.
         self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
