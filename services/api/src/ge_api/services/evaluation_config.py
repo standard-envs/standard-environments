@@ -778,7 +778,7 @@ def evaluation_config(
     # it leaves the frozen values first, so they stay numbers whichever effort wins.
     frozen = dict(model_parameters or {})
     frozen_reasoning = _text(frozen.pop(REASONING, None))
-    # The load settings that define a round leave too, for a key of their own.
+    # The load settings that define a round move out too, into a key of their own.
     load_settings = {
         setting.name: frozen.pop(setting.name)
         for setting in LOAD_SETTINGS

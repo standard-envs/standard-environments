@@ -828,7 +828,7 @@ async def _hydrate_run_rows(
     ]
 
 
-#: What a job with no self-hosted route reads as: nothing frozen for a model.
+#: A job with no self-hosted route froze nothing for a model.
 _NO_ROUTE: tuple[None, None, None, None, None] = (None, None, None, None, None)
 
 type _FrozenModel = tuple[

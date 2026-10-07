@@ -222,8 +222,8 @@ def sampling_differences(
     frozen: Mapping[str, float | int | str] | None,
     current: Mapping[str, float | int | str] | None,
 ) -> list[tuple[SamplingField, float | int | str | None, float | int | str | None]]:
-    """Each field a run froze at another value than the model's now, with both; a run
-    from before an always-set field ran at its first choice, which is no difference."""
+    """Each field whose frozen value differs from the model's now, with both values. A
+    run frozen before an always-set field existed ran at its first choice: a match."""
     then, now = frozen or {}, current or {}
     differences = []
     for field in SAMPLING_FIELDS:

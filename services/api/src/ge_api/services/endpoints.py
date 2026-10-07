@@ -1694,7 +1694,7 @@ type FrozenValue = float | int | str | tuple[str, ...] | None
 
 @dataclass(frozen=True, slots=True)
 class FrozenDifference:
-    """One value a run froze for its model that the model would freeze otherwise now."""
+    """One value a run froze for its model that differs from the model's value now."""
 
     field: str
     label: str
