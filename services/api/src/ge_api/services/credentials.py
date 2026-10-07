@@ -438,6 +438,12 @@ def credential_health(
     )
 
 
+def _starts_machines(credential: UserCredential) -> bool:
+    """Whether this row is a compute credential, which no agent or judge role
+    may be given: `env_for` has no path for it."""
+    return bool(compute_credential_kinds(credential.provider))
+
+
 async def assert_usable_for_run(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
@@ -457,6 +463,11 @@ async def assert_usable_for_run(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
+    if _starts_machines(credential):
+        raise CredentialUnusable(
+            f"credential {credential.label!r} is a compute credential: it starts "
+            "a run's machines and cannot run an agent or judge"
+        )
     health = credential_health(credential)
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
@@ -1143,6 +1154,7 @@ async def select_credentials_for_job(
         credential
         for credential in await list_credentials(session, user_id=user_id)
         if credential_health(credential) in RUNNABLE_HEALTH
+        and not _starts_machines(credential)
     ]
     if not live:
         return selected
@@ -1216,9 +1228,10 @@ async def candidate_credentials_for_agent(
     """This user's stored credentials that could authenticate one agent; reuses
     `select_credentials_for_job`'s own requirement lookup (one registry)."""
     if agent in SPENDLESS_AGENTS:
-        return None, await list_credentials(
+        stored = await list_credentials(
             session, user_id=user_id, include_revoked=include_revoked
         )
+        return None, [c for c in stored if not _starts_machines(c)]
     requirement = credential_requirements_for_agents([agent])[0]
     if requirement is None:
         return None, []

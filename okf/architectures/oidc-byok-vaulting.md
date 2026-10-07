@@ -175,7 +175,11 @@ It is never delivered to an agent or judge: `env_for` raises
 `CredentialNotMaterialisable` for every compute provider and kind, the same
 refusal a gateway-only key gets, and `usable_kinds_for` reads the kinds from the
 row. Role selection matches a credential to a harness's provider, and no harness
-names a compute provider.
+names a compute provider. Two paths do not match by provider, and both exclude
+compute credentials (`_starts_machines` in `services/credentials.py`): the
+fallback that gives an agent that spends nothing (`nop`, `oracle`) the user's
+single credential, and a credential named by id, which is refused with "is a
+compute credential".
 
 The token is checked when it is saved and when its secret is replaced. The live
 probe registry builds one bearer read per row from its `identity_url`

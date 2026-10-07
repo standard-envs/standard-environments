@@ -2734,6 +2734,102 @@ async def test_a_spendless_agent_still_gets_the_single_credential(
     assert job.credential_for(CredentialRole.AGENT) is not None
 
 
+async def _store_compute_token(
+    client: httpx.AsyncClient, headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Store a Hugging Face token without calling Hugging Face; returns its id."""
+
+    async def accept(provider, kind, secret, store):
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface", kind="api_key", label=None, secret=FAKE_HF_TOKEN
+        ),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+async def test_a_compute_credential_is_not_a_candidate_for_the_spendless_fallback(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A token that starts machines must not make the judge's credential ambiguous."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    model = await client.post("/settings/credentials", json=_body(), headers=headers)
+    await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) == UUID(
+        model.json()["credential_id"]
+    )
+
+
+async def test_a_lone_compute_credential_is_never_selected_for_a_run(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) is None
+
+
+async def test_naming_a_compute_credential_for_a_run_is_refused(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    compute_id = await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["oracle"],
+            "credential_id": compute_id,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code in (409, 422), response.text
+    assert "compute credential" in response.json()["detail"]
+
+
 async def test_an_unknown_credential_id_is_a_404_not_a_500(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
