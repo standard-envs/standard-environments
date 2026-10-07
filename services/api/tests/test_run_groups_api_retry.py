@@ -77,7 +77,6 @@ async def test_operator_retry_conceals_another_principals_group(
             "idempotency_key": "operator-retry-private-other",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-lab"),
     )
@@ -111,7 +110,6 @@ async def test_operator_retry_selects_a_model_failure(client, session, users) ->
             # might be one that passes in 5 mins" -- a model failure is retryable.
             "reason_codes": ["platform_failure"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -164,7 +162,6 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
             "idempotency_key": "operator-retry-filter-sandbox",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -174,7 +171,6 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
             "idempotency_key": "operator-retry-filter-provider",
             "reason_codes": ["transient_provider_5xx"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -184,7 +180,6 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
             "idempotency_key": "operator-retry-filter-rate-limit",
             "reason_codes": ["rate_limit"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -256,7 +251,6 @@ async def test_concurrent_operator_retry_replay_returns_one_replacement_set(
             "idempotency_key": "operator-retry-race-1",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         }
         path = f"/run-groups/{created.json()['group_id']}/retry"
         async with (
@@ -422,7 +416,6 @@ async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
         json={
             "idempotency_key": "cancelled-group-operator-retry",
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )

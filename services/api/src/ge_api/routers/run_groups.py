@@ -797,7 +797,6 @@ async def retry_run_group_route(
                     else None
                 ),
                 max_replacements=body.max_replacements,
-                spend_ceiling_usd=body.spend_ceiling_usd,
                 now=datetime.now(UTC),
                 gateway_route_lifecycle=services.gateway_route_lifecycle,
                 image_liveness=image_liveness,
@@ -823,6 +822,7 @@ async def retry_run_group_route(
             replayed=result.replayed,
             replacement_job_ids=list(result.replacement_job_ids),
             skipped_reasons=dict(result.skipped_reasons),
+            skipped_details=dict(result.skipped_details),
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

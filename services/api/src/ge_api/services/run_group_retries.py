@@ -39,7 +39,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     Trial,
 )
-from ge_api.retry_spend import canonical_derived_retry_spend, canonical_retry_spend
+from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -84,19 +84,28 @@ from ge_core.retry_policy import (
 
 logger = logging.getLogger(__name__)
 
-#: The scale `spend_ceiling_usd` accepts, so the estimate can be sent straight back.
+#: The scale the retry-state estimate is reported at.
 _USD_SCALE = Decimal("0.00000001")
 
 _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
+_REFUSAL_TEXT_LIMIT = 300
 
 
 def _refusal_code(exc: RunGroupRefused) -> str:
     """A schedule refusal carries its registry reason. Any other is one fixed code:
     its text can name an image or an endpoint, and free text has no bound."""
     return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
+
+
+def _refusal_text(exc: RunGroupRefused) -> str:
+    """The refusal in its own words for the retry response, cut to a fixed length."""
+    text = str(exc)
+    if len(text) <= _REFUSAL_TEXT_LIMIT:
+        return text
+    return text[: _REFUSAL_TEXT_LIMIT - 1] + "…"
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -224,7 +233,8 @@ class AttemptRetryPolicy:
     """Stable group-wide retry ceilings; timing is derived by the service."""
 
     max_retries: int
-    spend_ceiling_usd: Decimal
+    #: The automatic scheduler's frozen ceiling; an operator retry carries none.
+    spend_ceiling_usd: Decimal | None
 
 
 class RunGroupRetryPending(RunGroupRefused):
@@ -268,6 +278,8 @@ class OperatorRetryResult:
     replacement_job_ids: tuple[UUID, ...]
     #: 458: why each skipped slot got no replacement; empty on a replay.
     skipped_reasons: Mapping[str, int] = field(default_factory=dict)
+    #: Each refusal's own text to its slot count; never stored, so empty on a replay.
+    skipped_details: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -651,7 +663,7 @@ def _retry_request_digest(
     slot_id: UUID,
     classification: RetryClassification,
     max_retries: int,
-    spend_ceiling_usd: Decimal,
+    spend_ceiling_usd: Decimal | None,
 ) -> str:
     return canonical_run_group_digest(
         {
@@ -659,7 +671,11 @@ def _retry_request_digest(
             "disposition": classification.disposition.value,
             "reason": classification.reason.value,
             "max_retries": max_retries,
-            "spend_ceiling_usd": _canonical_derived_decimal(spend_ceiling_usd),
+            "spend_ceiling_usd": (
+                None
+                if spend_ceiling_usd is None
+                else _canonical_derived_decimal(spend_ceiling_usd)
+            ),
         }
     )
 
@@ -669,23 +685,14 @@ def _operator_retry_request_digest(
     group_id: UUID,
     reason_codes: tuple[SystemErrorKind, ...],
     max_replacements: int,
-    spend_ceiling_usd: Decimal,
 ) -> str:
     return canonical_run_group_digest(
         {
             "group_id": str(group_id),
             "reason_codes": sorted(reason.value for reason in reason_codes),
             "max_replacements": max_replacements,
-            "spend_ceiling_usd": _canonical_decimal(spend_ceiling_usd),
         }
     )
-
-
-def _canonical_decimal(value: Decimal) -> str:
-    try:
-        return canonical_retry_spend(value)
-    except ValueError as exc:
-        raise RunGroupRefused("retry spend exceeds supported precision") from exc
 
 
 def _canonical_derived_decimal(value: Decimal) -> str:
@@ -1191,7 +1198,10 @@ async def _create_run_group_attempt_replacement(
     spend_ceiling_usd = policy.spend_ceiling_usd
     if type(max_retries) is not int or max_retries < 0:
         raise RunGroupRefused("max retries must be a non-negative integer")
-    if (
+    if spend_ceiling_usd is None:
+        if operator_request_id is None:
+            raise RunGroupRefused("an automatic retry requires a spend ceiling")
+    elif (
         not isinstance(spend_ceiling_usd, Decimal)
         or not spend_ceiling_usd.is_finite()
         or spend_ceiling_usd < 0
@@ -1283,10 +1293,10 @@ async def _create_run_group_attempt_replacement(
     ):
         # An operator's retry reruns the agent; a grading-only job has none to clone.
         source, source_attempt_number = await _agent_run_source(session, slot, source)
-    # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
-    # already absolute (retained + extra at request time, below).
+    # 194: the frozen automatic ceiling is extra spend on top of the first launch;
+    # an operator retry has none, only the account ceiling and the per-run cap.
     absolute_ceiling_usd = spend_ceiling_usd
-    if operator_request_id is None:
+    if absolute_ceiling_usd is not None:
         absolute_ceiling_usd += await _retained_group_spend(
             session, slot.group_id, initial_only=True
         )
@@ -1484,7 +1494,6 @@ async def retry_run_group_failures(
     idempotency_key: str,
     reason_codes: tuple[SystemErrorKind, ...] | None,
     max_replacements: int,
-    spend_ceiling_usd: Decimal,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
@@ -1513,12 +1522,6 @@ async def retry_run_group_failures(
         raise RunGroupRefused("retry reason codes must contain retryable failures")
     if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
         raise RunGroupRefused("max replacements must be between 1 and 256")
-    if (
-        not isinstance(spend_ceiling_usd, Decimal)
-        or not spend_ceiling_usd.is_finite()
-        or spend_ceiling_usd < 0
-    ):
-        raise RunGroupRefused("spend ceiling must be a finite non-negative Decimal")
     scope = json.dumps(
         ["run-group-operator-retry", principal.user_id, idempotency_key],
         separators=(",", ":"),
@@ -1571,7 +1574,6 @@ async def retry_run_group_failures(
                 reason_codes if reason_codes is not None else authorized_reasons
             ),
             max_replacements=max_replacements,
-            spend_ceiling_usd=spend_ceiling_usd,
         )
         if existing.group_id != group_id or existing.request_digest != digest:
             raise RunGroupRefused("idempotency key belongs to another retry intent")
@@ -1611,7 +1613,6 @@ async def retry_run_group_failures(
         group_id=group_id,
         reason_codes=reason_codes,
         max_replacements=max_replacements,
-        spend_ceiling_usd=spend_ceiling_usd,
     )
     rows = tuple(
         AutomaticRetryCandidate(*row)
@@ -1677,7 +1678,6 @@ async def retry_run_group_failures(
         idempotency_key=idempotency_key,
         request_digest=digest,
         max_replacements=max_replacements,
-        spend_ceiling_usd=spend_ceiling_usd,
         affected_count=affected_count,
         created_count=0,
         skipped_count=affected_count,
@@ -1692,12 +1692,10 @@ async def retry_run_group_failures(
         for reason in sorted(reason_codes, key=lambda reason: reason.value)
     )
     await session.flush()
-    absolute_spend_ceiling = (
-        await _retained_group_spend(session, group_id)
-    ) + spend_ceiling_usd
     replacement_job_ids: list[UUID] = []
     credential_refusal: RunGroupCredentialRefused | None = None
     skipped_reasons: Counter[str] = Counter()
+    skipped_details: Counter[str] = Counter()
     remaining = max_replacements
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
@@ -1717,7 +1715,7 @@ async def retry_run_group_failures(
                         ),
                         policy=AttemptRetryPolicy(
                             max_retries=candidate.current.attempt_number + 1,
-                            spend_ceiling_usd=absolute_spend_ceiling,
+                            spend_ceiling_usd=None,
                         ),
                         now=now,
                         gateway_route_lifecycle=gateway_route_lifecycle,
@@ -1729,6 +1727,7 @@ async def retry_run_group_failures(
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
             skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
+            skipped_details[_refusal_text(exc)] += len(source_rows)
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
@@ -1743,8 +1742,9 @@ async def retry_run_group_failures(
             )
             continue
         except RunGroupRefused as exc:
-            logger.info("operator retry skipped source %s: %s", source_job_id, exc)
+            logger.warning("operator retry skipped source %s: %s", source_job_id, exc)
             skipped_reasons[_refusal_code(exc)] += len(source_rows)
+            skipped_details[_refusal_text(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
@@ -1759,6 +1759,7 @@ async def retry_run_group_failures(
         created_count=request.created_count,
         skipped_count=request.skipped_count,
         skipped_reasons=dict(skipped_reasons),
+        skipped_details=dict(skipped_details),
         replayed=False,
         replacement_job_ids=tuple(replacement_job_ids),
     )

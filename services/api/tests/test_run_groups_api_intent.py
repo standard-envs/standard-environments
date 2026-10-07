@@ -801,7 +801,6 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
                             else "sandbox_startup_loss"
                         ],
                         "max_replacements": 1,
-                        "spend_ceiling_usd": "0",
                     }
                     if infer_reasons:
                         retry_request.pop("reason_codes")
@@ -917,7 +916,6 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
             "idempotency_key": "partial-retry",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 2,
-            "spend_ceiling_usd": "0",
         },
         headers=as_user(USER),
     )
@@ -1289,7 +1287,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1305,7 +1302,6 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
         json={
             "idempotency_key": "operator-retry-one-click",
             "max_replacements": 8,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -1336,7 +1332,6 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
         json={
             "idempotency_key": "operator-retry-one-click-empty",
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user(USER),
     )
@@ -2870,7 +2865,6 @@ async def test_an_operator_retry_of_a_docker_group_is_refused_off_the_allowed_la
             "idempotency_key": "operator-retry-docker-lane",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-admin"),
     )
@@ -2916,7 +2910,6 @@ async def test_a_dev_cannot_retry_a_group_another_user_launched_when_hosted(
             "idempotency_key": "operator-retry-cross-user-dev",
             "reason_codes": ["sandbox_startup_loss"],
             "max_replacements": 4,
-            "spend_ceiling_usd": "1.00",
         },
         headers=as_user("dev-dev"),
     )

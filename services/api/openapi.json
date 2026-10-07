@@ -11852,6 +11852,13 @@
             "title": "Skipped Count",
             "type": "integer"
           },
+          "skipped_details": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped Details",
+            "type": "object"
+          },
           "skipped_reasons": {
             "additionalProperties": {
               "type": "integer"
@@ -11901,25 +11908,11 @@
               }
             ],
             "title": "Reason Codes"
-          },
-          "spend_ceiling_usd": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
-                "type": "string"
-              }
-            ],
-            "title": "Spend Ceiling Usd"
           }
         },
         "required": [
           "idempotency_key",
-          "max_replacements",
-          "spend_ceiling_usd"
+          "max_replacements"
         ],
         "title": "RunGroupOperatorRetryRequest",
         "type": "object"

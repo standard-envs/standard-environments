@@ -246,10 +246,10 @@ def test_operator_retry_limit_downgrade_grandfathers_large_authority(
                 sa.text(
                     "INSERT INTO run_group_operator_retry_requests "
                     "(request_id, group_id, submitted_by, idempotency_key, "
-                    "request_digest, max_replacements, spend_ceiling_usd, "
+                    "request_digest, max_replacements, "
                     "affected_count, created_count, skipped_count) VALUES "
                     "(:request_id, :group_id, :user_id, :key, :request_digest, "
-                    "256, 1.00, 0, 0, 0)"
+                    "256, 0, 0, 0)"
                 ),
                 {
                     "request_id": request_id,
@@ -263,17 +263,15 @@ def test_operator_retry_limit_downgrade_grandfathers_large_authority(
         command.downgrade(config, "154g1a2b3c4d")
 
         with engine.connect() as connection:
-            assert (
-                connection.execute(
-                    sa.text(
-                        "SELECT max_replacements "
-                        "FROM run_group_operator_retry_requests "
-                        "WHERE request_id = :request_id"
-                    ),
-                    {"request_id": request_id},
-                ).scalar_one()
-                == 256
-            )
+            # The request was stored with no ceiling; the restored column reads 0.
+            assert connection.execute(
+                sa.text(
+                    "SELECT max_replacements, spend_ceiling_usd "
+                    "FROM run_group_operator_retry_requests "
+                    "WHERE request_id = :request_id"
+                ),
+                {"request_id": request_id},
+            ).one() == (256, 0)
             with pytest.raises(sa.exc.IntegrityError):
                 connection.execute(
                     sa.text(
@@ -399,10 +397,10 @@ def test_capacity_unavailable_downgrade_discards_the_authorized_reason_row(
                 sa.text(
                     "INSERT INTO run_group_operator_retry_requests "
                     "(request_id, group_id, submitted_by, idempotency_key, "
-                    "request_digest, max_replacements, spend_ceiling_usd, "
+                    "request_digest, max_replacements, "
                     "affected_count, created_count, skipped_count) VALUES "
                     "(:request_id, :group_id, :user_id, :key, :request_digest, "
-                    "256, 1.00, 0, 0, 0)"
+                    "256, 0, 0, 0)"
                 ),
                 {
                     "request_id": request_id,
@@ -3447,8 +3445,9 @@ def test_complete_legacy_group_backfills_slots_and_initial_jobs(
                     "source_job_id, reason_code, next_attempt_at, max_retries, "
                     "spend_ceiling_usd, replacement_attempt_number, "
                     "replacement_job_id) VALUES "
+                    # No ceiling, as an operator's request stores it at head.
                     "(:request, :slot, :group, :task, :user, 'lossy-guard', "
-                    ":digest, 0, :job, 'worker_lease_loss', now(), 2, 1, "
+                    ":digest, 0, :job, 'worker_lease_loss', now(), 2, NULL, "
                     "1, :replacement)"
                 ),
                 {
@@ -5259,5 +5258,32 @@ def test_runner_preparation_downgrade_drains_only_live_holds(database_url):
                 columns = sa.inspect(connection).get_columns("job_submissions")
                 assert not any(c["name"].startswith("runner_image_") for c in columns)
             command.upgrade(config, "head")
+        finally:
+            engine.dispose()
+
+
+def test_operator_retry_ceiling_is_dropped_and_the_downgrade_restores_it(database_url):
+    """An operator request stores no ceiling and a per-slot one may hold none; the
+    downgrade puts both columns back as they were."""
+    with temporary_migrated_database(
+        database_url, purpose="operator-retry-ceiling"
+    ) as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+
+        def nullable(table: str) -> bool | None:
+            with engine.connect() as connection:
+                columns = sa.inspect(connection).get_columns(table)
+            found = [c["nullable"] for c in columns if c["name"] == "spend_ceiling_usd"]
+            return found[0] if found else None
+
+        try:
+            assert nullable("run_group_operator_retry_requests") is None
+            assert nullable("run_group_attempt_retry_requests") is True
+            command.downgrade(config, "f1c62d8a3e47")
+            assert nullable("run_group_operator_retry_requests") is False
+            assert nullable("run_group_attempt_retry_requests") is False
+            command.upgrade(config, "head")
+            assert nullable("run_group_operator_retry_requests") is None
         finally:
             engine.dispose()

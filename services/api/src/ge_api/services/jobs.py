@@ -1045,8 +1045,8 @@ async def dead_sandbox_image_reason(
     )
     named = ", ".join(repr(ref) for ref in refs)
     return (
-        f"gcpbatch refused at retry: image(s) {named} no longer live in the "
-        f"registry; {hint}"
+        f"{source.environment} refused at retry: image(s) {named} no longer live "
+        f"in the registry; {hint}"
     )
 
 
