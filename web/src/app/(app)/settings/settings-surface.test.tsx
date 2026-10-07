@@ -17,10 +17,8 @@ const mocks = vi.hoisted(() => ({
   spendLimit: vi.fn(() => <p>spend limit controls mounted</p>),
   people: vi.fn(() => <p>people controls mounted</p>),
   profile: vi.fn(() => <p>profile controls mounted</p>),
-  useProfile: vi.fn(),
 }));
 
-vi.mock("@/data/profile-hooks", () => ({ useProfile: mocks.useProfile }));
 vi.mock("./profile", () => ({ Profile: mocks.profile }));
 
 vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
@@ -35,7 +33,6 @@ beforeEach(() => {
   mocks.imports.mockClear();
   mocks.failedRuns.mockClear();
   mocks.people.mockClear();
-  mocks.useProfile.mockReset().mockReturnValue({ data: undefined, isSuccess: false });
 });
 
 afterEach(() => {
@@ -53,16 +50,12 @@ describe("SettingsSurface", () => {
     expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
   });
 
-  it.each([
-    ["a saved name", "Ada Lovelace"],
-    ["no saved name", null],
-  ])("heads the page with the role label and no name with %s", (_state, displayName) => {
-    mocks.useProfile.mockReturnValue({ data: { displayName }, isSuccess: true });
+  it("heads the page with the role label and no name, never the account id", () => {
     render(<SettingsSurface section="profile" />);
 
     const header = screen.getByRole("heading", { name: "Settings" }).closest("header")!;
     expect(header).toHaveTextContent("contributor");
-    expect(header).not.toHaveTextContent("Ada Lovelace");
+    expect(header).not.toHaveTextContent("Dev Contributor");
     expect(header).not.toHaveTextContent("Unnamed");
     expect(document.body).not.toHaveTextContent("dev-contributor");
   });

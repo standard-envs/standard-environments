@@ -13,12 +13,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-const mocks = vi.hoisted(() => ({ useProfile: vi.fn() }));
-vi.mock("@/data/profile-hooks", () => ({ useProfile: mocks.useProfile }));
-
-const PROFILE_PENDING = { data: undefined, isSuccess: false };
-const PROFILE_FAILED = { data: undefined, isSuccess: false, error: new Error("HTTP 503") };
-const profileNamed = (displayName: string | null) => ({ data: { displayName }, isSuccess: true });
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
 /** The shell in fixture sign-in, or under a WorkOS-verified identity. */
@@ -29,18 +23,11 @@ function renderShell(verified?: Identity) {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  mocks.useProfile.mockReset().mockReturnValue(PROFILE_PENDING);
 });
 
 describe("AppShell own name", () => {
-  it.each([
-    ["no saved name", profileNamed(null)],
-    ["a saved name", profileNamed("Ada Lovelace")],
-    ["a pending read", PROFILE_PENDING],
-    ["a failed read", PROFILE_FAILED],
-  ])("shows no name and no name prompt in the header with %s", (_state, profile) => {
-    mocks.useProfile.mockReturnValue(profile);
-    renderShell(NO_NAME);
+  it("shows no name and no name prompt in the header, even for a named verified identity", () => {
+    renderShell({ ...NO_NAME, displayName: "Ada Lovelace" });
 
     expect(screen.queryByText("Add your name")).not.toBeInTheDocument();
     expect(screen.queryByText("Ada Lovelace")).not.toBeInTheDocument();

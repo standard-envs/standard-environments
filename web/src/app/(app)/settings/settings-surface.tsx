@@ -12,8 +12,8 @@
  * principal and a role switcher (D2), and a credential is scoped to whoever
  * the server thinks you are — so "whose vault am I looking at?" has to be on
  * screen, or the first confusing bug report is someone who added a key as one
- * fixture user and looked for it as another. It reads as a name and a role
- * label; the account id is never printed.
+ * fixture user and looked for it as another. It shows the role label only: the
+ * signed-in person's name is set under Profile, and the account id is never printed.
  */
 
 import Link from "next/link";
