@@ -914,9 +914,11 @@ too large for a float included), more than `MAX_SCORE_MAP_ENTRIES` (200) scores,
 one rationale is stored on each, and a name over `MAX_CHECK_NAME_CHARS`, since the name is
 the stored id. The same holds one step later, for every format: `parse_reward_details`
 raised `UnicodeEncodeError` on a lone surrogate in any grader text (a judge's emoji cut in
-half), and a NUL would have failed the row's insert. `_bounded` now drops NULs and replaces
-lone surrogates in the text it stores, and a criterion id or dimension name that holds either
-is refused as `InvalidRewardDetails`, because identity is never rewritten. PinchBench's
+half), and a NUL would have failed the row's insert. Such text is refused, never rewritten:
+`_bounded`, the criterion id and the dimension name each raise `InvalidRewardDetails`, so the
+trial keeps its reward and stores no criteria. Cleaning the text instead was tried and
+dropped: removing a NUL after the scrub could rejoin a key the scrubber had not matched, and
+could turn an error made of such characters into no error. PinchBench's
 `grading_details.json` is the first row
 (`breakdown`, `score`, `notes`, `judge`, `judge_model`, as `pb_grade.py` writes them in the
 `pinchbench-grader` image). Until that row existed its trials showed a score with nothing

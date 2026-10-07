@@ -483,26 +483,41 @@ def test_a_score_map_of_another_shape_is_refused(
         collect_verifier_details(verifier, task_dir=None)
 
 
-def test_text_no_store_can_hold_is_made_harmless_before_it_is_stored(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "field",
+    [
+        '"notes": "cut \\ud83d off"',
+        '"notes": "a\\u0000b"',
+        '"judge": "claude\\u0000-code"',
+        # A NUL inside a key would hide it from the scrubber, then be stored whole
+        # if the text were cleaned up afterwards: it is refused, never rewritten.
+        '"notes": "key sk-ant-api03\\u0000-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
+    ],
+)
+def test_grader_text_no_store_can_hold_is_refused_never_rewritten(
+    tmp_path: Path, field: str
 ) -> None:
-    """A NUL or a lone surrogate in a grader's text (a judge's cut-off emoji) would
-    fail the insert or the UTF-8 bound; both are gone from the stored row."""
-    document = json.loads(
-        '{"score": 0.5, "notes": "cut \\ud83d off\\u0000 here",'
-        ' "judge": "claude\\u0000-code", "breakdown": {"quality": 1.0}}'
-    )
+    """A NUL or a lone surrogate (a judge's emoji cut in half) would fail the
+    insert or the UTF-8 bound; rewriting it could change meaning or undo a scrub."""
+    document = json.loads(f'{{"score": 0.5, {field}, "breakdown": {{"quality": 1.0}}}}')
     verifier = _trial(tmp_path, "grading_details.json", document)
 
     details = collect_verifier_details(verifier, task_dir=None)
-    assert details is not None
-    (row,) = parse_reward_details(details)
 
-    for text in (row.reasoning, row.judge_agent):
-        assert text is not None and "\x00" not in text
-        assert text.encode("utf-8").decode("utf-8") == text
-    assert row.reasoning is not None and row.reasoning.startswith("cut ")
-    assert row.judge_agent == "claude-code"
+    assert details is not None
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
+
+
+def test_an_error_of_unstorable_text_never_reads_as_no_error() -> None:
+    """Dropping a NUL would turn this error into an empty one, and the criterion
+    into a scored one: the document is refused instead."""
+    details = json.loads(
+        '{"reward": {"score": 0.0, "criteria": [{"id": "quality", "name": "quality",'
+        ' "value": 1.0, "weight": 1.0, "error": "\\u0000"}]}}'
+    )
+    with pytest.raises(InvalidRewardDetails):
+        parse_reward_details(details)
 
 
 @pytest.mark.parametrize("name", ["qual\\u0000ity", "qual\\ud800ity"])

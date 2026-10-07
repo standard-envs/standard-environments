@@ -62,15 +62,20 @@ def _storable(text: str) -> bool:
 
 
 def _bounded(value: object, scrub: Callable[[str], str]) -> str | None:
-    """*value* as scrubbed text of at most `MAX_TEXT_BYTES`, with what no text column
-    can hold made harmless: NULs dropped, lone surrogates replaced."""
+    """*value* as scrubbed text of at most `MAX_TEXT_BYTES`; text no column can hold
+    is refused, never rewritten, which could change its meaning or undo the scrub."""
     if value is None:
         return None
     if isinstance(value, str):
         text = value
     else:
         text = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    encoded = scrub(text).replace("\x00", "").encode("utf-8", errors="replace")
+    if not _storable(text):
+        raise InvalidRewardDetails("reward details hold text no store can keep")
+    safe = scrub(text)
+    encoded = safe.encode("utf-8")
+    if len(encoded) <= MAX_TEXT_BYTES:
+        return safe
     return encoded[:MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
 
 
