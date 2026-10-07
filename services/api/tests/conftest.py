@@ -42,22 +42,22 @@ def _ready_local_docker(monkeypatch) -> None:
 @pytest.fixture
 def give_compaction_setting(monkeypatch):
     """A function that puts a compaction setting on one registry row, entered the
-    way a real row enters one: a template in the row's channel naming a blank."""
+    way a real row enters one: its `compaction` field, beside the channel."""
     from dataclasses import replace
 
     from ge_core.harbor import provider_support
+    from ge_core.harbor.compaction import CompactionSetting
 
-    def give(harness: str) -> None:
-        """Replace *harness*'s row with one whose channel names `{compact_at}`."""
+    def give(harness: str, **fields) -> None:
+        """Replace *harness*'s row with one that states a compaction setting."""
         row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT[harness]
-        channel = replace(
-            provider_support.gateway_channel_for(harness),
-            extra_env={"FIXTURE_COMPACT_AT": "{compact_at}"},
+        setting = CompactionSetting(
+            **(fields or {"env": {"FIXTURE_COMPACT_AT": "{compact_at}"}})
         )
         monkeypatch.setitem(
             provider_support.PINNED_HARNESS_PROVIDER_SUPPORT,
             harness,
-            replace(row, gateway_channel=channel),
+            replace(row, compaction=setting),
         )
 
     return give

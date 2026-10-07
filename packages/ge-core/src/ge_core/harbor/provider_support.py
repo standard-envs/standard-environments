@@ -13,7 +13,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
-from ge_core.harbor.compaction import names_compaction_blank
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.custom_agents import (
     CUSTOM_AGENT_BINDINGS,
     CustomAgentBinding,
@@ -38,6 +38,7 @@ __all__ = [
     "KeyResolution",
     "harness_accepts_provider",
     "credentialless_harnesses",
+    "compaction_setting_for",
     "gateway_channel_for",
     "harness_is_credentialless",
     "harness_key_path_is_reachable",
@@ -155,6 +156,9 @@ class HarnessProviderSupport:
     #: How the platform gateway reaches this harness; None means the wire
     #: protocol's default channel.
     gateway_channel: GatewayChannel | None = None
+    #: How this agent is told to compact at a run's context window; None sends
+    #: nothing. Its own values, never part of the job's shared channel.
+    compaction: CompactionSetting | None = None
     #: SHA-256 of the installed agent source; provenance, never compared.
     source_sha256: str = ""
 
@@ -171,15 +175,15 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
 
 
+def compaction_setting_for(harness: str) -> CompactionSetting | None:
+    """This harness's compaction setting, or None when its row states none."""
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    return row.compaction if row is not None else None
+
+
 def harness_takes_compaction(harness: str) -> bool:
-    """Whether this harness's row names a compaction setting. Fails closed."""
-    try:
-        channel = gateway_channel_for(harness)
-    except ValueError:
-        return False
-    return names_compaction_blank(channel.extra_env) or names_compaction_blank(
-        channel.agent_kwargs
-    )
+    """Whether this harness's row states a compaction setting."""
+    return compaction_setting_for(harness) is not None
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
@@ -692,6 +696,7 @@ def _row(
     gateway_evidence: tuple[str, ...] = (),
     gateway_blocker: str | None = None,
     gateway_channel: GatewayChannel | None = None,
+    compaction: CompactionSetting | None = None,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=harness,
@@ -711,6 +716,7 @@ def _row(
         gateway_evidence=gateway_evidence,
         gateway_blocker=gateway_blocker,
         gateway_channel=gateway_channel,
+        compaction=compaction,
     )
 
 
