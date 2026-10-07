@@ -165,7 +165,8 @@ async def test_source_admission_refuses_every_write_path_before_preview(
     "missing",
     [
         "enabled",
-        "generator_image",
+        "phase_images",
+        "mutable_phase_image",
         "isolation_policy_version",
         "identities",
         "estate",
@@ -188,20 +189,40 @@ async def test_incomplete_gcp_intake_refuses_before_preview_or_persistence(
     settings = services.settings
     if missing.startswith(("sidecar_", "codex_")):
         settings = _registry_config(settings, missing)
-    elif missing in {
-        "enabled",
-        "generator_image",
-        "isolation_policy_version",
-        "identities",
-    }:
-        field = "generation_service_account" if missing == "identities" else missing
-        value = (
-            settings.skill2env.validation_service_account
-            if missing == "identities"
-            else False
-            if missing == "enabled"
-            else None
+    elif missing == "phase_images":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={"generator_image": None, "validation_image": None}
+                ),
+                "gcpbatch": settings.gcpbatch.model_copy(update={"runner_image": None}),
+            }
         )
+    elif missing == "mutable_phase_image":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={"generator_image": "registry.example/runner:latest"}
+                )
+            }
+        )
+    elif missing == "identities":
+        settings = settings.model_copy(
+            update={
+                "skill2env": settings.skill2env.model_copy(
+                    update={
+                        "generation_service_account": None,
+                        "validation_service_account": None,
+                    }
+                ),
+                "gcpbatch": settings.gcpbatch.model_copy(
+                    update={"runner_service_account": None}
+                ),
+            }
+        )
+    elif missing in {"enabled", "isolation_policy_version"}:
+        field = missing
+        value = False if missing == "enabled" else None
         settings = settings.model_copy(
             update={"skill2env": settings.skill2env.model_copy(update={field: value})}
         )
@@ -400,13 +421,35 @@ def test_upload_openapi_declares_required_binary_zip(document):
     }
 
 
-@pytest.mark.parametrize("backend", ["docker", "gcpbatch"])
+@pytest.mark.parametrize(
+    "backend,phase_images",
+    [
+        ("docker", "overrides"),
+        ("gcpbatch", "overrides"),
+        ("gcpbatch", None),
+        ("gcpbatch", ""),
+        ("gcpbatch", "ordinary"),
+    ],
+)
 async def test_configured_zip_uses_real_preview_cas_and_owner_rows(
-    client, api_app, users, session, bundle_storage, tmp_path, monkeypatch, backend
+    client,
+    api_app,
+    users,
+    session,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    backend,
+    phase_images,
 ):
     """Both backends preserve real parsing, private snapshots and owner rows."""
     configure = _configure_gcp if backend == "gcpbatch" else _configure
     services = configure(api_app, tmp_path)
+    if backend == "gcpbatch" and phase_images == "ordinary":
+        services.settings.skill2env = Skill2EnvSettings(enabled=True)
+    elif backend == "gcpbatch" and phase_images != "overrides":
+        services.settings.skill2env.generator_image = phase_images
+        services.settings.skill2env.validation_image = phase_images
     monkeypatch.setattr(sources, "get_settings", lambda: services.settings)
     files = {
         "first/SKILL.md": (

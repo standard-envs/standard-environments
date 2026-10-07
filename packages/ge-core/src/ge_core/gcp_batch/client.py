@@ -137,6 +137,8 @@ class BatchJobRequest:
     zone: str | None = None
     #: Bare reservation name to bind exactly; `zone` must be the hold's zone.
     reservation: str | None = None
+    #: Trusted launchers can reuse a lane image for another packaged runner module.
+    entrypoint: str | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -285,6 +287,7 @@ class GoogleBatchClient:
         container = batch_v1.Runnable.Container(
             image_uri=request.image,
             commands=list(request.args),
+            entrypoint=request.entrypoint or "",
             # The VM's Docker daemon is the Harbor provider; the runner drives
             # it over the socket and never runs privileged itself. `/work` is
             # bind-mounted at the same path on host and container because the

@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
 verified:
-  by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:30:00Z"
-  method: "Read the changed admission and image-preparation passages against the production factory, worker and phase adapter. A shared-reservation regression failed before the binding and passed afterward. The affected suite passes 1,254 tests; two Docker cases are deselected. Database-backed controls admit factory-built conversions, pin both phases, recover validation after restart and refuse cancellation or changed image policy. Cloud channels are fakes; no hosted conversion or IAM acceptance is attested."
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T01:53:57Z"
+  method: "Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -37,7 +37,7 @@ covers:
   - "scripts/build_batch_runner_image.py"
 ---
 
-The common runtime bounds candidate handoff, runs Harbor validation without the creator login and refuses unenforced native credential protections. The optional Batch adapter retains separate phase receipts and cleanup. Hosted acceptance is deferred; no Terraform resources ship with this feature.
+The common runtime bounds candidate handoff and packages new creations without running Harbor. Explicit revalidation runs Harbor without the creator login; native credential protections remain enforced. The optional Batch adapter retains separate phase receipts and cleanup. Hosted acceptance is deferred; no Terraform resources ship with this feature.
 
 The real Docker fake-login test runs bash with the generator launch policy and checks direct, symlink and procfs reads. The common phase executor materialises admitted source and task archives beneath owned execution state; the host-boundary registry records that disk use.
 
@@ -91,4 +91,23 @@ Polls waiting on a running VM or owner-login reconciliation return progress with
 
 Owner intake, generation, revalidation and tool configuration share the runner's static readiness settings through `Settings.skill2env_missing()`. Hosted settings require both the private Batch network and subnetwork and matching Artifact Registry sidecar and Codex image hosts before source I/O or quota admission. Docker intake keeps the local runner's exact lowercase environment boundary. Dynamic image inspection and the trusted phase-admission callback remain runner checks.
 
-Generation and validation register their existing trusted host images with GE runner preparation. The worker selects a separate policy for each phase and checks the selected immutable image again before Batch creation. Wheel staging continues through the shared task CAS. Generated Harbor task images and verifier isolation are unchanged.
+Generation and validation default to the ordinary configured Batch runner image. Optional phase overrides retain converter-specific publication authority; the default uses the ordinary GCP Batch publication. The worker keeps a separate image policy for each phase and checks the selected immutable image before Batch creation. A trusted Batch entrypoint override selects the registered conversion module through the common bootstrap. Disabled conversions publish no phase policies. Wheel staging uses shared task CAS; task Dockerfiles build on the execution VM.
+
+The configured normal runner account supplies both phases unless an existing phase
+account is explicitly selected. Enabling Skill2Env on a configured stack needs no
+separate phase identities or published Codex image. The execution host builds the
+bundled authoring Dockerfile and lockfiles through `TaskImageBuilder`, retaining
+the image until authoring finishes and cleaning only its owned build resources.
+The default build allowlist includes `snapshot.debian.org` for that pinned recipe.
+Task agent/world and grader recipes remain separate task-owned definitions.
+
+Fresh local default authoring completed with no creator-image override or cloud
+job. The generated task's separate recipes and structural evidence were retained;
+a requested ordinary trial exposed an incorrect authored test-count assertion
+before solver execution. No runtime-validation success or reward is claimed.
+
+A separate manual task repair preserves the original failed version and its build
+guard. Its normal local Harbor trial built both agent/world and grader recipes,
+executed Codex and produced six mixed rewards without a trial exception. Both build
+journals record completed cleanup. This proves local execution of that repaired
+task, not automatic repair, an all-pass task, or hosted isolation acceptance.

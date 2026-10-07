@@ -86,6 +86,86 @@ class Auditor:
         )
 
 
+async def test_private_creation_retains_both_recipes_without_trials(
+    tmp_path, monkeypatch
+):
+    """Saving an authored task records structural checks without invented rewards."""
+    request, candidates, root = handoff(tmp_path)
+    monkeypatch.setattr(
+        engine.BuildAuditor,
+        "_resolve_bases",
+        lambda self, refs: dict.fromkeys(refs, "sha256:" + "b" * 64),
+    )
+
+    class NoTrials:
+        """Refuse any execution during private task creation."""
+
+        def audit(self, *args, **kwargs):
+            """Fail if the creation path starts an Oracle or NOP trial."""
+            pytest.fail("private creation must not launch trials")
+
+    storage = LocalFileStorage(tmp_path / "store")
+    result = await engine.validate_candidates(
+        request, tmp_path, candidates, storage, auditor=NoTrials(), run_trials=False
+    )
+    candidate = result.candidates[0]
+    assert candidate.status == "retained"
+    evidence = json.loads(await storage.get_bytes(candidate.evidence_digest))
+    assert evidence["creation_checks_passed"] is True
+    assert evidence["runtime_validated"] is False
+    assert evidence["task_digest"] == engine.task_digest(root)
+    assert evidence["archive_digest"] == candidate.archive_digest
+    assert "harbor" not in evidence and "oracle_reward" not in evidence
+    for role in ("environment", "tests"):
+        assert "@sha256:" in (root / role / "Dockerfile").read_text()
+
+
+async def test_explicit_revalidation_cannot_skip_trials(tmp_path):
+    """A requested validation must not manufacture a passing receipt from structure."""
+    request, candidates, root = handoff(tmp_path)
+    request = request.model_copy(
+        update={
+            "revalidate_task_id": uuid4(),
+            "revalidate_task_digest": engine.task_digest(root),
+            "revalidate_archive_digest": engine.archive_digest(root),
+        }
+    )
+    with pytest.raises(ValueError, match="requires Harbor trials"):
+        await engine.validate_candidates(
+            request,
+            tmp_path,
+            candidates,
+            LocalFileStorage(tmp_path / "store"),
+            run_trials=False,
+        )
+
+
+@pytest.mark.parametrize("run_trials", [False, True])
+async def test_shared_project_input_is_saved_before_grading_review(
+    tmp_path, monkeypatch, run_trials
+):
+    """Private creation retains shared inputs while grading review stays strict."""
+    request, candidates, root = handoff(tmp_path)
+    for role in ("environment", "tests"):
+        (root / role / "project.tar").write_bytes(b"shared starting repository")
+    monkeypatch.setattr(
+        engine.BuildAuditor,
+        "_resolve_bases",
+        lambda self, refs: dict.fromkeys(refs, "sha256:" + "b" * 64),
+    )
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+        run_trials=run_trials,
+    )
+    candidate = result.candidates[0]
+    assert candidate.status == ("failed" if run_trials else "retained")
+    assert (candidate.evidence_digest is not None) == (not run_trials)
+
+
 @pytest.mark.parametrize("count", [16, 17])
 @pytest.mark.parametrize("phase", ["preparation", "audit"])
 def test_image_inventory_limit_precedes_registry_and_trials(

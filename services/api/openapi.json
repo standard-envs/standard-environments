@@ -1913,7 +1913,7 @@
       },
       "CandidateResult": {
         "additionalProperties": false,
-        "description": "A candidate's trusted validation outcome and immutable artifact references.",
+        "description": "A candidate's trusted creation or validation outcome and artifact references.",
         "properties": {
           "archive_digest": {
             "anyOf": [

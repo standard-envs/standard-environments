@@ -10,9 +10,9 @@ sources:
   - resource: "services/api/src/ge_api/services/skill2env.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
-  by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:39:11Z"
-  method: "Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T01:53:57Z"
+  method: "Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -53,8 +53,9 @@ Local Docker conversions and real solver trials have been exercised; the
 [README's dated evidence](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
-The generated draft receipt currently permits local Docker execution; GCP
-submission does not receive that unreviewed-task exception.
+An exact generated-task creation or validation receipt permits owner execution
+on Docker and GCP Batch. The task remains private and draft; execution does not approve
+sharing. Edited versions require revalidation.
 
 ## Inputs and the project-commit gap
 
@@ -81,17 +82,17 @@ this project input to the GE form and generation request remains work to do.
 2. **Plan the assignment.** The planner reads the skill, selects a workflow and
    recommends concrete starting material. One skill can produce up to eight
    task variants; set the task limit to one for a small exploratory conversion.
-3. **Author the task.** A creator agent writes the instructions, project files,
-   agent/world Dockerfile, separate grader Dockerfile, verifier and reference
-   solution. These files are newly authored task output; the user does not need
-   to provide the task Dockerfiles.
-4. **Build and validate.** The validator checks the candidate, pins image inputs,
-   builds through GE's source builder, and runs Harbor Oracle and NOP trials.
-   Oracle must pass and NOP must score zero. Failed candidates are retained as
-   diagnostics and do not become portfolio tasks.
-5. **Retain the exact version.** The trusted importer saves accepted task bytes
-   and validation receipts as an owned private draft. The owner can inspect it,
-   run a normal solver trial, or add that version to a custom benchmark.
+3. **Define the task.** The task contains instructions, starting project files,
+   an agent/world Dockerfile, a separate grader Dockerfile, a verifier and a
+   reference solution. The creator assists with these definitions; the owner
+   can inspect and edit them. Neither task image is a platform runner image.
+4. **Save the private draft.** GE checks the file layout and Harbor schema, pins
+   image dependencies and retains the exact bytes. Creation does not build or
+   run the task, require an Oracle/NOP score, or claim runtime validation.
+5. **Choose a trial.** The owner can run the task or add it to a private custom
+   benchmark. The selected Docker or GCP runner builds both task images on
+   demand. Explicit revalidation runs Oracle/NOP; a solver trial uses the
+   chosen agent. Each result belongs to the retained task version.
 
 A typical generated task has this layout:
 
@@ -114,7 +115,9 @@ The creator places the project in the environment build context and writes the
 Dockerfile to copy it into the solver's workspace and install its dependencies.
 The grader gets the retained solver outputs through Harbor's artifact contract;
 private answers stay in the grader. Conversion creates these files once. Later
-trials execute the retained task version rather than regenerate it.
+trials execute the retained task version rather than regenerate it. Private saving
+permits shared starting files in the agent and grader contexts. The grading-copy
+check remains part of requested validation; saving grants no grading approval.
 
 Oracle/NOP prove setup and grading controls. They do not prove review quality,
 real-agent success or a benefit from supplying the skill. Those claims require
@@ -195,8 +198,15 @@ The shared worker dispatches those handlers by job kind without importing the
 conversion implementation. Default worker kinds and active native-auth exclusions
 come from the core registrations. Missing platform handlers refuse a registered
 creation job rather than falling through to ordinary Harbor ingestion.
-The phase image now starts `ge_core.plugins.skill2env.runtime`; old images must
-be rebuilt because readiness checks require this exact entrypoint.
+Conversion defaults to the configured ordinary GCP Batch runner image. Batch
+overrides its entrypoint to start `ge_core.plugins.skill2env.runtime` through the
+common bootstrap; each phase still receives the launching worker's wheels from
+shared CAS. Optional phase image overrides retain their own converter entrypoint
+and signed publication checks. The runner image hosts the build tools; task
+agent/world and grader images are built on demand from the retained Dockerfiles.
+The same source builder builds the bundled authoring helper when no Codex image
+override is provided. Only its trusted Dockerfile and two npm manifests enter that
+build context; the image remains alive throughout authoring and is cleaned afterward.
 
 The existing durable worker workflow handles admission, cancellation, restart,
 and terminalization. A generation Batch VM runs creator containers without a
@@ -206,26 +216,31 @@ escalation. A fake-login startup probe refuses hosts that cannot enforce the pol
 placing auth outside the writable workspace alone does not deny reads.
 Rotated login state returns only through
 Secret Manager and a vault compare-and-swap. Generation must terminate and clear
-its secret before a fresh validation VM starts under a distinct service account.
+its secret before a fresh validation VM starts without a user login. Both phases
+default to the ordinary runner account; existing phase-account overrides remain
+optional and shared accounts do not assert phase-scoped IAM.
 Malformed, too-short, or foreign-account rotation never replaces saved auth or
 blocks terminal cleanup. The native refresh sweep excludes credentials attached
 to active conversions. Reconciliation retains foreign deployment jobs and secrets.
 Validation receives no model credential. Hosted IAM restrictions on validation
 receipt writes remain a live deployment acceptance check.
 
-The validator freezes public image dependencies and uses GE's isolated source
-builder through Harbor. Task agent, verifier, and environment networks are denied.
-Already-pinned OCI manifests are fetched with Buildx and hashed against their pins.
-Default build egress includes Docker's registry, authentication, and delivery hosts.
-Oracle must pass and NOP must earn zero. Only the trusted validator writes the
-exact Harbor digest, immutable archive, and quality receipt used by the importer.
-Successful siblings survive failures; rejected candidates never mint tasks.
+The packaging phase freezes public image dependencies and records structural
+creation checks without starting Harbor. Task agent, verifier and environment
+networks are denied. Already-pinned OCI manifests are fetched with Buildx and
+hashed against their pins. Default build egress includes Docker's registry,
+authentication and delivery hosts. Explicit revalidation uses GE's source builder
+through Harbor and requires Oracle to pass and NOP to earn zero. Only that run
+sets runtime validation; a structural creation receipt contains no trial rewards.
+Successful siblings survive failures; structurally rejected candidates do not
+mint tasks.
 Source snapshots, validated request/options documents, and result manifests are
 retained contracts. The source manifest has a promoted digest column for CAS GC.
 
-Imported tasks start as owned private drafts. A runtime receipt permits the
-exact owned version's local Docker trial; it never constitutes security approval.
-Direct and grouped GCP admission refuse this unreviewed-task exception.
+Imported tasks start as owned private drafts. An exact creation receipt or a
+runtime-validation receipt permits that version's first Docker or GCP Batch trial;
+neither constitutes security approval. Direct and grouped admission retain the task's pinned base images and
+explicit build-network policy.
 Admission batches lineage lookup once and checks each task ID and digest against
 both trusted receipt references; a receipt for an older version is refused. Owners
 can run the task, edit it, or append it to an owned custom benchmark. Edits and
@@ -314,9 +329,12 @@ still lacks a saved Codex credential. Normal browser conversion and standalone
 portfolio execution remain unvalidated. The README links the local evidence and
 distinguishes these checks from hosted enablement.
 
-Hosted generation is disabled by default. Dedicated pinned outer images, a pinned
-Codex child image, distinct service accounts, and explicit egress policies are
-required configuration. Unit and database tests are implementation evidence;
+Hosted generation is disabled by default. On a configured Batch stack,
+`GE_SKILL2ENV__ENABLED=true` uses its ordinary runner image and account. The
+execution host builds the bundled authoring Dockerfile and pinned dependencies
+through GE's source builder. The authoring image, phase images and phase accounts
+are optional overrides; isolation policy version 1 is the default. Existing egress
+and job admission requirements remain enforced. Unit and database tests are implementation evidence;
 they do not certify VM isolation or deployed IAM. Enablement requires actual GCP
 proof of metadata/private-network refusal, creator socket isolation, credential
 cleanup and rotation, credential-free validation, cancellation, crash recovery,
@@ -424,3 +442,14 @@ removed. GitHub preview clearing and the raw ZIP API were exercised; browser ZIP
 upload was blocked by extension file access. The [dated README proof](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#review-fix-validation-2026-10-04)
 records both conversions and the focused project-suite scope. These local checks
 do not establish hosted execution, security approval or skill benefit.
+
+A running worker does not reload Python modules after a Git update. If its start time precedes #756 and logs repeat `shared Batch phase admission`, restart it through the stack's normal worker lifecycle after accounting for active work. The corrected worker binds phase admission before its readiness probe; changing the feature flag cannot update an already imported module.
+
+The default-authoring follow-up completed a fresh local creation without a
+preconfigured creator image, then imported its actual CAS result through the
+production portfolio and benchmark services on an isolated database. It retained
+a generated Sentry-style fixture, not a user-selected real repository commit.
+The task has separate agent and grader Dockerfiles and no runtime-validation
+stamp. Its requested Harbor trial failed at an incorrect generated test-count
+assertion before solver execution, producing no reward. The README records the
+exact task digest and failed outcome. Hosted and browser acceptance remain pending.

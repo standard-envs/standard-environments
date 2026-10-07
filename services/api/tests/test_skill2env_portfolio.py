@@ -361,6 +361,68 @@ async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio
 
 
 @pytest.mark.parametrize(
+    "fault",
+    [None, "job_id", "archive_digest", "schema_valid", "runtime_validated", "harbor"],
+)
+async def test_structural_creation_imports_private_draft_without_runtime_validation(
+    session, users, bundle_dir, bundle_storage, fault
+):
+    """Private creation does not fabricate trial evidence or publication approval."""
+    import json
+
+    from ge_api.services.skill2env import Skill2EnvRefused, complete_generation
+
+    pinned = "docker.io/library/alpine@sha256:" + "b" * 64
+    for role in ("environment", "tests"):
+        (bundle_dir / role / "Dockerfile").write_text(f"FROM {pinned}\n")
+    (bundle_dir / "tests/rubric.md").write_text("Match the corrected ledger.")
+    with (bundle_dir / "task.toml").open("a") as document:
+        document.write(
+            '\n[metadata.ge]\nimage_policy="on_demand"\n'
+            '[metadata.ge.build_network]\nmode="none"\n'
+            f'[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n'
+        )
+    job, _, _, result, _ = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    candidate = result.candidates[0]
+    evidence = {
+        "job_id": str(job.job_id),
+        "variant": candidate.variant,
+        "task_digest": candidate.task_digest,
+        "archive_digest": candidate.archive_digest,
+        "schema_valid": True,
+        "creation_checks_passed": True,
+        "runtime_validated": False,
+        "quality_check_passed": False,
+    }
+    if fault is not None:
+        evidence[fault] = {
+            "job_id": str(uuid4()),
+            "archive_digest": "sha256:" + "d" * 64,
+            "schema_valid": False,
+            "runtime_validated": True,
+            "harbor": {},
+        }[fault]
+    receipt = await bundle_storage.put_bytes(json.dumps(evidence).encode())
+    candidate.evidence_digest = receipt.digest
+    if fault is not None:
+        with pytest.raises(Skill2EnvRefused, match="exact bytes"):
+            await complete_generation(session, bundle_storage, job, result)
+        assert not await session.scalar(sa.select(Task.task_id))
+        return
+    imported = await complete_generation(session, bundle_storage, job, result)
+    repeated = await complete_generation(session, bundle_storage, job, result)
+    task = await session.get(Task, imported.candidates[0].task_id)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    assert repeated.candidates[0].task_id == task.task_id
+    assert task.visibility is TaskVisibility.PRIVATE and task.state is ReviewState.DRAFT
+    assert origin.evidence_digest == receipt.digest
+    assert origin.validated_at is None and origin.security_approved_at is None
+    assert not await runtime_validated(session, task.task_id, task.digest)
+
+
+@pytest.mark.parametrize(
     ("approved", "visibility", "public"),
     [
         (False, TaskVisibility.PRIVATE, False),

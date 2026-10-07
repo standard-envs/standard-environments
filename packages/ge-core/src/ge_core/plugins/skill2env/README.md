@@ -29,9 +29,12 @@ To add another bundled creation tool, register its descriptor in
 The worker derives its kinds from those descriptors and dispatches the handlers;
 it does not load external plugin code at runtime.
 
-The phase image starts `ge_core.plugins.skill2env.runtime`. Rebuild an older
-image before using this namespace; entrypoint validation refuses the old module
-path. Each phase still receives the launching worker's wheels through `RunnerCode`.
+Hosted conversion defaults to GE's ordinary GCP Batch runner image. Its trusted
+launch command selects `ge_core.plugins.skill2env.runtime` through the common
+bootstrap. The creator authors task Dockerfiles; the execution VM builds those
+agent/world and grader images on demand. Optional phase image overrides must
+use the converter entrypoint. Each phase receives the worker's wheels through
+`RunnerCode`.
 
 Local Docker also requires the existing egress sidecar image setting. Set
 `SIDECAR_DIGEST_REFERENCE` to an operator-verified repository reference ending
@@ -59,15 +62,19 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
    The picker intersects the credential's live model choices with the converter's
    accepted reasoning levels.
 4. Start conversion and inspect its progress. The planner identifies workflows;
-   creators build tasks; a separate validator freezes dependencies and runs Harbor.
-5. Inspect the retained private draft in the portfolio. Run the exact validated
-   version as a standalone task or append it to an owned benchmark.
+   creators define both task Dockerfiles; a separate packaging phase checks
+   structure and freezes dependencies without launching Oracle/NOP trials.
+5. Inspect the retained private draft in the portfolio. Choose a trial against
+   that version or append it to an owned private benchmark. Explicit revalidation
+   requests Oracle/NOP; saving does not claim their scores.
 
 The tile starts collapsed. Closing it preserves your inputs and continues polling
 active conversions; it does not cancel a job.
 
-Conversion is disabled by default. Hosted generation requires the configured generation
-and validation images, service accounts, and isolation controls. The local results
+Conversion is disabled by default. Hosted generation uses the configured Batch
+runner image and runner account. The execution host builds the bundled authoring
+Dockerfile on demand; separate creator images and phase accounts are optional
+overrides. Existing run isolation remains enforced. The local results
 below do not prove the hosted worker or browser workflow works. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
 
@@ -79,15 +86,14 @@ that stack's repository `.env`:
 ```dotenv
 GE_SKILL2ENV__ENABLED=true
 GE_SKILL2ENV__BACKEND=docker
-GE_SKILL2ENV__CODEX_IMAGE=<Docker image ID or repository@sha256:digest>
-GE_SKILL2ENV__ISOLATION_POLICY_VERSION=1
 GE_SKILL2ENV__MAX_PARALLEL_WORKERS=1
 GE_SKILL2ENV__CPUS=2
 GE_SKILL2ENV__MEMORY_MB=4096
 ```
 
-Use an immutable Codex image built from `_upstream/generator.Dockerfile`, with
-the explicit `CODEX_VERSION` build argument, and stage GE's trusted egress
+The local execution host builds `_upstream/generator.Dockerfile` with the bundled
+Codex pin and npm lockfile through GE's source builder. An existing immutable
+`GE_SKILL2ENV__CODEX_IMAGE` is an optional override. Stage GE's trusted egress
 sidecar locally. Startup tests native command isolation before mounting a usable
 login. The worker must include the registered `skill2env_generate` kind if its
 kind list is explicitly configured. Restart the local API and worker after
@@ -100,6 +106,65 @@ after that mount has been removed. Cancellation removes this job's containers,
 build state and egress network. A stopped runtime without a completion receipt
 fails rather than launching another creator. This local backend is restricted to
 the local development environment; it does not establish hosted isolation.
+
+
+### Default authoring acceptance, 2026-10-07 UTC
+
+A fresh local supervisor converted `~/.agents/skills/code-review/SKILL.md` with
+one candidate, the default model, and no creator-image override. It built the
+bundled authoring Dockerfile, ran the real planner and creator, and retained a
+Sentry-style offline SDK review fixture with separate agent/world and grader
+Dockerfiles. This fixture is generated starting material, not a snapshot of the
+real Sentry repository. No Oracle/NOP ran during creation.
+
+Creation job `0a0a06ac-8422-406a-b444-ca78c1e831da` retained task digest
+`sha256:dd7fdc902c8672f3b28fb8b055642909192f0bfb5f436bc0dd14914b9efb6489`.
+The production importer and benchmark services accepted that actual CAS result
+on an isolated migrated PostgreSQL database: private draft, no runtime-validation
+or security-approval timestamp, idempotent import, first-trial eligibility and
+exact owner-benchmark membership. This is service-level acceptance, not browser
+or GCS acceptance. The native login file was unchanged and job copies were removed.
+
+An explicitly requested normal Harbor trial then failed while building the
+unaltered task. Its Dockerfile requires at least four discovered public tests,
+but the fixture contains three. The solver did not execute and no reward was
+produced. The original task and failed trial remain retained; saving a draft does
+not certify that its recipes build.
+
+A separately retained manual repair adds one public test that middleware rethrows
+the original application exception. It keeps the Dockerfile's four-test guard and
+the grading criteria unchanged. Because the added baseline file changes the planted
+Git history, the private answer key records the new image's actual base/head hashes.
+The original task and failed trial are unchanged. All four public tests pass inside
+the repaired world image.
+
+Normal local Harbor trial `ed20bcb1-ad2e-4195-aec2-d21848df0625` ran Codex
+`0.160.0`, model `openai/gpt-5.6-sol`, against repaired task digest
+`sha256:058515596606602f4eb177275cd87f0a702e66b682a8b5f3751b432985d40d59`.
+Both task images built, the solver submitted its review, and the separate grader
+completed without a trial exception. No Oracle/NOP was run first.
+
+| Grading metric | Actual reward |
+| --- | --- |
+| Contract and decision | 0.8571428571428571 |
+| Coverage requirements | 0 |
+| Evidence traceability | 0.5 |
+| Precision on controls | 1 |
+| Root cause identification | 0.6666666666666666 |
+| Senior escalation | 1 |
+
+These are mixed solver results, not a full-score acceptance or proof of improvement
+from supplying the skill. Both owned builders and job credential copies were cleaned;
+the original native login was unchanged. Explicit app project/commit input and
+hosted/browser acceptance remain pending.
+
+Evidence is under `~/.cache/skill2env/default-authoring-20261007/fresh-conversion-v2`:
+`receipt.json`, `task-inspection.json`, `portfolio-receipt.json` and
+`solver-outcome.json`. The earlier failed local job is preserved beside it;
+selecting GE's trusted helper platform corrected its ARM64 sidecar-pull failure.
+The separate repair keeps `repair-v1/build-receipt.json`, `repair-integrity.json`
+and `solver-receipt.json`, with the Harbor result and grader diagnostics beneath
+`repair-v1/solver-work`.
 
 An earlier conversion's **Use this skill again** button selects its retained
 source snapshot. It does not download a newer GitHub revision or upload files again.
@@ -257,8 +322,9 @@ the conversion input is not automatically installed into the solver.
 
 Retain task bytes and digest, source provenance, commands, logs, review artifacts,
 and the reasons for grading each finding. Record partial results and exceptions.
-Import only the exact validated version into the private portfolio. Editing or
-forking that version requires revalidation. Publishing requires a separate approval.
+Private creation can retain the structurally checked version before any trial.
+Record later validation and solver evidence against that exact version. Editing
+or forking invalidates earlier receipts. Publishing requires separate approval.
 
 ## Local evidence
 
@@ -608,3 +674,39 @@ dated; hosted execution and browser ZIP upload remain unverified.
 Receipts are in `~/.cache/skill2env/`: `689-pagination-red.log`,
 `689-pagination-green.log`, `689-web-validation.log`, `689-types.log`,
 `689-eslint.log`, and `689-browser-validation.json`.
+
+### Ordinary-runner source-build checks: 2026-10-06
+
+Conversion now defaults to the configured ordinary Batch runner image, with
+phase overrides optional. PostgreSQL worker tests exercise both phases through
+their separate image policies, without a cloud launch. Exact validated private
+source tasks now pass standalone and grouped GCP admission; missing runtime
+evidence still requires revalidation and sharing approval remains separate.
+
+Four real Docker checks built role images, started the built Harbor environment
+and exercised the offline-network controls. A copy of the retained local plugin
+python-dotenv task then ran through GE's source builder: Oracle scored one and
+NOP zero in all four dimensions, with no Harbor exception. Only GE build metadata
+was added to that copy; this was not a fresh automatic conversion or real solver
+trial. The original task was preserved. Receipts are retained under
+`~/.cache/skill2env/ordinary-runner-project-20261006/`. Hosted conversion and solver
+acceptance remain pending, as does the app's explicit target project/commit input.
+
+On 2026-10-07 UTC, GE's source builder also ran a fresh Codex trial against a manually adapted copy of that python-dotenv task. The reproduction, controls and report-structure metrics each scored 1; project preservation scored 0 because installation added packaging/build files, while retained original files remained unchanged. Codex ended with a provider safety refusal. This failed trial is retained as evidence; it does not establish hosted acceptance or a fresh automatic conversion.
+
+### Private creation correction: 2026-10-07 UTC
+
+Saving a private draft no longer requires Oracle/NOP trials or a solver score.
+Its receipt records structural checks with runtime validation false. The owner
+can request a first ordinary Docker or GCP trial; publication remains separate.
+Shared starting files may appear in both task image contexts while saving.
+Requested validation retains the grading-copy check, and credential/provenance
+checks still apply during creation.
+
+A local retention check reused the existing python-dotenv code-review task,
+preserved its two Dockerfiles and byte-identical 42-file project archive, and
+stored no fabricated Harbor reward. Evidence is under
+`~/.cache/skill2env/private-creation-20261007/real-task-v4/receipt.json`. This was
+existing-task packaging, without fresh authoring, credentials, model calls or
+cloud jobs. Extra authoring-image deployment requirements remain unresolved;
+this check does not establish a working hosted creation flow.

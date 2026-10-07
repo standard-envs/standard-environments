@@ -21,7 +21,11 @@ from harbor.environments.docker.utils import default_docker_platform
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Skill2EnvSettings
-from ge_core.gcp_batch.egress import sidecar_context_path, sidecar_local_name
+from ge_core.gcp_batch.egress import (
+    VM_PLATFORM,
+    sidecar_context_path,
+    sidecar_local_name,
+)
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.source_network import (
     BuildNetwork,
@@ -67,7 +71,10 @@ async def cleanup(root: Path, job_id: UUID) -> None:
         )
         if owned.split():
             await docker_command(resource, "rm", *owned.split())
-    for state in (root / "validation" / "audit").glob("*/harbor/build-state"):
+    for state in (
+        root / "generation" / "creator-build-state",
+        *(root / "validation" / "audit").glob("*/harbor/build-state"),
+    ):
         await cleanup_image_builds(state)
     network = BuildNetwork(
         "ge-s2e-local-" + job_id.hex, root / "network", BuildNetworkPolicy("none")
@@ -96,6 +103,7 @@ async def run_phase(root: Path, phase: str) -> None:
 async def _run_phase(root: Path, phase: str, control: dict) -> None:
     """Materialize bounded input and run exactly one credential-scoped phase."""
     from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditor
+    from ge_core.plugins.skill2env.creator_image import creator_image
     from ge_core.plugins.skill2env.engine import (
         generate_candidates,
         validate_candidates,
@@ -123,7 +131,7 @@ async def _run_phase(root: Path, phase: str, control: dict) -> None:
     if phase not in ("generation", "validation"):
         raise ValueError("unsupported local conversion phase")
     sidecar = control["egress_sidecar_image"]
-    await docker_command("pull", sidecar, timeout=900)
+    await docker_command("pull", "--platform", VM_PLATFORM, sidecar, timeout=900)
     aliases = {
         sidecar_local_name(),
         sidecar_local_name(await default_docker_platform()),
@@ -159,16 +167,22 @@ async def _run_phase(root: Path, phase: str, control: dict) -> None:
             ]
             for name, value in network.proxy_environment().items():
                 flags.extend(["--env", name + "=" + value])
-            assert policy.codex_image is not None
-            candidates = await asyncio.to_thread(
-                generate_candidates,
-                request,
-                auth,
+            async with creator_image(
                 work,
-                container_args=tuple(flags),
-                generator_image=policy.codex_image,
-                max_parallel_workers=policy.max_parallel_workers,
-            )
+                policy.codex_image,
+                cpus=policy.cpus,
+                memory_mb=policy.memory_mb,
+                build_allowed_hosts=policy.build_allowed_hosts,
+            ) as image:
+                candidates = await asyncio.to_thread(
+                    generate_candidates,
+                    request,
+                    auth,
+                    work,
+                    container_args=tuple(flags),
+                    generator_image=image,
+                    max_parallel_workers=policy.max_parallel_workers,
+                )
             archive = await asyncio.to_thread(archive_candidates, candidates)
             target = root / "candidates.tar.gz"
             target.write_bytes(archive)
@@ -203,6 +217,7 @@ async def _run_phase(root: Path, phase: str, control: dict) -> None:
             storage,
             auditor=BuildAuditor(trial_runner=SecuredHarborTrialRunner()),
             build_allowed_hosts=tuple(policy.build_allowed_hosts),
+            run_trials=request.revalidate_task_id is not None,
         )
         write_private(root / "result.json", result.model_dump_json())
 
