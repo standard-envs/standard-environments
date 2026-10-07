@@ -139,7 +139,8 @@ execution host retains the archive as bytes and never extracts it. The creator
 can request an execution user through optional `agent_user`, including an override
 of the image default. Before retaining a supplied-project task, the validation phase
 builds its world with GE's ordinary source builder and runs a credential-free,
-offline probe without host mounts. The probe checks the selected HEAD and unchanged
+offline probe through `/bin/sh` without host mounts; Bash is not required. Git enumeration
+must succeed before link checks. The probe checks the selected HEAD and unchanged
 tracked files/modes and an index matching the target, allowing untracked installation
 outputs. Reachable objects from the target and supplied comparison must remain available,
 respecting the acquired shallow-history boundary. Connectivity checks verify object

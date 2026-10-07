@@ -103,7 +103,8 @@ history shows the selected target; `project-input.json` accompanies the retained
 task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
 private without solver or quality scores. For supplied projects the validation
 phase also builds the world through the ordinary source builder, then runs an
-offline, credential-free probe without host mounts. Its Git checks require the
+offline, credential-free probe through the image’s `/bin/sh` without host mounts.
+Git enumeration must succeed before link checks. Its Git checks require the
 selected HEAD, unchanged tracked source/modes, an index matching the target and
 reachable objects from both supplied commits within the acquired shallow history,
 and an available comparison diff when supplied. Connectivity verifies object presence,

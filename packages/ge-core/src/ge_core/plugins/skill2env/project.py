@@ -137,10 +137,10 @@ def initial_project_digest(root: Path) -> str:
 
 
 WORLD_PROBE_SCRIPT = r"""
-set -euo pipefail
+set -eu
 cd /workspace/project
-if git -c safe.directory=/workspace/project ls-tree -r "$1" |
-  grep '^120000 ' >/dev/null; then
+tree=$(git -c safe.directory=/workspace/project ls-tree -r "$1")
+if printf '%s\n' "$tree" | grep '^120000 ' >/dev/null; then
   symlinks=$(git -c safe.directory=/workspace/project config --bool \
     --get core.symlinks) || test "$?" -eq 1
   test "${symlinks:-true}" = true
@@ -217,7 +217,7 @@ async def verify_project_world(
                 *launch,
                 *user,
                 "--entrypoint",
-                "/bin/bash",
+                "/bin/sh",
                 images["main"],
                 "-c",
                 WORLD_PROBE_SCRIPT,

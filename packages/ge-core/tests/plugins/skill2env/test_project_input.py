@@ -723,6 +723,7 @@ async def test_world_probe_uses_effective_execution_user_and_cleans_up(
             == expected
         )
     [builder] = calls
+    assert builder.args[builder.args.index("--entrypoint") + 1] == "/bin/sh"
     assert builder.closed
     assert (
         "--network" in builder.args
@@ -832,10 +833,12 @@ def test_acquisition_refuses_before_publishing_oversized_tree(
         "no-links-symlinks-false",
         "shallow",
         "staged-index",
+        "ls-tree-failure",
     ],
 )
+@pytest.mark.parametrize("shell", ["bash", "sh"])
 def test_world_checkout_checks_comparison_and_staged_index(
-    tmp_path, monkeypatch, project_repository, change
+    tmp_path, monkeypatch, project_repository, change, shell
 ):
     """The world keeps reachable objects, persistent link support and a clean index."""
     import os
@@ -874,6 +877,18 @@ def test_world_checkout_checks_comparison_and_staged_index(
     if change == "missing-comparison-content":
         blob = git(repo, "rev-parse", f"{comparison}:review.py")
         (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    if change == "ls-tree-failure":
+        import shutil
+
+        actual_git = shutil.which("git")
+        commands = tmp_path / "commands"
+        commands.mkdir()
+        (commands / "git").write_text(
+            '#!/bin/sh\nfor arg; do test "$arg" != ls-tree || exit 42; done\n'
+            f'exec "{actual_git}" "$@"\n'
+        )
+        (commands / "git").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{commands}:{os.environ['PATH']}")
     if change == "staged-index":
         blob = subprocess.run(
             ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
@@ -886,7 +901,7 @@ def test_world_checkout_checks_comparison_and_staged_index(
         assert (repo / "review.py").read_text() == "original = False\n"
     result = subprocess.run(
         [
-            "bash",
+            shell,
             "-c",
             WORLD_PROBE_SCRIPT.replace("/workspace/project", str(repo)),
             "project-world-probe",
