@@ -194,6 +194,39 @@ def test_attempt_copies_cannot_change_original(
         verify_task_project(snapshot, task)
 
 
+@pytest.mark.parametrize("budget", ["files", "bytes"])
+def test_project_admission_exact_boundary(
+    tmp_path, monkeypatch, project_repository, budget
+):
+    """Count the real acquired checkout and Git metadata at the project boundary."""
+    import shutil
+
+    from ge_core.plugins.skill2env import project
+
+    snapshot, _ = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    entries = list(snapshot.rglob("*"))
+    bound = (
+        len(entries)
+        if budget == "files"
+        else sum(path.stat().st_size for path in entries if path.is_file())
+    )
+    monkeypatch.setattr(project, f"MAX_PROJECT_{budget.upper()}", bound, raising=False)
+    assert project.snapshot_digest(snapshot).startswith("sha256:")
+    task = tmp_path / "task"
+    shutil.copytree(snapshot, task / "environment/project")
+    (task / "environment/project/.git/ORIG_HEAD").write_text(
+        "mutable Git bookkeeping\n"
+    )
+    project.verify_task_project(snapshot, task)
+    if budget == "files":
+        (snapshot / "extra-entry").touch()
+    else:
+        with (snapshot / "review.py").open("ab") as source:
+            source.write(b"\n")
+    with pytest.raises(ValueError, match="limit"):
+        project.snapshot_digest(snapshot)
+
+
 def test_failed_acquisition_is_not_a_fallback(tmp_path, monkeypatch):
     """A refused source stops before any planning or model login mount."""
     import subprocess
@@ -234,7 +267,7 @@ def test_snapshot_refuses_unsupported_content(tmp_path, monkeypatch, unsupported
         )
     else:
         (root / "large").write_text("too large")
-        monkeypatch.setattr(project, "MAX_SOURCE_BYTES", 1)
+        monkeypatch.setattr(project, "MAX_PROJECT_BYTES", 1)
     with pytest.raises(ValueError):
         project.snapshot_digest(root)
 
@@ -325,9 +358,12 @@ def test_both_prompts_require_the_same_project(tmp_path):
         assert "git -c core.symlinks=true reset --hard HEAD" in prompt
 
 
-@pytest.mark.parametrize("tamper", [False, True])
+@pytest.mark.parametrize(
+    ("tamper", "budget"),
+    [(False, None), (True, None), (False, "files"), (False, "bytes")],
+)
 def test_generation_acquires_before_planning_and_binds_each_candidate(
-    tmp_path, monkeypatch, project_repository, tamper
+    tmp_path, monkeypatch, project_repository, tamper, budget
 ):
     """The generation entry point retains the pinned source and refuses substitution."""
     import json
@@ -335,12 +371,22 @@ def test_generation_acquires_before_planning_and_binds_each_candidate(
 
     from test_engine import handoff
 
-    from ge_core.plugins.skill2env import engine
+    from ge_core.plugins.skill2env import engine, project
     from ge_core.plugins.skill2env._upstream.generator import CreationRun
     from ge_core.plugins.skill2env._upstream.models import CreatorResult
     from ge_core.plugins.skill2env.project import snapshot_digest
 
     snapshot, options = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    if budget is not None:
+        entries = list(snapshot.rglob("*"))
+        value = (
+            len(entries)
+            if budget == "files"
+            else sum(path.stat().st_size for path in entries if path.is_file())
+        )
+        monkeypatch.setattr(
+            project, f"MAX_PROJECT_{budget.upper()}", value - 1, raising=False
+        )
     request, _, template = handoff(tmp_path)
     request = request.model_copy(update={"options": options})
     calls = []
@@ -404,6 +450,16 @@ def test_generation_acquires_before_planning_and_binds_each_candidate(
             calls.append("close")
 
     monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    if budget is not None:
+        with pytest.raises(ValueError, match="limit"):
+            engine.generate_candidates(
+                request,
+                tmp_path / "auth.json",
+                tmp_path,
+                generator_image="trusted-image",
+            )
+        assert calls == ["prepare", "acquire", "cancel", "close"]
+        return
     output = engine.generate_candidates(
         request, tmp_path / "auth.json", tmp_path, generator_image="trusted-image"
     )

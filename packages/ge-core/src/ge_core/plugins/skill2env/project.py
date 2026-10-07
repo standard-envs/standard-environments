@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
 from ge_core.plugins.skill2env.contracts import (
-    MAX_SOURCE_BYTES,
-    MAX_SOURCE_FILES,
+    MAX_PROJECT_BYTES,
+    MAX_PROJECT_FILES,
     validate_regular_tree,
 )
 
@@ -43,7 +43,9 @@ git -c advice.detachedHead=false checkout --quiet --detach "$2"
 
 def snapshot_digest(root: Path) -> str:
     """Fingerprint every acquired byte and executable mode, including Git objects."""
-    validate_regular_tree(root, max_files=MAX_SOURCE_FILES, max_bytes=MAX_SOURCE_BYTES)
+    validate_regular_tree(
+        root, max_files=MAX_PROJECT_FILES, max_bytes=MAX_PROJECT_BYTES
+    )
     for path in root.rglob("*"):
         if path.is_file() and ".git" not in path.relative_to(root).parts:
             with path.open("rb") as file:
@@ -62,7 +64,7 @@ def stage_project(snapshot: Path, workspace: Path) -> None:
 def verify_task_project(snapshot: Path, task: Path) -> None:
     """Refuse tasks that replaced the requested initial checkout or its Git objects."""
     actual = task / "environment" / "project"
-    snapshot_digest(actual)
+    validate_regular_tree(actual)
     if initial_project_digest(actual) != initial_project_digest(snapshot):
         raise ValueError("task project differs from the supplied commit snapshot")
 

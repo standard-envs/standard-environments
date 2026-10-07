@@ -140,8 +140,11 @@ sets Harbor's `agent.user` so native login uploads receive the correct ownership
 Older creator results without this field continue using the container default.
 
 Project intake currently supports public GitHub repositories and full lowercase
-40-character SHAs. The snapshot limit is 128 MiB and 10,000 entries, including
-Git objects. Submodules, LFS pointer files and live filesystem links are refused
+40-character SHAs. Project acquisition accepts at most 64 MiB and 5,000 entries,
+including Git objects and directories, before calling the planner. This leaves
+half the 128 MiB/10,000-entry whole-task limit for authored Dockerfiles, tests,
+solution and metadata. Creator output can still exceed that whole-task limit
+and fail conversion. Submodules, LFS pointer files and live filesystem links are refused
 with an error; they are not silently omitted. Private repositories and app
 uploads of project archives need separate intake support. The local plugin can
 prepare an existing checkout, but that is a different input path.

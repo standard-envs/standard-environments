@@ -100,8 +100,12 @@ history shows the selected target; `project-input.json` accompanies the retained
 task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
 private and structurally checked, without runtime or quality scores.
 
-This initial project path supports public GitHub only, with 128 MiB/10,000-entry
-snapshots. Missing commits, submodules and LFS pointer files fail visibly.
+This initial project path supports public GitHub only. Acquired snapshots,
+including Git objects and directories, must fit 64 MiB and 5,000 entries before
+planning starts. The remaining half of the 128 MiB/10,000-entry task budget is
+available for authored recipes, tests, solution and metadata. An admitted project
+does not guarantee conversion: the completed task must still fit the total cap.
+Missing commits, submodules and LFS pointer files fail visibly.
 Existing requests without a project retain planner-selected starting material.
 The separate local plugin uses `--project <checkout>` and `--revision <commit>`;
 it resolves a local Git revision, archives tracked files and excludes working

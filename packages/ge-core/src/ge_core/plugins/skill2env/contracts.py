@@ -41,6 +41,9 @@ MAX_VARIANTS = 8
 PROGRESS_STATUSES = frozenset({"candidate", "skipped", "failed"})
 MAX_CANDIDATE_FILES = 10_000
 MAX_CANDIDATE_BYTES = 128 * 1024**2
+# Reserve half the task budget for authored recipes, grading and metadata.
+MAX_PROJECT_FILES = MAX_CANDIDATE_FILES // 2
+MAX_PROJECT_BYTES = MAX_CANDIDATE_BYTES // 2
 # Keep 2 GiB for Docker and the host, plus 256 MiB for each network helper.
 CREATOR_MEMORY_RESERVE_MB = 2048 + 2 * 256
 MIN_CREATOR_MEMORY_MB = 6
