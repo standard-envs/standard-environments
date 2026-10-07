@@ -16,8 +16,8 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
-  by: "codex/skill2env-678"
-  at: "2026-10-05T12:41:25Z"
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T00:12:20Z"
   method: "Scoped private-source admission update: read the changed opening paragraph against sandbox._approved_sources and runtime_validated_tasks; direct/group receipt regressions failed before and pass after. Source pin and network approval remain required. No live GCP acceptance is claimed. Earlier evidence: Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
   details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
   status: pass

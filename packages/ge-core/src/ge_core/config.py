@@ -902,7 +902,7 @@ class Skill2EnvSettings(BaseModel):
             missing.append("creator_memory")
         for name in ("generator_image", "validation_image", "codex_image"):
             value = getattr(self, name)
-            if name != "codex_image" and value is None and runner_image:
+            if name != "codex_image" and not value and runner_image:
                 continue
             if not value or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", value):
                 missing.append(name)

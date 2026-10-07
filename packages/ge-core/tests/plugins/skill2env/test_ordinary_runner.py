@@ -75,9 +75,11 @@ async def test_ordinary_runner_builds_and_launches_the_conversion_module(
 
 
 @pytest.mark.parametrize("phase", ["generation", "validation"])
-def test_explicit_phase_image_retains_its_own_publication_authority(harness, phase):
+async def test_explicit_phase_image_retains_its_own_publication_authority(
+    harness, phase
+):
     """A configured override still requires the conversion image's publication."""
-    runner, *_ = harness
+    runner, batch, _, _, request, spec = harness
     selected = runner.for_preparation(
         None,
         {"skill2env": {"revalidate_task_id": "task"}} if phase == "validation" else {},
@@ -85,6 +87,21 @@ def test_explicit_phase_image_retains_its_own_publication_authority(harness, pha
     configured = getattr(runner.settings.skill2env, dict(PLUGIN.runner_images)[phase])
     assert selected.runner_image_reference == configured
     assert selected.runner_image_request("gcpbatch").provider == "skill2env"
+    if phase == "generation":
+        await selected.submit(spec)
+    else:
+        await selected._launch(
+            ConversionHandle(
+                job_id=request.job_id,
+                phase=phase,
+                created_at=datetime.now(UTC),
+                batch_name=runner._batch_name(request.job_id, phase),
+                secret_id="unused-validation-login",
+            )
+        )
+    launch = batch.requests[0]
+    assert launch.entrypoint is None
+    assert list(launch.args) == ["--job-id", str(request.job_id), "--phase", phase]
 
 
 @pytest.mark.parametrize("provider", ["gcpbatch", "skill2env"])
@@ -105,3 +122,17 @@ async def test_ordinary_image_pin_requires_the_lane_bootstrap(
         assert len(reasons) == 1
         assert reasons[0].startswith("runner_image_wrong_provider:")
         assert digest is None
+
+
+@pytest.mark.parametrize("phase", ["generation", "validation"])
+def test_blank_phase_override_uses_the_ordinary_image(harness, phase):
+    """A cleared env value selects the same default in readiness and resolution."""
+    runner, *_ = harness
+    setattr(runner.settings.skill2env, dict(PLUGIN.runner_images)[phase], "")
+    assert runner.settings.skill2env_missing() == []
+    selected = runner.for_preparation(
+        None,
+        {"skill2env": {"revalidate_task_id": "task"}} if phase == "validation" else {},
+    )
+    assert selected.runner_image_reference == runner.settings.gcpbatch.runner_image
+    assert selected.runner_image_provider == "gcpbatch"

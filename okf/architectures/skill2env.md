@@ -10,9 +10,9 @@ sources:
   - resource: "services/api/src/ge_api/services/skill2env.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
-  by: "codex/skill2env-phase-admission"
-  at: "2026-10-06T21:39:11Z"
-  method: "Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. Hosted conversion, a fresh real solver on this path and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  by: "codex/skill2env-ordinary-runner"
+  at: "2026-10-07T00:12:20Z"
+  method: "Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. A fresh real Codex solver built and ran locally but ended with a provider safety refusal and three metrics at 1, project_preserved at 0; original files were unchanged but pip generated extra packaging files. Hosted conversion and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -430,3 +430,5 @@ removed. GitHub preview clearing and the raw ZIP API were exercised; browser ZIP
 upload was blocked by extension file access. The [dated README proof](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#review-fix-validation-2026-10-04)
 records both conversions and the focused project-suite scope. These local checks
 do not establish hosted execution, security approval or skill benefit.
+
+A running worker does not reload Python modules after a Git update. If its start time precedes #756 and logs repeat `shared Batch phase admission`, restart it through the stack's normal worker lifecycle after accounting for active work. The corrected worker binds phase admission before its readiness probe; changing the feature flag cannot update an already imported module.

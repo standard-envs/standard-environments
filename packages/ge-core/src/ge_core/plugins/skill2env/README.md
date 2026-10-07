@@ -628,3 +628,5 @@ was added to that copy; this was not a fresh automatic conversion or real solver
 trial. The original task was preserved. Receipts are retained under
 `~/.cache/skill2env/ordinary-runner-project-20261006/`. Hosted conversion and solver
 acceptance remain pending, as does the app's explicit target project/commit input.
+
+On 2026-10-07 UTC, GE's source builder also ran a fresh Codex trial against a manually adapted copy of that python-dotenv task. The reproduction, controls and report-structure metrics each scored 1; project preservation scored 0 because installation added packaging/build files, while retained original files remained unchanged. Codex ended with a provider safety refusal. This failed trial is retained as evidence; it does not establish hosted acceptance or a fresh automatic conversion.
