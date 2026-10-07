@@ -828,6 +828,7 @@ async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
 ) -> None:
     """The record reads the route `_platform_gateway_intent` froze at submit."""
     from ge_api.services.evaluation_config_lineage import (
+        route_frozen_compaction,
         route_model_parameters,
         self_hosted_route_facts,
     )
@@ -838,6 +839,9 @@ async def test_a_routes_record_states_compact_at_only_when_compaction_applied(
     assert await route_model_parameters(session, route.job_id) == parameters
     facts = await self_hosted_route_facts(session, [route.job_id])
     assert facts[route.job_id][1] == parameters
+    # The record checks a trial against this copy, never today's registry row.
+    frozen = await route_frozen_compaction(session, route.job_id)
+    assert set(frozen or {}) == ({"goose"} if "compact_at" in parameters else set())
 
 
 async def test_run_on_an_agent_without_a_setting_freezes_compaction_off(

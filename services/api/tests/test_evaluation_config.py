@@ -1275,6 +1275,16 @@ _COMPACTED = {"context_length": 128000, "compact_at": 115200}
 _CLAUDE_WINDOW = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}
 
 
+def _frozen(harness: str) -> dict:
+    """A job's `gateway_compaction` as `task_job_config` freezes it for one agent:
+    that agent's registry row at submit, through `CompactionSetting.as_mapping`."""
+    from ge_core.harbor.provider_support import compaction_setting_for
+
+    setting = compaction_setting_for(harness)
+    assert setting is not None
+    return {harness: setting.as_mapping()}
+
+
 def _claude_run(own_env: dict[str, str], parameters: dict | None):
     """`_named_run` with the agent's own env as `harbor_process._inject_channels`
     writes it beside the channel's, from `LocalRunner._credential_channels`."""
@@ -1299,6 +1309,7 @@ def _claude_run(own_env: dict[str, str], parameters: dict | None):
         uses_gateway_route=True,
         model_quantization="UD-Q4_K_XL",
         model_parameters=parameters,
+        compaction_settings=_frozen("claude-code"),
     )
 
 
@@ -1365,7 +1376,7 @@ def test_a_trial_whose_compaction_values_differ_from_its_route_is_unresolved(
 _QWEN = "self-hosted/unsloth/Qwen3.8-Flash-Next-GGUF"
 
 
-def _terminus_run(kwargs: dict, parameters: dict | None):
+def _terminus_run(kwargs: dict, parameters: dict | None, frozen: dict | None = None):
     """A terminus-2 run as ingest stores it since 2026-10-06: `model_name` is the
     model's own name, with no `openai/` prefix (`_canonical_model_name`)."""
     trial = _self_hosted_trial(
@@ -1387,6 +1398,7 @@ def _terminus_run(kwargs: dict, parameters: dict | None):
         resolved_model_name=_QWEN,
         uses_gateway_route=True,
         model_parameters=parameters,
+        compaction_settings=_frozen("terminus-2") if frozen is None else frozen,
     )
 
 
@@ -1420,6 +1432,29 @@ def test_a_trial_whose_compaction_kwargs_differ_from_its_route_is_unresolved(
     assert _terminus_run(kwargs, parameters) is None
 
 
+def test_a_trial_is_checked_against_the_setting_its_job_froze() -> None:
+    """The record reads the job's frozen setting, so a trial from before a registry
+    row changed still resolves; today's row value against that copy does not."""
+    earlier_row = {
+        "terminus-2": {
+            "env": {},
+            "kwargs": {"proactive_summarization_threshold": "{compact_at}"},
+            "reserve": 0,
+            "assumed_window": None,
+            "least_context": 0,
+            "most_context": None,
+        }
+    }
+    resolved = _terminus_run(_summarize_below(115200), _COMPACTED, earlier_row)
+
+    assert resolved is not None
+    assert resolved[0]["model_parameters"] == _COMPACTED
+    assert _terminus_run(_summarize_below(884800), _COMPACTED, earlier_row) is None
+    # A job that froze no setting for this agent told it nothing.
+    assert _terminus_run(_summarize_below(884800), _COMPACTED, {}) is None
+    assert _terminus_run({}, _COMPACTED, {}) == _terminus_run({}, _COMPACTED)
+
+
 def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dict):
     """A self-hosted run of an agent on the OpenAI channel, stored under the model's
     own name; `agent` adds that agent's own env and kwargs to the entry."""
@@ -1443,6 +1478,7 @@ def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dic
         resolved_model_name=_QWEN,
         uses_gateway_route=True,
         model_parameters=parameters,
+        compaction_settings=_frozen(harness),
     )
 
 

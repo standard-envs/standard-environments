@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,6 +18,12 @@ from ge_core.models.model_shapes import self_hosted_canonical_model
 #: What a route froze for its model: the context window, the token count its
 #: agents were told to compact at, and each set field, the reasoning literal among them.
 type ModelParameters = dict[str, float | int | str]
+
+#: Each agent's own compaction setting as its job froze it, by agent name.
+type FrozenCompaction = dict[str, Any]
+
+#: Where a job's config keeps them; a reader that already selects jobs adds it.
+FROZEN_COMPACTION = JobSubmission.harbor_job_config["gateway_compaction"]
 
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
@@ -38,6 +45,22 @@ def _parameters(
         if compaction:
             values["compact_at"] = compaction_values(context_length)["compact_at"]
     return values or None
+
+
+def frozen_settings(value: object) -> FrozenCompaction | None:
+    """A job config's `gateway_compaction` as a mapping; None when it froze none."""
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+async def route_frozen_compaction(
+    session: AsyncSession, job_id: UUID
+) -> FrozenCompaction | None:
+    """Each agent's own compaction setting as this job froze it; None when none."""
+    return frozen_settings(
+        await session.scalar(
+            sa.select(FROZEN_COMPACTION).where(JobSubmission.job_id == job_id)
+        )
+    )
 
 
 async def route_model_parameters(
@@ -85,6 +108,8 @@ class SourceAgentQuantization:
     value: str | None = None
     #: The source agent route's frozen model parameters, read with its quantization.
     parameters: ModelParameters | None = None
+    #: The compaction settings the source agent job froze, by agent name.
+    compaction: FrozenCompaction | None = None
 
 
 async def source_agent_quantization(
@@ -109,6 +134,7 @@ async def source_agent_quantization(
             sa.select(
                 JobSubmission.job_id,
                 JobGatewayRoute.model_quantization,
+                FROZEN_COMPACTION,
                 *_PARAMETER_COLUMNS,
             )
             .outerjoin(
@@ -123,5 +149,6 @@ async def source_agent_quantization(
     return SourceAgentQuantization(
         proven=True,
         value=row.model_quantization,
-        parameters=_parameters(row[2], bool(row[3]), tuple(row[4:])),
+        parameters=_parameters(row[3], bool(row[4]), tuple(row[5:])),
+        compaction=frozen_settings(row[2]),
     )

@@ -11,6 +11,7 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
     admit_continuation_kwargs,
@@ -23,10 +24,7 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import (
-    compaction_setting_for,
-    gateway_channel_for,
-)
+from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
@@ -451,16 +449,19 @@ def _stored_gateway_model(channel: GatewayChannel, requested: object) -> str | N
 
 
 def _expected_compaction(
-    harness: str,
+    frozen: object,
     channel: GatewayChannel | None,
     agent: Mapping[str, Any],
     context_length: int | None,
 ) -> tuple[dict[str, str], dict[str, Any]] | None:
-    """The compaction env and kwargs this entry must hold: its row's setting filled, or
-    empty when it carries none of its names (switch off); None when unreadable."""
-    setting = compaction_setting_for(harness) if context_length is not None else None
-    if setting is None or channel is None or context_length is None:
+    """The compaction env and kwargs this entry must hold: the setting its job froze
+    for it, filled; empty when it holds none of its names; None when unreadable."""
+    if not isinstance(frozen, Mapping) or channel is None or context_length is None:
         return {}, {}
+    try:
+        setting = CompactionSetting.from_mapping(frozen)
+    except (TypeError, ValueError):
+        return None
     env = agent.get("env")
     if not any(
         isinstance(held, Mapping) and any(name in held for name in names)
@@ -521,6 +522,7 @@ def _safe_options(
     harness_version: str,
     agent_credential_provider: CredentialProvider | None,
     compaction_context_length: int | None = None,
+    compaction_settings: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
@@ -600,7 +602,10 @@ def _safe_options(
             if type(value) is not type(default) or value != default:
                 return None
     compaction = _expected_compaction(
-        harness, agent_channel, agent, compaction_context_length
+        (compaction_settings or {}).get(harness),
+        agent_channel,
+        agent,
+        compaction_context_length,
     )
     if compaction is None:
         return None
@@ -799,6 +804,7 @@ def evaluation_config(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     model_parameters: Mapping[str, float | int | str] | None = None,
+    compaction_settings: Mapping[str, Any] | None = None,
     self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
@@ -808,7 +814,7 @@ def evaluation_config(
     judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None. A
-    self-hosted run passes its route's frozen values and, if stored by alias, a name."""
+    routed run passes what its job froze: parameters and each agent's compaction."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (
@@ -849,6 +855,7 @@ def evaluation_config(
         agent_credential_provider,
         # `compact_at` is on a route's parameters only when it applied compaction.
         _compaction_context_length(model_parameters),
+        compaction_settings,
     )
     if safe_options is None:
         return None
