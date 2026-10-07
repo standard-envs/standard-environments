@@ -21,12 +21,16 @@ export const STORAGE_KEY = "ge.dev-identity";
 /**
  * Read by the `/api/ge` dev bridge (403), which attaches `X-Dev-User` server-side.
  * Not a secret: dev_header identity is local-only and names a fixture principal.
+ * A browser shares cookies across ports of one host, so the name carries the port.
  */
-export const DEV_USER_COOKIE = "ge-dev-user";
+export function devUserCookieName(port: string): string {
+  return `ge-dev-user-${port || "default"}`;
+}
 
 function writeDevUserCookie(userId: string) {
   try {
-    document.cookie = `${DEV_USER_COOKIE}=${encodeURIComponent(userId)}; path=/; samesite=lax`;
+    const name = devUserCookieName(window.location.port);
+    document.cookie = `${name}=${encodeURIComponent(userId)}; path=/; samesite=lax`;
   } catch {
     /* private mode — the bridge falls back to its own default fixture */
   }
