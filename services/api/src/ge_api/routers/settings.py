@@ -71,6 +71,7 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
+from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -216,6 +217,13 @@ async def credential_options(
             label=provider_display_name(provider.credential_provider),
             kinds=kinds,
             delivery=delivery,
+        )
+    for compute in COMPUTE_PROVIDERS.values():
+        by_provider[compute.credential_provider.value] = CredentialOptionRead(
+            provider=compute.credential_provider,
+            label=provider_display_name(compute.credential_provider),
+            kinds=list(compute.credential_kinds),
+            delivery=COMPUTE_DELIVERY,
         )
     return sorted(by_provider.values(), key=lambda option: option.label.lower())
 

@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-10-02T13:00:00Z"
+timestamp: "2026-10-07T13:56:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -19,10 +19,10 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - "web/src/lib/credential-catalog.ts"
 verified:
-  by: "claude/agent-compaction-switch"
-  at: "2026-10-07T11:55:38Z"
-  details: "Compaction switch (2026-10-07): attested only, no text changed. Earlier: Own-key routes (2026-10-05): attestation only; test_credentials.py's three own-key route fixtures now carry the canonical model and the login's entry name as production writes them, and credentials.py lists gateway_login_models.credential_secret_ref as a copied secret reference for store migration; no vaulting claim moves. Earlier: OKF sweep (2026-10-02): The implemented-boundary section and the deployment paragraph now say the main VM runs OIDC identity and the KMS vault; the stale 2026-09-05 date is dropped from the heading. Review fix (2026-10-03, round 4): the two main-VM sentences cite the environment template, not the running VM."
-  method: "Compaction switch (2026-10-07): searched this note for the mapped files this change touched (credential_channel.py, local_runner.py, client.ts, hooks.ts and the touched test files) and for compaction, channel kwargs and intent-digest wording; it states nothing the change alters; the body was not re-read. Earlier: Own-key routes (2026-10-05): attestation only; read the vault, reference and migration passages against _SECRET_REFERENCE_COLUMNS, _SECRET_REFERENCE_COPIES and migrate_secret_store; the body names no copied-reference column list, and the key itself still lives only in the SecretStore and at the gateway. Earlier: OKF sweep (2026-10-02): Read the implemented-boundary and deployment-and-proof passages against infra/main-vm/env.example and the SecretStore factory in packages/ge-core/src/ge_core/adapters/factory.py. Review fix (2026-10-03, round 4): read them against infra/main-vm/env.example; the deployed deploy.env secret was not read. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; vaulting is unchanged."
+  by: "claude/hf-compute-credential"
+  at: "2026-10-07T15:30:18Z"
+  details: "Compute credential review fixes (2026-10-07): the Compute credentials section now says a compute credential is left out of the spendless fallback, refused when named for the agent or judge on every submission route, and may be made the default of its path. Earlier: Compute credentials (2026-10-07): new section; COMPUTE_PROVIDERS adds huggingface as the first compute provider, env_for refuses every compute pair, registration and replacement check the token against the row's identity_url, and credential-options lists it with delivery compute. Earlier: Compaction switch (2026-10-07): attested only, no text changed. Earlier: Own-key routes (2026-10-05): attestation only; test_credentials.py's three own-key route fixtures now carry the canonical model and the login's entry name as production writes them, and credentials.py lists gateway_login_models.credential_secret_ref as a copied secret reference for store migration; no vaulting claim moves. Earlier: OKF sweep (2026-10-02): The implemented-boundary section and the deployment paragraph now say the main VM runs OIDC identity and the KMS vault; the stale 2026-09-05 date is dropped from the heading. Review fix (2026-10-03, round 4): the two main-VM sentences cite the environment template, not the running VM."
+  method: "Compute credential review fixes (2026-10-07): read that section against _starts_machines, _assert_live, assert_usable_for_run, set_default_credential and candidate_credentials_for_agent in services/credentials.py and _named_judge_credential in services/jobs.py; six tests failed before those changes and pass after. Other sections were not re-read. Earlier: Compute credentials (2026-10-07): read the new section against models/compute_providers.py, env_for and usable_kinds_for in models/credential.py, _compute_identity_probes in credentials/live_probe.py, validate_credential_material and the credential-options route; ran test_compute_providers.py and the huggingface tests in test_credentials.py. The other sections were not re-read. Earlier: Compaction switch (2026-10-07): searched this note for the mapped files this change touched (credential_channel.py, local_runner.py, client.ts, hooks.ts and the touched test files) and for compaction, channel kwargs and intent-digest wording; it states nothing the change alters; the body was not re-read. Earlier: Own-key routes (2026-10-05): attestation only; read the vault, reference and migration passages against _SECRET_REFERENCE_COLUMNS, _SECRET_REFERENCE_COPIES and migrate_secret_store; the body names no copied-reference column list, and the key itself still lives only in the SecretStore and at the gateway. Earlier: OKF sweep (2026-10-02): Read the implemented-boundary and deployment-and-proof passages against infra/main-vm/env.example and the SecretStore factory in packages/ge-core/src/ge_core/adapters/factory.py. Review fix (2026-10-03, round 4): read them against infra/main-vm/env.example; the deployed deploy.env secret was not read. Earlier: Attestation only (stored CLI lists, cleanup, 2026-10-02): this layer removes the in-process CLI catalogs, the darwin CLI rows, mise clis and the cli:* capabilities, and bakes each listing CLI's newest release into the control-plane image; cli.py stops passing cli_home_root; vaulting is unchanged."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -37,6 +37,7 @@ supersedes:
   - ".notes/planning/138-agy-oauth-transport.md"
 covers:
   - "packages/ge-core/src/ge_core/models/credential.py"
+  - "packages/ge-core/src/ge_core/models/compute_providers.py"
   - "packages/ge-core/src/ge_core/credentials/**/*.py"
   - "packages/ge-core/src/ge_core/credential_channel.py"
   - "packages/ge-core/src/ge_core/adapters/local_secrets.py"
@@ -161,6 +162,44 @@ key replaced mid-run is still masked; later runs keep no copy and mask the
 current blob plus token patterns. If a recorded capture cannot be read, the live preview is skipped
 and terminal ingest raises into its retry rather than scrub for the current
 key alone; a revoked or purged capture still falls back to the vault.
+
+## Compute credentials
+
+A compute credential starts a run's machines on the user's own account. It is
+stored in the same vault and table as a model credential, under a provider
+declared in `COMPUTE_PROVIDERS` (`models/compute_providers.py`); the first row is
+`huggingface`, which accepts an access token as kind `api_key`. A second machine
+provider is another row.
+
+It is never delivered to an agent or judge: `env_for` raises
+`CredentialNotMaterialisable` for every compute provider and kind, the same
+refusal a gateway-only key gets, and `usable_kinds_for` reads the kinds from the
+row. Role selection matches a credential to a harness's provider, and no harness
+names a compute provider. Two paths do not match by provider, and both exclude
+compute credentials (`_starts_machines` in `services/credentials.py`): the
+fallback that gives an agent that spends nothing (`nop`, `oracle`) the user's
+single credential, and a credential named by id for the agent or the judge, which
+`assert_usable_for_run` refuses with "is a compute credential" on every
+submission route (exact targets and gateway routes included, through
+`_named_judge_credential` in `services/jobs.py`). Making one the default of its
+path is allowed: that route checks ownership and health only.
+
+The token is checked when it is saved and when its secret is replaced. The live
+probe registry builds one bearer read per row from its `identity_url`
+(`https://huggingface.co/api/whoami-v2`). A 401 or 403 refuses the save with
+422 and "Hugging Face rejected this token", and nothing is stored; any other
+non-2xx answer or a network fault is 503 "validation is temporarily
+unavailable". The check proves identity only: the recorded token that started
+Jobs lists no Jobs permission in that response, so whether a token may start
+one is not read from it. A kind the row does not list is refused with 422 before any
+request leaves. `GET /settings/credential-options` lists compute providers with
+`delivery: "compute"`, which is how the Settings vault offers them; for that
+delivery the add form says the secret is used to start a run's machines on the
+user's own account, not that it is injected into runs, and the vault's funding
+notice adds that a compute credential is billed by its own provider.
+
+No lane uses this credential yet, revoking it cancels no machines, and there is
+no on-demand re-check of a stored token.
 
 ## Refresh and known limits
 

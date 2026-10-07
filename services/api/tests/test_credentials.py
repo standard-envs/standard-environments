@@ -355,6 +355,228 @@ async def test_a_deepseek_key_the_provider_rejects_is_unusable(
             )
 
 
+#: Hugging Face's `whoami-v2` answer for a valid fine-grained token, recorded
+#: live 2026-10-07 with personal fields redacted; the permissions are as recorded.
+HF_WHOAMI_BODY = json.dumps(
+    {
+        "type": "user",
+        "name": "davidbzyk",
+        "canPay": True,
+        "isPro": True,
+        "orgs": [],
+        "auth": {
+            "type": "access_token",
+            "accessToken": {
+                "displayName": "general",
+                "role": "fineGrained",
+                "fineGrained": {
+                    "canReadGatedRepos": True,
+                    "global": ["discussion.write", "post.write"],
+                    "scoped": [
+                        {
+                            "entity": {"name": "davidbzyk", "type": "user"},
+                            "permissions": [
+                                "repo.content.read",
+                                "repo.write",
+                                "inference.serverless.write",
+                            ],
+                        }
+                    ],
+                },
+            },
+        },
+    }
+)
+FAKE_HF_TOKEN = "hf_" + "Tq4Zx9Lm" * 5
+
+
+async def test_credential_options_include_the_compute_provider(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The vault's provider list reads the compute registry beside the model one."""
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    huggingface = next(
+        item for item in response.json() if item["provider"] == "huggingface"
+    )
+    assert huggingface == {
+        "provider": "huggingface",
+        "label": "Hugging Face",
+        "kinds": ["api_key"],
+        "delivery": "compute",
+    }
+
+
+async def test_a_huggingface_token_is_checked_against_its_identity_endpoint(
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Save-time validation makes one bearer call to the identity endpoint."""
+    from ge_api.services.credentials import validate_credential_material
+
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record the request and answer with the recorded identity body."""
+        seen.append(request)
+        return httpx.Response(200, content=HF_WHOAMI_BODY)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await validate_credential_material(
+            CredentialProvider.HUGGINGFACE,
+            CredentialKind.API_KEY,
+            FAKE_HF_TOKEN,
+            secret_store,
+            http=http,
+        )
+
+    assert str(seen[0].url) == "https://huggingface.co/api/whoami-v2"
+    assert seen[0].headers["authorization"] == f"Bearer {FAKE_HF_TOKEN}"
+
+
+async def test_a_huggingface_token_the_provider_rejects_is_unusable(
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """Recorded live: an invalid token answers 401 `Invalid username or password.`"""
+    from ge_api.services.credentials import validate_credential_material
+
+    rejected = httpx.Response(401, json={"error": "Invalid username or password."})
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: rejected)
+    ) as http:
+        with pytest.raises(
+            CredentialUnusable, match="Hugging Face rejected this token"
+        ):
+            await validate_credential_material(
+                CredentialProvider.HUGGINGFACE,
+                CredentialKind.API_KEY,
+                FAKE_HF_TOKEN,
+                secret_store,
+                http=http,
+            )
+
+
+async def test_a_huggingface_outage_is_unavailable_not_a_rejection(
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """A provider 5xx is reported as unavailable, never as a bad token."""
+    from ge_api.services.credentials import validate_credential_material
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(503))
+    ) as http:
+        with pytest.raises(
+            CredentialValidationUnavailable,
+            match="Hugging Face validation is temporarily unavailable",
+        ):
+            await validate_credential_material(
+                CredentialProvider.HUGGINGFACE,
+                CredentialKind.API_KEY,
+                FAKE_HF_TOKEN,
+                secret_store,
+                http=http,
+            )
+
+
+async def test_a_huggingface_token_registers_replaces_and_revokes(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """R1: the compute credential lives in the same vault as model credentials."""
+    checked: list[str] = []
+
+    async def validate(provider, kind, secret, store):
+        """Accept the token and record that it was checked."""
+        checked.append(secret)
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface", kind="api_key", label=None, secret=FAKE_HF_TOKEN
+        ),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["label"] == "Hugging Face"
+    assert body["usable"] is True and body["unusable_reason"] is None
+    assert FAKE_HF_TOKEN not in created.text
+
+    rotated = FAKE_HF_TOKEN + "Rotated"
+    replaced = await client.patch(
+        f"/settings/credentials/{body['credential_id']}",
+        json={"secret": rotated},
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert checked == [FAKE_HF_TOKEN, rotated]
+
+    revoked = await client.delete(
+        f"/settings/credentials/{body['credential_id']}", headers=headers
+    )
+    assert revoked.status_code in (200, 204), revoked.text
+    listed = await client.get("/settings/credentials", headers=headers)
+    assert all(item["provider"] != "huggingface" for item in listed.json())
+
+
+async def test_a_huggingface_token_the_provider_rejects_is_refused_at_save(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """A rejected token returns 422 and no row is stored."""
+
+    async def reject(provider, kind, secret, store):
+        """Refuse the token as the provider's identity check would."""
+        raise CredentialUnusable("Hugging Face rejected this token")
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
+    headers = as_user(users["contributor"])
+    # Its own value: the router remembers a verdict per user and secret.
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface",
+            kind="api_key",
+            label=None,
+            secret=FAKE_HF_TOKEN + "Revoked",
+        ),
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Hugging Face rejected this token"
+    listed = await client.get("/settings/credentials", headers=headers)
+    assert listed.json() == []
+
+
+async def test_a_huggingface_subscription_kind_is_refused_without_a_provider_call(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    secret_store: LocalFileSecretStore,
+) -> None:
+    """The row accepts a token only; no request leaves for a kind it lacks."""
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="huggingface",
+            kind="oauth_subscription",
+            label=None,
+            secret=FAKE_HF_TOKEN,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 422
+    assert "has no oauth_subscription path" in response.json()["detail"]
+
+
 async def test_cheaperinference_failed_validation_never_stores_material(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -2530,6 +2752,158 @@ async def test_a_spendless_agent_still_gets_the_single_credential(
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
     assert job.credential_for(CredentialRole.AGENT) is not None
+
+
+async def _store_compute_token(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    label: str | None = None,
+    secret: str = FAKE_HF_TOKEN,
+) -> str:
+    """Store a Hugging Face token without calling Hugging Face; returns its id."""
+
+    async def accept(provider, kind, secret, store):
+        """Stand in for the provider's identity check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(provider="huggingface", kind="api_key", label=label, secret=secret),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["credential_id"]
+
+
+async def test_a_compute_credential_is_not_a_candidate_for_the_spendless_fallback(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A token that starts machines must not make the judge's credential ambiguous."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    model = await client.post("/settings/credentials", json=_body(), headers=headers)
+    await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) == UUID(
+        model.json()["credential_id"]
+    )
+
+
+async def test_a_lone_compute_credential_is_never_selected_for_a_run(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With only a machine token stored, a spendless run binds no credential."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) is None
+
+
+async def test_naming_a_compute_credential_for_a_run_is_refused(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A machine token named as the agent credential is refused by name."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    compute_id = await _store_compute_token(client, headers, monkeypatch)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["oracle"],
+            "credential_id": compute_id,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 409, response.text
+    assert "compute credential" in response.json()["detail"]
+
+
+async def test_a_compute_credential_is_not_offered_for_a_spendless_agent(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Trial analysis asks this for `oracle`; a machine token is not a candidate."""
+    from ge_api.services.credentials import (
+        candidate_credentials_for_agent,
+        runnable_credentials_for_agent,
+    )
+
+    headers = as_user(users["contributor"])
+    model = await client.post("/settings/credentials", json=_body(), headers=headers)
+    await _store_compute_token(client, headers, monkeypatch)
+    expected = [UUID(model.json()["credential_id"])]
+
+    _, candidates = await candidate_credentials_for_agent(
+        session, user_id=users["contributor"], agent="oracle"
+    )
+    runnable = await runnable_credentials_for_agent(
+        session, user_id=users["contributor"], agent="oracle"
+    )
+
+    assert [c.credential_id for c in candidates] == expected
+    assert [c.credential_id for c in runnable] == expected
+
+
+async def test_a_compute_credential_can_be_made_the_default_of_its_path(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vault offers Make default on every usable row, a machine token included."""
+    headers = as_user(users["contributor"])
+    await _store_compute_token(client, headers, monkeypatch, label="first token")
+    second = await _store_compute_token(
+        client,
+        headers,
+        monkeypatch,
+        label="second token",
+        secret=FAKE_HF_TOKEN + "Second",
+    )
+
+    response = await client.put(
+        f"/settings/credentials/{second}/default", headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_default"] is True
 
 
 async def test_an_unknown_credential_id_is_a_404_not_a_500(
