@@ -178,8 +178,11 @@ row. Role selection matches a credential to a harness's provider, and no harness
 names a compute provider. Two paths do not match by provider, and both exclude
 compute credentials (`_starts_machines` in `services/credentials.py`): the
 fallback that gives an agent that spends nothing (`nop`, `oracle`) the user's
-single credential, and a credential named by id, which is refused with "is a
-compute credential".
+single credential, and a credential named by id for the agent or the judge, which
+`assert_usable_for_run` refuses with "is a compute credential" on every
+submission route (exact targets and gateway routes included, through
+`_named_judge_credential` in `services/jobs.py`). Making one the default of its
+path is allowed: that route checks ownership and health only.
 
 The token is checked when it is saved and when its secret is replaced. The live
 probe registry builds one bearer read per row from its `identity_url`

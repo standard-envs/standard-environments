@@ -444,6 +444,20 @@ def _starts_machines(credential: UserCredential) -> bool:
     return bool(compute_credential_kinds(credential.provider))
 
 
+async def _assert_live(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """Ownership and health only, from the row: all that designating a default
+    needs, so a compute credential passes."""
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    health = credential_health(credential)
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
+    return credential
+
+
 async def assert_usable_for_run(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
@@ -460,7 +474,7 @@ async def assert_usable_for_run(
     on the rare one is the right split; refusing late on all three is what
     makes a contributor discover a typo twenty minutes into a run.
     """
-    credential = await read_credential(
+    credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
     if _starts_machines(credential):
@@ -468,9 +482,6 @@ async def assert_usable_for_run(
             f"credential {credential.label!r} is a compute credential: it starts "
             "a run's machines and cannot run an agent or judge"
         )
-    health = credential_health(credential)
-    if health not in RUNNABLE_HEALTH:
-        raise CredentialUnusable(unusable_reason(credential, health))
     return credential
 
 
@@ -1526,7 +1537,7 @@ async def set_default_credential(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
     """Designate one runnable default for this credential's exact path."""
-    credential = await assert_usable_for_run(
+    credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
     path_rows = list(

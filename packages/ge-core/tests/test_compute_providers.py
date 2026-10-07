@@ -37,6 +37,7 @@ def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
     """A client that answers every request with *status* and records it."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the request and answer it."""
         seen.append(request)
         return httpx.Response(status, json={})
 
@@ -45,12 +46,14 @@ def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
 
 @pytest.mark.parametrize("kind", list(CredentialKind))
 def test_a_compute_credential_is_never_handed_to_an_agent(kind: CredentialKind) -> None:
+    """`env_for` has no path for a compute credential of any kind."""
     with pytest.raises(CredentialNotMaterialisable) as refused:
         env_for(CredentialProvider.HUGGINGFACE, kind, HF_TOKEN)
     assert "never given to an agent or judge" in str(refused.value)
 
 
 def test_a_compute_token_is_storable_and_runnable_health() -> None:
+    """The row's kinds are storable, so a live token reads as runnable."""
     assert usable_kinds_for(CredentialProvider.HUGGINGFACE) == frozenset(
         {CredentialKind.API_KEY}
     )
@@ -63,6 +66,7 @@ def test_a_compute_token_is_storable_and_runnable_health() -> None:
 
 
 def test_a_kind_outside_the_compute_row_is_refused_at_registration() -> None:
+    """A subscription kind has no row entry and is refused by shape."""
     with pytest.raises(CredentialShapeRejected) as refused:
         reject_kind_without_a_path(
             CredentialProvider.HUGGINGFACE, CredentialKind.OAUTH_SUBSCRIPTION
@@ -71,10 +75,12 @@ def test_a_kind_outside_the_compute_row_is_refused_at_registration() -> None:
 
 
 def test_a_model_provider_has_no_compute_kinds() -> None:
+    """A model provider is not a compute provider."""
     assert compute_credential_kinds(CredentialProvider.ANTHROPIC) == frozenset()
 
 
 def test_every_compute_row_has_a_live_probe() -> None:
+    """Each row and kind has a save-time probe in the registry."""
     for row in COMPUTE_PROVIDERS.values():
         for kind in row.credential_kinds:
             assert (row.credential_provider, kind) in LIVE_PROBES

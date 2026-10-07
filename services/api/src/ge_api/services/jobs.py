@@ -75,6 +75,7 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+    assert_usable_for_run,
     credential_health,
     credential_requirements_for_agents,
     list_credentials,
@@ -2695,6 +2696,19 @@ def stored_sandbox_kwargs(
     return row.environment_kwargs
 
 
+async def _named_judge_credential(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """The judge credential a route names by id, refused by the same check
+    role selection uses, so no path admits one a judge cannot run on."""
+    try:
+        return await assert_usable_for_run(
+            session, credential_id=credential_id, user_id=user_id
+        )
+    except CredentialUnusable as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+
+
 async def submit_task_job(
     session: AsyncSession,
     task: Task | DraftRunSubject,
@@ -2959,14 +2973,9 @@ async def submit_task_job(
                 )
             selected[CredentialRole.AGENT] = runnable[0]
             if judge_credential_id is not None:
-                judge = await read_credential(
-                    session,
-                    credential_id=judge_credential_id,
-                    user_id=submitted_by,
+                selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                    session, credential_id=judge_credential_id, user_id=submitted_by
                 )
-                if credential_health(judge) not in RUNNABLE_HEALTH:
-                    raise JobSubmissionRefused("judge credential is not runnable")
-                selected[CredentialRole.JUDGE] = judge
         elif gateway_model is None:
             selected = await select_credentials_for_job(
                 session,
@@ -2976,14 +2985,9 @@ async def submit_task_job(
                 judge_credential_id=judge_credential_id,
             )
         elif judge_credential_id is not None:
-            judge = await read_credential(
-                session,
-                credential_id=judge_credential_id,
-                user_id=submitted_by,
+            selected[CredentialRole.JUDGE] = await _named_judge_credential(
+                session, credential_id=judge_credential_id, user_id=submitted_by
             )
-            if credential_health(judge) not in RUNNABLE_HEALTH:
-                raise JobSubmissionRefused("judge credential is not runnable")
-            selected[CredentialRole.JUDGE] = judge
         bindings = {role: c.credential_id for role, c in selected.items()}
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).

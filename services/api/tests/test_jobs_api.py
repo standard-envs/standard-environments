@@ -3859,6 +3859,90 @@ async def _openai_key(client, label: str = "openai-key") -> str:
     return str(created.json()["credential_id"])
 
 
+async def _compute_token(client, monkeypatch, secret_suffix: str) -> str:
+    """Store a Hugging Face token without calling Hugging Face; returns its id."""
+
+    async def accept(provider, kind, secret, store):
+        """Stand in for the provider's identity check."""
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "huggingface",
+            "kind": "api_key",
+            "secret": "hf_" + "Tq4Zx9Lm" * 5 + secret_suffix,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["credential_id"])
+
+
+async def test_an_exact_target_run_refuses_a_compute_credential_as_its_judge(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """A token that starts machines cannot be the judge on the exact-target path."""
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
+    )
+    route_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-compute-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert route_key.status_code == 201, route_key.text
+    compute = await _compute_token(client, monkeypatch, "ExactTarget")
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": route_key.json()["credential_id"],
+            "judge_credential_id": compute,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "compute credential" in response.json()["detail"]
+
+
+async def test_a_gateway_run_refuses_a_compute_credential_as_its_judge(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """The same refusal on the gateway path, which selects no agent credential."""
+    _with_meter(api_app, tmp_path, max_job_usd=100.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    compute = await _compute_token(client, monkeypatch, "Gateway")
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "judge_credential_id": compute,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "compute credential" in response.json()["detail"]
+
+
 async def test_a_cli_judge_without_any_credential_is_refused_before_enqueue(
     client, api_app, session, users, task, tmp_path
 ) -> None:
