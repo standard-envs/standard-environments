@@ -263,6 +263,26 @@ describe("adding a credential", () => {
     expect(screen.getByText("sk-…", { exact: false })).toBeVisible();
   });
 
+  it("offers the server-authored compute provider as a token paste entry", async () => {
+    const user = userEvent.setup();
+    renderVault([], {}, {}, [
+      {
+        provider: "huggingface",
+        label: "Hugging Face",
+        kinds: ["api_key"],
+        delivery: "compute",
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(screen.getByLabelText("provider")).toHaveValue("huggingface");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+    expect(
+      screen.getByText("Access token (hf_…) that can start Jobs", { exact: false }),
+    ).toBeVisible();
+  });
+
   it("refuses a short secret before it travels, naming the scrubber", async () => {
     const user = userEvent.setup();
     const { add } = renderVault([]);

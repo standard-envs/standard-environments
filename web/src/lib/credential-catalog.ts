@@ -121,6 +121,12 @@ export const PROVIDER_DESCRIPTORS: Record<
     glyph: "DS",
     secrets: { api_key: { hint: "sk-…", entry: "paste" } },
   },
+  huggingface: {
+    label: "Hugging Face",
+    glyph: "HF",
+    // A compute credential: it starts a run's machines on your own account.
+    secrets: { api_key: { hint: "Access token (hf_…) that can start Jobs", entry: "paste" } },
+  },
 };
 
 export const KIND_LABEL: Record<CredentialKind, string> = {

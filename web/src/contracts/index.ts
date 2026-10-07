@@ -38,7 +38,8 @@ export type KnownCredentialProvider =
   | "openrouter"
   | "antigravity"
   | "cheaperinference"
-  | "deepseek";
+  | "deepseek"
+  | "huggingface";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
@@ -48,6 +49,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "antigravity",
   "cheaperinference",
   "deepseek",
+  "huggingface",
 ];
 
 /**

@@ -3202,7 +3202,8 @@
           "cheaperinference",
           "deepseek",
           "antigravity",
-          "self_hosted"
+          "self_hosted",
+          "huggingface"
         ],
         "title": "CredentialProvider",
         "type": "string"

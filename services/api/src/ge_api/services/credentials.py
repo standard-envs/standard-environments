@@ -61,6 +61,7 @@ from ge_core.credentials.oauth_refresh import (
     refresh_codex_auth_json,
 )
 from ge_core.harbor.provider_support import credentialless_harnesses
+from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -155,6 +156,32 @@ async def lock_credential_admission_scope(
     )
 
 
+async def _validate_compute_credential(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    *,
+    http: httpx.AsyncClient | None,
+) -> None:
+    """Ask the compute provider whether this credential signs in: a rejection
+    is unusable, and anything short of an accepted answer is unavailable."""
+    async with contextlib.AsyncExitStack() as stack:
+        client = (
+            http
+            if http is not None
+            else await stack.enter_async_context(httpx.AsyncClient())
+        )
+        result = await probe_credential(provider, kind, secret, http=client)
+    if result is not None and result.verdict is ProbeVerdict.ACCEPTED:
+        return
+    name = provider_display_name(provider)
+    if result is not None and result.verdict is ProbeVerdict.REJECTED:
+        raise CredentialUnusable(f"{name} rejected this token")
+    raise CredentialValidationUnavailable(
+        f"{name} validation is temporarily unavailable"
+    )
+
+
 async def validate_credential_material(
     provider: CredentialProvider,
     kind: CredentialKind,
@@ -165,6 +192,12 @@ async def validate_credential_material(
 ) -> None:
     """Require a positive live verdict where registration mandates a probe:
     every gateway-only key lists its row's live catalog first (460)."""
+    compute_kinds = compute_credential_kinds(provider)
+    if compute_kinds:
+        # A kind outside the row is left to registration's own shape refusal.
+        if kind in compute_kinds:
+            await _validate_compute_credential(provider, kind, secret, http=http)
+        return
     row = litellm_byok_provider(provider)
     adapter = http_catalog_adapter(row) if row is not None else None
     if row is None or adapter is None or kind is not CredentialKind.API_KEY:
