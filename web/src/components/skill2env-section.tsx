@@ -571,7 +571,7 @@ function Skill2EnvWorkflow({
               <details className="rounded-lg border border-border-soft p-3">
                 <summary className="cursor-pointer text-[12px]">Use a project at a commit (optional)</summary>
                 <div className="mt-3 grid gap-3">
-                  <p className="text-[12px] text-muted">Supply a public GitHub repository and an exact revision. The creator will use this checkout as the task's starting environment.</p>
+                  <p className="text-[12px] text-muted">Supply a public GitHub repository and an exact revision. The creator will use this checkout as the task&apos;s starting environment.</p>
                   <label className="grid gap-1 text-[12px]">
                     Project repository URL
                     <input className="input" type="url" value={projectUrl} disabled={locked}

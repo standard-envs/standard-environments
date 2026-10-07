@@ -487,3 +487,7 @@ The task has separate agent and grader Dockerfiles and no runtime-validation
 stamp. Its requested Harbor trial failed at an incorrect generated test-count
 assertion before solver execution, producing no reward. The README records the
 exact task digest and failed outcome. Hosted and browser acceptance remain pending.
+
+## Supplied-project validation, 2026-10-07 UTC
+
+The new input passed 1,478 affected core, API and worker tests and 63 UI tests. A fresh python-dotenv conversion retained the original pinned checkout and authored both Dockerfiles. A real Codex/Harbor solver completed, but its generated grader rejected valid examples and hit Git ownership refusal in the separate container. A separately labelled manual grader correction scored the unchanged solver output fully; the original automatic result remains preserved. This establishes local execution and identifies draft rubric defects, rather than establishing automatic rubric quality or hosted acceptance. The package README records the exact jobs, task digest and evidence location.

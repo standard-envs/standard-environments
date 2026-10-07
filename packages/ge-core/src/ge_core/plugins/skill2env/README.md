@@ -137,6 +137,38 @@ Run a real solver to exercise the assignment, and inspect the graded results.
 Oracle/NOP runs check the reference and no-op controls when revalidation is
 requested. Neither type of trial approves public sharing.
 
+
+### Supplied-project evidence, 2026-10-07 UTC
+
+A fresh local conversion used the installed Sentry `code-review` skill and the
+python-dotenv revisions in the example above. Creation job
+`023c0de9-b61e-402e-bc85-a88dd556191b` retained one automatically authored task,
+`sha256:b8a9d5fe4aafe50116634999f697b5cb7fc889ee11acea9ff3c1df9363d5a8cc`.
+Its original checkout and both Dockerfiles were retained without manual repair.
+The first acquisition attempt had refused the repository's four Git symlinks;
+that failure led to the link-blob transport described above.
+
+A real Codex/Harbor solver trial, job `391cc0b8-d9b6-452c-83cc-55a86d19bf2e`,
+built the world and separate grader from that saved task and completed with a
+reward. Schema and finding traceability scored 1; controls scored 0.666667;
+reproduction and source preservation scored 0. This exposed two rubric defects:
+Git refused the transferred checkout's ownership, and valid backslash-only and
+intentional unquoted examples were excluded by undeclared checks.
+
+A separately labelled manual grader revision trusted only the declared checkout
+for Git operations and removed those extra restrictions while retaining independent
+reproduction and control checks. Regrading the unchanged solver output in an offline
+container scored 1 on all five fields. This was a manual rubric correction and
+output replay, not an automatic full-score conversion or another solver trial.
+The original task, trial and scores remain intact. A retained creation alone is
+therefore insufficient evidence of rubric quality.
+
+Receipts, image-build journals, original output, diagnostics and manual changes
+are under `~/.cache/skill2env/project-input-20261007/real-project-conversion-v2/`
+in this development checkout. Hosted acceptance is still pending: the configured
+ordinary runner publication does not match this checkout's runner contract.
+No cloud job or infrastructure change was made for these local results.
+
 ### Local conversion
 
 For a local GE development stack with local task storage, set these values in
