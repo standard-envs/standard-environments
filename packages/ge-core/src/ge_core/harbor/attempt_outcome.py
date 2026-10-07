@@ -85,7 +85,7 @@ def classify_agent_phase(
         if graded_timeout and isinstance(steps, list) and steps
         else [trial_result]
     )
-    counts = []
+    counts: list[Any] = []
     for record in records:
         if not isinstance(record, Mapping):
             return None
