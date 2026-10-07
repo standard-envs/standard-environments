@@ -178,9 +178,10 @@ data-dir path that does not name its host and reason.
 3. **Deduplication**: Identical files across disparate benchmarks (e.g., shared Python utility scripts or benchmark entrypoint shims) share the same underlying CAS blob, minimizing storage costs.
 
 
-Skill2Env portfolio origins retain both current validation and original creation
-receipts. Reachability follows their typed `project_input.snapshot_digest` and
-`project_world.build_evidence_digest` references and expands the original project
-manifest. Referenced-only storage sync therefore preserves acquisition metadata,
+Skill2Env generations retain every creation and revalidation receipt, including
+intermediate validations after the portfolio origin selects a newer receipt.
+Reachability follows typed `project_input.snapshot_digest`,
+`project_world.build_evidence_digest` and `world_identity.build_evidence_digest`
+references and expands the original project manifest. Referenced-only storage sync therefore preserves acquisition metadata,
 even after phase purge or revalidation. Unknown objects still are not deleted by
 the purged-run sweep; only its owned, unreachable roots and leaves are reclaimed.

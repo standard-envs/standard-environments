@@ -713,8 +713,8 @@ Write exactly these top-level fields for a created task:
 }}
 
 Set agent_user to the intended execution user (username or numeric UID), or null
-for the image default. For a supplied project the host builds and probes the world,
-then saves its effective UID for native-login ownership. Do not loosen file permissions.
+for the image default. The host builds every authored world and probes its execution user,
+then saves that user for native-login ownership. Do not loosen file permissions.
 
 Supported skip_reason_code values are: external_account, live_network, physical_hardware,
 gui_only, proprietary_infra, privileged_host, human_approval, non_terminal, unsafe,

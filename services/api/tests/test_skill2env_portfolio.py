@@ -1251,3 +1251,100 @@ async def test_original_project_survives_referenced_sync_after_generation_purge(
     after_purge = tmp_path / "after-purge"
     await bundle_storage.materialise_dir(original.digest, after_purge)
     assert snapshot_digest(after_purge) == original.digest
+
+
+@pytest.mark.parametrize("world_section", ["project_world", "world_identity"])
+async def test_every_revalidation_receipt_survives_referenced_sync(
+    session, users, bundle_dir, bundle_storage, tmp_path, world_section
+):
+    """Repeated production completions keep intermediate receipts and build journals."""
+    import json
+    from datetime import UTC, datetime
+
+    from ge_api.services.content_store_sweep import live_root_digests
+    from ge_api.services.skill2env import complete_generation
+    from ge_api.services.storage_sync import sync_storage
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    job, generation, request, result, original = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    imported = await complete_generation(session, bundle_storage, job, result)
+    task = await session.get(Task, imported.candidates[0].task_id)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    receipts = [origin.evidence_digest]
+    journals = []
+    for attempt in range(2):
+        job_id = uuid4()
+        validation = request.model_copy(
+            update={
+                "job_id": job_id,
+                "revalidate_task_id": task.task_id,
+                "revalidate_task_digest": task.digest,
+                "revalidate_archive_digest": task.archive_digest,
+            }
+        )
+        next_job = JobSubmission(
+            job_id=job_id,
+            submitted_by=task.contributor_id,
+            kind="skill2env_generate",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={
+                "skill2env": validation.model_dump(mode="json"),
+                "skill2env_revalidate": {
+                    "task_id": str(task.task_id),
+                    "digest": task.digest,
+                    "archive_digest": task.archive_digest,
+                    "owner_id": task.contributor_id,
+                    "variant": 0,
+                },
+            },
+        )
+        session.add(next_job)
+        await session.flush()
+        next_generation = Skill2EnvGeneration(
+            job_id=job_id,
+            source_id=generation.source_id,
+            owner_id=task.contributor_id,
+            idempotency_key=str(uuid4()),
+            options=validation.options.model_dump(mode="json"),
+        )
+        session.add(next_generation)
+        await session.flush()
+        journal = await bundle_storage.put_bytes(
+            (
+                json.dumps(
+                    {"role": "environment", "status": "built", "attempt": attempt}
+                )
+                + "\n"
+            ).encode()
+        )
+        journals.append(journal.digest)
+        evidence = {
+            **original,
+            "job_id": str(job_id),
+            world_section: {
+                "agent_user": "1000",
+                "build_evidence_digest": journal.digest,
+            },
+        }
+        receipt = await bundle_storage.put_bytes(json.dumps(evidence).encode())
+        candidate = result.candidates[0].model_copy(
+            update={"evidence_digest": receipt.digest}
+        )
+        next_result = result.model_copy(
+            update={"job_id": job_id, "candidates": [candidate]}
+        )
+        await complete_generation(session, bundle_storage, next_job, next_result)
+        assert next_generation.candidates[0]["evidence_digest"] == receipt.digest
+        assert origin.evidence_digest == receipt.digest
+        assert origin.generation_id == generation.generation_id
+        receipts.append(receipt.digest)
+        next_job.purged_at = datetime.now(UTC)
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    assert set(receipts) <= await live_root_digests(session, exclude_purged=True)
+    target = LocalFileStorage(tmp_path / "history-copy")
+    copied = await sync_storage(session, bundle_storage, target, referenced_only=True)
+    assert set(receipts + journals) <= set(copied.copied)
+    assert all([await target.exists(digest) for digest in receipts + journals])

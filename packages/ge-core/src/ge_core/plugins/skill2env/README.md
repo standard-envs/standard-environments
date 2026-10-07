@@ -137,17 +137,18 @@ container. It checks the actual captured source without resetting it, and Git
 commands trust only that checkout through `-c safe.directory=<exact path>`. The
 execution host retains the archive as bytes and never extracts it. The creator
 can request an execution user through optional `agent_user`, including an override
-of the image default. Before retaining a supplied-project task, the validation phase
+of the image default. Before retaining any authored task, the validation phase
 builds its world with GE's ordinary source builder and runs a credential-free,
-offline probe through `/bin/sh` without host mounts; Bash is not required. Git enumeration
-must succeed before link checks. The probe checks the selected HEAD and unchanged
+offline identity probe through `/bin/sh` without host mounts; Bash is not required.
+For supplied projects, Git enumeration must succeed before link checks. The probe checks the selected HEAD and unchanged
 tracked files/modes and an index matching the target, allowing untracked installation
 outputs. Reachable objects from the target and supplied comparison must remain available,
 respecting the acquired shallow-history boundary. Connectivity checks verify object
 presence, not blob integrity. Link-bearing targets must retain symlink support for
-later solver checkouts; an unset true default is allowed. The
-probe uses image-owned tools, which can forge their output; it establishes runtime
-compatibility, not hostile-image attestation or sharing approval. It reports the actual
+later solver checkouts; an unset true default is allowed.
+Host snapshot binding includes Git configuration, hooks and attributes; an authored
+Dockerfile can change those inside the image. The probe uses image-owned tools,
+which can forge their output; it establishes runtime compatibility, not hostile-image attestation or sharing approval. It reports the actual
 execution UID. The host preserves an explicit user override or the built image's
 safe user/group setting as Harbor's `agent.user` for native-login ownership.
 Unusual image names use numeric IDs only after a second offline probe confirms
@@ -157,7 +158,10 @@ invalidating the user identity. This covers inherited,
 multi-stage and ARG-selected image users without reading Dockerfile USER lines. The separate
 grader is built later by the ordinary trial. The creation receipt references the
 world build journal; storage sync and purge traversal retain that journal and the
-original snapshot through creation provenance, including after revalidation.
+original snapshot. Every generation retains its receipt and build journal, including
+intermediate revalidations after the current receipt changes. Non-project tasks
+record identity and build evidence under `world_identity`; project tasks retain
+`project_world` and the additional Git checks.
 
 Project intake currently supports public GitHub repositories and full lowercase
 40-character SHAs. Fetch and temporary checkouts use a container tmpfs bounded to

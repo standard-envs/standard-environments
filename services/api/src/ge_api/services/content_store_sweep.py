@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
-from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
+from ge_api.db.tables.skill2env import Skill2EnvGeneration
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digests
@@ -131,17 +131,14 @@ async def _live_handle_digests(session: AsyncSession) -> set[str]:
 
 
 async def _skill2env_evidence_digests(session: AsyncSession) -> set[str]:
-    """Keep creation provenance after a later validation replaces its receipt."""
-    rows = await session.execute(
-        sa.select(
-            Skill2EnvTaskOrigin.evidence_digest, Skill2EnvGeneration.candidates
-        ).join(Skill2EnvGeneration)
-    )
+    """Keep every generation's receipts across repeated validation."""
+    generations = await session.scalars(sa.select(Skill2EnvGeneration.candidates))
     return {
         digest
-        for current, candidates in rows
-        for digest in [current, *(c.get("evidence_digest") for c in candidates)]
-        if isinstance(digest, str) and _BARE_DIGEST.fullmatch(digest)
+        for candidates in generations
+        for candidate in candidates
+        if isinstance(digest := candidate.get("evidence_digest"), str)
+        and _BARE_DIGEST.fullmatch(digest)
     }
 
 
@@ -193,6 +190,7 @@ async def reachable_digests(
                 for section, key in (
                     ("project_input", "snapshot_digest"),
                     ("project_world", "build_evidence_digest"),
+                    ("world_identity", "build_evidence_digest"),
                 )
                 if isinstance(receipt, dict) and isinstance(receipt.get(section), dict)
             ]

@@ -101,9 +101,10 @@ The creation receipt records the requested repository, both commits, assignment,
 checkout representation and original snapshot's shared-CAS digest. Conversion
 history shows the selected target; `project-input.json` accompanies the retained
 task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
-private without solver or quality scores. For supplied projects the validation
-phase also builds the world through the ordinary source builder, then runs an
+private without solver or quality scores. For every creation the validation
+phase builds the world through the ordinary source builder, then runs an
 offline, credential-free probe through the image’s `/bin/sh` without host mounts.
+The identity probe runs for tasks with or without a project. For supplied projects,
 Git enumeration must succeed before link checks. Its Git checks require the
 selected HEAD, unchanged tracked source/modes, an index matching the target and
 reachable objects from both supplied commits within the acquired shallow history,
@@ -111,8 +112,9 @@ and an available comparison diff when supplied. Connectivity verifies object pre
 not blob integrity. Link-bearing targets must keep effective symlink support for later
 solver checkouts; unset true defaults remain valid. Untracked installation outputs are
 allowed. These checks use the authored image’s tools, which can forge their output.
-They provide runtime compatibility evidence, not hostile-image attestation or
-sharing approval; sharing still requires the separate security review.
+Host snapshot binding includes Git configuration, hooks and attributes; an authored
+Dockerfile can change those inside the image. These checks provide runtime
+compatibility evidence, not hostile-image attestation or sharing approval; sharing still requires the separate security review.
 Harbor's configured execution override is preserved. With no override, the host
 uses the built image's safe user/group setting; unusual image names normalize to
 numeric IDs only after confirming unchanged UID, GID and supplementary groups.
@@ -120,9 +122,10 @@ Framed probe and image-inspect values tolerate Docker and container warnings;
 those diagnostics remain in the build journal. This covers inherited and ARG-selected
 defaults without a Dockerfile parser. The grader
 still builds at ordinary trial time. The receipt roots the build journal and
-original snapshot for referenced-only sync and purge, including after later
-validation replaces the current receipt. Collection excludes the live checkout
-and any recursive ancestor such as `/workspace`.
+original snapshot for referenced-only sync and purge. Every generation keeps its
+receipt and build journal, including intermediate revalidations after the current
+receipt changes; non-project receipts use `world_identity` rather than `project_world`.
+Collection excludes the live checkout and any recursive ancestor such as `/workspace`.
 
 This initial project path supports public GitHub only. Acquired snapshots,
 including Git objects and directories, must fit 64 MiB and 5,000 entries before

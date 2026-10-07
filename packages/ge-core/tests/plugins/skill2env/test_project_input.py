@@ -612,6 +612,7 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("project_input", [False, True])
 @pytest.mark.parametrize("warnings", [False, True])
 @pytest.mark.parametrize(
     "declared,observed,failure,built_user,expected",
@@ -628,7 +629,15 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(
     ],
 )
 async def test_world_probe_uses_effective_execution_user_and_cleans_up(
-    tmp_path, monkeypatch, declared, observed, failure, built_user, expected, warnings
+    tmp_path,
+    monkeypatch,
+    declared,
+    observed,
+    failure,
+    built_user,
+    expected,
+    warnings,
+    project_input,
 ):
     """An image's inherited user or explicit override owns native login uploads."""
     from harbor.models.task.config import TaskConfig
@@ -703,22 +712,22 @@ async def test_world_probe_uses_effective_execution_user_and_cleans_up(
 
         with pytest.raises(asyncio.CancelledError):
             await project.verify_project_world(
-                task, PROJECT["commit"], tmp_path / "audit"
+                task, PROJECT["commit"] if project_input else None, tmp_path / "audit"
             )
     elif failure == "identity":
         with pytest.raises(ValueError, match="execution identity"):
             await project.verify_project_world(
-                task, PROJECT["commit"], tmp_path / "audit"
+                task, PROJECT["commit"] if project_input else None, tmp_path / "audit"
             )
     elif failure:
         with pytest.raises(RuntimeError, match="world missing"):
             await project.verify_project_world(
-                task, PROJECT["commit"], tmp_path / "audit"
+                task, PROJECT["commit"] if project_input else None, tmp_path / "audit"
             )
     else:
         assert (
             await project.verify_project_world(
-                task, PROJECT["commit"], tmp_path / "audit"
+                task, PROJECT["commit"] if project_input else None, tmp_path / "audit"
             )
             == expected
         )

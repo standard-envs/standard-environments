@@ -174,9 +174,9 @@ def _probe_value(output: str, prefix: str) -> str:
 
 
 async def verify_project_world(
-    task: Path, commit: str, audit: Path, *, comparison_commit: str | None = None
+    task: Path, commit: str | None, audit: Path, *, comparison_commit: str | None = None
 ) -> str:
-    """Build the authored world and verify the checkout as its effective agent user."""
+    """Build an authored world, verifying its user and optional pinned checkout."""
     sources = inspect_image_sources(task)
     if sources is None:
         raise ValueError("supplied project requires an authored world Dockerfile")
@@ -220,9 +220,11 @@ async def verify_project_world(
                 "/bin/sh",
                 images["main"],
                 "-c",
-                WORLD_PROBE_SCRIPT,
+                WORLD_PROBE_SCRIPT
+                if commit is not None
+                else ('set -eu\nprintf "GE_SKILL2ENV_UID=%s\\n" "$(id -u)"'),
                 "skill2env-project-probe",
-                commit,
+                commit or "",
                 comparison_commit or "",
                 timeout=60,
             ),
