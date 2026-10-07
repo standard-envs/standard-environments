@@ -356,6 +356,8 @@ error-free rewards. This applies to real-agent and paired analyzer imports,
 including protected evidence. The importer retains the earned score and raw timeout
 record while clearing the effective error. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks.
+Replaying that retained timeout evidence also repairs a formerly failed imported
+job when its completed grade passes these checks.
 
 The explicit legacy `--evidence-policy numeric-grading-v1` option retains a
 complete original and creates a deterministic numeric derivative for indexed
@@ -373,7 +375,7 @@ The same admin authorization applies to paired analyzers, including numeric
 projections that keep typed call counts internally for classification only.
 Only when retained typed calls rescue zero-counter legacy or host-attested evidence,
 their count is
-bound to the exact ATIF SHA. Apply rechecks the source binding and verifies the
+bound to the exact ATIF SHA, including successfully graded agent timeouts. Apply rechecks the source binding and verifies the
 copied snapshot bytes before any CAS upload; drift is refused without inventing
 usage or changing the original trajectory.
 This same-trial binding does not substitute a Batch grader trajectory for the

@@ -60,6 +60,12 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
 from ge_core.bundle import task_reference_digest
+from ge_core.harbor.attempt_outcome import (
+    classify_agent_phase,
+    classify_grader_attestation,
+    classify_verifier_phase,
+    graded_agent_timeout,
+)
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -353,13 +359,6 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 
 def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
     """Successful grading makes an agent time limit a completed imported run."""
-    from ge_core.harbor.attempt_outcome import (
-        classify_agent_phase,
-        classify_grader_attestation,
-        classify_verifier_phase,
-        graded_agent_timeout,
-    )
-
     scored_timeout = graded_agent_timeout(
         payload,
         agent_record=evidence.agent_record if evidence else None,
@@ -370,11 +369,9 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             evidence.agent_record
             if evidence and evidence.agent_record is not None
             else payload,
-            trajectory_model_calls=(
-                evidence.agent_model_calls
-                if evidence and evidence.agent_model_calls_trusted
-                else None
-            ),
+            # All callers follow immutable admin import validation, which also
+            # authorizes these retained typed calls for trial ingestion.
+            trajectory_model_calls=evidence.agent_model_calls if evidence else None,
             graded_timeout=True,
         )
         if evidence:
@@ -623,8 +620,7 @@ def _validate_batch_call_source(artifact) -> None:
 
 
 def _typed_calls_rescue_usage(candidate) -> bool:
-    from ge_core.harbor.attempt_outcome import classify_agent_phase
-
+    """Bind retained typed calls whenever they rescue a model-free source record."""
     evidence = candidate.evidence
     payload = (
         evidence.agent_record if evidence.agent_record is not None else candidate.result
@@ -632,7 +628,15 @@ def _typed_calls_rescue_usage(candidate) -> bool:
     return bool(
         (evidence.agent_model_calls or 0) > 0
         and isinstance(payload, Mapping)
-        and classify_agent_phase(payload) is not None
+        and classify_agent_phase(
+            payload,
+            graded_timeout=graded_agent_timeout(
+                candidate.result,
+                agent_record=evidence.agent_record,
+                reward_errors=evidence.reward_errors,
+            ),
+        )
+        is not None
     )
 
 
@@ -1104,6 +1108,17 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     )
     if summary.n_trials != 1 or summary.n_quarantined:
         raise CliRunImportConflict("source trial could not be projected")
+    if (
+        status is RunStatus.SUCCEEDED
+        and submission.status is RunStatus.FAILED
+        and graded_agent_timeout(
+            payload,
+            agent_record=artifact.trial_candidate.evidence.agent_record,
+            reward_errors=artifact.trial_candidate.evidence.reward_errors,
+        )
+    ):
+        submission.status = status
+        submission.terminal_status = status
     await _set_one_trial_stats(
         session, item.run_job_id, status, artifact.source_trial_id
     )
@@ -1176,6 +1191,17 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     )
     if summary.n_trials != 1 or summary.n_quarantined:
         raise CliRunImportConflict("analysis trial could not be projected")
+    if (
+        status is RunStatus.SUCCEEDED
+        and submission.status is RunStatus.FAILED
+        and graded_agent_timeout(
+            payload,
+            agent_record=artifact.trial_candidate.evidence.agent_record,
+            reward_errors=artifact.trial_candidate.evidence.reward_errors,
+        )
+    ):
+        submission.status = status
+        submission.terminal_status = status
     await _set_one_trial_stats(
         session,
         item.analysis_job_id,

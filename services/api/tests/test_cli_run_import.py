@@ -1400,15 +1400,22 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
         assert analysis["status"] == "succeeded"
 
 
+@pytest.mark.parametrize("timeout", [False, True])
 async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls(
-    session, users, tmp_path: Path
+    session, users, tmp_path: Path, timeout
 ) -> None:
+    """Replay recognizes retained model calls without changing snapshot bytes."""
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
     typed_evidence = _typed_calls_evidence(first.source_trial_dir)
     failed_payload = {
         **first.trial_candidate.result,
+        **(
+            {"exception_info": {"exception_type": "AgentTimeoutError"}}
+            if timeout
+            else {}
+        ),
         "agent_result": {
             "n_input_tokens": 0,
             "n_cache_tokens": 0,
@@ -1479,6 +1486,12 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     assert replay.created_runs == 0
     assert trial is not None and "_ge_attempt_outcome" not in trial.harbor_payload
     assert reward is not None and reward.status == "scored" and reward.value == 1.0
+    job_id = cli_run_import.projected_job_id(
+        CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
+    )
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == RunStatus.SUCCEEDED
+    assert trial.exception_type is None
 
 
 async def test_replay_preserves_projection_owner_and_analysis_timestamp(
@@ -1795,8 +1808,9 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
 
 
 @pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
+@pytest.mark.parametrize("timeout", [False, True])
 async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
-    session, users, tmp_path, policy
+    session, users, tmp_path, policy, timeout
 ):
     """Admin analysis typed calls survive zero usage projection."""
     from ge_api.services.cli_run_artifacts import _artifact_digest
@@ -1809,6 +1823,11 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
         analysis = trial.analysis
         payload = {
             **analysis.trial_candidate.result,
+            **(
+                {"exception_info": {"exception_type": "AgentTimeoutError"}}
+                if timeout
+                else {}
+            ),
             "agent_result": {
                 "n_input_tokens": 0,
                 "n_cache_tokens": 0,
@@ -1902,8 +1921,9 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
 
 
 @pytest.mark.parametrize("mutation", ["remove", "change", "symlink"])
+@pytest.mark.parametrize("timeout", [False, True])
 async def test_typed_call_drift_refuses_before_any_storage_write(
-    session, users, tmp_path, mutation
+    session, users, tmp_path, mutation, timeout
 ):
     """Typed call drift refuses before any storage write."""
     from ge_api.services.cli_run_import import _validate_typed_call_source
@@ -1913,6 +1933,8 @@ async def test_typed_call_drift_refuses_before_any_storage_write(
     first = inventory.trials[0]
     # The ATIF is mandatory only when it rescues a completed zero-usage phase.
     payload = dict(first.trial_candidate.result)
+    if timeout:
+        payload["exception_info"] = {"exception_type": "AgentTimeoutError"}
     payload["agent_result"] = {
         "n_input_tokens": 0,
         "n_cache_tokens": 0,
