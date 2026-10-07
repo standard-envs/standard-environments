@@ -11,8 +11,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
   by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T00:12:20Z"
-  method: "Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. A fresh real Codex solver built and ran locally but ended with a provider safety refusal and three metrics at 1, project_preserved at 0; original files were unchanged but pip generated extra packaging files. Hosted conversion and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
+  at: "2026-10-07T00:54:08Z"
+  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped ordinary-runner update: read image fallback, provider verification and Batch launch override against the plugin registry and gcp_runner; read private source admission against sandbox._approved_sources. Real GE source-builder Oracle/NOP checks passed on a manually adapted copy of the retained python-dotenv task. A fresh real Codex solver built and ran locally but ended with a provider safety refusal and three metrics at 1, project_preserved at 0; original files were unchanged but pip generated extra packaging files. Hosted conversion and app project/commit input remain pending. Earlier evidence: Read the new overview against GenerationInput, engine.generate_candidates, creator prompts, runtime handoff and the local plugin snapshot helper. The overview names the absent app project/commit input, local versus hosted validation and the existing draft execution restriction. The affected suite passes 1,261 tests with two Docker cases deselected. This verifies the added overview and worker binding, not every historical claim or live GCP acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:
@@ -53,8 +53,8 @@ Local Docker conversions and real solver trials have been exercised; the
 [README's dated evidence](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
-An exact generated-task validation receipt permits owner execution on Docker
-and GCP Batch. The task remains private and draft; execution does not approve
+An exact generated-task creation or validation receipt permits owner execution
+on Docker and GCP Batch. The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation.
 
 ## Inputs and the project-commit gap
@@ -82,17 +82,17 @@ this project input to the GE form and generation request remains work to do.
 2. **Plan the assignment.** The planner reads the skill, selects a workflow and
    recommends concrete starting material. One skill can produce up to eight
    task variants; set the task limit to one for a small exploratory conversion.
-3. **Author the task.** A creator agent writes the instructions, project files,
-   agent/world Dockerfile, separate grader Dockerfile, verifier and reference
-   solution. These files are newly authored task output; the user does not need
-   to provide the task Dockerfiles.
-4. **Build and validate.** The validator checks the candidate, pins image inputs,
-   builds through GE's source builder, and runs Harbor Oracle and NOP trials.
-   Oracle must pass and NOP must score zero. Failed candidates are retained as
-   diagnostics and do not become portfolio tasks.
-5. **Retain the exact version.** The trusted importer saves accepted task bytes
-   and validation receipts as an owned private draft. The owner can inspect it,
-   run a normal solver trial, or add that version to a custom benchmark.
+3. **Define the task.** The task contains instructions, starting project files,
+   an agent/world Dockerfile, a separate grader Dockerfile, a verifier and a
+   reference solution. The creator assists with these definitions; the owner
+   can inspect and edit them. Neither task image is a platform runner image.
+4. **Save the private draft.** GE checks the file layout and Harbor schema, pins
+   image dependencies and retains the exact bytes. Creation does not build or
+   run the task, require an Oracle/NOP score, or claim runtime validation.
+5. **Choose a trial.** The owner can run the task or add it to a private custom
+   benchmark. The selected Docker or GCP runner builds both task images on
+   demand. Explicit revalidation runs Oracle/NOP; a solver trial uses the
+   chosen agent. Each result belongs to the retained task version.
 
 A typical generated task has this layout:
 
@@ -115,7 +115,9 @@ The creator places the project in the environment build context and writes the
 Dockerfile to copy it into the solver's workspace and install its dependencies.
 The grader gets the retained solver outputs through Harbor's artifact contract;
 private answers stay in the grader. Conversion creates these files once. Later
-trials execute the retained task version rather than regenerate it.
+trials execute the retained task version rather than regenerate it. Private saving
+permits shared starting files in the agent and grader contexts. The grading-copy
+check remains part of requested validation; saving grants no grading approval.
 
 Oracle/NOP prove setup and grading controls. They do not prove review quality,
 real-agent success or a benefit from supplying the skill. Those claims require
@@ -218,19 +220,21 @@ to active conversions. Reconciliation retains foreign deployment jobs and secret
 Validation receives no model credential. Hosted IAM restrictions on validation
 receipt writes remain a live deployment acceptance check.
 
-The validator freezes public image dependencies and uses GE's isolated source
-builder through Harbor. Task agent, verifier, and environment networks are denied.
-Already-pinned OCI manifests are fetched with Buildx and hashed against their pins.
-Default build egress includes Docker's registry, authentication, and delivery hosts.
-Oracle must pass and NOP must earn zero. Only the trusted validator writes the
-exact Harbor digest, immutable archive, and quality receipt used by the importer.
-Successful siblings survive failures; rejected candidates never mint tasks.
+The packaging phase freezes public image dependencies and records structural
+creation checks without starting Harbor. Task agent, verifier and environment
+networks are denied. Already-pinned OCI manifests are fetched with Buildx and
+hashed against their pins. Default build egress includes Docker's registry,
+authentication and delivery hosts. Explicit revalidation uses GE's source builder
+through Harbor and requires Oracle to pass and NOP to earn zero. Only that run
+sets runtime validation; a structural creation receipt contains no trial rewards.
+Successful siblings survive failures; structurally rejected candidates do not
+mint tasks.
 Source snapshots, validated request/options documents, and result manifests are
 retained contracts. The source manifest has a promoted digest column for CAS GC.
 
-Imported tasks start as owned private drafts. A runtime receipt permits the
-exact owned version's Docker or GCP Batch trial; it never constitutes security
-approval. Direct and grouped admission retain the task's pinned base images and
+Imported tasks start as owned private drafts. An exact creation receipt or a
+runtime-validation receipt permits that version's first Docker or GCP Batch trial;
+neither constitutes security approval. Direct and grouped admission retain the task's pinned base images and
 explicit build-network policy.
 Admission batches lineage lookup once and checks each task ID and digest against
 both trusted receipt references; a receipt for an older version is refused. Owners

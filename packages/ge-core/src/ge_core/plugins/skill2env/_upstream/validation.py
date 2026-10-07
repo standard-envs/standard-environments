@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# GE modification: enforce finite reward dimensions in range and the NOP ceiling.
+# GE modification: bound rewards and defer grading-copy checks for private creation.
 
 """Minimal must-have static checks for creator-authored Harbor tasks.
 
@@ -89,6 +89,7 @@ class TaskPostChecker:
         bundle: SkillBundle,
         creator_result: CreatorResult,
         axes: TaskAxes | None = None,
+        check_grading_separation: bool = True,
     ) -> PostCheckReport:
         """Check required structure, scripts, Harbor configuration and public-task
         privacy."""
@@ -119,7 +120,13 @@ class TaskPostChecker:
         report.checks["grader_startup"] = len(errors) == before
 
         before = len(errors)
-        self._check_privacy(task_dir, dockerfile, bundle, errors)
+        self._check_privacy(
+            task_dir,
+            dockerfile,
+            bundle,
+            errors,
+            check_grading_separation=check_grading_separation,
+        )
         report.checks["privacy"] = len(errors) == before
 
         report.errors = errors
@@ -222,6 +229,8 @@ class TaskPostChecker:
         dockerfile: str,
         bundle: SkillBundle,
         errors: list[str],
+        *,
+        check_grading_separation: bool = True,
     ) -> None:
         """Refuse privileged Docker inputs, credentials and leaked private source
         provenance."""
@@ -231,7 +240,8 @@ class TaskPostChecker:
             if ".." in line:
                 errors.append("Dockerfile COPY/ADD cannot use parent paths")
 
-        _check_grading_copies(task_dir, errors)
+        if check_grading_separation:
+            _check_grading_copies(task_dir, errors)
 
         private_patterns = [
             (token, re.compile(re.escape(token), re.I))

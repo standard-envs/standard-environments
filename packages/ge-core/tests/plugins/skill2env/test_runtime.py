@@ -563,6 +563,7 @@ async def _generation_rotation_probe(
 
     async def validate(request, work, candidates, storage, **kwargs):
         """Observe credential-free validation of the bound generation handoff."""
+        assert kwargs["run_trials"] == (request.revalidate_task_id is not None)
         assert not (work.parent / "credential").exists()
         inventory = json.loads((candidates / "inventory.json").read_text())
         assert inventory["job_id"] == str(request.job_id)

@@ -203,6 +203,7 @@ async def _run_phase(root: Path, phase: str, control: dict) -> None:
             storage,
             auditor=BuildAuditor(trial_runner=SecuredHarborTrialRunner()),
             build_allowed_hosts=tuple(policy.build_allowed_hosts),
+            run_trials=request.revalidate_task_id is not None,
         )
         write_private(root / "result.json", result.model_dump_json())
 

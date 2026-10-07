@@ -62,9 +62,11 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
    The picker intersects the credential's live model choices with the converter's
    accepted reasoning levels.
 4. Start conversion and inspect its progress. The planner identifies workflows;
-   creators build tasks; a separate validator freezes dependencies and runs Harbor.
-5. Inspect the retained private draft in the portfolio. Run the exact validated
-   version as a standalone task or append it to an owned benchmark.
+   creators define both task Dockerfiles; a separate packaging phase checks
+   structure and freezes dependencies without launching Oracle/NOP trials.
+5. Inspect the retained private draft in the portfolio. Choose a trial against
+   that version or append it to an owned private benchmark. Explicit revalidation
+   requests Oracle/NOP; saving does not claim their scores.
 
 The tile starts collapsed. Closing it preserves your inputs and continues polling
 active conversions; it does not cancel a job.
@@ -260,8 +262,9 @@ the conversion input is not automatically installed into the solver.
 
 Retain task bytes and digest, source provenance, commands, logs, review artifacts,
 and the reasons for grading each finding. Record partial results and exceptions.
-Import only the exact validated version into the private portfolio. Editing or
-forking that version requires revalidation. Publishing requires a separate approval.
+Private creation can retain the structurally checked version before any trial.
+Record later validation and solver evidence against that exact version. Editing
+or forking invalidates earlier receipts. Publishing requires separate approval.
 
 ## Local evidence
 
@@ -630,3 +633,20 @@ trial. The original task was preserved. Receipts are retained under
 acceptance remain pending, as does the app's explicit target project/commit input.
 
 On 2026-10-07 UTC, GE's source builder also ran a fresh Codex trial against a manually adapted copy of that python-dotenv task. The reproduction, controls and report-structure metrics each scored 1; project preservation scored 0 because installation added packaging/build files, while retained original files remained unchanged. Codex ended with a provider safety refusal. This failed trial is retained as evidence; it does not establish hosted acceptance or a fresh automatic conversion.
+
+### Private creation correction: 2026-10-07 UTC
+
+Saving a private draft no longer requires Oracle/NOP trials or a solver score.
+Its receipt records structural checks with runtime validation false. The owner
+can request a first ordinary Docker or GCP trial; publication remains separate.
+Shared starting files may appear in both task image contexts while saving.
+Requested validation retains the grading-copy check, and credential/provenance
+checks still apply during creation.
+
+A local retention check reused the existing python-dotenv code-review task,
+preserved its two Dockerfiles and byte-identical 42-file project archive, and
+stored no fabricated Harbor reward. Evidence is under
+`~/.cache/skill2env/private-creation-20261007/real-task-v4/receipt.json`. This was
+existing-task packaging, without fresh authoring, credentials, model calls or
+cloud jobs. Extra authoring-image deployment requirements remain unresolved;
+this check does not establish a working hosted creation flow.

@@ -383,6 +383,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 storage,
                 auditor=BuildAuditor(trial_runner=SecuredHarborTrialRunner()),
                 build_allowed_hosts=tuple(policy["build_allowed_hosts"]),
+                run_trials=request.revalidate_task_id is not None,
             )
             await named.write(
                 object_name(job_id, phase, "result.json"),

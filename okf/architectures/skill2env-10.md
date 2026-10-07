@@ -35,6 +35,10 @@ verified:
     at: "2026-10-06T23:52:12Z"
     method: "Scoped source admission: read the changed private-execution paragraph against sandbox._approved_sources and runtime_validated_tasks. Direct/group GCP private-source regressions failed before the fix; 53 receipt, portfolio and runner checks pass after. Four real Docker source-builder checks passed separately; no hosted conversion or new model trial is claimed. Earlier evidence retains its original scope."
     status: pass
+  - by: "codex/skill2env-ordinary-runner"
+    at: "2026-10-07T00:54:08Z"
+    method: "Read only the private-source admission paragraph against runnable_generated_tasks and both sandbox call paths. Exact creation receipts permit first Docker/GCP standalone and grouped trials without setting runtime validation or sharing approval. Core/API/worker checks pass 1,445 with two deselected; this is not hosted acceptance."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"
@@ -66,7 +70,7 @@ covers:
   - "web/src/modules/verifier-panel/module.tsx"
 ---
 
-An exact trusted runtime receipt admits an owned private generated source task to Docker and GCP Batch. Direct and grouped submissions retain the same pinned-base and build-network checks; a missing or invalidated receipt requires revalidation. The task remains private and draft, without sharing approval. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
+An exact trusted creation or runtime receipt admits an owned private generated source task to Docker and GCP Batch; a creation receipt permits the first trial without claiming validation. Direct and grouped submissions retain the same pinned-base and build-network checks; a missing or invalidated receipt requires revalidation. The task remains private and draft, without sharing approval. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
 
 The receipt service owns the exact task-and-digest validation predicate for both single checks and batched admission. A group reads generated origins once; ordinary tasks retain their existing admission rules. The Docker lane registry declares source pins as task-scoped, alongside its image and resource mappings.
 

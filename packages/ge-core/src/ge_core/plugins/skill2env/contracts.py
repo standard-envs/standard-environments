@@ -52,6 +52,14 @@ DEFAULT_GENERATION_HOSTS = (
 )
 # The phase runtime consumes this bound before mounting the native login file.
 MAX_AUTH_BYTES = 1024**2
+CREATION_SUMMARY = MappingProxyType(
+    {
+        "schema_valid": True,
+        "creation_checks_passed": True,
+        "runtime_validated": False,
+        "quality_check_passed": False,
+    }
+)
 PASSING_VALIDATION_SUMMARY = MappingProxyType(
     {
         "oracle_reward": 1,
@@ -62,6 +70,13 @@ PASSING_VALIDATION_SUMMARY = MappingProxyType(
         "quality_check_passed": False,
     }
 )
+
+
+def is_creation_evidence(evidence: dict) -> bool:
+    """Recognize structural creation evidence without claiming trial rewards."""
+    return all(
+        evidence.get(key) == value for key, value in CREATION_SUMMARY.items()
+    ) and not any(key in evidence for key in ("harbor", "oracle_reward", "nop_reward"))
 
 
 def creator_memory_limit_mb(memory_mb: int, max_parallel_workers: int) -> int:
@@ -166,7 +181,7 @@ class GenerationInput(BaseModel):
 
 
 class CandidateResult(BaseModel):
-    """A candidate's trusted validation outcome and immutable artifact references."""
+    """A candidate's trusted creation or validation outcome and artifact references."""
 
     # Validation fills references incrementally; the importer checks retained
     # references and unique variants before assigning portfolio task IDs.
@@ -183,7 +198,7 @@ class CandidateResult(BaseModel):
 
 
 class GenerationResult(BaseModel):
-    """Credential-free validation manifest consumed by the trusted importer."""
+    """Credential-free creation or validation manifest for the trusted importer."""
 
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal["1"] = "1"

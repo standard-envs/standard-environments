@@ -329,6 +329,7 @@ async def test_local_phases_stage_pinned_sidecar(
 
     async def validate(request, work, candidates, storage, **kwargs):
         """Require staged sidecar before the credential-free Harbor audit boundary."""
+        assert kwargs["run_trials"] == (request.revalidate_task_id is not None)
         from ge_core.plugins.skill2env.contracts import GenerationResult
 
         aliases = {sidecar_local_name(), sidecar_local_name(daemon_platform)}

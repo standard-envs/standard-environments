@@ -264,3 +264,46 @@ async def test_private_runtime_receipt_keeps_docker_admission(admission_case, gr
     )
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+async def test_private_creation_can_request_first_trial(
+    admission_case, provider, group
+):
+    """An exact creation receipt permits a first trial without preexisting rewards."""
+    import json
+
+    from ge_api.db.tables.skill2env import Skill2EnvGeneration
+    from ge_core.plugins.skill2env.contracts import CREATION_SUMMARY
+
+    case = admission_case
+    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
+    async with case.factory() as session:
+        task = await session.get(Task, case.task_id)
+        origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+        generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+        evidence = {
+            "job_id": str(generation.job_id),
+            "variant": 0,
+            "task_digest": task.digest,
+            "archive_digest": task.archive_digest,
+            **CREATION_SUMMARY,
+        }
+        receipt = await case.storage.put_bytes(json.dumps(evidence).encode())
+        origin.evidence_digest = receipt.digest
+        origin.validated_at = None
+        await session.flush()
+        resolved = await resolve(
+            case, session, task, group, provider, publisher, liveness
+        )
+        if provider == "gcpbatch" and group:
+            assert isinstance(resolved, SandboxPreflightPending)
+            assert resolved.environment_kwargs["images"] == {"alpine:3": PINNED}
+        else:
+            assert resolved[0] == provider
+            key = "source_build_images" if provider == "docker" else "images"
+            assert resolved[1][key] == {"alpine:3": PINNED}
+        assert origin.validated_at is None and origin.security_approved_at is None
+        assert task.state == ReviewState.DRAFT
+    publisher.assert_not_awaited()
