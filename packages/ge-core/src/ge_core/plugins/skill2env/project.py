@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 import shutil
 from pathlib import Path
 
+from harbor.models.task.config import TaskConfig
+
+from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
+from ge_core.plugins.skill2env._upstream.models import AGENT_USER_PATTERN
 from ge_core.plugins.skill2env.contracts import (
     MAX_PROJECT_BYTES,
     MAX_PROJECT_FILES,
@@ -70,12 +78,123 @@ def verify_task_project(snapshot: Path, task: Path) -> None:
 
 
 def initial_project_digest(root: Path) -> str:
-    """Bind source, modes and original objects without Git's mutable index/logs."""
+    """Bind the checkout except Git's mutable index, logs and operation markers."""
     entries = [
         entry
         for entry in tree_entries(root)
-        if not entry.path.startswith(".git/")
-        or entry.path.startswith((".git/objects/", ".git/refs/"))
-        or entry.path in {".git/HEAD", ".git/shallow", ".git/packed-refs"}
+        if entry.path
+        not in {".git/index", ".git/ORIG_HEAD", ".git/FETCH_HEAD", ".git/logs"}
+        and not entry.path.startswith(".git/logs/")
     ]
     return digest_bytes(encode_layer_manifest(entries))
+
+
+WORLD_PROBE_SCRIPT = r"""
+set -euo pipefail
+cd /workspace/project
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+test "$(git -c safe.directory=/workspace/project rev-parse HEAD)" = "$1"
+git -c safe.directory=/workspace/project -c core.symlinks=true \
+  -c core.filemode=true -c core.fsmonitor=false \
+  diff --quiet --no-ext-diff --no-textconv "$1" --
+id -u
+"""
+
+
+async def verify_project_world(task: Path, commit: str, audit: Path) -> str:
+    """Build the authored world and verify the checkout as its effective agent user."""
+    sources = inspect_image_sources(task)
+    if sources is None:
+        raise ValueError("supplied project requires an authored world Dockerfile")
+    config = TaskConfig.model_validate_toml((task / "task.toml").read_text())
+    builder = TaskImageBuilder(
+        sources,
+        "environment",
+        audit / "image-build-environment.jsonl",
+        state=audit / "build-state",
+        cpus=config.environment.cpus,
+        memory_mb=config.environment.memory_mb,
+    )
+    try:
+        images = await builder.build(config.environment.build_timeout_sec)
+        launch = (
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--pids-limit",
+            "64",
+            "--memory",
+            "256m",
+            "--cpus",
+            "1",
+        )
+        user = (
+            ("--user", str(config.agent.user)) if config.agent.user is not None else ()
+        )
+        uid = (
+            await builder.command(
+                *launch,
+                *user,
+                "--entrypoint",
+                "/bin/bash",
+                images["main"],
+                "-c",
+                WORLD_PROBE_SCRIPT,
+                "skill2env-project-probe",
+                commit,
+                timeout=60,
+            )
+        ).strip()
+        if not uid.isascii() or not uid.isdecimal() or str(int(uid)) != uid:
+            raise ValueError("project world probe did not report its effective UID")
+        if config.agent.user is not None:
+            return str(config.agent.user)
+        image_user = json.loads(
+            await builder.command(
+                "image",
+                "inspect",
+                "--format",
+                "{{json .Config.User}}",
+                images["main"],
+                timeout=10,
+            )
+        )
+        if not isinstance(image_user, str):
+            raise ValueError("project image did not report its configured user")
+        if not image_user:
+            return uid
+        if re.fullmatch(AGENT_USER_PATTERN, image_user):
+            return image_user
+
+        async def identity(override: str | None) -> tuple[str, str, frozenset[str]]:
+            """Observe numeric IDs and groups without native credentials."""
+            selected = ("--user", override) if override is not None else ()
+            raw = await builder.command(
+                *launch,
+                *selected,
+                "--entrypoint",
+                "/bin/sh",
+                images["main"],
+                "-c",
+                "id -u; id -g; id -G",
+                timeout=60,
+            )
+            parts = raw.splitlines()
+            if len(parts) != 3 or not all(re.fullmatch(r"[0-9 ]+", p) for p in parts):
+                raise ValueError("project image did not report its numeric identity")
+            return parts[0], parts[1], frozenset(parts[2].split())
+
+        original = await identity(None)
+        fallback = f"{uid}:{original[1]}" if ":" in image_user else uid
+        if await identity(fallback) != original:
+            raise ValueError(
+                "numeric agent user would change the image's execution identity"
+            )
+        return fallback
+    finally:
+        await asyncio.shield(builder.close())

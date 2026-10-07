@@ -29,6 +29,8 @@ class GenerationSummary(TypedDict, total=False):
     interrupted: bool
 
 
+_USER_COMPONENT = r"(?:[a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})"
+AGENT_USER_PATTERN = rf"{_USER_COMPONENT}(?::{_USER_COMPONENT})?"
 CREATOR_STATUSES = {"created", "skipped"}
 NETWORK_MODES = {"no-network"}
 SKIP_REASON_CODES = {
@@ -207,10 +209,10 @@ class CreatorResult:
             )
 
         agent_user = _optional_string(data.get("agent_user"))
-        if agent_user is not None and not re.fullmatch(
-            r"(?:[a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})", agent_user
-        ):
-            raise ContractError("agent_user must be a container username or UID")
+        if agent_user is not None and not re.fullmatch(AGENT_USER_PATTERN, agent_user):
+            raise ContractError(
+                "agent_user must be a container username or UID with an optional group"
+            )
         status = _required_string(data, "status")
         if status not in CREATOR_STATUSES:
             raise ContractError(f"invalid creator status: {status!r}")

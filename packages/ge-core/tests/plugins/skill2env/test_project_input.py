@@ -215,7 +215,7 @@ def test_project_admission_exact_boundary(
     task = tmp_path / "task"
     shutil.copytree(snapshot, task / "environment/project")
     (task / "environment/project/.git/ORIG_HEAD").write_text(
-        "mutable Git bookkeeping\n"
+        git(snapshot, "rev-parse", "HEAD") + "\n"
     )
     project.verify_task_project(snapshot, task)
     if budget == "files":
@@ -225,6 +225,32 @@ def test_project_admission_exact_boundary(
             source.write(b"\n")
     with pytest.raises(ValueError, match="limit"):
         project.snapshot_digest(snapshot)
+
+
+@pytest.mark.parametrize("metadata", ["config", "info/attributes", "hooks/pre-commit"])
+def test_creator_cannot_replace_project_git_behavior(
+    tmp_path, monkeypatch, project_repository, metadata
+):
+    """Configuration, filters and hooks remain bound to the acquired checkout."""
+    import shutil
+
+    from ge_core.plugins.skill2env.project import verify_task_project
+
+    snapshot, _ = acquire_fixture(tmp_path, monkeypatch, project_repository)
+    task = tmp_path / "task"
+    shutil.copytree(snapshot, task / "environment/project")
+    path = task / "environment/project/.git" / metadata
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as content:
+        content.write(
+            {
+                "config": '\n[filter "review"]\n    clean = cat\n',
+                "info/attributes": "*.py filter=review\n",
+                "hooks/pre-commit": "#!/bin/sh\nexit 0\n",
+            }[metadata]
+        )
+    with pytest.raises(ValueError, match="differs"):
+        verify_task_project(snapshot, task)
 
 
 def test_failed_acquisition_is_not_a_fallback(tmp_path, monkeypatch):
@@ -302,6 +328,15 @@ async def test_creation_retains_snapshot_in_cas(
     (candidates / "inventory.json").write_text(json.dumps(inventory))
     storage = LocalFileStorage(tmp_path / "cas")
     monkeypatch.setattr(engine, "prepare_task_for_validation", lambda *args: None)
+
+    async def world_probe(root, commit, audit):
+        """Return an observed world UID through the normal validation interface."""
+        assert root == task and commit == options.project.commit
+        audit.mkdir(parents=True)
+        (audit / "image-build-environment.jsonl").write_text('{"status":"cleaned"}\n')
+        return "1000"
+
+    monkeypatch.setattr(engine, "verify_project_world", world_probe)
     result = await engine.validate_candidates(
         request, tmp_path, candidates, storage, run_trials=False
     )
@@ -309,6 +344,18 @@ async def test_creation_retains_snapshot_in_cas(
     assert candidate.status == "retained"
     receipt = json.loads(await storage.get_bytes(candidate.evidence_digest))
     assert receipt["project_input"] == evidence
+    journal = receipt["project_world"].pop("build_evidence_digest")
+    assert await storage.get_bytes(journal) == b'{"status":"cleaned"}\n'
+    assert receipt["project_world"] == {
+        "commit": options.project.commit,
+        "agent_user": "1000",
+    }
+    from harbor.models.task.config import TaskConfig
+
+    assert (
+        TaskConfig.model_validate_toml((task / "task.toml").read_text()).agent.user
+        == "1000"
+    )
     assert receipt["runtime_validated"] is False and "oracle_reward" not in receipt
     restored = tmp_path / "restored"
     await storage.materialise_dir(evidence["snapshot_digest"], restored)
@@ -484,7 +531,13 @@ def test_generation_acquires_before_planning_and_binds_each_candidate(
         assert config.verifier.collect and "/workspace/output" in config.artifacts
 
 
-def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path):
+@pytest.mark.parametrize(
+    "artifact", ["/workspace/project", "/workspace", "/workspace/project/source.py"]
+)
+@pytest.mark.parametrize("agent_user", ["solver", "1000:2000", "solver:worker"])
+def test_host_task_config_keeps_agent_user_and_captures_actual_project(
+    tmp_path, artifact, agent_user
+):
     """Normal Harbor receives the selected user and a post-solver checkout archive."""
     from test_engine import handoff
 
@@ -504,7 +557,7 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path)
         None,
         "Review source",
         [],
-        ["/workspace/output", "/workspace/project"],
+        ["/workspace/output", artifact, "/workspace/other.json"],
         "no-network",
         [],
         realized_axes={
@@ -512,13 +565,14 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path)
             "primary_verifier_pattern": axes.primary_verifier_pattern,
         },
     ).to_dict()
-    raw["agent_user"] = "solver"
+    raw["agent_user"] = agent_user
     result = CreatorResult.from_dict(raw)
     config = build_authoritative_task_config(
         task_name="review", bundle=bundle, creator_result=result, project_input=True
     )
-    assert config.agent.user == "solver"
-    assert "/workspace/project" not in config.artifacts
+    assert config.agent.user == agent_user
+    assert artifact not in config.artifacts
+    assert "/workspace/other.json" in config.artifacts
     assert "/workspace/output" in config.artifacts
     assert len(config.verifier.collect) == 1
     assert config.verifier.collect[0].command == (
@@ -526,3 +580,103 @@ def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path)
         "tar -C /workspace -cf /workspace/output/project.tar project"
     )
     assert config.agent.allowed_hosts == [] and config.verifier.allowed_hosts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "declared,observed,failure,built_user,expected",
+    [
+        (None, "1000\n", False, "1000", "1000"),
+        ("2000", "2000\n", False, "1000", "2000"),
+        (None, "1000\n", False, "1000:2000", "1000:2000"),
+        ("runner", "1000\n", False, "0", "runner"),
+        (None, "1000\n", False, "Runner.Name", "1000"),
+        (None, "1000\n", False, "Runner.Name:Group.Name", "1000:2000"),
+        (None, "1000\n", "identity", "Runner.Name:Group.Name", None),
+        (None, "", True, "1000", None),
+        (None, "", "cancel", "1000", None),
+    ],
+)
+async def test_world_probe_uses_effective_execution_user_and_cleans_up(
+    tmp_path, monkeypatch, declared, observed, failure, built_user, expected
+):
+    """An image's inherited user or explicit override owns native login uploads."""
+    from harbor.models.task.config import TaskConfig
+    from test_engine import handoff
+
+    from ge_core.plugins.skill2env import project
+    from ge_core.plugins.skill2env.engine import _write_config
+
+    _, _, task = handoff(tmp_path)
+    config = TaskConfig.model_validate_toml((task / "task.toml").read_text())
+    config.agent.user = declared
+    _write_config(task, config)
+    calls = []
+
+    class Builder:
+        """Observe the production builder interface without starting Docker."""
+
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+            calls.append(self)
+
+        async def build(self, timeout):
+            return {"main": "owned-built-world"}
+
+        async def command(self, *args, timeout):
+            if args[:2] == ("image", "inspect"):
+                import json
+
+                return json.dumps(built_user)
+            if not hasattr(self, "args"):
+                self.args = args
+            if args[-1] == "id -u; id -g; id -G":
+                if "--user" in args and failure == "identity":
+                    return "1000\n2000\n2000 3000\n"
+                return "1000\n2000\n2000\n"
+            if failure == "cancel":
+                import asyncio
+
+                raise asyncio.CancelledError
+            if failure is True:
+                raise RuntimeError("world missing project or selected checkout")
+            return observed
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(project, "TaskImageBuilder", Builder, raising=False)
+    if failure == "cancel":
+        import asyncio
+
+        with pytest.raises(asyncio.CancelledError):
+            await project.verify_project_world(
+                task, PROJECT["commit"], tmp_path / "audit"
+            )
+    elif failure == "identity":
+        with pytest.raises(ValueError, match="execution identity"):
+            await project.verify_project_world(
+                task, PROJECT["commit"], tmp_path / "audit"
+            )
+    elif failure:
+        with pytest.raises(RuntimeError, match="world missing"):
+            await project.verify_project_world(
+                task, PROJECT["commit"], tmp_path / "audit"
+            )
+    else:
+        assert (
+            await project.verify_project_world(
+                task, PROJECT["commit"], tmp_path / "audit"
+            )
+            == expected
+        )
+    [builder] = calls
+    assert builder.closed
+    assert (
+        "--network" in builder.args
+        and builder.args[builder.args.index("--network") + 1] == "none"
+    )
+    assert "--mount" not in builder.args and "--volume" not in builder.args
+    assert ("--user" in builder.args) is (declared is not None)
+    if declared is not None:
+        assert builder.args[builder.args.index("--user") + 1] == declared

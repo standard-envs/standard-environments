@@ -124,6 +124,7 @@ def build_authoritative_task_config(
             path
             for path in creator_result.expected_artifacts
             if not PurePosixPath(path).is_relative_to("/workspace/project")
+            and not PurePosixPath("/workspace/project").is_relative_to(path)
         ]
         if "/workspace/output" not in config.artifacts:
             config.artifacts.append("/workspace/output")

@@ -58,7 +58,11 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationResult,
     validate_regular_tree,
 )
-from ge_core.plugins.skill2env.project import snapshot_digest, verify_task_project
+from ge_core.plugins.skill2env.project import (
+    snapshot_digest,
+    verify_project_world,
+    verify_task_project,
+)
 from ge_core.plugins.skill2env.sources import safe_path
 from ge_core.ports.storage import ObjectStorage
 
@@ -472,6 +476,22 @@ async def validate_candidates(
             )
             if not checked.ok:
                 raise ValueError("candidate failed deterministic quality checks")
+            world_probe = None
+            if project_evidence is not None:
+                agent_user = await verify_project_world(
+                    root,
+                    project_evidence["project"]["commit"],
+                    work_dir / "audit" / str(variant),
+                )
+                config = TaskConfig.model_validate_toml(
+                    (root / "task.toml").read_text()
+                )
+                config.agent.user = agent_user
+                _write_config(root, config)
+                world_probe = {
+                    "commit": project_evidence["project"]["commit"],
+                    "agent_user": agent_user,
+                }
             report = None
             if run_trials:
                 assert auditor is not None
@@ -535,9 +555,29 @@ async def validate_candidates(
             }
             if project_evidence is not None:
                 evidence["project_input"] = project_evidence
+                evidence["project_world"] = world_probe
             if report is not None:
                 evidence["harbor"] = report.to_dict()
             try:
+                if project_evidence is not None:
+                    journal = (
+                        work_dir
+                        / "audit"
+                        / str(variant)
+                        / "image-build-environment.jsonl"
+                    )
+                    if journal.exists():
+                        with journal.open("rb") as file:
+                            journal_digest = (
+                                "sha256:"
+                                + hashlib.file_digest(file, "sha256").hexdigest()
+                            )
+                        evidence["project_world"]["build_evidence_digest"] = (
+                            await storage.put_file(
+                                journal,
+                                expected_digest=journal_digest,
+                            )
+                        ).digest
                 receipt = await storage.put_bytes(
                     json.dumps(evidence, sort_keys=True).encode()
                 )

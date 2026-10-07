@@ -4,6 +4,7 @@ writes; the reference registry is read off the schema's own `digest_check`s."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES, handle_output_digests
@@ -128,6 +130,21 @@ async def _live_handle_digests(session: AsyncSession) -> set[str]:
     }
 
 
+async def _skill2env_evidence_digests(session: AsyncSession) -> set[str]:
+    """Keep creation provenance after a later validation replaces its receipt."""
+    rows = await session.execute(
+        sa.select(
+            Skill2EnvTaskOrigin.evidence_digest, Skill2EnvGeneration.candidates
+        ).join(Skill2EnvGeneration)
+    )
+    return {
+        digest
+        for current, candidates in rows
+        for digest in [current, *(c.get("evidence_digest") for c in candidates)]
+        if isinstance(digest, str) and _BARE_DIGEST.fullmatch(digest)
+    }
+
+
 async def live_root_digests(
     session: AsyncSession, *, exclude_purged: bool = False
 ) -> set[str]:
@@ -138,7 +155,11 @@ async def live_root_digests(
         roots |= await _column_digests(session, column, exclude_purged=False)
     for column in _JOB_SCOPED_COLUMNS:
         roots |= await _column_digests(session, column, exclude_purged=exclude_purged)
-    return roots | await _live_handle_digests(session)
+    return (
+        roots
+        | await _live_handle_digests(session)
+        | await _skill2env_evidence_digests(session)
+    )
 
 
 async def expand_manifest_leaves(storage: ObjectStorage, digest: str) -> frozenset[str]:
@@ -161,6 +182,27 @@ async def reachable_digests(
 ) -> set[str]:
     """Every live root, plus every leaf a live root's manifest in *storage* names."""
     roots = await live_root_digests(session, exclude_purged=exclude_purged)
+    for digest in await _skill2env_evidence_digests(session):
+        try:
+            raw = await storage.get_prefix(digest, 1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                continue
+            receipt = json.loads(raw)
+            references = [
+                receipt[section].get(key)
+                for section, key in (
+                    ("project_input", "snapshot_digest"),
+                    ("project_world", "build_evidence_digest"),
+                )
+                if isinstance(receipt, dict) and isinstance(receipt.get(section), dict)
+            ]
+        except (FileNotFoundError, ValueError, AttributeError):
+            continue
+        roots |= {
+            ref
+            for ref in references
+            if isinstance(ref, str) and _BARE_DIGEST.fullmatch(ref)
+        }
     reachable = set(roots)
     for root in roots:
         reachable |= await expand_manifest_leaves(storage, root)

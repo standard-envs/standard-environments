@@ -122,22 +122,33 @@ GE's CAS stores regular files. Git link blobs therefore travel as regular files
 with `core.symlinks=false`, while the original Git tree keeps their symlink modes.
 The world Dockerfile restores links with `git -c core.symlinks=true reset --hard HEAD`
 inside the container. Source bytes, executable modes, Git objects and original
-refs are checked before retaining a candidate; mutable Git index/log files may
-change during inspection. The task includes `project-input.json`, and its private
+refs, Git configuration, hooks and attributes are checked before retaining a candidate.
+Only `.git/index`, `.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` may change during inspection. The task includes `project-input.json`, and its private
 creation receipt references the original snapshot in shared CAS. No project
 snapshot or runner wheel is written to the Batch bucket's `sha256/` prefix.
 
 For supplied projects, the host task writer adds a fixed Harbor `verifier.collect`
 hook that captures the actual post-solver checkout as `/workspace/output/project.tar`.
 The archive contains a top-level `project/` directory. The task retains regular
-output artifacts instead of a live project directory containing symlinks.
+output artifacts instead of a live project directory or an ancestor such as
+`/workspace` that recursively includes its Git symlinks.
 The separate grader extracts with Python `tarfile` and `filter="data"` inside its
 container. It checks the actual captured source without resetting it, and Git
 commands trust only that checkout through `-c safe.directory=<exact path>`. The
 execution host retains the archive as bytes and never extracts it. The creator
-reports the world Dockerfile's non-root user through optional `agent_user`; the host
-sets Harbor's `agent.user` so native login uploads receive the correct ownership.
-Older creator results without this field continue using the container default.
+can request an execution user through optional `agent_user`, including an override
+of the image default. Before retaining a supplied-project task, the validation phase
+builds its world with GE's ordinary source builder and runs a credential-free,
+offline probe without host mounts. The probe checks the selected HEAD and unchanged
+tracked files/modes, allowing untracked installation outputs. It reports the actual
+execution UID. The host preserves an explicit user override or the built image's
+safe user/group setting as Harbor's `agent.user` for native-login ownership.
+Unusual image names use numeric IDs only after a second offline probe confirms
+identical UID, primary GID and supplementary groups. This covers inherited,
+multi-stage and ARG-selected image users without reading Dockerfile USER lines. The separate
+grader is built later by the ordinary trial. The creation receipt references the
+world build journal; storage sync and purge traversal retain that journal and the
+original snapshot through creation provenance, including after revalidation.
 
 Project intake currently supports public GitHub repositories and full lowercase
 40-character SHAs. Project acquisition accepts at most 64 MiB and 5,000 entries,
@@ -149,12 +160,29 @@ with an error; they are not silently omitted. Private repositories and app
 uploads of project archives need separate intake support. The local plugin can
 prepare an existing checkout, but that is a different input path.
 
-A retained private creation proves structural checks and preserved project data.
-It does not prove that the images build, a solver succeeds, or the rubric is sound.
+A retained supplied-project creation proves structural checks, a built world and
+its preserved tracked checkout. It does not prove a grader build, solver success
+or a sound rubric. No-project creation retains its existing structural checks.
 Run a real solver to exercise the assignment, and inspect the graded results.
 Oracle/NOP runs check the reference and no-op controls when revalidation is
 requested. Neither type of trial approves public sharing.
 
+
+### Supplied-project world probe, 2026-10-07 UTC
+
+The creation-time probe rebuilt the retained python-dotenv checkout at
+`2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6` through GE's source builder.
+Inherited/multi-stage/ARG-selected UID 1000 and an explicit root override passed.
+Recipes omitting the checkout or modifying tracked Python source were refused,
+although their on-disk `environment/project` copies still matched the snapshot.
+Separate live cases preserved `1000:2000`, a named user's supplementary group,
+and an explicit named primary group through numeric fallback. A fake login file
+owned by `501:20` with mode 600 was unreadable by `1000:2000`; ordinary root
+`chown 1000:2000` made it readable while retaining mode 600. No real login was used.
+All seven owned builders cleaned their images, networks, containers and state;
+local journals and receipts are in `~/.cache/skill2env/project-input-20261007/`.
+These probes validate world packaging and execution identity, not model quality,
+grader behavior or hosted image compatibility. The earlier solver evidence follows.
 
 ### Supplied-project evidence, 2026-10-07 UTC
 

@@ -176,3 +176,11 @@ data-dir path that does not name its host and reason.
 1. **Write-Once Blobs**: Once a digest is written to CAS, it is immutable. Overwriting an existing key with different bytes is rejected at the storage adapter layer.
 2. **Copy-on-Write Task Editing**: When a user modifies a task in the Task Authoring Workbench, the system does not mutate the existing task bundle. Instead, it compiles a new bundle, generates a new SHA-256 digest, and creates a draft revision row in Postgres.
 3. **Deduplication**: Identical files across disparate benchmarks (e.g., shared Python utility scripts or benchmark entrypoint shims) share the same underlying CAS blob, minimizing storage costs.
+
+
+Skill2Env portfolio origins retain both current validation and original creation
+receipts. Reachability follows their typed `project_input.snapshot_digest` and
+`project_world.build_evidence_digest` references and expands the original project
+manifest. Referenced-only storage sync therefore preserves acquisition metadata,
+even after phase purge or revalidation. Unknown objects still are not deleted by
+the purged-run sweep; only its owned, unreachable roots and leaves are reclaimed.

@@ -92,13 +92,25 @@ tree to `/workspace/project`; the separate grader owns private answers and check
 Regular-file CAS transport uses `core.symlinks=false`: link blobs remain files,
 and the world Dockerfile restores links inside its container. The engine checks
 source bytes, executable modes and original objects/refs before retention.
-Git index/log updates are excluded from the initial-source comparison.
+Git configuration, hooks and attributes are bound too; only `.git/index`,
+`.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` are mutable bookkeeping.
 
 The creation receipt records the requested repository, both commits, assignment,
 checkout representation and original snapshot's shared-CAS digest. Conversion
 history shows the selected target; `project-input.json` accompanies the retained
 task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
-private and structurally checked, without runtime or quality scores.
+private without solver or quality scores. For supplied projects the validation
+phase also builds the world through the ordinary source builder, then runs an
+offline, credential-free probe without host mounts. It checks the selected HEAD
+and unchanged tracked source/modes, allowing untracked installation outputs.
+Harbor's configured execution override is preserved. With no override, the host
+uses the built image's safe user/group setting; unusual image names normalize to
+numeric IDs only after confirming unchanged UID, GID and supplementary groups.
+This covers inherited and ARG-selected defaults without a Dockerfile parser. The grader
+still builds at ordinary trial time. The receipt roots the build journal and
+original snapshot for referenced-only sync and purge, including after later
+validation replaces the current receipt. Collection excludes the live checkout
+and any recursive ancestor such as `/workspace`.
 
 This initial project path supports public GitHub only. Acquired snapshots,
 including Git objects and directories, must fit 64 MiB and 5,000 entries before
