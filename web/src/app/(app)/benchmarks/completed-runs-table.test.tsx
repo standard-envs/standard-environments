@@ -103,6 +103,25 @@ describe("runSamplingLabel", () => {
     ).toBe("temperature 0.6 · top_p 0.95");
   });
 
+  it("lists a Studio run's load settings and lanes after its sampling", () => {
+    expect(
+      runSamplingLabel(
+        run({
+          modelSampling: { temperature: 0.6 },
+          modelLoadSettings: {
+            cache_type_kv: "q8_0",
+            speculative_type: "off",
+            llama_extra_args: ["--top-k", "1"],
+          },
+          modelParallelSlots: 2,
+        }),
+      ),
+    ).toBe(
+      "temperature 0.6 · cache_type_kv q8_0 · speculative_type off · llama_extra_args --top-k 1 · lanes 2",
+    );
+    expect(runSamplingLabel(run({ modelLoadSettings: {} }))).toBeNull();
+  });
+
   it("shows a run's frozen reasoning as its effort, not as a parameter", () => {
     const frozen = run({
       modelReasoning: { supports: true, defaultEffort: null },

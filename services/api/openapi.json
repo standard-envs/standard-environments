@@ -3816,6 +3816,30 @@
           "judge": {
             "$ref": "#/components/schemas/DatasetLeaderboardJudgeConfigurationRead"
           },
+          "model_load_settings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Load Settings"
+          },
           "model_name": {
             "title": "Model Name",
             "type": "string"
@@ -4041,6 +4065,30 @@
           },
           "judge": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressJudgeConfigurationRead"
+          },
+          "model_load_settings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Load Settings"
           },
           "model_name": {
             "title": "Model Name",
@@ -6884,6 +6932,30 @@
           "judge": {
             "$ref": "#/components/schemas/EvaluationJudgeConfigurationRead"
           },
+          "model_load_settings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Load Settings"
+          },
           "model_name": {
             "title": "Model Name",
             "type": "string"
@@ -8451,6 +8523,34 @@
             },
             "title": "Live Trial Ids",
             "type": "array"
+          },
+          "model_load_settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Model Load Settings",
+            "type": "object"
+          },
+          "model_parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parallel Slots"
           },
           "model_quantization": {
             "anyOf": [
@@ -13334,6 +13434,34 @@
             ],
             "title": "Last Error"
           },
+          "model_load_settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Model Load Settings",
+            "type": "object"
+          },
+          "model_parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parallel Slots"
+          },
           "model_quantization": {
             "anyOf": [
               {
@@ -14539,6 +14667,23 @@
               }
             ],
             "title": "Server Build"
+          },
+          "settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Settings",
+            "type": "object"
           },
           "speculative_decoding": {
             "anyOf": [

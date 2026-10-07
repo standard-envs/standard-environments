@@ -11,7 +11,9 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_api.db.load_setting_columns import read_load_settings, write_load_settings
 from ge_api.db.sampling_columns import read_sampling, write_sampling
+from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS, LoadSettingValues
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 from ge_core.models.sampling import (
     SamplingValues,
@@ -184,6 +186,18 @@ class EndpointModel(Base):
             "length(declared_quantization) BETWEEN 1 AND 100",
             name="declared_quantization_bounded",
         ),
+        sa.CheckConstraint(
+            "(load_cache_type_kv IS NULL OR "
+            "length(load_cache_type_kv) BETWEEN 1 AND 100) AND "
+            "(load_speculative_type IS NULL OR "
+            "length(load_speculative_type) BETWEEN 1 AND 100) AND "
+            "(load_gpu_memory_mode IS NULL OR "
+            "length(load_gpu_memory_mode) BETWEEN 1 AND 100) AND "
+            "(load_llama_extra_args IS NULL OR "
+            "length(array_to_string(load_llama_extra_args, '')) <= "
+            f"{MAX_ARGUMENT_CHARACTERS})",
+            name="load_settings_bounded",
+        ),
     )
 
     endpoint_id: Mapped[UUID] = mapped_column(
@@ -225,6 +239,12 @@ class EndpointModel(Base):
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
     parallel_slots: Mapped[int | None] = mapped_column(sa.Integer)
     speculative_decoding: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: What the model's last Studio load reported, one column per `LOAD_SETTINGS`
+    #: row, read whole through `load_settings`; NULL is a setting that was not set.
+    load_cache_type_kv: Mapped[str | None] = mapped_column(sa.Text)
+    load_speculative_type: Mapped[str | None] = mapped_column(sa.Text)
+    load_gpu_memory_mode: Mapped[str | None] = mapped_column(sa.Text)
+    load_llama_extra_args: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     server_build: Mapped[str | None] = mapped_column(sa.Text)
     #: Set only by a passed RewardKit-shaped certification probe.
     judge_certified_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -253,6 +273,16 @@ class EndpointModel(Base):
     def sampling(self, values: SamplingValues | None) -> None:
         """Replace the whole of the model's sampling."""
         write_sampling(self, "sampling_", values)
+
+    @property
+    def load_settings(self) -> LoadSettingValues:
+        """The settings the model's last Studio load reported; empty when none set."""
+        return read_load_settings(self, "load_")
+
+    @load_settings.setter
+    def load_settings(self, values: LoadSettingValues | None) -> None:
+        """Replace the whole of the model's load settings."""
+        write_load_settings(self, "load_", values)
 
     @property
     def reasoning_choices(self) -> tuple[str, ...]:

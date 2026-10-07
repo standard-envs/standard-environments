@@ -991,6 +991,8 @@ def _clone_gateway_route(
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=source.model_load_settings,
+        model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
         # 461: the launch's own limit, else the submitter's cap as it stands now.
         max_budget_usd=max_budget_usd,
@@ -1529,6 +1531,7 @@ async def _create_run_group_attempt_replacement(
                 model_sampling=source.gateway_route.model_sampling,
                 judge_model_sampling=source.gateway_route.judge_model_sampling,
                 model_context_length=source.gateway_route.model_context_length,
+                model_load_settings=source.gateway_route.model_load_settings,
                 protocol=source.gateway_route.protocol,
                 require_snapshot_match=True,
                 hold_sampling=True,

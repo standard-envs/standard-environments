@@ -197,6 +197,131 @@ describe("StudioLoadForm submit", () => {
     );
   });
 
+  it("mounts with the last load's settings and submits them unchanged", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    const base = model();
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({
+          loadOptions: {
+            ...base.loadOptions!,
+            settings: {
+              cache_type_kv: "q8_0",
+              speculative_type: "off",
+              gpu_memory_mode: "manual",
+              llama_extra_args: ["--top-k", "1"],
+            },
+          },
+        })}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q8_0");
+    expect(screen.getByLabelText(/speculative decoding/i)).toHaveValue("off");
+    expect(screen.getByLabelText(/gpu memory mode/i)).toHaveValue("manual");
+    expect(screen.getByLabelText(/extra arguments/i)).toHaveValue("--top-k\n1");
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(onLoad.mock.calls[0][2]).toMatchObject({
+      cacheTypeKv: "q8_0",
+      speculativeType: "off",
+      gpuMemoryMode: "manual",
+      llamaExtraArgs: ["--top-k", "1"],
+    });
+  });
+
+  it("follows a refreshed report for the same model, but never over an unsent edit", async () => {
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    const base = model();
+    const reporting = (kv: string, contextLength = 40553) =>
+      model({
+        loadOptions: {
+          ...base.loadOptions!,
+          contextLength,
+          settings: { cache_type_kv: kv, speculative_type: "auto" },
+        },
+      });
+    const form = (reported: EndpointModel) => (
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={reported}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />
+    );
+    const { rerender } = render(form(reporting("q8_0")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q8_0");
+
+    // The model was reloaded in Studio's own screen and the endpoint refreshed.
+    rerender(form(reporting("q4_0", 32768)));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("q4_0");
+    expect(screen.getByLabelText(/context length/i)).toHaveValue(32768);
+
+    // What the owner is typing is theirs until they send it.
+    fireEvent.change(screen.getByLabelText(/kv cache type/i), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("f16");
+
+    // Once sent, the next report is the truth again, e.g. a value the server normalized.
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    rerender(form(reporting("f16_normalized")));
+    expect(screen.getByLabelText(/kv cache type/i)).toHaveValue("f16_normalized");
+  });
+
+  it("follows a new report again once an edit is put back as it was", () => {
+    const base = model();
+    const reporting = (kv: string) =>
+      model({
+        loadOptions: { ...base.loadOptions!, settings: { cache_type_kv: kv } },
+      });
+    const form = (reported: EndpointModel) => (
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={reported}
+        onLoad={vi.fn()}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />
+    );
+    const { rerender } = render(form(reporting("q8_0")));
+    const field = () => screen.getByLabelText(/kv cache type/i);
+
+    // Typed, then put back: nothing here is waiting to be sent.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    fireEvent.change(field(), { target: { value: "q8_0" } });
+    rerender(form(reporting("q4_0")));
+    expect(field()).toHaveValue("q4_0");
+
+    // The same when a report arrived while the edit was still there.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    expect(field()).toHaveValue("f16");
+    fireEvent.change(field(), { target: { value: "q4_0" } });
+    rerender(form(reporting("q6_k")));
+    expect(field()).toHaveValue("q6_k");
+
+    // A report that says what the owner typed leaves nothing unsent either.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("f16")));
+    rerender(form(reporting("q8_0")));
+    expect(field()).toHaveValue("q8_0");
+
+    // Nor do fields typed to match a report that arrived during the edit.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    fireEvent.change(field(), { target: { value: "q5_1" } });
+    rerender(form(reporting("q4_k")));
+    expect(field()).toHaveValue("q4_k");
+  });
+
   it("labels the button Reload when the model is already loaded", () => {
     render(
       <StudioLoadForm
