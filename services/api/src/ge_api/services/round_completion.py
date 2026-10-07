@@ -299,6 +299,8 @@ async def _replayed_launch(
         continue_until_budget=continues,
         # Off for the round's agent only when its run had a window and sent it no
         # setting; a hosted round says nothing, so its completion's digest stays.
+        # Review 761: a row removed or re-ranged since the round is not refused here;
+        # the replay runs off and fills no digest (a refusal is the owner's call).
         compaction=(
             {configuration.harness: False}
             if gateway_route is not None

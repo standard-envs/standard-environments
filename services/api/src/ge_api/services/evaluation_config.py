@@ -566,6 +566,9 @@ def _safe_options(
             )
         ):
             return None
+    # Review 761: not refused when the job froze a compaction setting. Harbor's
+    # `TrialConfig.agent` has a default factory, so every result it writes carries
+    # an agent entry; a payload without one never came from a run a launch started.
     if "agent" not in config:
         return {}, environment_identity, False
     agent = config["agent"]

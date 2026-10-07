@@ -1017,6 +1017,64 @@ def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None
     assert clone is not None and clone.compaction is compaction
 
 
+@pytest.mark.parametrize(
+    ("target_ordinal", "kept"), [(0, {"goose"}), (1, set()), (2, {"terminus-2"})]
+)
+def test_a_retry_of_one_agent_keeps_only_that_agents_compaction(
+    target_ordinal: int, kept: set[str]
+) -> None:
+    """A retry narrows a mixed job to one agent, so its config and route state that
+    agent's compaction alone: `task_job_config` froze goose and terminus-2 here."""
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.services.run_group_retries import (
+        HARBOR_RUN_KIND,
+        _build_frozen_replacement,
+    )
+
+    setting = {
+        "env": {"FIXTURE_COMPACT_AT": "{compact_at}"},
+        "kwargs": {},
+        "reserve": 0,
+        "assumed_window": None,
+        "least_context": 0,
+        "most_context": None,
+    }
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="docker",
+        harbor_job_config={
+            "agents": [{"name": "goose"}, {"name": "opencode"}, {"name": "terminus-2"}],
+            "gateway_compaction": {"goose": setting, "terminus-2": setting},
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.example",
+            key_alias="ge-job-x",
+            model="self-hosted/qwen/qwen3.8-27b",
+            deployment_alias="sh-1a2b3c4d-qwen",
+            model_context_length=32768,
+            compaction=True,
+            protocol="openai_compatible",
+            token_id=None,
+            secret_ref="secret://gateway/x",
+        ),
+    )
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=target_ordinal)
+
+    retry = _build_frozen_replacement(source, slot, 0, RecordingLifecycle())
+
+    assert set(retry.harbor_job_config.get("gateway_compaction", {})) == kept
+    assert ("gateway_compaction" in retry.harbor_job_config) is bool(kept)
+    assert retry.gateway_route is not None
+    assert retry.gateway_route.compaction is bool(kept)
+    # The source job is left as it was frozen.
+    assert set(source.harbor_job_config["gateway_compaction"]) == {
+        "goose",
+        "terminus-2",
+    }
+
+
 async def test_roster_flags_agents_that_take_a_compaction_setting(
     client: httpx.AsyncClient, users: dict[str, str], api_app, compacting_goose
 ) -> None:

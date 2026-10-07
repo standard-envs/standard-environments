@@ -884,7 +884,11 @@ def _clone_gateway_route(
     lifecycle: GatewayRouteLifecycle | None,
     replacement_job_id: UUID,
     max_budget_usd: float | None,
+    *,
+    compaction: bool | None = None,
 ) -> JobGatewayRoute | None:
+    """The source's route for a replacement job; `compaction` overrides its column
+    when the replacement keeps fewer agents than the source ran."""
     if source is None:
         return None
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
@@ -902,7 +906,7 @@ def _clone_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
-        compaction=source.compaction,
+        compaction=source.compaction if compaction is None else compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
@@ -925,6 +929,17 @@ def _clone_gateway_route(
     )
 
 
+def _keep_compaction_of(config: dict[str, Any], agent: object) -> bool:
+    """Narrow *config*'s frozen `gateway_compaction` to the one agent a retry keeps,
+    dropping the key when that agent has none; True when its setting stays."""
+    frozen = config.pop("gateway_compaction", None)
+    name = agent.get("name") if isinstance(agent, Mapping) else None
+    if not isinstance(frozen, Mapping) or name not in frozen:
+        return False
+    config["gateway_compaction"] = {name: frozen[name]}
+    return True
+
+
 def _build_frozen_replacement(
     source: JobSubmission,
     slot: RunGroupAttemptSlot,
@@ -943,6 +958,7 @@ def _build_frozen_replacement(
         raise RunGroupRefused("retry source has no frozen agent target")
     expected_config["agents"] = [targets[target_ordinal]]
     expected_config["n_attempts"] = 1
+    compaction = _keep_compaction_of(expected_config, targets[target_ordinal])
     has_estimate = source.estimated_usd is not None or source.model_route is not None
     slot_estimate = _estimated_slot_spend(source) if has_estimate else None
     replacement_job_id = uuid4()
@@ -988,6 +1004,7 @@ def _build_frozen_replacement(
             gateway_route_lifecycle,
             replacement_job_id,
             max_budget_usd,
+            compaction=compaction,
         ),
         sandbox_images=[
             JobSandboxImage(
