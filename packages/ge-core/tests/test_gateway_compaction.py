@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from ge_core.harbor import provider_support
 from ge_core.harbor.compaction import (
     COMPACT_FRACTION,
     compaction_values,
@@ -93,3 +96,27 @@ def test_names_compaction_blank_looks_through_nested_templates() -> None:
     assert names_compaction_blank({"a": [{"b": "{compact_at}"}]})
     assert names_compaction_blank("window {context_length}")
     assert not names_compaction_blank({"{gateway_model}": "{base_url}", "n": 3})
+
+
+def test_harness_takes_compaction_reads_the_registry_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row whose settings name a blank takes compaction; aider's `{base_url}`
+    entry, a credentialless agent and an unknown name do not."""
+    row = provider_support.PINNED_HARNESS_PROVIDER_SUPPORT["aider"]
+    assert row.gateway_channel is not None
+    assert not provider_support.harness_takes_compaction("aider")
+    assert not provider_support.harness_takes_compaction("oracle")
+    assert not provider_support.harness_takes_compaction("no-such-agent")
+
+    channel = replace(
+        row.gateway_channel,
+        extra_env={**row.gateway_channel.extra_env, "AIDER_WINDOW": "{compact_at}"},
+    )
+    monkeypatch.setitem(
+        provider_support.PINNED_HARNESS_PROVIDER_SUPPORT,
+        "aider",
+        replace(row, gateway_channel=channel),
+    )
+
+    assert provider_support.harness_takes_compaction("aider")

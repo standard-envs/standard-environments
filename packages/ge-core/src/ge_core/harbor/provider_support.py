@@ -13,6 +13,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
+from ge_core.harbor.compaction import names_compaction_blank
 from ge_core.harbor.custom_agents import (
     CUSTOM_AGENT_BINDINGS,
     CustomAgentBinding,
@@ -40,6 +41,7 @@ __all__ = [
     "gateway_channel_for",
     "harness_is_credentialless",
     "harness_key_path_is_reachable",
+    "harness_takes_compaction",
     "installed_source_sha256",
     "provider_support_drift",
     "rederive_harness_provider_support",
@@ -167,6 +169,17 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
+
+
+def harness_takes_compaction(harness: str) -> bool:
+    """Whether this harness's row names a compaction setting. Fails closed."""
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError:
+        return False
+    return names_compaction_blank(channel.extra_env) or names_compaction_blank(
+        channel.agent_kwargs
+    )
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
