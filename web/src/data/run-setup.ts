@@ -134,7 +134,7 @@ export function targetsUseGateway(
             target.credentialId,
           ) ||
           // 193: every live gateway model is proven, not only the smoke pin.
-          agentOffersGatewayModel(candidate, target.providerModelId) ||
+          agentOffersGatewayModel(candidate, target.providerModelId, target.gateway) ||
           (candidate?.routing.gatewaySmokeProven === true &&
             gatewayModelId(candidate) === target.providerModelId))
       );

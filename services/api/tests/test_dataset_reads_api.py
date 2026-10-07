@@ -1677,6 +1677,43 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     )
     assert incomplete["configuration"]["model_parameters"] == parameters
     assert incomplete["configuration"]["digest"] != listed[0]["configuration"]["digest"]
+    # Nor by a digest over their text: a guessed list could be checked against it.
+    assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
+    # Its digest is over the fields the response publishes and the run's environment.
+    shown = {k: v for k, v in incomplete["configuration"].items() if k != "digest"}
+    shown["environment"] = trials[0].evaluation_config["environment"]
+    assert incomplete["configuration"]["digest"] == (
+        public_evaluation_configuration_digest(shown)
+    )
+
+
+def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None:
+    """The environment is not shown, but two rounds on different lanes stay two
+    digests, so completion refuses a panel whose round moved to the other."""
+    from ge_api.services.dataset_leaderboard import _progress_configuration
+
+    document = {
+        "model_provider": "self-hosted",
+        "model_name": "unsloth/model",
+        "model_load_settings": {"llama_extra_args": ["--api-key", "sk-SECRET-1"]},
+        "harness": "codex",
+        "harness_version": "0.155.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+        "credential_source": "byo_api_key",
+        "environment": {"type": "docker", "source_build": False},
+        "judge": {"backend": "task_default", "model": "task_default", "effort": "high"},
+    }
+    other_lane = {
+        **document,
+        "environment": {"type": "gcpbatch", "source_build": False},
+    }
+
+    first = _progress_configuration(document, "sha256:" + "1" * 64)
+    second = _progress_configuration(other_lane, "sha256:" + "2" * 64)
+
+    assert first.digest != second.digest
+    assert "sk-SECRET-1" not in first.model_dump_json()
 
 
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(

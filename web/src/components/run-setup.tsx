@@ -42,6 +42,7 @@ import {
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
+  gatewayPickPastPage,
   agentForCredential,
   catalogUnavailableReasonLabel,
   credentialListingRefusal,
@@ -64,6 +65,21 @@ const NO_CHOSEN_TARGETS: readonly RunTargetSelection[] = [];
  *  PRRT_kwDOT8sw5c6fmk6r) -- scoped per harness so ids never collide. */
 function delistedTargetKey(harness: string, providerModelId: string): string {
   return `${harness}::${providerModelId}`;
+}
+
+/** A gateway pick past the embedded page that an exact lookup found delisted; the
+ *  route's retained smoke model is never one, its proof being the route's (193). */
+function gatewayPickDelisted(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  confirmedDelisted: ReadonlySet<string>,
+): boolean {
+  return (
+    target.providerModelId !== undefined &&
+    target.providerModelId !== gatewayModelId(agent) &&
+    gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
+    confirmedDelisted.has(delistedTargetKey(target.harness, target.providerModelId))
+  );
 }
 
 function credentialsForProvider(
@@ -113,7 +129,7 @@ function targetIsCurrent(
   );
   if (
     agentOffersAnyByokModel(agent, target.providerModelId) &&
-    !agentOffersGatewayModel(agent, target.providerModelId) &&
+    !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
     !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
   ) {
     return false;
@@ -124,6 +140,8 @@ function targetIsCurrent(
     target.gateway,
     target.credentialId,
   );
+  // A pick marked for the gateway is never judged, or sent, as a native run.
+  if (target.gateway === "litellm" && !gatewayRouted) return false;
   if (
     gatewayRouted
       ? target.credentialId !== undefined &&
@@ -134,9 +152,10 @@ function targetIsCurrent(
   }
   if (agentOffersSelfHostedModel(agent, target.providerModelId)) return true;
   if (gatewayRouted) {
+    if (gatewayPickDelisted(agent, target, confirmedDelisted)) return false;
     return (
       agentOffersByokModel(agent, target.providerModelId, target.credentialId) ||
-      agentOffersGatewayModel(agent, target.providerModelId) ||
+      agentOffersGatewayModel(agent, target.providerModelId, target.gateway) ||
       gatewayModelId(agent) === target.providerModelId
     );
   }
@@ -379,7 +398,7 @@ export function runTargetRefusal(
     }
     if (
       agentOffersAnyByokModel(agent, target.providerModelId) &&
-      !agentOffersGatewayModel(agent, target.providerModelId) &&
+      !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
       !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ) {
       return "Select a CheaperInference credential for this model.";
@@ -390,6 +409,12 @@ export function runTargetRefusal(
       target.gateway,
       target.credentialId,
     );
+    if (target.gateway === "litellm" && !gatewayRouted) {
+      return "The selected model is no longer offered on this route.";
+    }
+    if (gatewayRouted && gatewayPickDelisted(agent, target, confirmedDelisted)) {
+      return NO_LONGER_OFFERED_REFUSAL;
+    }
     const credentialRefusal = gatewayRouted
       ? target.credentialId !== undefined
         ? agentOffersByokModel(
@@ -488,13 +513,25 @@ export function useDelistedTargetConfirmation(
     for (const target of chosenTargets) {
       if (!target.providerModelId) continue;
       const agent = cardRow(roster, target);
-      if (!agent || agent.credentialProvider !== "openrouter") continue;
+      if (!agent) continue;
+      // Code review, 2026-10-07: the lookup reads OpenRouter's list only, and that is
+      // enough. The roster puts other providers' registered rows first in the page
+      // (59 of 200 on that date), so a pick past it came from the OpenRouter search.
+      // This stops holding if registrations ever pass the page size.
+      const pastGatewayPage =
+        gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
+        // Code review, 2026-10-07: the retained smoke model is not looked up. Its proof
+        // is the route's, not the list's, the rule the picker keeps for it (193); it is
+        // offered whether or not the page lists it, so this only keeps that rule.
+        gatewayModelId(agent) !== target.providerModelId;
       const liveModels = agent.modelCatalog.models;
-      if (!liveModels) continue;
-      const present = liveModels.some(
-        (candidate) => candidate.providerModelId === target.providerModelId,
-      );
-      if (present) continue;
+      const pastNativePage =
+        agent.credentialProvider === "openrouter" &&
+        liveModels !== undefined &&
+        !liveModels.some(
+          (candidate) => candidate.providerModelId === target.providerModelId,
+        );
+      if (!pastGatewayPage && !pastNativePage) continue;
       const key = delistedTargetKey(target.harness, target.providerModelId);
       if (checkedRef.current.has(key)) continue;
       checkedRef.current.add(key);
@@ -504,6 +541,9 @@ export function useDelistedTargetConfirmation(
       })
         .then((result) => {
           if (cancelled) return;
+          // Only a fresh catalog can say a model is gone; a stale or unavailable
+          // one proves nothing, like a network failure.
+          if (result.freshness === "unavailable" || result.freshness === "stale") return;
           const stillOffered = result.items.some(
             (item) => item.providerModelId === target.providerModelId,
           );

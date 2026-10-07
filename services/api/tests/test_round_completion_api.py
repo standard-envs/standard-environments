@@ -330,6 +330,40 @@ async def test_completion_refuses_a_version_that_can_no_longer_launch(
     assert "codex 0.155.0 can no longer be launched" in refused.json()["detail"]
 
 
+async def test_completion_finds_a_round_with_arguments_by_its_published_digest(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round whose arguments are published as a fingerprint is offered under a
+    digest over that, and completion still replays the job that produced it."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == children[0].job_id)
+    )
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "model_load_settings": {"llama_extra_args": ["--api-key", "sk-SECRET-1"]},
+    }
+    await session.commit()
+    board = await client.get(
+        f"/datasets/{dataset_id}/leaderboard", headers=as_user(OTHER)
+    )
+    published = board.json()["nearest_incomplete_round"]["configuration"]["digest"]
+    assert published != ROUND_DIGEST
+
+    preview = await client.get(
+        _completion_url(dataset_id, published), headers=as_user(OTHER)
+    )
+
+    assert preview.status_code == 200, preview.text
+    assert "sk-SECRET-1" not in preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(children[1].task_id)]
+    # The stored digest names no round any more.
+    refused = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    assert refused.status_code == 409
+
+
 async def test_completion_refuses_when_the_round_moved(
     client, session, users, fake_catalogs
 ) -> None:
