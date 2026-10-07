@@ -382,7 +382,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
-/** Each contributor with their task count, largest share first, as the API orders them. */
 /** A round's frozen model values after its name, e.g. " · temperature 0.6 · cache_type_kv q8_0";
     they are what tells two rounds on one model apart. */
 function frozenSuffix(configuration: {
@@ -397,6 +396,7 @@ function frozenSuffix(configuration: {
     .join("");
 }
 
+/** Each contributor with their task count, largest share first, as the API orders them. */
 function contributorsText(contributors: readonly DatasetLeaderboardContributor[]): string {
   return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
 }
