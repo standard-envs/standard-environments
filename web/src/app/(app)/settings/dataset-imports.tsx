@@ -3,8 +3,11 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
+import { PersonName } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import type { PersonName as PersonNameData } from "@/data/person-names-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import {
   DatasetPipelineRequestError,
   type DatasetPipelineDefinition,
@@ -118,6 +121,8 @@ export function DatasetImports() {
     { limit: RUN_PAGE_SIZE, offset: runOffset },
     true,
   );
+  // Who requested each run, by name; an account id is never printed.
+  const requesters = usePersonNames((runs.data?.items ?? []).map((run) => run.requestedBy));
   const sync = useSyncDatasetCatalog(identity.userId);
   const start = useStartDatasetPipelineRun(identity.userId);
   const cancel = useCancelDatasetPipelineRun(identity.userId);
@@ -269,6 +274,8 @@ export function DatasetImports() {
                     key={run.runId}
                     run={run}
                     definition={definitionById.get(run.definitionId)}
+                    requester={requesters.data?.get(run.requestedBy)}
+                    requestersSettled={requesters.isSuccess}
                     cancelPending={cancel.isPending && cancel.variables === run.runId}
                     onCancel={() => cancel.mutate(run.runId)}
                   />
@@ -341,11 +348,15 @@ function DefinitionRow({
 function RunRow({
   run,
   definition,
+  requester,
+  requestersSettled,
   cancelPending,
   onCancel,
 }: {
   run: DatasetPipelineRun;
   definition: DatasetPipelineDefinition | undefined;
+  requester: PersonNameData | undefined;
+  requestersSettled: boolean;
   cancelPending: boolean;
   onCancel: () => void;
 }) {
@@ -377,7 +388,9 @@ function RunRow({
         ) : null}
       </td>
       <td className="px-3 py-2.5 align-top text-[10.5px] text-muted">
-        <span className="block font-mono">{run.requestedBy}</span>
+        <span className="block">
+          <PersonName person={requester} settled={requestersSettled} />
+        </span>
         <time dateTime={run.createdAt} className="block text-faint">
           {formatViewerTimestamp(run.createdAt)}
         </time>

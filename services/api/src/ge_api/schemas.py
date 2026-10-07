@@ -3176,6 +3176,9 @@ class PersonRead(BaseModel):
     user_id: str
     display_name: str | None
     email: str | None
+    github_username: str | None
+    linkedin_url: str | None
+    website_url: str | None
     role: Role
     is_active: bool
     created_at: datetime

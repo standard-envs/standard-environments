@@ -3,6 +3,7 @@ export type SettingsAudience = "all" | "admin" | "owner";
 
 /** The settings sections, one row each. Server-safe: `page.tsx` reads it too. */
 export const SETTINGS_SECTIONS = [
+  { id: "profile", label: "Profile", audience: "all" },
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "spend-limit", label: "Spend limit", audience: "all" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },

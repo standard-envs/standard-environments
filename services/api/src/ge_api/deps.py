@@ -47,6 +47,7 @@ from ge_api.services.job_logs import (
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.services.workos_invitations import WorkOSInvitations
+from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
@@ -426,19 +427,37 @@ def require_owner(principal: CurrentUser) -> Principal:
 Owner = Annotated[Principal, Depends(require_owner)]
 
 
+def _workos_api_key(request: Request) -> str | None:
+    """`WORKOS_API_KEY` as configured, or None when it is unset or empty."""
+    key = get_api_config(request).workos_api_key
+    return (key.get_secret_value() or None) if key is not None else None
+
+
 def get_workos_invitations(request: Request) -> WorkOSInvitations:
     """People's WorkOS client, built from `WORKOS_API_KEY`; 503 when it is unset."""
     injected = getattr(request.app.state, "workos_invitations", None)
     if injected is not None:
         return cast(WorkOSInvitations, injected)
-    key = get_api_config(request).workos_api_key
-    if key is None or not key.get_secret_value():
+    key = _workos_api_key(request)
+    if key is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="WorkOS invitations are not configured on this deployment",
         )
-    return WorkOSInvitations(key.get_secret_value())
+    return WorkOSInvitations(key)
 
 
 Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
+
+
+def get_workos_users(request: Request) -> WorkOSUsers | None:
+    """The WorkOS user lookup, built from `WORKOS_API_KEY`; None when it is unset."""
+    injected = getattr(request.app.state, "workos_users", None)
+    if injected is not None:
+        return cast(WorkOSUsers, injected)
+    key = _workos_api_key(request)
+    return WorkOSUsers(key) if key else None
+
+
+UserLookup = Annotated[WorkOSUsers | None, Depends(get_workos_users)]
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

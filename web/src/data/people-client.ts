@@ -8,6 +8,9 @@ const personWireSchema = z.object({
   user_id: z.string(),
   display_name: z.string().nullable(),
   email: z.string().nullable(),
+  github_username: z.string().nullable(),
+  linkedin_url: z.string().nullable(),
+  website_url: z.string().nullable(),
   role: z.enum(ROLES),
   is_active: z.boolean(),
   created_at: z.string(),
@@ -28,6 +31,10 @@ export interface Person {
   readonly userId: string;
   readonly displayName: string | null;
   readonly email: string | null;
+  /** A GitHub username, never a link. */
+  readonly githubUsername: string | null;
+  readonly linkedinUrl: string | null;
+  readonly websiteUrl: string | null;
   readonly role: Role;
   readonly isActive: boolean;
   readonly createdAt: string;
@@ -76,6 +83,9 @@ function person(wire: z.infer<typeof personWireSchema>): Person {
     userId: wire.user_id,
     displayName: wire.display_name,
     email: wire.email,
+    githubUsername: wire.github_username,
+    linkedinUrl: wire.linkedin_url,
+    websiteUrl: wire.website_url,
     role: wire.role,
     isActive: wire.is_active,
     createdAt: wire.created_at,

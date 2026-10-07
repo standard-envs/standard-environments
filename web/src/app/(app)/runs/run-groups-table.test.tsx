@@ -1,15 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { fetchPersonNames, type PersonName } from "@/data/person-names-client";
 import { datasetSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
 import { formatViewerTime } from "@/lib/utils";
 import { RunGroupsTable } from "./run-groups-table";
 
+// The names request has its own fetch-level test; here it answers from this map.
+vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
+
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";
+const UNNAMED_ID = "7b1c2f6e-0000-4000-8000-000000000001";
+
+function namesAre(names: Readonly<Record<string, PersonName>>) {
+  vi.mocked(fetchPersonNames).mockResolvedValue(new Map(Object.entries(names)));
+}
+
+beforeEach(() => {
+  vi.mocked(fetchPersonNames).mockReset();
+  namesAre({});
+});
 
 function groupWire(overrides: Readonly<Record<string, unknown>> = {}) {
   return {
@@ -102,6 +116,81 @@ function renderTable(
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+function pageOf(groups: readonly ReturnType<typeof groupWire>[]) {
+  return new Response(
+    JSON.stringify({ items: groups, total: groups.length, limit: 50, offset: 0 }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+it("names the owner with a role label and never prints the account id", async () => {
+  namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(pageOf([groupWire({ submitted_by: "dev-admin" })])),
+  );
+  renderTable();
+
+  const row = (await screen.findByText("Ada Lovelace")).closest("tr")!;
+  expect(within(row).getByText("admin")).toBeInTheDocument();
+  expect(row).not.toHaveTextContent("dev-admin");
+});
+
+it("shows Unnamed with the role label for an owner who saved no name", async () => {
+  namesAre({ [UNNAMED_ID]: { name: null, role: "contributor" } });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(pageOf([groupWire({ submitted_by: UNNAMED_ID })])),
+  );
+  renderTable();
+
+  const row = (await screen.findByText("Unnamed")).closest("tr")!;
+  expect(within(row).getByText("contributor")).toBeInTheDocument();
+  expect(row).not.toHaveTextContent(UNNAMED_ID);
+  expect(row).not.toHaveTextContent(UNNAMED_ID.slice(0, 8));
+});
+
+it("asks once for the distinct owners on the page", async () => {
+  const owners = ["dev-admin", UNNAMED_ID, "dev-dev", "dev-admin"];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageOf(
+        owners.map((owner, index) =>
+          groupWire({
+            group_id: `${index}3e9790c-66c5-489b-90de-09fe18ed07fa`,
+            submitted_by: owner,
+          }),
+        ),
+      ),
+    ),
+  );
+  renderTable();
+
+  await waitFor(() => expect(screen.getAllByText("Unnamed")).toHaveLength(4));
+  expect(fetchPersonNames).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fetchPersonNames).mock.calls[0][0]).toEqual(
+    [UNNAMED_ID, "dev-admin", "dev-dev"].sort(),
+  );
+});
+
+it.each([
+  ["are loading", () => new Promise<never>(() => {})],
+  ["fail to load", () => Promise.reject(new Error("Names request failed with HTTP 503"))],
+])("shows a placeholder and no account id while names %s", async (_state, answer) => {
+  vi.mocked(fetchPersonNames).mockImplementation(answer);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(pageOf([groupWire({ submitted_by: "dev-admin" })])),
+  );
+  renderTable();
+
+  const row = (await screen.findByText("63e9790c")).closest("tr")!;
+  await waitFor(() => expect(fetchPersonNames).toHaveBeenCalled());
+  expect(row).not.toHaveTextContent("dev-admin");
+  expect(row).not.toHaveTextContent("Unnamed");
+});
 
 it("renders partial evidence without treating provisional Harbor metrics as authoritative", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire(), 51)));
