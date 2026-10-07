@@ -147,6 +147,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.job_env import judge_provider_for_selector
+from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.model_providers import (
     CatalogSource,
     ModelProvider,
@@ -293,6 +294,9 @@ class PlatformGatewayIntent:
     model_default_reasoning_effort: str | None = None
     model_sampling: SamplingValues | None = None
     judge_model_sampling: SamplingValues | None = None
+    #: The Studio model's last-load settings and lanes, frozen beside its sampling.
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     credential_id: UUID | None = None
     provider: CredentialProvider | None = None
     upstream_model: str | None = None
@@ -320,6 +324,7 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            configuration_settings(self.model_load_settings),
         )
 
     def route_row(
@@ -342,6 +347,8 @@ class PlatformGatewayIntent:
             model_default_reasoning_effort=self.model_default_reasoning_effort,
             model_sampling=self.model_sampling,
             judge_model_sampling=self.judge_model_sampling,
+            model_load_settings=self.model_load_settings,
+            model_parallel_slots=self.model_parallel_slots,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -487,6 +494,8 @@ def _platform_gateway_intent(
     model_quantization: str | None = None
     model_context_length: int | None = None
     model_sampling: SamplingValues | None = None
+    model_load_settings: LoadSettingValues | None = None
+    model_parallel_slots: int | None = None
     reasoning: tuple[bool | None, str | None] = (None, None)
     deployment_alias: str | None = None
     try:
@@ -506,6 +515,8 @@ def _platform_gateway_intent(
                 )
             model_quantization = facts[model].quantization
             model_context_length = facts[model].context_length
+            model_load_settings = facts[model].load_settings
+            model_parallel_slots = facts[model].parallel_slots
             reasoning = (
                 facts[model].supports_reasoning,
                 facts[model].default_reasoning_effort,
@@ -545,6 +556,8 @@ def _platform_gateway_intent(
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
         judge_model_sampling=judge_sampling(facts, judge_model),
+        model_load_settings=model_load_settings,
+        model_parallel_slots=model_parallel_slots,
         deployment_alias=deployment_alias,
     )
 
@@ -862,6 +875,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         model_context_length=source.model_context_length,
+        model_load_settings=source.model_load_settings,
         protocol=source.protocol,
         require_snapshot_match=True,
         hold_sampling=True,
@@ -913,6 +927,8 @@ async def _retry_gateway_route(
         model_default_reasoning_effort=source.model_default_reasoning_effort,
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
+        model_load_settings=source.model_load_settings,
+        model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
         # 461: a user-launched retry takes the user's cap as it stands now.
         max_budget_usd=await user_spend_cap_usd(session, user_id),
@@ -966,6 +982,8 @@ async def _regrade_judge_route(
         facts, judge_selector=judge_selector, judge_credential_id=None
     )
     assert judge_model is not None
+    # Only a self-hosted judge has a model row; a hosted one froze no load.
+    judge_facts = facts.get(judge_model)
     return JobGatewayRoute(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -974,9 +992,12 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
-        # `model` is the judge here, so admission compares both to its sampling.
+        # `model` is the judge here, so admission compares both to its sampling, and
+        # the model's load settings to the judge's.
         model_sampling=judge_sampling(facts, judge_model),
         judge_model_sampling=judge_sampling(facts, judge_model),
+        model_load_settings=judge_facts.load_settings if judge_facts else None,
+        model_parallel_slots=judge_facts.parallel_slots if judge_facts else None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
         max_budget_usd=await user_spend_cap_usd(session, user_id),
         token_id=None,
@@ -2460,6 +2481,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            configuration_settings(active.gateway_route.model_load_settings),
         )
         if active.gateway_route is not None
         else None

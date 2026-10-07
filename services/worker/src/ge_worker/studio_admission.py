@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
     EndpointModel,
@@ -36,6 +37,7 @@ from ge_core.adapters.studio_control import StudioLoadOptions
 from ge_core.adapters.studio_control import status as fetch_status
 from ge_core.config import Settings
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
@@ -318,6 +320,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
                 JobGatewayRoute.judge_model_quantization,
                 JobGatewayRoute.protocol,
                 JobGatewayRoute.model_context_length,
+                *load_setting_columns(JobGatewayRoute, "model_load_"),
                 *sampling_columns(JobGatewayRoute, "model_sampling_"),
                 *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
             )
@@ -331,8 +334,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         :6
     ]
     context_length = row[6]
+    load_settings = row[7 : 7 + len(LOAD_SETTINGS)]
     # The model's sampling columns, then the judge's, each in registry order.
-    sampling = row[7:]
+    sampling = row[7 + len(LOAD_SETTINGS) :]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -343,6 +347,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         model_sampling=sampling_from(sampling[: len(sampling) // 2]),
         judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
         model_context_length=context_length,
+        model_load_settings=load_settings_from(load_settings),
         protocol=protocol,
         require_snapshot_match=True,
         require_live=False,

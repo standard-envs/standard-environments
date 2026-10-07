@@ -37,6 +37,7 @@ from ge_core.models.job_env import (
     judge_provider_for_selector,
     safe_job_env_selectors,
 )
+from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
 from ge_core.models.model_shapes import (
@@ -716,7 +717,7 @@ def evaluation_config(
     resolved_model_name: str | None = None,
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
-    model_parameters: Mapping[str, float | int | str] | None = None,
+    model_parameters: Mapping[str, float | int | str | list[str]] | None = None,
     self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
@@ -777,6 +778,12 @@ def evaluation_config(
     # it leaves the frozen values first, so they stay numbers whichever effort wins.
     frozen = dict(model_parameters or {})
     frozen_reasoning = _text(frozen.pop(REASONING, None))
+    # The load settings that define a round leave too, for a key of their own.
+    load_settings = {
+        setting.name: frozen.pop(setting.name)
+        for setting in LOAD_SETTINGS
+        if setting.configuration and setting.name in frozen
+    }
     effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {
         name: value
@@ -870,6 +877,9 @@ def evaluation_config(
     if frozen:
         # Absent when none was frozen, so a hosted run's digest does not move.
         document["model_parameters"] = dict(sorted(frozen.items()))
+    if load_settings:
+        # Absent when neither was set, so a run without them keeps its digest.
+        document["model_load_settings"] = load_settings
     try:
         encoded = json.dumps(
             document,

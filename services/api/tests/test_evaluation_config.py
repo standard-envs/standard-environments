@@ -1332,6 +1332,36 @@ def test_frozen_reasoning_never_stays_among_the_parameters() -> None:
     assert resolved[0]["reasoning_effort"] == "high"
 
 
+def test_kv_cache_type_and_extra_arguments_define_a_self_hosted_configuration() -> None:
+    """The two load settings that can change answers split rounds, under their own
+    key; a run that set neither keeps the document and digest it had before."""
+    parameters = {"context_length": 128000, "temperature": 0.65}
+    runs = {
+        name: _named_run(
+            model_quantization="UD-Q4_K_XL", model_parameters={**parameters, **load}
+        )
+        for name, load in {
+            "neither": {},
+            "kv": {"cache_type_kv": "q8_0"},
+            "arguments": {"llama_extra_args": ["--top-k", "1"]},
+            "both": {"cache_type_kv": "q8_0", "llama_extra_args": ["--top-k", "1"]},
+        }.items()
+    }
+
+    assert all(run is not None for run in runs.values())
+    assert len({run[1] for run in runs.values()}) == 4
+    assert "model_load_settings" not in runs["neither"][0]
+    assert runs["neither"] == _named_run(
+        model_quantization="UD-Q4_K_XL", model_parameters=parameters
+    )
+    assert runs["both"][0]["model_load_settings"] == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ["--top-k", "1"],
+    }
+    # They are taken out of the parameters, which stay numbers.
+    assert runs["both"][0]["model_parameters"] == parameters
+
+
 def test_a_run_with_no_frozen_parameter_keeps_its_document_and_digest() -> None:
     """A hosted run freezes none, so the new key never moves an existing digest."""
     plain = resolved_config(payload())

@@ -48,6 +48,7 @@ _CONFIGURATION_KEYS = (
     "model_name",
     "model_quantization",
     "model_parameters",
+    "model_load_settings",
     "harness",
     "harness_version",
     "reasoning_effort",
@@ -136,6 +137,7 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_nonempty_string(value["model_name"]),
         _json_optional_string(value["model_quantization"]),
         _json_optional_object(value["model_parameters"]),
+        _json_optional_object(value["model_load_settings"]),
         _json_nonempty_string(value["harness"]),
         _json_nonempty_string(value["harness_version"]),
         _json_nonempty_string(value["reasoning_effort"]),
@@ -767,6 +769,7 @@ def _progress_configuration(
             "model_name": document["model_name"],
             "model_quantization": document.get("model_quantization"),
             "model_parameters": document.get("model_parameters"),
+            "model_load_settings": document.get("model_load_settings"),
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
@@ -806,6 +809,9 @@ def _public_configuration(
     if document.get("model_parameters"):
         # Only when present, so a hosted configuration's public digest does not move.
         public_document["model_parameters"] = document["model_parameters"]
+    if document.get("model_load_settings"):
+        # The same rule: a run that set neither keeps its public digest.
+        public_document["model_load_settings"] = document["model_load_settings"]
     return DatasetLeaderboardConfigurationRead.model_validate(
         {
             "digest": public_evaluation_configuration_digest(public_document),

@@ -64,7 +64,7 @@ def test_an_argument_list_over_the_bound_is_an_unusable_report() -> None:
 
 @pytest.mark.parametrize("token", ["--x\x00", "a\nb", "\x1b[0m"])
 def test_an_argument_with_a_control_character_is_an_unusable_report(token: str) -> None:
-    """Postgres refuses a NUL in text, and the worker stores these in a tick it shares."""
+    """Postgres refuses a NUL in text, and the worker stores these in a shared tick."""
     body = _status("v1_status_loaded_extra_args.json")
     body["requested_llama_extra_args"] = ["--top-k", token]
     assert reported_load_settings(body) is None

@@ -1642,11 +1642,31 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     without_key = {
         key: value
         for key, value in plain[0]["configuration"].items()
-        if key not in ("digest", "model_parameters")
+        if key not in ("digest", "model_parameters", "model_load_settings")
     }
     assert plain[0]["configuration"]["digest"] == (
         public_evaluation_configuration_digest(without_key)
     )
+
+    # A Studio load's KV cache type and extra arguments make another configuration,
+    # listed and offered to complete like any other round.
+    load_settings = {"cache_type_kv": "q8_0", "llama_extra_args": ["--top-k", "1"]}
+    assert listed[0]["configuration"]["model_load_settings"] is None
+    for trial in trials[:-1]:
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_load_settings": load_settings,
+        }
+    await session.flush()
+    body = (await client.get(url, headers=as_user(READER))).json()
+
+    # All but one task now sit in the new round, so neither round is complete.
+    assert body["items"] == []
+    incomplete = body["nearest_incomplete_round"]
+    assert incomplete["covered_task_count"] == len(trials) - 1
+    assert incomplete["configuration"]["model_load_settings"] == load_settings
+    assert incomplete["configuration"]["model_parameters"] == parameters
+    assert incomplete["configuration"]["digest"] != listed[0]["configuration"]["digest"]
 
 
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(

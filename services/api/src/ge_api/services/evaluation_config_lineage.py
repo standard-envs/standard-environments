@@ -11,25 +11,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.model_shapes import self_hosted_canonical_model
+from ge_core.models.sampling import SAMPLING_FIELDS
 
-#: What a route froze for its model: the context window and each set field, the
-#: reasoning literal among them.
-type ModelParameters = dict[str, float | int | str]
+#: What a route froze for its model: the context window, each set sampling field
+#: (the reasoning literal among them) and the load settings that define a round.
+type ModelParameters = dict[str, float | int | str | list[str]]
 
+_ROUND_SETTINGS = tuple(setting for setting in LOAD_SETTINGS if setting.configuration)
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
     *sampling_columns(JobGatewayRoute, "model_sampling_"),
+    *(getattr(JobGatewayRoute, f"model_load_{s.name}") for s in _ROUND_SETTINGS),
 )
 
 
 def _parameters(
-    context_length: int | None, sampling: tuple[float | int | str | None, ...]
+    context_length: int | None, frozen: tuple[float | int | str | list[str] | None, ...]
 ) -> ModelParameters | None:
     """The set values as one mapping; None when the route froze none."""
-    values: ModelParameters = dict(sampling_from(sampling) or {})
+    sampling, load = frozen[: len(SAMPLING_FIELDS)], frozen[len(SAMPLING_FIELDS) :]
+    values: ModelParameters = dict(sampling_from(sampling) or {})  # type: ignore[arg-type]
     if context_length is not None:
         values["context_length"] = context_length
+    for setting, value in zip(_ROUND_SETTINGS, load, strict=True):
+        if value:
+            values[setting.name] = value
     return values or None
 
 

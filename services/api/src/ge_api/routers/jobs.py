@@ -160,6 +160,17 @@ async def _read(
             gateway_route.judge_model_quantization if gateway_route else None
         ),
         model_sampling=gateway_route.model_sampling if gateway_route else None,
+        model_load_settings=(
+            {
+                name: value if isinstance(value, str) else list(value)
+                for name, value in gateway_route.model_load_settings.items()
+            }
+            if gateway_route
+            else {}
+        ),
+        model_parallel_slots=(
+            gateway_route.model_parallel_slots if gateway_route else None
+        ),
         judge_model_sampling=(
             gateway_route.judge_model_sampling if gateway_route else None
         ),

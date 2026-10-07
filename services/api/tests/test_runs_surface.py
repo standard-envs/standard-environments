@@ -908,6 +908,7 @@ async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> 
             "model_quantization": None,
             # A hosted run froze none; the digest above is over a document without it.
             "model_parameters": None,
+            "model_load_settings": None,
             "harness": "claude-code",
             "harness_version": "1.2.3",
             "credential_source": "unknown",
