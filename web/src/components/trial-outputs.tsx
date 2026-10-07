@@ -168,7 +168,7 @@ export function TrialOutputs({
       const target = window.location.hash.slice(1);
       const linked = items.find(
         ({ archive, member }) =>
-          member.mediaType === "text/markdown" &&
+          readableOutput(member.mediaType) &&
           outputAnchor(archive, member.name) === target,
       );
       if (linked) {

@@ -274,6 +274,10 @@ def _score_map(fields: ScoreMapFields) -> Converter:
         }
         if any(judge.values()):
             detail["judge"] = judge
+        # Review (Codex, PR 772): this note is not stored, as for every row here: ingest
+        # keeps criterion rows only. It must stay off a made-up criterion, since
+        # `classify_score_reason` labels an unjudged zero from `criteria == []` and
+        # this note. The grader's file stays readable in the run folder.
         if reasoning and not criteria:
             detail["note"] = reasoning
         return {fields.dimension: detail}

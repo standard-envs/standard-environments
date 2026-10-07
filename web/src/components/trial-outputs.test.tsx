@@ -200,3 +200,43 @@ it("opens a plain-text or JSON output inline, and leaves a binary one download-o
   expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(3);
 });
 
+it("opens a linked plain-text output from its hash, as it opens a linked Markdown one", async () => {
+  const direct: readonly TrialTrace[] = [
+    {
+      name: "artifacts/workspace/humanized_blog.txt",
+      kind: "output-file",
+      mediaType: "text/plain",
+      sizeBytes: 3954,
+      modifiedAt: null,
+      truncated: false,
+      members: [],
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          name: "artifacts/workspace/humanized_blog.txt",
+          kind: "output-file",
+          media_type: "text/plain",
+          size_bytes: 40,
+          modified_at: null,
+          truncated: false,
+          members: [],
+          text: "Look, productivity is personal.",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+  // The hash `resolveOutputHref` navigates to for a transcript link to this file.
+  window.location.hash = "#output-direct-artifacts-workspace-humanized_blog-txt";
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-admin" rows={direct} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Look, productivity is personal.")).toBeInTheDocument();
+});

@@ -187,4 +187,6 @@ it("never calls a cut root listing an empty folder", async () => {
     await screen.findByText(/holds more files than are listed/),
   ).toBeInTheDocument();
   expect(screen.queryByText("This run left no retained files.")).toBeNull();
+  // A cut listing is no proof the folder is empty, so the archive stays on offer.
+  expect(screen.getByRole("button", { name: "download folder" })).toBeInTheDocument();
 });

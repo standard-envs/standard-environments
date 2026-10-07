@@ -57,7 +57,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   );
   const graded = verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0;
   // A score with no details file is still a graded trial; only the details are missing.
-  const scoreOnly = !graded && !voided && verdict.reward !== null;
+  const scoreOnly = !graded && !voided && !notJudged && verdict.reward !== null;
 
   return (
     <div>
@@ -222,9 +222,11 @@ export default function VerifierPanel({ config, data, actions }: Props) {
             ? "task-specific reward details (download reward-details.json)"
             : reportedDimensions.length > 0
               ? "The verifier reported dimension scores without per-criterion explanations."
-              : verdict.reward !== null
+              : scoreOnly
                 ? "No per-criterion details are recorded for this score. Any files the grader wrote are in the run folder."
-                : "This trial has no score yet."}
+                : notJudged
+                  ? "The verifier did not judge this trial."
+                  : "This trial has no score yet."}
         </p>
       ) : null}
     </div>

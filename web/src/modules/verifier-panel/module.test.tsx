@@ -67,6 +67,20 @@ it("calls a trial scored without details graded, and says only what is missing",
   expect(screen.getByText(/files the grader wrote are in the run folder/)).toBeInTheDocument();
 });
 
+it("never calls a trial the verifier did not judge partly measured", () => {
+  // As ingest labels an unjudged zero: one reward, `no_answer`, no criteria.
+  renderPanel({
+    trialId: "no-answer-only", reward: { reward: 0 }, rewardDetails: null,
+    exceptionType: null, scoreReason: "no_answer",
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("not graded");
+  expect(screen.queryByText(/reward\.json · one score/)).toBeNull();
+  expect(screen.queryByText(/awaiting per-criterion details/)).toBeNull();
+  expect(screen.queryByText(/recorded for this score/)).toBeNull();
+  expect(screen.getByText(/awaiting a graded trial for this run/)).toBeInTheDocument();
+  expect(screen.getByText("The verifier did not judge this trial.")).toBeInTheDocument();
+});
+
 it("still awaits a graded trial when nothing was scored", () => {
   renderPanel({
     trialId: "ungraded", reward: null, rewardDetails: null, exceptionType: null,
