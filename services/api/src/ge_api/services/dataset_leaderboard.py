@@ -38,6 +38,7 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
@@ -769,7 +770,9 @@ def _progress_configuration(
             "model_name": document["model_name"],
             "model_quantization": document.get("model_quantization"),
             "model_parameters": document.get("model_parameters"),
-            "model_load_settings": document.get("model_load_settings"),
+            "model_load_settings": (
+                published_load_settings(document.get("model_load_settings")) or None
+            ),
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
@@ -810,8 +813,11 @@ def _public_configuration(
         # Only when present, so a hosted configuration's public digest does not move.
         public_document["model_parameters"] = document["model_parameters"]
     if document.get("model_load_settings"):
-        # The same rule: a run that set neither keeps its public digest.
-        public_document["model_load_settings"] = document["model_load_settings"]
+        # The same rule: a run that set neither keeps its public digest. Arguments
+        # are published as a fingerprint, never as their text.
+        public_document["model_load_settings"] = published_load_settings(
+            document["model_load_settings"]
+        )
     return DatasetLeaderboardConfigurationRead.model_validate(
         {
             "digest": public_evaluation_configuration_digest(public_document),

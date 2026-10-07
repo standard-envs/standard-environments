@@ -3,7 +3,9 @@ registry row each, read by the load request, the status parser and the run recor
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -133,6 +135,24 @@ def describe_load_setting(value: str | tuple[str, ...] | None) -> str:
     if not value:
         return "none"
     return value if isinstance(value, str) else " ".join(value)
+
+
+def published_load_settings(
+    values: Mapping[str, str | Sequence[str]] | None,
+) -> dict[str, str]:
+    """The set values as anyone may read them: text as it is, and an argument list as
+    a fingerprint, since arguments are free text that can hold a key or a path."""
+    published: dict[str, str] = {}
+    for setting in LOAD_SETTINGS:
+        value = (values or {}).get(setting.name)
+        if not value:
+            continue
+        if isinstance(value, str):
+            published[setting.name] = value
+        else:
+            digest = hashlib.sha256(json.dumps(list(value)).encode()).hexdigest()
+            published[setting.name] = f"sha256:{digest[:12]}"
+    return published
 
 
 def configuration_settings(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from ge_core.models.load_settings import (
     LoadSetting,
     configuration_settings,
     load_request_fields,
+    published_load_settings,
     reported_load_settings,
 )
 
@@ -27,6 +29,7 @@ def _status(name: str) -> dict[str, Any]:
 
 
 def test_the_registry_names_the_four_settings_and_which_define_a_round() -> None:
+    """The registry lists four settings; KV cache type and arguments define a round."""
     assert [setting.name for setting in LOAD_SETTINGS] == [
         "cache_type_kv",
         "speculative_type",
@@ -40,6 +43,7 @@ def test_the_registry_names_the_four_settings_and_which_define_a_round() -> None
 
 
 def test_a_load_that_set_only_arguments_reports_them_and_the_two_modes() -> None:
+    """A recorded status after a load with arguments parses to them and both modes."""
     # Recorded 2026-10-04 from a load that sent llama_extra_args ["--top-k", "1"].
     assert reported_load_settings(_status("v1_status_loaded_extra_args.json")) == {
         "speculative_type": "auto",
@@ -49,6 +53,7 @@ def test_a_load_that_set_only_arguments_reports_them_and_the_two_modes() -> None
 
 
 def test_a_load_that_set_every_setting_reports_all_four() -> None:
+    """A recorded status after a load that set all four parses to all four."""
     # Recorded 2026-10-07 from a load that sent q8_0, off, manual and two options.
     assert reported_load_settings(_status("v1_status_loaded_all_settings.json")) == {
         "cache_type_kv": "q8_0",
@@ -59,11 +64,28 @@ def test_a_load_that_set_every_setting_reports_all_four() -> None:
 
 
 def test_a_load_that_cleared_its_arguments_reports_none() -> None:
+    """A recorded status after an explicit empty list holds no arguments."""
     # Recorded 2026-10-07 from the reload that sent `llama_extra_args: []`.
     assert reported_load_settings(_status("v1_status_loaded_cleared.json")) == {
         "speculative_type": "auto",
         "gpu_memory_mode": "auto",
     }
+
+
+def test_the_published_form_names_arguments_by_fingerprint_never_by_text() -> None:
+    """A stored tuple and a document's list of the same arguments publish alike."""
+    values = {"cache_type_kv": "q8_0", "llama_extra_args": ("--api-key", "SECRET")}
+    published = published_load_settings(values)
+    assert published["cache_type_kv"] == "q8_0"
+    assert re.fullmatch(r"sha256:[0-9a-f]{12}", published["llama_extra_args"])
+    assert published == published_load_settings(
+        {"cache_type_kv": "q8_0", "llama_extra_args": ["--api-key", "SECRET"]}
+    )
+    other = published_load_settings({"llama_extra_args": ("--api-key", "OTHER")})
+    assert other["llama_extra_args"] != published["llama_extra_args"]
+    assert published_load_settings(None) == {}
+    # Publishing what is already published changes nothing.
+    assert published_load_settings(published) == published
 
 
 def test_a_request_without_arguments_says_so() -> None:
@@ -77,6 +99,7 @@ def test_a_request_without_arguments_says_so() -> None:
 
 
 def test_a_load_that_set_nothing_reports_only_the_two_modes() -> None:
+    """A recorded status after a plain load parses to the two default modes."""
     # Recorded 2026-10-07: null KV cache type and null requested arguments.
     assert reported_load_settings(_status("v1_status_loaded_no_settings.json")) == {
         "speculative_type": "auto",
@@ -85,6 +108,7 @@ def test_a_load_that_set_nothing_reports_only_the_two_modes() -> None:
 
 
 def test_an_argument_list_over_the_bound_is_an_unusable_report() -> None:
+    """A list over the character bound makes the whole report unusable."""
     body = _status("v1_status_loaded_extra_args.json")
     body["requested_llama_extra_args"] = ["--x", "a" * MAX_ARGUMENT_CHARACTERS]
     assert reported_load_settings(body) is None
@@ -99,6 +123,7 @@ def test_an_argument_with_a_control_character_is_an_unusable_report(token: str) 
 
 
 def test_a_wrong_type_drops_that_setting_and_keeps_the_rest() -> None:
+    """A wrongly typed value is left out and the other settings still parse."""
     body = _status("v1_status_loaded_extra_args.json")
     body["gpu_memory_mode"] = 7
     assert reported_load_settings(body) == {
@@ -110,6 +135,7 @@ def test_a_wrong_type_drops_that_setting_and_keeps_the_rest() -> None:
 def test_a_new_registry_row_is_parsed_with_no_parser_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A row added to the registry is parsed and sent without any other edit."""
     row = LoadSetting(
         name="load_mode",
         label="Load mode",
@@ -129,6 +155,7 @@ def test_a_new_registry_row_is_parsed_with_no_parser_change(
 
 
 def test_request_fields_use_each_settings_request_key() -> None:
+    """Each set value goes into the load request under its row's request key."""
     values = {
         "cache_type_kv": "q8_0",
         "speculative_type": "off",
@@ -144,6 +171,7 @@ def test_request_fields_use_each_settings_request_key() -> None:
 
 
 def test_only_the_configuration_settings_define_a_round() -> None:
+    """Only the rows marked as configuration are returned as round-defining."""
     values = {
         "cache_type_kv": "q8_0",
         "speculative_type": "off",

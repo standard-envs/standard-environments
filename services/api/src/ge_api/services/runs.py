@@ -78,7 +78,11 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
-from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
+from ge_core.models.load_settings import (
+    LOAD_SETTINGS,
+    LoadSettingValues,
+    published_load_settings,
+)
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.identity import Principal
@@ -363,6 +367,15 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     owns = viewer_owns(job, principal)
     raw_env = {entry.name: entry.value for entry in job.env}
     refused = sorted(refused_job_env_selector_names(raw_env))
+    # Arguments are the submitter's own text; anyone else reads a fingerprint.
+    load_settings: dict[str, str | list[str]] = (
+        {
+            name: value if isinstance(value, str) else list(value)
+            for name, value in (row.model_load_settings or {}).items()
+        }
+        if owns
+        else {**published_load_settings(row.model_load_settings)}
+    )
     read = RunRead(
         job_id=job.job_id,
         kind=job.kind,
@@ -390,10 +403,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
         model_sampling=row.model_sampling,
-        model_load_settings={
-            name: value if isinstance(value, str) else list(value)
-            for name, value in (row.model_load_settings or {}).items()
-        },
+        model_load_settings=load_settings,
         model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
         submitted_by=job.submitted_by,
@@ -953,13 +963,19 @@ async def _trial_evidence_by_job(
             unresolved[job_id] = unresolved.get(job_id, 0) + count
             continue
         public_document = configuration.model_dump(mode="json", exclude={"digest"})
+        # A run's configurations are read by everyone who may see the run.
+        load_settings = published_load_settings(public_document["model_load_settings"])
+        public_document["model_load_settings"] = load_settings or None
         for frozen_key in ("model_parameters", "model_load_settings"):
             # Only a self-hosted run froze any; absent keeps other digests as they were.
             if public_document[frozen_key] is None:
                 del public_document[frozen_key]
         public_digest = public_evaluation_configuration_digest(public_document)
         public_configuration = configuration.model_copy(
-            update={"digest": public_digest}
+            update={
+                "digest": public_digest,
+                "model_load_settings": load_settings or None,
+            }
         )
         configurations.setdefault(job_id, {}).setdefault(
             public_digest, public_configuration

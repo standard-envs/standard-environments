@@ -1789,3 +1789,46 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
     assert platform["model_sampling"] is None
     assert platform["model_quantization"] is None
     assert platform["model_reasoning"] is None
+
+
+async def test_only_a_runs_submitter_reads_its_extra_arguments(
+    client, session: AsyncSession, users, corpus
+) -> None:
+    """The arguments are free text off the submitter's own server; anyone else who
+    may see the run reads a fingerprint of them."""
+    from decimal import Decimal
+
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_core.models.load_settings import published_load_settings
+
+    job = corpus["bench_failed"]
+    load_settings = {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ("--api-key", "sk-SECRET-VALUE"),
+    }
+    session.add(
+        JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{job.job_id}",
+            model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+            model_load_settings=load_settings,
+            model_parallel_slots=2,
+            protocol="openai_compatible",
+            max_budget_usd=Decimal("1.0"),
+            secret_ref=f"secret://gateway/{job.job_id}",
+        )
+    )
+    await session.commit()
+
+    own = _row(await _page(client, RUNNER), job)
+    response = await client.get("/runs", headers=as_user(STRANGER))
+    theirs = _row(response.json(), job)
+
+    assert own["model_load_settings"] == {
+        "cache_type_kv": "q8_0",
+        "llama_extra_args": ["--api-key", "sk-SECRET-VALUE"],
+    }
+    assert "sk-SECRET-VALUE" not in response.text
+    assert theirs["model_load_settings"] == published_load_settings(load_settings)
+    assert theirs["model_parallel_slots"] == 2
