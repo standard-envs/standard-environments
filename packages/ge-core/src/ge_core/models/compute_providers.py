@@ -31,6 +31,10 @@ COMPUTE_PROVIDERS: Mapping[str, ComputeProvider] = MappingProxyType(
             id="huggingface",
             credential_provider=CredentialProvider.HUGGINGFACE,
             credential_kinds=(CredentialKind.API_KEY,),
+            # Reviewed (PR 763): identity only, on purpose. The recorded token that
+            # started Jobs lists no Jobs permission in this response (repo.content.read,
+            # repo.write, inference.serverless.write), so it cannot say who may start
+            # one; the lane's availability check is where a refusal is learned.
             identity_url="https://huggingface.co/api/whoami-v2",
         ),
     }

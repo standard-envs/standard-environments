@@ -119,6 +119,9 @@ export default function CredentialVault({
           with it are recorded and receipted like any other run. Where a
           provider offers both, an OAuth subscription is usually cheaper than
           per-token API billing.
+          {options.some((option) => option.delivery === "compute")
+            ? " A compute credential is the exception: it starts a run's machines on your own account, and that provider bills you for them."
+            : null}
         </p>
       ) : null}
 

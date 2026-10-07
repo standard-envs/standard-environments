@@ -285,6 +285,16 @@ describe("adding a credential", () => {
       screen.getByText(/used to start a run's machines on your own account/),
     ).toBeVisible();
     expect(screen.queryByText(/injected into runs/)).toBeNull();
+    expect(
+      screen.getByText(/A compute credential is the exception/),
+    ).toBeVisible();
+  });
+
+  it("keeps the funding notice to model credentials when no compute provider is offered", () => {
+    renderVault([]);
+
+    expect(screen.getByText(/Your credential funds the model calls/)).toBeVisible();
+    expect(screen.queryByText(/A compute credential is the exception/)).toBeNull();
   });
 
   it("refuses a short secret before it travels, naming the scrubber", async () => {

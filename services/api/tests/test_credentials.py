@@ -356,7 +356,7 @@ async def test_a_deepseek_key_the_provider_rejects_is_unusable(
 
 
 #: Hugging Face's `whoami-v2` answer for a valid fine-grained token, recorded
-#: live 2026-10-07 with personal fields redacted and the scope list trimmed.
+#: live 2026-10-07 with personal fields redacted; the permissions are as recorded.
 HF_WHOAMI_BODY = json.dumps(
     {
         "type": "user",
@@ -369,7 +369,20 @@ HF_WHOAMI_BODY = json.dumps(
             "accessToken": {
                 "displayName": "general",
                 "role": "fineGrained",
-                "fineGrained": {"global": ["discussion.write"], "scoped": []},
+                "fineGrained": {
+                    "canReadGatedRepos": True,
+                    "global": ["discussion.write", "post.write"],
+                    "scoped": [
+                        {
+                            "entity": {"name": "davidbzyk", "type": "user"},
+                            "permissions": [
+                                "repo.content.read",
+                                "repo.write",
+                                "inference.serverless.write",
+                            ],
+                        }
+                    ],
+                },
             },
         },
     }
