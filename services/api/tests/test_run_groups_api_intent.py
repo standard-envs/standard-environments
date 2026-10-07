@@ -711,6 +711,8 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     automatic_budget,
     grader_stage,
 ) -> None:
+    """An expired judge credential refuses the retry by name; once it is valid again
+    the same request reruns the agent on the original binding and replays by key."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
     request["run"]["n_attempts"] = 1

@@ -5272,6 +5272,7 @@ def test_operator_retry_ceiling_is_dropped_and_the_downgrade_restores_it(databas
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
 
         def nullable(table: str) -> bool | None:
+            """Whether the table's ceiling column is nullable; None when it has none."""
             with engine.connect() as connection:
                 columns = sa.inspect(connection).get_columns(table)
             found = [c["nullable"] for c in columns if c["name"] == "spend_ceiling_usd"]
@@ -5280,7 +5281,7 @@ def test_operator_retry_ceiling_is_dropped_and_the_downgrade_restores_it(databas
         try:
             assert nullable("run_group_operator_retry_requests") is None
             assert nullable("run_group_attempt_retry_requests") is True
-            command.downgrade(config, "f1c62d8a3e47")
+            command.downgrade(config, "f3b8a6d1c047")
             assert nullable("run_group_operator_retry_requests") is False
             assert nullable("run_group_attempt_retry_requests") is False
             command.upgrade(config, "head")

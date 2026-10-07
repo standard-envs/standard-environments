@@ -380,6 +380,7 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
 async def test_an_operator_retry_of_a_cancelled_group_creates_nothing(
     client, session, users
 ) -> None:
+    """A cancelled group offers no run to retry and a retry of it selects none."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",

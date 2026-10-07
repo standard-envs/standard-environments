@@ -2178,6 +2178,7 @@ def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
 
 
 def test_a_long_refusal_text_is_cut_to_the_bound_and_kept() -> None:
+    """A refusal longer than the bound is cut to it and ends in an ellipsis."""
     from ge_api.services.run_group_retries import _refusal_text
 
     assert _refusal_text(RunGroupRefused("short")) == "short"
@@ -2439,6 +2440,8 @@ async def test_an_operator_retry_that_names_a_spend_ceiling_is_rejected(
 async def test_operator_retry_skips_a_source_larger_than_its_replacement_limit(
     client, session, users
 ) -> None:
+    """A four-slot source is skipped whole when the limit is three, and replaced
+    whole when the limit is four."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -2488,6 +2491,62 @@ async def test_operator_retry_skips_a_source_larger_than_its_replacement_limit(
     )
     assert accepted.status_code == 202, accepted.text
     assert accepted.json()["created_count"] == 4
+
+
+async def test_operator_retry_rolls_back_a_source_one_slot_of_which_is_refused(
+    client, session, users
+) -> None:
+    """A source is replaced whole or not at all: when its last slot is refused, the
+    three replacements already made for it are rolled back and all four are skipped."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-atomic-source"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "agent_execution"
+    source.failure_retryable = False
+    # Stage a refusal on the last slot only: it names a target the source never ran.
+    session.add(RunGroupTarget(group_id=group_id, ordinal=1, harness="nop"))
+    await session.flush()
+    last_slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .order_by(RunGroupAttemptSlot.sample_ordinal.desc())
+        .limit(1)
+    )
+    assert last_slot is not None
+    last_slot.target_ordinal = 1
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-atomic-source-1",
+            "max_replacements": 4,
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["affected_count"] == 4
+    assert response.json()["created_count"] == 0
+    assert response.json()["skipped_reasons"] == {"refused": 4}
+    assert response.json()["skipped_details"] == {
+        "retry source has no frozen agent target": 4
+    }
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
 
 
 async def test_a_dev_cannot_retry_a_group_that_spends_the_platform_key(

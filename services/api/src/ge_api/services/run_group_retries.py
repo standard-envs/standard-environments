@@ -665,6 +665,8 @@ def _retry_request_digest(
     max_retries: int,
     spend_ceiling_usd: Decimal | None,
 ) -> str:
+    """The digest one slot's retry request is stored under; an operator's request
+    hashes no ceiling, the automatic scheduler's hashes the group's frozen one."""
     return canonical_run_group_digest(
         {
             "slot_id": str(slot_id),
@@ -686,6 +688,8 @@ def _operator_retry_request_digest(
     reason_codes: tuple[SystemErrorKind, ...],
     max_replacements: int,
 ) -> str:
+    """The digest an operator's group retry is stored under, so a resent key that
+    names different reasons or another limit is refused as a different intent."""
     return canonical_run_group_digest(
         {
             "group_id": str(group_id),
