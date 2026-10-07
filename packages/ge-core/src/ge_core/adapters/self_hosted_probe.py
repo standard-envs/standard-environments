@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from ge_core.models.load_settings import LoadSettingValues, reported_load_settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
@@ -148,6 +149,8 @@ class ProbedModel:
     size_bytes: int | None = None
     parallel_slots: int | None = None
     speculative_decoding: bool | None = None
+    #: Studio's active model only: the settings its load reported, as they stand.
+    load_settings: LoadSettingValues | None = None
     server_build: str | None = None
     llama_cpp_enriched: bool = False
 
@@ -484,6 +487,7 @@ def _enrich_unsloth_status(
                     payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX
                 ),
                 speculative_decoding=isinstance(payload.get("speculative_type"), str),
+                load_settings=reported_load_settings(payload),
                 server_build=_short_ascii(build),
             )
         )

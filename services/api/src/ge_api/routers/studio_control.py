@@ -77,10 +77,7 @@ async def load_endpoint_model(
         context_length=body.context_length,
         lanes=body.lanes,
         gguf_variant=body.gguf_variant,
-        cache_type_kv=body.cache_type_kv,
-        speculative_type=body.speculative_type,
-        gpu_memory_mode=body.gpu_memory_mode,
-        llama_extra_args=tuple(body.llama_extra_args),
+        settings=body.settings(),
     )
     try:
         job = await begin_load(

@@ -72,6 +72,7 @@ from ge_core.models.job_env import (
     is_codex_judge_model,
     is_openrouter_judge_route,
 )
+from ge_core.models.load_settings import LOAD_SETTINGS, LoadSettingValues
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import (
     CODEX_MODEL_EFFORTS,
@@ -2366,6 +2367,17 @@ class StudioLoadRequest(BaseModel):
                 "each llama_extra_args entry must be 200 characters or fewer"
             )
         return value
+
+    def settings(self) -> LoadSettingValues:
+        """The set optional settings, by `LOAD_SETTINGS` name."""
+        values = {
+            setting.name: getattr(self, setting.name) for setting in LOAD_SETTINGS
+        }
+        return {
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in values.items()
+            if value
+        }
 
 
 class StudioLoadStatus(BaseModel):

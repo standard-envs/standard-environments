@@ -72,10 +72,12 @@ async def test_to_request_includes_optional_fields_when_set() -> None:
         context_length=32768,
         lanes=2,
         gguf_variant="UD-IQ1_M",
-        cache_type_kv="q8_0",
-        speculative_type="auto",
-        gpu_memory_mode="auto",
-        llama_extra_args=("--top-k", "20"),
+        settings={
+            "cache_type_kv": "q8_0",
+            "speculative_type": "auto",
+            "gpu_memory_mode": "auto",
+            "llama_extra_args": ("--top-k", "20"),
+        },
     )
     body = options.to_request("unsloth/Qwen3.5-4B-GGUF", "req-2")
     assert body["gguf_variant"] == "UD-IQ1_M"
@@ -206,3 +208,22 @@ async def test_status_parses_loaded_model() -> None:
     assert result.context_length == 65536
     assert result.native_context_length == 262144
     assert result.parallel_slots == 4
+    assert result.load_settings == {}
+
+
+async def test_status_reports_the_active_models_load_settings() -> None:
+    transport = FakeTransport(200, _fixture("v1_status_loaded_extra_args.json"))
+    result = await status(transport, TARGET)
+    assert result.active_model == "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    assert result.load_settings == {
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+
+
+async def test_status_with_no_active_model_reports_no_load_settings() -> None:
+    transport = FakeTransport(200, _fixture("v1_status_idle.json"))
+    result = await status(transport, TARGET)
+    assert result.active_model is None
+    assert result.load_settings is None

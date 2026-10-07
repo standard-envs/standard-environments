@@ -7,10 +7,16 @@ must run ``load_model`` in a background task and poll ``load_progress``.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from ge_core.adapters.self_hosted_probe import EndpointTransport, ProbeTarget
+from ge_core.models.load_settings import (
+    LoadSettingValues,
+    load_request_fields,
+    reported_load_settings,
+)
 
 __all__ = [
     "STUDIO_LOAD_TIMEOUT_SECONDS",
@@ -49,10 +55,8 @@ class StudioLoadOptions:
     context_length: int
     lanes: int
     gguf_variant: str | None = None
-    cache_type_kv: str | None = None
-    speculative_type: str | None = None
-    gpu_memory_mode: str | None = None
-    llama_extra_args: tuple[str, ...] = ()
+    #: The optional settings, by `LOAD_SETTINGS` name.
+    settings: Mapping[str, str | tuple[str, ...]] = field(default_factory=dict)
 
     def to_request(self, model_id: str, load_request_id: str) -> dict[str, Any]:
         """Build the ``POST /v1/load`` body; ``max_seq_length`` is never 0."""
@@ -69,15 +73,7 @@ class StudioLoadOptions:
         }
         if self.gguf_variant is not None:
             body["gguf_variant"] = self.gguf_variant
-        if self.cache_type_kv is not None:
-            body["cache_type_kv"] = self.cache_type_kv
-        if self.speculative_type is not None:
-            body["speculative_type"] = self.speculative_type
-        if self.gpu_memory_mode is not None:
-            body["gpu_memory_mode"] = self.gpu_memory_mode
-        if self.llama_extra_args:
-            body["llama_extra_args"] = list(self.llama_extra_args)
-        return body
+        return body | load_request_fields(self.settings)
 
 
 @dataclass(frozen=True)
@@ -106,6 +102,8 @@ class StudioStatus:
     parallel_slots: int | None
     #: The active model's GGUF build, when Studio reports one (PR 479).
     gguf_variant: str | None = None
+    #: The active model's load settings; None with no model or an unusable report.
+    load_settings: LoadSettingValues | None = None
 
 
 def _parse_body(body: bytes, status_code: int) -> Any:
@@ -238,4 +236,5 @@ async def status(transport: EndpointTransport, target: ProbeTarget) -> StudioSta
         native_context_length=_positive_int(payload.get("native_context_length")),
         parallel_slots=_positive_int(payload.get("parallel_slots")),
         gguf_variant=_clean_str(payload.get("gguf_variant")),
+        load_settings=reported_load_settings(payload) if active else None,
     )

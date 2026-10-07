@@ -827,9 +827,46 @@ async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
     assert gguf.reasoning_always_on is False
     assert gguf.speculative_decoding is True
     assert gguf.server_build == "b10909"
+    # The load set nothing: Studio still names the two modes it resolved.
+    assert gguf.load_settings == {"speculative_type": "auto", "gpu_memory_mode": "auto"}
     other = by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
     assert other.loaded is False and other.parallel_slots is None
+    assert other.load_settings is None
     assert other.reasoning_style is None and other.reasoning_always_on is None
+
+
+async def test_unsloth_studio_status_reports_the_active_models_load_settings() -> None:
+    # Recorded 2026-10-04 from a load that sent llama_extra_args ["--top-k", "1"].
+    status = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "studio_control"
+            / "v1_status_loaded_extra_args.json"
+        ).read_text()
+    )
+    active = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    models = {
+        "data": [
+            {"id": active, "owned_by": "unsloth-studio", "quant": "UD-Q4_K_XL"},
+            *UNSLOTH_STUDIO_MODELS["data"],
+        ]
+    }
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, status),
+            ("GET", "/v1/models"): (200, models),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    by_id = {model.model_id: model for model in result.models}
+    assert by_id[active].load_settings == {
+        "speculative_type": "auto",
+        "gpu_memory_mode": "auto",
+        "llama_extra_args": ("--top-k", "1"),
+    }
+    assert by_id["unsloth/Qwen3.8-Flash-Next-GGUF"].load_settings is None
 
 
 async def test_unsloth_studio_loaded_status_states_its_effort_levels() -> None:

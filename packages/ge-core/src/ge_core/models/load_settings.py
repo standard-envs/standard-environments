@@ -1,0 +1,133 @@
+"""Optional settings an Unsloth Studio load takes and its status reports back: one
+registry row each, read by the load request, the status parser and the run record."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+
+__all__ = [
+    "LOAD_SETTINGS",
+    "MAX_ARGUMENT_CHARACTERS",
+    "LoadSetting",
+    "LoadSettingValues",
+    "configuration_settings",
+    "load_request_fields",
+    "reported_load_settings",
+]
+
+#: A model's or a run's load settings; a setting that is absent was not set.
+type LoadSettingValues = dict[str, str | tuple[str, ...]]
+
+#: The most argument text one model row or run keeps.
+MAX_ARGUMENT_CHARACTERS = 32_768
+_MAX_TEXT = 100
+
+
+@dataclass(frozen=True)
+class LoadSetting:
+    """One setting of a Studio load: its `/v1/load` key and its `/v1/status` key."""
+
+    name: str
+    label: str
+    request_key: str
+    status_key: str
+    kind: Literal["text", "tokens"]
+    #: Runs that differ in it belong to different rounds; the rest only change speed.
+    configuration: bool
+
+
+LOAD_SETTINGS: tuple[LoadSetting, ...] = (
+    LoadSetting(
+        name="cache_type_kv",
+        label="KV cache type",
+        request_key="cache_type_kv",
+        status_key="cache_type_kv",
+        kind="text",
+        configuration=True,
+    ),
+    LoadSetting(
+        name="speculative_type",
+        label="Speculative decoding",
+        request_key="speculative_type",
+        status_key="speculative_type",
+        kind="text",
+        configuration=False,
+    ),
+    LoadSetting(
+        name="gpu_memory_mode",
+        label="GPU memory mode",
+        request_key="gpu_memory_mode",
+        status_key="gpu_memory_mode",
+        kind="text",
+        configuration=False,
+    ),
+    LoadSetting(
+        name="llama_extra_args",
+        label="Extra arguments",
+        request_key="llama_extra_args",
+        status_key="requested_llama_extra_args",
+        kind="tokens",
+        configuration=True,
+    ),
+)
+
+
+def _text(value: object) -> str | None:
+    """A short printable ASCII value, or None for anything else."""
+    if not isinstance(value, str) or not value.isascii() or not value.isprintable():
+        return None
+    value = value.strip()
+    return value if 0 < len(value) <= _MAX_TEXT else None
+
+
+def _tokens(value: object) -> tuple[str, ...] | None:
+    """An argument list as a tuple; None when it is not a list of strings."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return None
+    return tuple(value)
+
+
+def reported_load_settings(status: Mapping[str, object]) -> LoadSettingValues | None:
+    """The settings a `/v1/status` body reports for its active model, a null or
+    wrongly typed one left out; None when the argument list is over the bound."""
+    values: LoadSettingValues = {}
+    for setting in LOAD_SETTINGS:
+        reported = status.get(setting.status_key)
+        if setting.kind == "text":
+            text = _text(reported)
+            if text is not None:
+                values[setting.name] = text
+            continue
+        tokens = _tokens(reported)
+        if tokens and sum(len(token) for token in tokens) > MAX_ARGUMENT_CHARACTERS:
+            return None
+        if tokens:
+            values[setting.name] = tokens
+    return values
+
+
+def load_request_fields(
+    values: Mapping[str, str | tuple[str, ...]] | None,
+) -> dict[str, Any]:
+    """The `/v1/load` keys for the set values, in registry order."""
+    fields: dict[str, Any] = {}
+    for setting in LOAD_SETTINGS:
+        value = (values or {}).get(setting.name)
+        if value:
+            fields[setting.request_key] = (
+                value if isinstance(value, str) else list(value)
+            )
+    return fields
+
+
+def configuration_settings(
+    values: Mapping[str, str | tuple[str, ...]] | None,
+) -> LoadSettingValues:
+    """The set values that define a run's configuration, in registry order."""
+    return {
+        setting.name: values[setting.name]
+        for setting in LOAD_SETTINGS
+        if setting.configuration and values and values.get(setting.name)
+    }
