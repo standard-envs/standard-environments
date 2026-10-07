@@ -50,6 +50,14 @@ def test_a_loads_secrets_are_its_key_and_every_maskable_argument_value() -> None
     )
     assert few == ("endpoint-key-123", "/private/a.gguf")
     assert _sent_secrets(None, _load_with()) == ()
+    # A value that itself starts with a dash is not a flag: a flag is lowercase
+    # letters, digits and hyphens, and anything else is masked whole.
+    assert _sent_secrets(None, _load_with("--api-key", "-privateToken123")) == (
+        "-privateToken123",
+    )
+    assert _sent_secrets(
+        None, _load_with("--lora-scaled", "--api-key=Tok3n-Value")
+    ) == ("Tok3n-Value",)
 
     paths = [f"/models/private/adapter-{index:03d}.gguf" for index in range(40)]
     secrets = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))

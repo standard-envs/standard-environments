@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets as _secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,6 +67,8 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
+#: A llama-server flag's name: lowercase letters, digits and hyphens.
+_FLAG_NAME = re.compile(r"--?[a-z][a-z0-9-]*")
 #: Characters scanned per error, across every secret: 32 passes over a body at
 #: the control client's 2 MiB limit.
 _SCRUB_BUDGET = 32 * 2 * 1024 * 1024
@@ -139,12 +142,13 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
 def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
     """What a load sent that its error must not repeat: the endpoint's key and each
     argument value (a flag's name stays), as the worker keeps the error on the run."""
-    values = [
-        token.partition("=")[2] if token.startswith("-") else token
-        for value in options.settings.values()
-        if not isinstance(value, str)
-        for token in value
-    ]
+    values = []
+    for value in options.settings.values():
+        for token in () if isinstance(value, str) else value:
+            name, _, assigned = token.partition("=")
+            # `--flag` stays and `--flag=value` gives its value; a token that is not
+            # shaped like a flag, a value starting with a dash included, is a value.
+            values.append(assigned if _FLAG_NAME.fullmatch(name) else token)
     # Only what the scrubber can replace safely, once each, so the budget below
     # counts real passes.
     maskable = sorted({value for value in values if has_credential_shape(value)})

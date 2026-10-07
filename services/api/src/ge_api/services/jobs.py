@@ -556,6 +556,10 @@ def _platform_gateway_intent(
         model_default_reasoning_effort=reasoning[1],
         model_sampling=model_sampling,
         judge_model_sampling=judge_sampling(facts, judge_model),
+        # Review (no load settings frozen for a self-hosted judge): a run graded by a
+        # self-hosted judge joins no round, so nothing would compare a judge's KV cache
+        # type or arguments; the route has one set of these columns, the agent
+        # model's. Recording a judge's would be four more columns and a second check.
         model_load_settings=model_load_settings,
         model_parallel_slots=model_parallel_slots,
         deployment_alias=deployment_alias,
