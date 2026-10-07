@@ -48,7 +48,11 @@ from ge_api.services.cli_run_artifacts import (
     DatasetRunInventory,
     _validate_completed_grade,
 )
-from ge_api.services.results import ingest_job_result, prelock_trial_identities
+from ge_api.services.results import (
+    _TrialEvidence,
+    ingest_job_result,
+    prelock_trial_identities,
+)
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.services.trial_artifacts import (
@@ -347,11 +351,15 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
         return None
 
 
-def _status(payload: dict) -> RunStatus:
+def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
     """Successful grading makes an agent time limit a completed imported run."""
     from ge_core.harbor.attempt_outcome import graded_agent_timeout
 
-    if graded_agent_timeout(payload):
+    if graded_agent_timeout(
+        payload,
+        agent_record=evidence.agent_record if evidence else None,
+        reward_errors=evidence.reward_errors if evidence else None,
+    ):
         return RunStatus.SUCCEEDED
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
@@ -913,7 +921,7 @@ async def _create_run(
 ) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     session.add(
         _submission(
             job_id=item.run_job_id,
@@ -1042,7 +1050,7 @@ def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: Evidenc
 async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     submission = await session.get(JobSubmission, item.run_job_id)
     if submission is None:
         raise CliRunImportConflict("run submission is missing")
@@ -1079,7 +1087,7 @@ async def _create_analysis(
 ) -> None:
     artifact = item.artifact.analysis
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     if status is not RunStatus.SUCCEEDED:
         raise CliRunImportConflict("selected analyzer trial did not succeed")
     session.add(
@@ -1114,7 +1122,7 @@ async def _create_analysis(
 async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     artifact = item.artifact.analysis
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     if status is not RunStatus.SUCCEEDED:
         raise CliRunImportConflict("selected analyzer trial did not succeed")
     submission = await session.get(JobSubmission, item.analysis_job_id)

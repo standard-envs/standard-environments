@@ -2255,3 +2255,14 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
     assert cli_run_import._status(payload) == RunStatus.SUCCEEDED
     payload["verifier_result"] = None
     assert cli_run_import._status(payload) == RunStatus.FAILED
+
+
+def test_import_status_does_not_hide_timeout_with_errored_grading():
+    """A retained aggregate cannot hide an errored grading dimension on import."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    evidence = _TrialEvidence(reward_errors={"criterion": {"status": "errored"}})
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
