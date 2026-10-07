@@ -18,6 +18,7 @@ from harbor.models.task.config import (
     PackageInfo,
     SolutionConfig,
     TaskConfig,
+    VerifierCollectConfig,
     VerifierConfig,
 )
 from pydantic import ValidationError
@@ -57,6 +58,7 @@ def build_authoritative_task_config(
     creator_result: CreatorResult,
     axes: TaskAxes | None = None,
     base_image_pins: Mapping[str, str] | None = None,
+    project_input: bool = False,
 ) -> TaskConfig:
     """Build task.toml from the bundle and validated private creator result."""
     if creator_result.status != "created":
@@ -88,6 +90,7 @@ def build_authoritative_task_config(
         metadata=metadata,
         agent=AgentConfig(
             timeout_sec=AGENT_TIMEOUT_SEC,
+            user=creator_result.agent_user,
             network_mode=TASK_NETWORK_MODE,
             allowed_hosts=[],
         ),
@@ -116,6 +119,22 @@ def build_authoritative_task_config(
         solution=SolutionConfig(),
         artifacts=list(creator_result.expected_artifacts),
     )
+    if project_input:
+        config.artifacts = [
+            path
+            for path in creator_result.expected_artifacts
+            if not PurePosixPath(path).is_relative_to("/workspace/project")
+        ]
+        if "/workspace/output" not in config.artifacts:
+            config.artifacts.append("/workspace/output")
+        config.verifier.collect = [
+            VerifierCollectConfig(
+                command=(
+                    "mkdir -p /workspace/output && "
+                    "tar -C /workspace -cf /workspace/output/project.tar project"
+                )
+            )
+        ]
     # Validate the serialized form written to disk.
     validate_harbor_task_toml(config.model_dump_toml())
     return config
@@ -129,6 +148,7 @@ def write_authoritative_task_toml(
     creator_result: CreatorResult,
     axes: TaskAxes | None = None,
     base_image_pins: Mapping[str, str] | None = None,
+    project_input: bool = False,
 ) -> Path:
     """Replace any agent-authored task.toml with the authoritative host version."""
     validate_regular_tree(task_dir)
@@ -138,6 +158,7 @@ def write_authoritative_task_toml(
         creator_result=creator_result,
         axes=axes,
         base_image_pins=base_image_pins,
+        project_input=project_input,
     )
     text = config.model_dump_toml().rstrip() + "\n"
     validate_harbor_task_toml(text)

@@ -422,3 +422,47 @@ def test_generation_acquires_before_planning_and_binds_each_candidate(
             git(retained / "environment/project", "rev-parse", "HEAD")
             == options.project.commit
         )
+
+
+def test_host_task_config_keeps_agent_user_and_captures_actual_project(tmp_path):
+    """Normal Harbor receives the selected user and a post-solver checkout archive."""
+    from test_engine import handoff
+
+    from ge_core.plugins.skill2env._upstream.axes import sample_axes
+    from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
+    from ge_core.plugins.skill2env._upstream.models import CreatorResult
+    from ge_core.plugins.skill2env._upstream.task_config import (
+        build_authoritative_task_config,
+    )
+
+    handoff(tmp_path)
+    bundle = load_skill_bundle(tmp_path / "source")
+    axes = sample_axes(bundle, 0)
+    raw = CreatorResult(
+        "created",
+        None,
+        None,
+        "Review source",
+        [],
+        ["/workspace/output", "/workspace/project"],
+        "no-network",
+        [],
+        realized_axes={
+            "archetype": axes.primary,
+            "primary_verifier_pattern": axes.primary_verifier_pattern,
+        },
+    ).to_dict()
+    raw["agent_user"] = "solver"
+    result = CreatorResult.from_dict(raw)
+    config = build_authoritative_task_config(
+        task_name="review", bundle=bundle, creator_result=result, project_input=True
+    )
+    assert config.agent.user == "solver"
+    assert "/workspace/project" not in config.artifacts
+    assert "/workspace/output" in config.artifacts
+    assert len(config.verifier.collect) == 1
+    assert config.verifier.collect[0].command == (
+        "mkdir -p /workspace/output && "
+        "tar -C /workspace -cf /workspace/output/project.tar project"
+    )
+    assert config.agent.allowed_hosts == [] and config.verifier.allowed_hosts == []

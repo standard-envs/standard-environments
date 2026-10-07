@@ -165,6 +165,7 @@ def generate_candidates(
                     bundle=bundle,
                     creator_result=run.result,
                     axes=effective_axes,
+                    project_input=request.options.project is not None,
                 )
                 checked = TaskPostChecker().check(
                     run.task_dir,

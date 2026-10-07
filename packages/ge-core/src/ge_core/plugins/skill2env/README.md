@@ -127,13 +127,17 @@ change during inspection. The task includes `project-input.json`, and its privat
 creation receipt references the original snapshot in shared CAS. No project
 snapshot or runner wheel is written to the Batch bucket's `sha256/` prefix.
 
-If grading checks the post-solver checkout, the creator captures it in a tar archive
-under `/workspace/output` with Harbor's `verifier.collect` hook. The task declares
-the archive as an artifact rather than the live directory containing symlinks.
+For supplied projects, the host task writer adds a fixed Harbor `verifier.collect`
+hook that captures the actual post-solver checkout as `/workspace/output/project.tar`.
+The archive contains a top-level `project/` directory. The task retains regular
+output artifacts instead of a live project directory containing symlinks.
 The separate grader extracts with Python `tarfile` and `filter="data"` inside its
 container. It checks the actual captured source without resetting it, and Git
 commands trust only that checkout through `-c safe.directory=<exact path>`. The
-execution host retains the archive as bytes and never extracts it.
+execution host retains the archive as bytes and never extracts it. The creator
+reports the world Dockerfile's non-root user through optional `agent_user`; the host
+sets Harbor's `agent.user` so native login uploads receive the correct ownership.
+Older creator results without this field continue using the container default.
 
 Project intake currently supports public GitHub repositories and full lowercase
 40-character SHAs. The snapshot limit is 128 MiB and 10,000 entries, including
@@ -825,5 +829,8 @@ this check does not establish a working hosted creation flow.
 The first browser standalone trial, job `37ec5932-76d2-465e-acee-1feaefdfa0c8`,
 failed authentication under Codex 0.160.1 despite receiving the saved native login.
 Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
-trial remains retained as a failed attempt; it is not successful acceptance. A fresh
-conversion is testing the archive capture guidance above before publication.
+trial remains retained as a failed attempt; it is not successful acceptance. A Codex 0.160.0 comparison failed the same way, ruling out a version-only cause.
+The generated Dockerfile used `USER solver` without a corresponding Harbor
+`agent.user`, so the root-owned login upload was unreadable by the solver. The
+host task settings now carry that user and install the project collection hook.
+Fresh functional validation is required before publication.

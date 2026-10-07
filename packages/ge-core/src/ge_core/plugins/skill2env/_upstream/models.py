@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
@@ -174,6 +175,7 @@ class CreatorResult:
     network_mode: str
     allowed_hosts: list[str]
     realized_axes: dict[str, str] = field(default_factory=dict)
+    agent_user: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CreatorResult:
@@ -192,7 +194,7 @@ class CreatorResult:
             "allowed_hosts",
             "realized_axes",
         }
-        unknown = set(data) - expected_fields
+        unknown = set(data) - (expected_fields | {"agent_user"})
         missing = expected_fields - set(data)
         if unknown:
             raise ContractError(
@@ -203,6 +205,11 @@ class CreatorResult:
                 f"creator result is missing fields: {sorted(missing)!r}"
             )
 
+        agent_user = _optional_string(data.get("agent_user"))
+        if agent_user is not None and not re.fullmatch(
+            r"(?:[a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})", agent_user
+        ):
+            raise ContractError("agent_user must be a container username or UID")
         status = _required_string(data, "status")
         if status not in CREATOR_STATUSES:
             raise ContractError(f"invalid creator status: {status!r}")
@@ -263,6 +270,7 @@ class CreatorResult:
             network_mode=network_mode,
             allowed_hosts=allowed_hosts,
             realized_axes=realized_axes,
+            agent_user=agent_user,
         )
 
     def to_dict(self) -> dict[str, Any]:

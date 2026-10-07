@@ -143,8 +143,9 @@ representation during authoring; restore links only inside the world container w
 git -c core.symlinks=true reset --hard HEAD. Never resolve them on the execution host. The world Dockerfile
 must COPY project /workspace/project and use /workspace/project as the solver's working checkout.
 GE retains run artifacts as regular CAS files. If the live checkout contains symlinks,
-capture it as a tar archive under /workspace/output using a verifier.collect hook after the
-solver, and declare that archive rather than the live checkout as an artifact. Preserve
+the host captures it as /workspace/output/project.tar using verifier.collect after the
+solver. The archive contains a top-level project/ directory. Declare /workspace/output
+rather than the live checkout as an artifact. Preserve
 the checkout unchanged. The separate grader safely extracts the archive inside its own
 container (Python tarfile filter="data"), never on the execution host. Git checks on a
 transferred checkout must trust only that exact path with -c safe.directory=<checkout>;
@@ -698,11 +699,16 @@ Write exactly these top-level fields for a created task:
   "expected_artifacts": ["/workspace/output/result.json"],
   "network_mode": "no-network",
   "allowed_hosts": [],
+  "agent_user": null,
   "realized_axes": {{
     "archetype": "{axes.primary}",
     "primary_verifier_pattern": "{axes.primary_verifier_pattern}"
   }}
 }}
+
+Set agent_user to the world Dockerfile's final USER (username or numeric UID) when
+non-root; null uses its default. Harbor needs this explicit setting to make its uploaded
+native login readable by the same user. Do not loosen credential file permissions.
 
 Supported skip_reason_code values are: external_account, live_network, physical_hardware,
 gui_only, proprietary_infra, privileged_host, human_approval, non_terminal, unsafe,
