@@ -290,6 +290,25 @@ afterEach(() => {
 });
 
 describe("BenchmarkDetail", () => {
+  it("keeps optional metadata available without crowding the default table", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 50, offset: 0,
+    });
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+    expect(screen.queryByRole("columnheader", { name: "Digest" })).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show task metadata" }));
+    for (const name of ["Difficulty", "Apps", "Digest"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeVisible();
+    }
+    expect(screen.getByTitle(task(1).digest)).toBeVisible();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show task metadata" }));
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
+    expect(screen.queryByRole("columnheader", { name: "Digest" })).toBeNull();
+  });
+
   it("selects benchmark tasks from checkboxes in the task column", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -364,9 +383,7 @@ describe("BenchmarkDetail", () => {
     );
 
     expect(screen.getByText("2 of 480 tasks selected")).toBeVisible();
-    await user.click(
-      screen.getByRole("button", { name: /Investment Banking/ }),
-    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "Investment Banking");
 
     expect(
       await screen.findByRole("checkbox", { name: "Select Task 101" }),
@@ -571,12 +588,7 @@ describe("BenchmarkDetail", () => {
 
     renderDetail(APEX_AGENTS_ID);
     await screen.findByRole("checkbox", { name: "Select Task 1" });
-    await user.click(
-      within(screen.getByRole("group", { name: "Domains" })).getByRole(
-        "button",
-        { name: "Investment Banking · 37" },
-      ),
-    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "Investment Banking");
     await screen.findByRole("checkbox", { name: "Select Task 501" });
 
     await user.click(
@@ -1120,6 +1132,8 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
 
     const table = await screen.findByRole("table", { name: "Completed graded runs" });
+    expect(table.closest("td")).toHaveAttribute("colspan", "5");
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show task metadata" }));
     expect(table.closest("td")).toHaveAttribute("colspan", "8");
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(within(table).getAllByRole("link", { name: "View run" })[0]).toHaveAttribute(
@@ -1649,14 +1663,14 @@ describe("BenchmarkDetail scoping", () => {
 
     renderDetail(AGENCY_BENCH_ID);
 
-    expect(await screen.findByRole("button", { name: "Legal · 14" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Legal · 14" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Investment Banking/ }),
+      screen.queryByRole("option", { name: /Investment Banking/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Management Consulting/ }),
+      screen.queryByRole("option", { name: /Management Consulting/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "all · 14" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All domains · 14" })).toBeInTheDocument();
   });
 
   it("sums a benchmark's own per-sector counts to its own total", async () => {
@@ -1673,9 +1687,9 @@ describe("BenchmarkDetail scoping", () => {
 
     renderDetail(AGENCY_BENCH_ID);
 
-    const chip = await screen.findByRole("button", { name: "Legal · 14" });
+    const chip = await screen.findByRole("option", { name: "Legal · 14" });
     expect(chip).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "all · 14" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All domains · 14" })).toBeInTheDocument();
   });
 
   it("shows tasks without the sector layer when the benchmark has no sector data", async () => {
@@ -1710,10 +1724,9 @@ describe("BenchmarkDetail sectors", () => {
     const user = userEvent.setup();
 
     renderDetail();
-    await user.click(
-      await screen.findByRole("button", { name: "Investment Banking · 37" }),
-    );
-    await user.click(screen.getByRole("button", { name: "Research · 12" }));
+    await screen.findByRole("option", { name: "Investment Banking · 37" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "Investment Banking");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Capability" }), "Research");
 
     expect(screen.getByRole("group", { name: "Domains" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Capabilities" })).toBeInTheDocument();
@@ -1725,19 +1738,19 @@ describe("BenchmarkDetail sectors", () => {
     });
   });
 
-  it("renders one toggle chip per sector, with its task count", async () => {
+  it("offers every sector and its count in a compact filter", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
 
     renderDetail();
 
     expect(
-      await screen.findByRole("button", { name: "Investment Banking · 37" }),
+      await screen.findByRole("option", { name: "Investment Banking · 37" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Management Consulting · 29" }),
+      screen.getByRole("option", { name: "Management Consulting · 29" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "all · 480" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All domains · 480" })).toBeInTheDocument();
   });
 
   it("sends a chosen sector to the server as the domain filter", async () => {
@@ -1751,7 +1764,7 @@ describe("BenchmarkDetail sectors", () => {
 
     renderDetail();
     await screen.findByText("Task 1");
-    await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "Investment Banking");
 
     await waitFor(() => {
       const last = load.mock.calls.at(-1)?.[0] as CorpusQuery | undefined;
@@ -1771,12 +1784,10 @@ describe("BenchmarkDetail sectors", () => {
     expect(load.mock.calls[0]?.[0]).toMatchObject({
       domain: "Management Consulting",
     });
-    expect(
-      screen.getByRole("button", { name: "Management Consulting · 29" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("combobox", { name: "Domain" })).toHaveValue("Management Consulting");
   });
 
-  it("clears the filter when the selected sector is clicked again", async () => {
+  it("clears the domain filter when all domains is selected", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
@@ -1788,7 +1799,7 @@ describe("BenchmarkDetail sectors", () => {
     renderDetail(datasetApi.DERIVED_CORPUS_ID, "Investment Banking");
     await screen.findByText("Task 1");
 
-    await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "");
 
     await waitFor(() => {
       const last = load.mock.calls.at(-1)?.[0] as CorpusQuery | undefined;

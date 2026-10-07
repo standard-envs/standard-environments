@@ -59,10 +59,10 @@ it("calls a trial scored without details graded, and says only what is missing",
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.90");
   expect(screen.queryByText(/awaiting a graded trial/)).toBeNull();
   expect(screen.queryByText(/nothing to explain it/)).toBeNull();
-  expect(screen.getByText(/reward\.json · one score/)).toBeInTheDocument();
-  expect(screen.getByText(/awaiting per-criterion details/)).toBeInTheDocument();
+  expect(screen.getByText("Scored")).toBeInTheDocument();
+  expect(screen.queryByText(/awaiting per-criterion details/)).not.toBeInTheDocument();
   expect(
-    screen.getByText(/No per-criterion details are recorded for this score/),
+    screen.getByText(/overall score without separate criterion results/),
   ).toBeInTheDocument();
   expect(screen.getByText(/files the grader wrote are in the run folder/)).toBeInTheDocument();
 });
@@ -77,15 +77,15 @@ it("never calls a trial the verifier did not judge partly measured", () => {
   expect(screen.queryByText(/reward\.json · one score/)).toBeNull();
   expect(screen.queryByText(/awaiting per-criterion details/)).toBeNull();
   expect(screen.queryByText(/recorded for this score/)).toBeNull();
-  expect(screen.getByText(/awaiting a graded trial for this run/)).toBeInTheDocument();
-  expect(screen.getByText("The verifier did not judge this trial.")).toBeInTheDocument();
+  expect(screen.getByText("Not graded")).toBeInTheDocument();
+  expect(screen.getByText("No agent output was available to judge.")).toBeInTheDocument();
 });
 
-it("still awaits a graded trial when nothing was scored", () => {
+it("reports no score when nothing was scored", () => {
   renderPanel({
     trialId: "ungraded", reward: null, rewardDetails: null, exceptionType: null,
   }, null);
-  expect(screen.getByText(/awaiting a graded trial for this run/)).toBeInTheDocument();
+  expect(screen.getByText("No score recorded")).toBeInTheDocument();
 });
 
 it("shows a reward-only mean score independently of the aggregate", () => {
@@ -132,7 +132,32 @@ it("keeps reward-only dimensions beside partial criteria without duplicating det
 
 const NO_GATE = null;
 
+it.each([
+  ["automated", "Automated checks"],
+  ["llm_judge", "LLM judge"],
+  ["hybrid", "Automated checks + LLM judge"],
+])("shows the task's declared %s grading method", (gradingType, label) => {
+  renderPanel({ trialId: "declared", reward: { reward: 0.12 }, rewardDetails: null, exceptionType: null, gradingType }, null);
+  expect(screen.getByText(label)).toBeInTheDocument();
+  expect(screen.getByText(label)).toHaveAttribute("title", "Grading method declared in the task's metadata; not a record of which checks ran.");
+});
+
 describe("the headline score", () => {
+  it.each([0, 0.12, 1])("treats a scalar reward of %s as scored without requiring criterion details or a gate", (reward) => {
+    renderPanel({ trialId: "scalar", reward: { reward }, rewardDetails: null, exceptionType: null }, NO_GATE);
+    expect(screen.getByText("Scored")).toBeInTheDocument();
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent(reward.toFixed(2));
+    expect(screen.queryByText(/awaiting|not measured|nothing to explain/)).not.toBeInTheDocument();
+    expect(screen.getByText("The verifier reported an overall score without separate criterion results.")).toBeInTheDocument();
+  });
+
+  it("does not describe absent results as scalar-only grades", () => {
+    renderPanel({ trialId: "pending", reward: null, rewardDetails: null, exceptionType: null }, NO_GATE);
+    expect(screen.getByText("No score recorded")).toBeInTheDocument();
+    expect(screen.queryByText("Scored")).not.toBeInTheDocument();
+    expect(screen.queryByText(/overall score without/)).not.toBeInTheDocument();
+  });
+
   it("shows the real aggregate for a passing run", () => {
     renderPanel(artifactsOf(CODEX), NO_GATE);
     expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
@@ -147,6 +172,7 @@ describe("the headline score", () => {
       } : null,
     }, NO_GATE);
     expect(screen.getByLabelText("trial reward")).toHaveTextContent("not graded");
+    expect(screen.queryByText("Scored")).not.toBeInTheDocument();
   });
 
   it.each([null, "no_answer"] as const)("preserves mixed grades with score reason %s", (scoreReason) => {

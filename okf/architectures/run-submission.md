@@ -74,6 +74,11 @@ covers:
 
 # Run Submission and Durable Run Groups
 
+## Inline launch presentation
+
+The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
+
+
 ## Implemented boundary (source checked 2026-09-05)
 
 Benchmark task selection is prospective execution; Runs is retained history.

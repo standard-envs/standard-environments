@@ -146,3 +146,12 @@ On a deployment whose lane allowlist leaves out the runner's lane (the hosted VM
 ## Skill2Env in My Tasks
 
 My Tasks includes source intake, searchable SkillHub selection, credential-scoped model choices, durable conversion polling and explicit cancellation. Retained candidates offer task, benchmark, edit, and sharing-request actions; NVIDIA Research attribution is visible. Generated task workbenches show version history, revalidation, optional trial disclosure, sharing withdrawal, and selected terminal-run deletion with preview and confirmation. The server reports hosted conversion disabled until its rollout criteria pass. See [Skill2Env](skill2env.md).
+
+
+## Benchmark discovery filters
+
+Benchmark task pages place Domain and Capability selects beside Search instead of displaying every taxonomy option as a chip row. Each select retains the benchmark's facet counts, current selection, all-values option, and existing server filtering; explicit task selections survive filter and page changes. No task columns or inspection metadata are removed.
+
+## Desktop readability
+
+Shared theme tokens use lighter charcoal surfaces in dark mode and darker primary and secondary text in light mode. Body text uses medium weight, Markdown prose is 14px, and workspace titles wrap. Contrast regressions cover text and links across the four base surfaces, input boundaries and primary button labels in both themes. Benchmark tables keep difficulty, apps and digest behind Show task metadata; selection and run controls stay visible.

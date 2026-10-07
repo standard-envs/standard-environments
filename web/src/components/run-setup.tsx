@@ -1256,100 +1256,109 @@ export function EmptyRun({
           finishes.
         </p>
       ) : (
-        <div className="grid w-[340px] gap-2 text-left">
+        <div className="grid w-[340px] gap-5 text-left">
           {agentsError ? (
             <p role="alert" className="font-mono text-[10.5px] text-err">
               Failed to load harnesses: {agentsError.message}
             </p>
           ) : null}
-          <AgentSelector
-            agents={picker.agents}
-            rows={picker.rows}
-            rowErrors={picker.rowErrors}
-            unreadable={picker.unreadable}
-            targets={target ? [target] : []}
-            onTargetsChange={(next) => onTargetChange(next[0] ?? null)}
-            isLoading={agentsLoading}
-            devUserId={devUserId}
-            credentials={credentials}
-            endpoints={endpoints}
-            maxTargets={1}
-            onCredentialListingsChange={onCredentialListingsChange}
-            onLoadAgentModels={loadAgentModels}
-            onRelist={relistCard}
-          />
-          <JudgeControls
-            judgeCredentialId={judgeCredentialId}
-            onPickJudgeCredential={onPickJudgeCredential}
-            judgeBackend={judgeBackend}
-            onPickJudgeBackend={onPickJudgeBackend}
-            judgeModel={judgeModel}
-            onPickJudgeModel={onPickJudgeModel}
-            judgeEffort={judgeEffort}
-            onPickJudgeEffort={onPickJudgeEffort}
-            judgeChoices={judgeChoices}
-            judgeSources={judgeSources}
-            judgeCatalogLoading={judgeCatalogLoading}
-            judgeCatalogError={judgeCatalogError}
-            onRetryJudgeCatalog={onRetryJudgeCatalog}
-            judgeCredentialsLoading={judgeCredentialsLoading}
-            judgeCredentialsError={judgeCredentialsError}
-            onRetryJudgeCredentials={onRetryJudgeCredentials}
-          />
-          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-            run on
-            <select
-              className="input"
-              value={sandboxProvider}
-              onChange={(event) =>
-                onPickSandbox(event.target.value as SandboxProvider)
-              }
-            >
-              {(lanes.some((lane) => lane.provider === sandboxProvider)
-                ? lanes
-                : [
-                    {
-                      provider: sandboxProvider,
-                      description: sandboxProvider,
-                      ready: !lanesUnknown,
-                    },
-                    ...lanes,
-                  ]
-              ).map((lane) => (
-                <option key={lane.provider} value={lane.provider} disabled={!lane.ready && !lane.canPrepare && lane.provider !== sandboxProvider}>
-                  {lane.ready ? lane.description : lane.canPrepare ? `${lane.description} — prepares automatically` : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedLane?.sizesBootDisk && onPickSandboxDiskGb ? (
+          <fieldset className="min-w-0 grid gap-3">
+            <legend className="mb-2 text-sm font-semibold text-text">Agent</legend>
+            <AgentSelector
+              agents={picker.agents}
+              rows={picker.rows}
+              rowErrors={picker.rowErrors}
+              unreadable={picker.unreadable}
+              targets={target ? [target] : []}
+              onTargetsChange={(next) => onTargetChange(next[0] ?? null)}
+              isLoading={agentsLoading}
+              devUserId={devUserId}
+              credentials={credentials}
+              endpoints={endpoints}
+              maxTargets={1}
+              onCredentialListingsChange={onCredentialListingsChange}
+              onLoadAgentModels={loadAgentModels}
+              onRelist={relistCard}
+            />
+          </fieldset>
+          <fieldset className="min-w-0 grid gap-3">
+            <legend className="mb-2 text-sm font-semibold text-text">Grading</legend>
+            <JudgeControls
+              judgeCredentialId={judgeCredentialId}
+              onPickJudgeCredential={onPickJudgeCredential}
+              judgeBackend={judgeBackend}
+              onPickJudgeBackend={onPickJudgeBackend}
+              judgeModel={judgeModel}
+              onPickJudgeModel={onPickJudgeModel}
+              judgeEffort={judgeEffort}
+              onPickJudgeEffort={onPickJudgeEffort}
+              judgeChoices={judgeChoices}
+              judgeSources={judgeSources}
+              judgeCatalogLoading={judgeCatalogLoading}
+              judgeCatalogError={judgeCatalogError}
+              onRetryJudgeCatalog={onRetryJudgeCatalog}
+              judgeCredentialsLoading={judgeCredentialsLoading}
+              judgeCredentialsError={judgeCredentialsError}
+              onRetryJudgeCredentials={onRetryJudgeCredentials}
+            />
+          </fieldset>
+          <fieldset className="min-w-0 grid gap-3 border-t border-border-soft pt-3">
+            <legend className="pr-3 text-sm font-semibold text-text">Execution</legend>
             <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-              boot disk (GB)
-              <input
+              run on
+              <select
                 className="input"
-                type="number"
-                min={BOOT_DISK_GB.min}
-                max={BOOT_DISK_GB.max}
-                step={10}
-                placeholder="50"
-                value={sandboxDiskGb ?? ""}
-                onChange={(event) => {
-                  const next = Number.parseInt(event.target.value, 10);
-                  onPickSandboxDiskGb(Number.isNaN(next) ? undefined : next);
-                }}
-              />
+                value={sandboxProvider}
+                onChange={(event) =>
+                  onPickSandbox(event.target.value as SandboxProvider)
+                }
+              >
+                {(lanes.some((lane) => lane.provider === sandboxProvider)
+                  ? lanes
+                  : [
+                      {
+                        provider: sandboxProvider,
+                        description: sandboxProvider,
+                        ready: !lanesUnknown,
+                      },
+                      ...lanes,
+                    ]
+                ).map((lane) => (
+                  <option key={lane.provider} value={lane.provider} disabled={!lane.ready && !lane.canPrepare && lane.provider !== sandboxProvider}>
+                    {lane.ready ? lane.description : lane.canPrepare ? `${lane.description} — prepares automatically` : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
+                  </option>
+                ))}
+              </select>
             </label>
-          ) : null}
-          {onPickContinueUntilBudget ? (
-            <label className="flex items-center gap-2 font-mono text-[10.5px] text-faint">
-              <input
-                type="checkbox"
-                checked={continueUntilBudget ?? false}
-                onChange={(event) => onPickContinueUntilBudget(event.target.checked)}
-              />
-              Keep agent working until time budget
-            </label>
-          ) : null}
+            {selectedLane?.sizesBootDisk && onPickSandboxDiskGb ? (
+              <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+                boot disk (GB)
+                <input
+                  className="input"
+                  type="number"
+                  min={BOOT_DISK_GB.min}
+                  max={BOOT_DISK_GB.max}
+                  step={10}
+                  placeholder="50"
+                  value={sandboxDiskGb ?? ""}
+                  onChange={(event) => {
+                    const next = Number.parseInt(event.target.value, 10);
+                    onPickSandboxDiskGb(Number.isNaN(next) ? undefined : next);
+                  }}
+                />
+              </label>
+            ) : null}
+            {onPickContinueUntilBudget ? (
+              <label className="flex items-center gap-2 font-mono text-[10.5px] text-faint">
+                <input
+                  type="checkbox"
+                  checked={continueUntilBudget ?? false}
+                  onChange={(event) => onPickContinueUntilBudget(event.target.checked)}
+                />
+                Keep agent working until time budget
+              </label>
+            ) : null}
+          </fieldset>
           {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText ? (
             <p className="font-mono text-[10.5px] text-warn">
               {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText}

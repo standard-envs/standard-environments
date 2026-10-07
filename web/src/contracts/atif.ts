@@ -244,6 +244,8 @@ export interface GateResult {
 /** One trial's verifier output, exactly as the two files carry it. */
 export interface VerifierArtifacts {
   readonly trialId: string;
+  /** The task's declared grading method, not proof of which checks ran. */
+  readonly gradingType?: string | null;
   readonly reward: RewardSummary | null;
   readonly rewardDetails: RewardDetails | null;
   /** Harbor exception type when the trial raised. Void iff reward is null. */

@@ -101,3 +101,7 @@ EC2 was retired on main. Its removed settings fixture and two EC2-only source-re
 Earlier browser evidence: a Codex trial reviewed the archived python-dotenv PR 662, retained its probe and review, and scored 1.0 on all five verifier dimensions without a trial exception; GE's validity gate remained unfinished. The current review pass uses PostgreSQL/CAS admission regressions, local artifact fixtures and UI tests. A browser check of an existing retained trial showed its aggregate, three named reported dimensions and output controls; that payload had no `mean_score`, which the causal UI regression covers. No new model trial or cloud resource changes were made.
 
 Persisted Docker source-image pins participate in intent comparison, so an identical task submission replays the original job rather than conflicting after recovery.
+
+## Score presentation
+
+The shared verifier panel labels a reported scalar reward as Scored even when no criterion report exists. It keeps validity-gate state separate and optionally displays the task-declared grading method. This presentation applies to Docker and GCP Batch trials, including generated tasks; it grants no receipt or private-task access.

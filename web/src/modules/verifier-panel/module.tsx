@@ -1,23 +1,11 @@
 "use client";
 
-/**
- * The verifier panel (SPEC §5.2, §3.4, §8.4i phase 2).
- *
- * Two things stacked, in the order a reader needs them:
- *
- *   1. **The gate ladder.** Whether this task is gradeable at all. It comes
- *      first because a score below an unproven oracle is not interpretable —
- *      SPEC §8.4e is explicit that nothing above that rung can be read.
- *   2. **The verdict.** Per-criterion outcomes with the judge's reasoning,
- *      which is the part §8.4a says "people most need to see and least
- *      expect": a rubric rendered as the reward dimensions it actually is.
- */
+/** Recorded scores and criterion evidence, with task validity shown separately. */
 
 import { useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
-import { Provenance } from "@/components/ui/provenance";
 import {
   deriveVerdict,
   GATE_OUTCOME_TONE,
@@ -33,6 +21,13 @@ import type { VerifierPanelConfig } from "./manifest";
 
 type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", "task.runGate">;
 
+const GRADING_LABELS: Record<string, string> = {
+  automated: "Automated checks",
+  llm_judge: "LLM judge",
+  hybrid: "Automated checks + LLM judge",
+};
+
+/** Present recorded scores separately from criterion detail and task validity. */
 export default function VerifierPanel({ config, data, actions }: Props) {
   const [gateQueued, setGateQueued] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
@@ -55,37 +50,27 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   const reportedDimensions = Object.entries(data.verifier.reward ?? {}).filter(
     ([name]) => name !== "reward" && !detailedNames.has(name),
   );
-  const graded = verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0;
-  // A score with no details file is still a graded trial; only the details are missing.
-  const scoreOnly = !graded && !voided && !notJudged && verdict.reward !== null;
+  const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
 
   return (
     <div>
-      <Provenance
-        state={
-          graded && gateRan ? "measured" : graded || scoreOnly ? "partial" : "awaiting"
-        }
-        measured={
-          verdict.hasDetails
-            ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · server validity-gate row" : ""}`
-            : verdict.foreignDetails
-              ? `reward-details.json · task-specific report${gateRan ? " · server validity-gate row" : ""}`
-              : reportedDimensions.length > 0
-                ? "reward.json · reported dimensions"
-                : scoreOnly
-                  ? "reward.json · one score"
-                  : undefined
-        }
-        awaiting={
-          scoreOnly
-            ? "per-criterion details"
-            : !graded
-              ? "a graded trial for this run"
-              : gateRan
-              ? undefined
-              : "a validity-gate run for this task"
-        }
-      />
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2 text-xs text-muted">
+        <Chip tone={graded ? "ok" : "neutral"}>
+          {voided ? "No score" : notJudged ? "Not graded" : graded ? "Scored" : "No score recorded"}
+        </Chip>
+        {data.verifier.gradingType ? (
+          <span title="Grading method declared in the task's metadata; not a record of which checks ran.">
+            {GRADING_LABELS[data.verifier.gradingType] ?? data.verifier.gradingType.replaceAll("_", " ")}
+          </span>
+        ) : null}
+        {verdict.hasDetails ? (
+          <span>{verdict.criteriaCount} criterion results recorded</span>
+        ) : verdict.foreignDetails ? (
+          <span>reward-details.json · task-specific report</span>
+        ) : reportedDimensions.length > 0 && !notJudged ? (
+          <span>Reported dimension scores</span>
+        ) : null}
+      </div>
 
       {/* The headline. A void trial gets a dash, never a zero (SPEC R9). */}
       <header className="flex items-start gap-4 border-b border-border-soft px-3.5 py-3.5">
@@ -119,6 +104,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               <br />
               Not a score. Excluded from metrics (§8.4d).
             </span>
+          ) : notJudged ? (
+            <>No agent output was available to judge.</>
           ) : verdict.hasDetails ? (
             <>
               {verdict.passedCount} of {verdict.criteriaCount} criteria
@@ -127,9 +114,11 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               {verdict.dimensions.length === 1 ? "" : "s"}
             </>
           ) : verdict.foreignDetails ? (
-            <>task-specific reward details — not the platform&rsquo;s dimension shape</>
+            <>Task-specific grading report</>
+          ) : graded ? (
+            <>{verdict.reward !== null ? "Overall score" : "Dimension scores"}</>
           ) : (
-            <>reward.json only — no per-criterion detail was written</>
+            <>No grading result has been recorded.</>
           )}
         </div>
       </header>
@@ -216,17 +205,13 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         </dl>
       ) : null}
 
-      {!verdict.hasDetails && !voided ? (
-        <p className="px-3.5 py-8 text-center text-[12.5px] text-faint">
+      {!verdict.hasDetails && graded ? (
+        <p className="px-3.5 py-4 text-[12.5px] leading-relaxed text-muted">
           {verdict.foreignDetails
             ? "task-specific reward details (download reward-details.json)"
             : reportedDimensions.length > 0
               ? "The verifier reported dimension scores without per-criterion explanations."
-              : scoreOnly
-                ? "No per-criterion details are recorded for this score. Any files the grader wrote are in the run folder."
-                : notJudged
-                  ? "The verifier did not judge this trial."
-                  : "This trial has no score yet."}
+            : <>The verifier reported an overall score without separate criterion results. <span>Any files the grader wrote are in the run folder.</span></>}
         </p>
       ) : null}
     </div>

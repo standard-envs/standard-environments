@@ -10,6 +10,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 import { rewardDetailsFromCriteria } from "@/lib/verifier";
+import { readTaskGradingType } from "@/lib/task-toml";
+import { fetchTaskFile } from "@/data/dataset-client";
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -1124,6 +1126,7 @@ const storedCriteriaSchema = z
 
 const trialExceptionSchema = z
   .object({
+    task_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     attempt_failure: z
@@ -1270,7 +1273,16 @@ export async function fetchTrialVerifier(
   const scored = rows.filter(
     (row) => row.status === "scored" && row.value !== null,
   );
-  const details = await fetchTrialTrace(trialId, "verifier/reward-details.json");
+  const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
+  const [details, gradingType] = await Promise.all([
+    fetchTrialTrace(trialId, "verifier/reward-details.json"),
+    taskId
+      ? fetchTaskFile(taskId, "task.toml")
+        .then((file) => readTaskGradingType(file.content))
+        // Optional task context must never hide the trial's recorded score.
+        .catch(() => null)
+      : null,
+  ]);
   // `null`, not `{}`: an empty map is a graded trial whose every dimension
   // errored, and the panel prints "—" for one and a zero bar for the other.
   const reward =
@@ -1279,6 +1291,7 @@ export async function fetchTrialVerifier(
       : null;
   return {
     trialId,
+    gradingType,
     reward,
     // 451: a grader with its own details format has no such file; its criteria
     // were stored at ingest, and the panel draws the same document from them.

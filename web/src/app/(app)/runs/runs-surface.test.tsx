@@ -213,6 +213,15 @@ describe("RunsSurface in-progress aggregation", () => {
 });
 
 describe("RunsSurface table", () => {
+  it("labels another user's readable trial as shared without claiming restricted access", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ submittedBy: "someone-else" })]));
+    renderRuns();
+    expect(await screen.findByRole("link", { name: "apex-agents/world131-ib-05" })).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+    expect(screen.getByText("shared")).toHaveAttribute("title", "Submitted by another user. Open the trial to inspect its results.");
+    expect(screen.queryByTitle(/trajectory is not readable/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+  });
+
   it("uses a direct job query in the first runs request", async () => {
     await renderRunsPage(
       Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),

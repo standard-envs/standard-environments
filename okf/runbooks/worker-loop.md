@@ -839,3 +839,7 @@ Creation readiness is checked only for waiting, admission-eligible jobs on the r
 An inactive creation phase with SQL cancellation intent is cancelled before status observation, so observing a stopped creator cannot launch validation. Workflow reads compare each queued conversion with its selected phase image policy and preserve a matching capacity wait. Disabled tools and tools with neither a phase override nor an ordinary lane image contribute no publication policy. Enabled Skill2Env phases default to `GE_GCPBATCH__RUNNER_IMAGE`; their separate phase policies share its GCP Batch publication authority. Only an explicit phase image override requires a conversion-specific publication.
 
 A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.
+
+## Reading the launch form
+
+Agent, Grading and Execution group the existing inline launch inputs for single-task and benchmark runs. Diagnose worker admission from the submitted configuration and job state; the visual groups introduce no worker phase or execution policy.

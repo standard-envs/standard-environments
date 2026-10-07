@@ -1166,6 +1166,20 @@ describe("trial traces", () => {
     expect(verifier?.exceptionType).toBeNull();
   });
 
+  it.each([true, false])("preserves a scalar score when task metadata is readable: %s", async (readable) => {
+    const taskId = "6d357f35-ef22-4386-b8e6-5b221efad960";
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: 0.12, status: "scored" }],
+      [`/trials/${TRIAL}`]: { task_id: taskId, exception_type: null },
+      ...(readable ? { [`/tasks/${taskId}/file?path=task.toml`]: {
+        path: "task.toml", content: '[metadata]\ngrading_type = "hybrid"', digest: "a".repeat(64), size_bytes: 34, mode: "0644",
+      } } : {}),
+    }));
+    const verifier = await fetchTrialVerifier(TRIAL);
+    expect(verifier?.reward).toEqual({ reward: 0.12 });
+    expect(verifier?.gradingType).toBe(readable ? "hybrid" : null);
+  });
+
   it("reports a void trial as a null reward with its exception type", async () => {
     vi.stubGlobal(
       "fetch",
