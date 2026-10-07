@@ -499,3 +499,47 @@ def test_malformed_reward_cannot_clear_agent_timeout(value):
             "verifier_result": {"rewards": {"reward": value}},
         }
     )
+
+
+@pytest.mark.parametrize(
+    "steps, agent_record, accepted",
+    [
+        ([], None, True),
+        ([{"exception_info": {"exception_type": "AgentTimeoutError"}}], None, True),
+        ([{"exception_info": {"exception_type": "CancelledError"}}], None, False),
+        ({}, None, False),
+        ([None], None, False),
+        ([], {"exception_info": {"exception_type": "RuntimeError"}}, False),
+        ([], {"exception_info": {"exception_type": "AgentTimeoutError"}}, True),
+    ],
+)
+def test_timeout_acceptance_checks_every_execution_record(
+    steps, agent_record, accepted
+):
+    """Mixed errors or malformed step evidence cannot become a completed timeout."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "step_results": steps,
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    assert graded_agent_timeout(payload, agent_record=agent_record) is accepted
+
+
+@pytest.mark.parametrize(
+    "exception, rewards",
+    [(None, {"reward": 0.0}), ({"exception_type": "AgentTimeoutError"}, {})],
+)
+def test_timeout_acceptance_requires_timeout_and_rewards(exception, rewards):
+    """A finished trial alone proves neither an agent timeout nor a grade."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": exception,
+            "verifier_result": {"rewards": rewards},
+        }
+    )

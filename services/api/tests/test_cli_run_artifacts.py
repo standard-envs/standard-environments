@@ -2730,12 +2730,19 @@ def test_explicit_publication_inventory_uses_typed_subscription_calls(
     assert path.read_bytes() == original
 
 
-def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
+@pytest.mark.parametrize(
+    "exception_type, accepted",
+    [("AgentTimeoutError", True), ("VerifierTimeoutError", False)],
+)
+def test_typed_subscription_calls_preserve_graded_timeout_policy(
+    tmp_path, exception_type, accepted
+):
+    """Only a graded agent time limit can complete interrupted publication evidence."""
     catalog, jobs, _, ref = _publication_evidence(tmp_path)
     trial = jobs / ref / "task-a__trial"
     path = trial / "result.json"
     result = json.loads(path.read_text())
-    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["exception_info"] = {"exception_type": exception_type}
     path.write_text(json.dumps(result))
     agent = trial / "agent"
     agent.mkdir(exist_ok=True)
@@ -2744,9 +2751,12 @@ def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
             {"steps": [{"source": "agent", "model_name": "google/gemini-flash"}]}
         )
     )
-    assert any(
-        issue.code == "publication_evidence_incomplete"
-        for issue in _publication_inventory(catalog, jobs).issues
+    assert (
+        any(
+            issue.code == "publication_evidence_incomplete"
+            for issue in _publication_inventory(catalog, jobs).issues
+        )
+        is not accepted
     )
 
 
@@ -2968,3 +2978,15 @@ def test_view_file_readback_with_an_oversized_line_count_is_quarantined(
 
     [issue] = inventory.issues
     assert issue.code == "analysis_invalid"
+
+
+def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path):
+    """The analysis aggregate may select an analyzer whose time limit still graded."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    paths = list(jobs.glob("**/analysis-0/result.json"))
+    assert paths
+    for path in paths:
+        result = json.loads(path.read_text())
+        result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+        path.write_text(json.dumps(result))
+    assert not _publication_inventory(catalog, jobs).issues

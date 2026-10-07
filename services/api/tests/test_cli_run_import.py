@@ -2266,3 +2266,34 @@ def test_import_status_does_not_hide_timeout_with_errored_grading():
     }
     evidence = _TrialEvidence(reward_errors={"criterion": {"status": "errored"}})
     assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
+
+
+@pytest.mark.parametrize("authority, usage", [("absent", 412), ("host_attested", 0)])
+def test_import_status_preserves_incomplete_timeout_evidence(authority, usage):
+    """An unproven or model-free agent timeout remains a failed imported run."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        "agent_result": {
+            "n_input_tokens": usage,
+            "n_cache_tokens": 0,
+            "n_output_tokens": usage,
+        },
+        "agent_execution": {"finished_at": "2026-10-07T12:59:59Z"},
+    }
+    assert (
+        cli_run_import._status(payload, evidence=_TrialEvidence(authority=authority))
+        == RunStatus.FAILED
+    )
+
+
+def test_import_status_preserves_incomplete_batch_grader():
+    """An incomplete Batch grader cannot complete an imported timeout trial."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    evidence = _TrialEvidence(authority="invalid", reason="batch_grader_incomplete")
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED

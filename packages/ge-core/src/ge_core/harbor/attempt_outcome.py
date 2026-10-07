@@ -68,12 +68,18 @@ def classify_agent_phase(
     final_message: str | None = None,
     gateway_requests: int | None = None,
     trajectory_model_calls: int | None = None,
+    graded_timeout: bool = False,
 ) -> AttemptFailure | None:
     """Prefer gateway counts, then typed ATIF calls, over Harbor usage totals.
 
     Unknown usage cannot establish an agent failure.
     """
-    if trial_result.get("exception_info"):
+    info = trial_result.get("exception_info")
+    if info and not (
+        graded_timeout
+        and isinstance(info, Mapping)
+        and info.get("exception_type") == AGENT_TIMEOUT
+    ):
         return None
     agent_result = trial_result.get("agent_result")
     execution = trial_result.get("agent_execution")
@@ -142,7 +148,9 @@ def graded_agent_timeout(
     if not trial_result.get("finished_at") or reward_errors:
         return False
     records = [trial_result]
-    steps = trial_result.get("step_results") or []
+    steps = trial_result.get("step_results", [])
+    if steps is None:
+        steps = []
     if not isinstance(steps, list) or any(
         not isinstance(step, Mapping) for step in steps
     ):

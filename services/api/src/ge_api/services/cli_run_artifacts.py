@@ -30,6 +30,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_record,
     classify_grader_attestation,
     classify_verifier_phase,
+    graded_agent_timeout,
 )
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
@@ -855,7 +856,11 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        if candidate.result.get("exception_info"):
+        if candidate.result.get("exception_info") and not graded_agent_timeout(
+            candidate.result,
+            agent_record=candidate.evidence.agent_record,
+            reward_errors=candidate.evidence.reward_errors,
+        ):
             continue
         completion = _analysis_finished_at(candidate)
         finished_at, was_aware = completion if completion is not None else (None, None)
@@ -1205,15 +1210,22 @@ def _inventory_dataset(
 def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
     payload = candidate.result
-    if not isinstance(payload, Mapping) or payload.get("exception_info"):
+    if not isinstance(payload, Mapping):
+        raise ValueError("trial failed or has no result")
+    evidence = candidate.evidence
+    scored_timeout = graded_agent_timeout(
+        payload,
+        agent_record=evidence.agent_record,
+        reward_errors=evidence.reward_errors,
+    )
+    if payload.get("exception_info") and not scored_timeout:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
     if candidate.evidence.authority in {"absent", "invalid"}:
         raise ValueError("trial evidence is unavailable or invalid")
-    evidence = candidate.evidence
     if (
-        classify_agent_record(evidence.agent_record)
+        (None if scored_timeout else classify_agent_record(evidence.agent_record))
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,
@@ -1222,6 +1234,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
             # checks. Authority and recorded usage remain unchanged; ordinary
             # filesystem ingestion still does not trust this diagnostic count.
             trajectory_model_calls=evidence.agent_model_calls,
+            graded_timeout=scored_timeout,
         )
         or classify_verifier_phase(payload, evidence.verifier_stdout)
         or classify_grader_attestation(evidence.reason)

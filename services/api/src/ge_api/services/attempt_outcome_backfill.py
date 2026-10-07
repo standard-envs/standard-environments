@@ -268,6 +268,7 @@ async def _retained_no_answer(
     payload = trial.harbor_payload or {}
     if (
         payload.get(SCORE_REASON_KEY) is not None
+        or graded_agent_timeout(payload)
         or payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
     ):
         return None
@@ -304,6 +305,8 @@ async def _backfill_graded_timeouts(
     after: UUID | None,
 ) -> tuple[list[UUID], list[UUID]]:
     """Clear historical timeout errors only when persisted primary grading succeeded."""
+    # Timeout candidates are a subset of the outcome page; its cursor covers
+    # skipped timeout rows too, including rows that cannot be repaired.
     query = (
         sa.select(Trial)
         .where(
@@ -327,7 +330,14 @@ async def _backfill_graded_timeouts(
             if (
                 trial.finished_at is None
                 or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
+                or payload.get("_ge_evidence_authority") == "absent"
                 or not graded_agent_timeout(payload)
+                or classify_agent_phase(
+                    payload,
+                    gateway_requests=_gateway_requests(payload),
+                    graded_timeout=True,
+                )
+                is not None
             ):
                 continue
             rewards = list(
@@ -363,6 +373,7 @@ async def _backfill_graded_timeouts(
                 or submission.kind != "harbor_run"
                 or submission.status != RunStatus.FAILED
                 or submission.last_error
+                or submission.terminal_error
             ):
                 continue
             complete = await session.scalar(

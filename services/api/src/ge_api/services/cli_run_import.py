@@ -353,14 +353,41 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 
 def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
     """Successful grading makes an agent time limit a completed imported run."""
-    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_phase,
+        classify_grader_attestation,
+        classify_verifier_phase,
+        graded_agent_timeout,
+    )
 
-    if graded_agent_timeout(
+    scored_timeout = graded_agent_timeout(
         payload,
         agent_record=evidence.agent_record if evidence else None,
         reward_errors=evidence.reward_errors if evidence else None,
-    ):
-        return RunStatus.SUCCEEDED
+    )
+    if scored_timeout:
+        failure = classify_agent_phase(
+            evidence.agent_record
+            if evidence and evidence.agent_record is not None
+            else payload,
+            trajectory_model_calls=(
+                evidence.agent_model_calls
+                if evidence and evidence.agent_model_calls_trusted
+                else None
+            ),
+            graded_timeout=True,
+        )
+        if evidence:
+            failure = (
+                failure
+                or classify_verifier_phase(payload, evidence.verifier_stdout)
+                or classify_grader_attestation(evidence.reason)
+            )
+        return (
+            RunStatus.FAILED
+            if failure or evidence and evidence.authority == "absent"
+            else RunStatus.SUCCEEDED
+        )
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
         return RunStatus.SUCCEEDED

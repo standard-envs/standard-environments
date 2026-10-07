@@ -1454,6 +1454,7 @@ async def ingest_trial_result(
                 else None
             ),
             gateway_requests=_successful_gateway_requests(_gateway_usage),
+            graded_timeout=scored_timeout,
             trajectory_model_calls=(
                 evidence.agent_model_calls
                 if evidence.agent_model_calls_trusted
