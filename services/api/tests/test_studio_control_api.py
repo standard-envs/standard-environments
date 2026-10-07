@@ -2005,3 +2005,94 @@ async def test_terminal_load_progress_verifies_live_settings_after_alias_change(
     assert drifted.status_code == 200, drifted.text
     assert drifted.json()["state"] == "failed"
     assert "requested 128000, actual 4096" in drifted.json()["error"]
+
+
+@pytest.mark.parametrize(
+    "changed", ["public_url", "upstream_key_secret_ref", "revoked_at", "unchanged"]
+)
+async def test_load_rechecks_routing_after_running_trials_drain(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session,
+    monkeypatch,
+    changed: str,
+) -> None:
+    """An edit or remote revoke while draining prevents a stale-server load."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+    from uuid import UUID
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (200, {}),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    before = await _refresh(client, headers, endpoint_id)
+    alias = before["models"][0]["gateway_alias"]
+    fake.routes[("GET", "/v1/status")] = (
+        200,
+        {
+            **UNSLOTH_STUDIO_STATUS_IDLE,
+            "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "is_gguf": True,
+            "gguf_variant": "UD-IQ1_M",
+            "context_length": 128000,
+            "parallel_slots": 1,
+        },
+    )
+    draining, release = asyncio.Event(), asyncio.Event()
+
+    async def held_drain(*args) -> None:
+        """Let the owner change routing while trials retain the old load."""
+        draining.set()
+        await release.wait()
+
+    monkeypatch.setattr(
+        studio_control, "_endpoint_in_use", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(studio_control, "_wait_for_endpoint", held_drain)
+    accepted = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        headers=headers,
+        json={"context_length": 128000, "lanes": 1},
+    )
+    assert accepted.status_code == 202
+    await asyncio.wait_for(draining.wait(), timeout=2)
+    if changed != "unchanged":
+        value = {
+            "public_url": "https://replacement.example.com",
+            "upstream_key_secret_ref": "replaced-credential",
+            "revoked_at": datetime.now(UTC),
+        }[changed]
+        updates = {changed: value}
+        if changed == "revoked_at":
+            updates["status"] = "revoked"
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+            .values(updates)
+        )
+        await session.commit()
+    release.set()
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    sent = any(call[0] == "POST" and call[2] == "/v1/load" for call in fake.calls)
+    assert sent is (changed == "unchanged")
+    if changed == "unchanged":
+        assert job.state == "loaded", job.error
+    else:
+        assert job.state == "failed"
+        assert "endpoint routing changed before load" in job.error

@@ -361,6 +361,25 @@ async def begin_load(
         sent_secrets: tuple[str, ...] = ()
         try:
             try:
+                options.to_request(model_id, load_request_id)
+                if endpoint_in_use:
+                    await _wait_for_endpoint(sessionmaker, endpoint_id, job)
+                    async with sessionmaker() as route_session:
+                        current = (
+                            await route_session.execute(
+                                sa.select(
+                                    ModelEndpoint.public_url,
+                                    ModelEndpoint.upstream_key_secret_ref,
+                                    ModelEndpoint.revoked_at,
+                                ).where(ModelEndpoint.endpoint_id == endpoint_id)
+                            )
+                        ).one_or_none()
+                    if (
+                        current is None
+                        or tuple(current[:2]) != routing
+                        or current[2] is not None
+                    ):
+                        raise EndpointRefused("endpoint routing changed before load")
                 target = await probe_target_for_url(
                     base_url, access, secret_ref, store, resolver or Resolver()
                 )
@@ -369,11 +388,7 @@ async def begin_load(
                         f"the endpoint is unreachable ({target.value})"
                     )
                 sent_secrets = (target.api_key,) if target.api_key else ()
-                # Validate before marking sent: after the request goes out, any
-                # failure may follow a swap Studio already made (440).
-                options.to_request(model_id, load_request_id)
-                if endpoint_in_use:
-                    await _wait_for_endpoint(sessionmaker, endpoint_id, job)
+                # A transport failure may follow a swap Studio already made.
                 load_sent = True
                 await load_model(
                     resolved_transport, target, options, model_id, load_request_id

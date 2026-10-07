@@ -386,7 +386,6 @@ function EndpointRow({
               onUnload={onUnload}
               onLoadProgress={onLoadProgress}
               onSetSampling={onSetSampling}
-              onLoaded={onRefresh}
             />
           ))}
         </ul>
@@ -407,7 +406,6 @@ function ModelRow({
   onUnload,
   onLoadProgress,
   onSetSampling,
-  onLoaded,
 }: {
   model: EndpointModel;
   revoked: boolean;
@@ -420,7 +418,6 @@ function ModelRow({
   onUnload: Props["actions"]["endpoints.unload"];
   onLoadProgress: Props["actions"]["endpoints.loadProgress"];
   onSetSampling: Props["actions"]["endpoints.setSampling"];
-  onLoaded: () => void;
 }) {
   const [declared, setDeclared] = useState("");
   const canDeclare = !revoked && needsQuantization(model);
@@ -511,7 +508,8 @@ function ModelRow({
               onLoad={onLoad}
               onUnload={onUnload}
               onLoadProgress={onLoadProgress}
-              onLoaded={onLoaded}
+              // Load actions refresh cached endpoint metadata before returning.
+              onLoaded={() => {}}
             />
           </div>
         ) : null}

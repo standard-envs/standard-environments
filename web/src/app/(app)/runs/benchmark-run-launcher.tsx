@@ -439,8 +439,8 @@ function BenchmarkRunLauncherIntent({
   const settingsRekeyed = useRef(false);
 
   /** Keep selections attached to the same model when a variant changes its alias. */
-  async function refreshStudioSettings(endpointId: string) {
-    await vault.actions["endpoints.refresh"]?.(endpointId);
+  function refreshStudioSettings(endpointId: string) {
+    // Load and terminal progress actions already await the endpoint query refresh.
     const previous = endpoints.find((endpoint) => endpoint.id === endpointId);
     const current = queryClient.getQueryData<readonly ModelEndpoint[]>(queryKeys.endpoints(devUserId))
       ?.find((endpoint) => endpoint.id === endpointId);
@@ -797,8 +797,7 @@ function BenchmarkRunLauncherIntent({
             const onLoad = vault.actions["endpoints.load"];
             const onUnload = vault.actions["endpoints.unload"];
             const onLoadProgress = vault.actions["endpoints.loadProgress"];
-            const onRefresh = vault.actions["endpoints.refresh"];
-            if (!onSave || !onLoad || !onUnload || !onLoadProgress || !onRefresh) return null;
+            if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
             const found = findStudioLoadModel(endpoints, judge.judgeModel);
             if (!judge.judgeBackend || !found || targets.some((target) =>
               target.providerModelId === found.model.gatewayAlias)) return null;

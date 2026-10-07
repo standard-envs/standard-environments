@@ -700,7 +700,23 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     );
   });
 
-  it("re-checks the endpoint through endpoints.refresh when progress polling gives up (PR 409 round 3)", async () => {
+  it("keeps a verified save successful without another endpoint probe", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn().mockRejectedValue(new Error("redundant probe failed"));
+    const {load} = renderModule([
+      endpoint({serverKind: "unsloth_studio", models: [studioModel({loaded: false})]}),
+    ], {"endpoints.refresh": refresh, "endpoints.load": vi.fn().mockResolvedValue({
+      state: "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null,
+      error: null, startedAt: null,
+    })});
+    await user.click(screen.getByRole("button", {name: "Models"}));
+    await user.click(screen.getByRole("button", {name: "Save settings"}));
+    expect(load).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.queryByText("redundant probe failed")).not.toBeInTheDocument();
+  });
+
+  it("reports failed polling without a second endpoint probe", async () => {
     vi.useFakeTimers();
     const refresh = vi.fn(async () => {});
     const { load, loadProgress } = renderModule(
@@ -728,7 +744,8 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
-    expect(refresh).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getAllByText("network blip").length).toBeGreaterThan(0);
   });
 
   it("Unload only renders once the model is loaded", async () => {

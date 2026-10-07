@@ -1834,6 +1834,52 @@ describe("BenchmarkRunLauncher", () => {
     );
   }
 
+  it("submits untouched unloaded Studio settings with unknown lanes for worker auto-load", async () => {
+    const alias = "sh-1a2b3c4d-muse";
+    vi.mocked(api.fetchEndpoints).mockResolvedValue([{
+      id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
+      hasUpstreamKey: false, anthropicDialect: true, status: "connected", createdAt: "2026-09-02T10:00:00Z",
+      models: [{modelId: "muse", displayName: "MUSE", gatewayAlias: alias,
+        harborModelName: `openai/${alias}`, supportsTools: true, supportsVision: false, supportsReasoning: null,
+        contextLength: null, loaded: false, modelFormat: "gguf", quantization: "Q4_K_M",
+        declaredQuantization: null, quantizationSource: "probed", trainingContextLength: 128000,
+        parameterCount: null, sizeBytes: null, parallelSlots: null, speculativeDecoding: null,
+        serverBuild: null, judgeCertified: true, seenAt: "2026-09-02T10:00:00Z",
+        loadOptions: {nativeContextLength: 128000, contextLength: null, parallelSlots: null,
+          ggufVariant: "Q4_K_M", speculativeDecoding: null, serverBuild: null}}],
+    }]);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 500, offset: 0,
+    });
+    const agent = gatewayOnlyEntry();
+    stubAgentRoster({items: [{...agent, selfHostedModels: {
+      state: "gateway_proven", freshness: "fresh", choices: [alias], models: [{
+        providerModelId: alias, harborModelName: `openai/${alias}`, displayName: "MUSE",
+        contextLength: null, inputModalities: ["text"], outputModalities: ["text"],
+        supportedParameters: [], price: null, efforts: [], isFree: true, available: true,
+      }],
+    }}], total: 1, limit: 100, offset: 0});
+    vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
+    const load = vi.spyOn(api, "loadStudioModel");
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher();
+    await screen.findByRole("option", {name: /grok-build/});
+    await user.selectOptions(screen.getByRole("combobox", {name: "Harness"}), "grok-build");
+    await user.selectOptions(screen.getByRole("combobox", {name: "grok-build route"}),
+      "self-hosted:endpoint:1a2b3c4d-0000-4000-8000-000000000001");
+    await user.click(screen.getByRole("combobox", {name: "grok-build model"}));
+    await user.click(await screen.findByRole("option", {name: /MUSE/}));
+    expect(screen.getByLabelText("Lanes")).toHaveValue(null);
+    expect(screen.getByRole("button", {name: "Save settings"})).toBeDisabled();
+    await user.click(screen.getByRole("button", {name: "Load and run"}));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(load).not.toHaveBeenCalled();
+    expect(submit.mock.calls[0]?.[0].run.targets).toEqual([
+      {harness: "grok-build", providerModelId: alias},
+    ]);
+  });
+
   it("awaits the Studio judge settings and refuses a failed load before submission", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
@@ -1888,13 +1934,12 @@ describe("BenchmarkRunLauncher", () => {
           ggufVariant: "Q4_K_M", speculativeDecoding: null, serverBuild: null}}],
     }]);
     vi.spyOn(api, "setEndpointModelSampling").mockResolvedValue(undefined);
-    const load = vi.spyOn(api, "loadStudioModel").mockResolvedValue({state: "loaded",
-      phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null,
-      error: null});
+    const load = vi.spyOn(api, "loadStudioModel");
+    const refresh = vi.spyOn(api, "refreshEndpoint").mockRejectedValue(new Error("redundant probe failed"));
     vi.spyOn(api, "studioLoadProgress").mockResolvedValue({state: "loaded", phase: null,
       fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null});
     const updatedAlias = "sh-1a2b3c4d-muse-q8";
-    vi.spyOn(api, "refreshEndpoint").mockImplementation(async () => {
+    load.mockImplementation(async () => {
       const original = await api.fetchEndpoints();
       vi.mocked(api.fetchEndpoints).mockResolvedValue(original.map((endpoint) => ({...endpoint,
         models: endpoint.models.map((model) => ({...model, gatewayAlias: updatedAlias,
@@ -1904,7 +1949,7 @@ describe("BenchmarkRunLauncher", () => {
         id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
         credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
       }]);
-      return original[0]!;
+      return {state: "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
     const user = userEvent.setup();
@@ -1922,6 +1967,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", {name: "Retry launch"}));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit.mock.calls[0]?.[0].run.env?.REWARDKIT_JUDGE).toBe(`openai/${updatedAlias}`);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("sends the spend limit typed for a gateway launch and shows what it adds up to", async () => {

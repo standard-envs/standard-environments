@@ -659,7 +659,9 @@ The launcher and Servers page share `ModelSettingsForm`. Save settings saves
 sampling through its existing API, then applies changed or unloaded Studio
 settings through the load API and waits for verification. Run uses that same
 sequence before submitting. Failures retain entered values and prevent submission;
-a sampling-only change verifies live settings without reloading a resident model. Worker automatic loads
+a sampling-only change verifies live settings without reloading a resident model.
+The load actions already refetch endpoint metadata; completion does not require a
+second server probe or gateway registration. Worker automatic loads
 prefer saved load options over observed defaults; frozen-route admission still
 refuses a context, quantization or sampling change. Other server kinds retain
 their sampling-only form.
@@ -668,6 +670,8 @@ API loads reserve the endpoint under the worker admission transaction lock befor
 waiting for running trials. The durable reservation prevents new admissions and
 expires after the wait and load budgets if the API process dies. Progress after a
 restart reports a settings mismatch as a failed load with requested/actual values.
+After active trials drain, the load checks for a routing edit or revocation before
+resolving credentials and dispatching to Studio.
 Tracked completed loads also verify current settings; a variant rename is polled
 through the initiating job's stable model identity. Saved JSON argument arrays are
 validated and restored as tuples before adapter replay.

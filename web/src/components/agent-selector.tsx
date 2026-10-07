@@ -1986,6 +1986,8 @@ export function AgentSelector({
                         data-launch-step="studio-load"
                         className="grid min-w-0 gap-1"
                       >
+                        {/* Studio settings use awaited presubmit saves, not the sampling pending gate.
+                            Untouched unknown load fields remain eligible for worker auto-load. */}
                         {onSetModelSampling ? <ModelSettingsForm
                           key={`${found.endpointId}:${found.model.gatewayAlias}`}
                           endpointId={found.endpointId} model={found.model}
