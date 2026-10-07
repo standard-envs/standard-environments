@@ -1330,13 +1330,29 @@ def test_compaction_off_is_a_different_configuration() -> None:
     assert "compact_at" not in off[0]["model_parameters"]
 
 
+def test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration() -> (
+    None
+):
+    """The route says some agent in the job was told to compact; this agent's
+    entry carries none of its values, so it ran with its own switch off."""
+    off_in_job = _claude_run({}, _COMPACTED)
+    off = _claude_run({}, {"context_length": 128000})
+    on = _claude_run(_CLAUDE_WINDOW, _COMPACTED)
+
+    assert off_in_job is not None and off_in_job == off
+    assert on is not None and on[1] != off_in_job[1]
+    assert "compact_at" not in off_in_job[0]["model_parameters"]
+    assert _opencode_run({}, _COMPACTED) == _opencode_run(
+        {}, {"context_length": 128000}
+    )
+
+
 @pytest.mark.parametrize(
     ("own_env", "parameters"),
     [
-        # The route applied compaction and the trial shows another value, or none.
+        # The route applied compaction and the trial shows another value, or a part.
         ({**_CLAUDE_WINDOW, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "128000"}, _COMPACTED),
         ({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "148200"}, _COMPACTED),
-        ({}, _COMPACTED),
         # The route applied none and the trial shows values anyway.
         (_CLAUDE_WINDOW, {"context_length": 128000}),
         (_CLAUDE_WINDOW, None),
@@ -1402,7 +1418,6 @@ def test_a_trial_with_its_agents_compaction_kwargs_resolves() -> None:
     ("kwargs", "parameters"),
     [
         (_opencode_limits(20000), _COMPACTED),
-        ({}, _COMPACTED),
         (_opencode_limits(12800), {"context_length": 128000}),
     ],
 )

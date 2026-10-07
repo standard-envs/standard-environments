@@ -438,12 +438,18 @@ def _expected_compaction(
     agent: Mapping[str, Any],
     context_length: int | None,
 ) -> tuple[dict[str, str], dict[str, Any]] | None:
-    """The env and kwargs this agent's row sends for that context length: empty
-    when the route applied none, None when the trial's route cannot be read."""
+    """The compaction env and kwargs this agent's entry must hold: its row's setting
+    filled for that context length when the entry carries any of its names, empty when
+    it carries none (its own switch was off), None when the entry cannot be read."""
     setting = compaction_setting_for(harness) if context_length is not None else None
     if setting is None or channel is None or context_length is None:
         return {}, {}
     env = agent.get("env")
+    if not any(
+        isinstance(held, Mapping) and any(name in held for name in names)
+        for held, names in ((env, setting.env), (agent.get("kwargs"), setting.kwargs))
+    ):
+        return {}, {}
     base_url = _channel_base_url(channel, env) if isinstance(env, Mapping) else None
     requested = agent.get("model_name")
     # Ingest stores a self-hosted run under the model's own name, which is the
@@ -505,9 +511,9 @@ def _safe_options(
     harness_version: str,
     agent_credential_provider: CredentialProvider | None,
     compaction_context_length: int | None = None,
-) -> tuple[dict[str, object], dict[str, object]] | None:
-    """The admitted options and environment identity of a stored trial config, or
-    None; a context length means the route told its agents to compact against it."""
+) -> tuple[dict[str, object], dict[str, object], bool] | None:
+    """A stored trial config's admitted options, its environment identity and whether
+    its agent was told to compact against the route's context length; None if unsafe."""
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
         for name in config
@@ -549,7 +555,7 @@ def _safe_options(
         ):
             return None
     if "agent" not in config:
-        return {}, environment_identity
+        return {}, environment_identity, False
     agent = config["agent"]
     if not isinstance(agent, Mapping):
         return None
@@ -589,7 +595,12 @@ def _safe_options(
     if compaction is None:
         return None
     compaction_env, compaction_kwargs = compaction
+    # The switch is per agent: the route states it for the job, the entry for itself.
+    compacted = bool(compaction_env or compaction_kwargs)
     env = agent.get("env")
+    kwargs = agent.get("kwargs", {})
+    if not isinstance(kwargs, Mapping):
+        return None
     if env is not None and not _safe_retained_env(
         env,
         harness=harness,
@@ -600,11 +611,8 @@ def _safe_options(
         own_env=compaction_env,
     ):
         return None
-    kwargs = agent.get("kwargs", {})
-    if not isinstance(kwargs, Mapping):
-        return None
     if "kwargs" not in agent and not compaction_kwargs:
-        return {}, environment_identity
+        return {}, environment_identity, compacted
     try:
         candidate_kwargs = (
             _without_fixed_gateway_kwargs(agent_channel, agent, kwargs)
@@ -641,7 +649,7 @@ def _safe_options(
             # One GE label, not the agent's kwargs: continuation runs are one class.
             admit_continuation_kwargs(harness, continuation)
             validated[TASK_CONTINUATION_KEY] = True
-        return validated, environment_identity
+        return validated, environment_identity, compacted
     except (ImportError, ValueError):
         return None
 
@@ -834,7 +842,7 @@ def evaluation_config(
     )
     if safe_options is None:
         return None
-    options, environment_identity = safe_options
+    options, environment_identity, compacted = safe_options
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
@@ -842,6 +850,9 @@ def evaluation_config(
     # A self-hosted route's frozen reasoning is the run's effort, stated once there;
     # it leaves the frozen values first, so they stay numbers whichever effort wins.
     frozen = dict(model_parameters or {})
+    if not compacted:
+        # The route states it for the job; the record states it per agent.
+        frozen.pop("compact_at", None)
     frozen_reasoning = _text(frozen.pop(REASONING, None))
     effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {
