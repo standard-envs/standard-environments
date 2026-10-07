@@ -68,6 +68,10 @@ function parseExtraArgs(raw: string): readonly string[] {
 }
 
 /** One reported load setting as the form holds it: a list is one entry per line. */
+// Review (an empty or space-padded argument is lost on a manual reload): the field is
+// one argument per line, so it cannot hold either, and the form never sends one. Such
+// a list comes only from a load made outside this form; pressing Load here replaces
+// it with what the field shows, which the next report and the round then state.
 function reportedText(options: EndpointModel["loadOptions"], name: string): string {
   const value = options?.settings?.[name];
   if (value === undefined) return "";
