@@ -397,6 +397,81 @@ describe("gateway targets", () => {
   });
 });
 
+describe("a gateway pick past the roster's embedded page", () => {
+  const embedded = {
+    providerModelId: "acme/embedded",
+    harborModelName: "openrouter/acme/embedded",
+    displayName: "acme/embedded",
+    contextLength: 200_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available: true,
+  };
+  /** claude-code as production lists it: a subscription plus 200 of 440 gateway rows. */
+  const claudeCode = (gatewayModels: Partial<AgentRosterEntry["gatewayModels"]> = {}) =>
+    agent({
+      name: "claude-code",
+      selfHostedModels: undefined,
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: "cred-sub",
+      satisfyingCredentialSource: "byo_oauth",
+      modelCatalog: { state: "credential_derived", choices: ["claude-opus-5-5"] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [embedded.providerModelId],
+        freshness: "fresh",
+        models: [embedded],
+        providerTotal: 440,
+        truncated: true,
+        ...gatewayModels,
+      },
+    });
+  const PAST_PAGE = "mistralai/mistral-large-4-0";
+
+  it("stays a gateway route when the picker marked it one", () => {
+    expect(agentOffersGatewayModel(claudeCode(), PAST_PAGE, "litellm")).toBe(true);
+    expect(agentUsesGatewayRoute(claudeCode(), PAST_PAGE, "litellm")).toBe(true);
+    expect(agentOffersModel(claudeCode(), PAST_PAGE, "litellm")).toBe(true);
+    expect(
+      targetsUseGateway(
+        [claudeCode()],
+        [{ harness: "claude-code", providerModelId: PAST_PAGE, gateway: "litellm" }],
+      ),
+    ).toBe(true);
+  });
+
+  it("is not assumed for a pick nothing marked as gateway", () => {
+    expect(agentOffersGatewayModel(claudeCode(), PAST_PAGE)).toBe(false);
+    expect(agentUsesGatewayRoute(claudeCode(), PAST_PAGE, undefined, "cred-sub")).toBe(false);
+  });
+
+  it("is refused when the whole list is embedded and the model is not in it", () => {
+    const whole = claudeCode({ truncated: false, providerTotal: 1 });
+    expect(agentOffersGatewayModel(whole, PAST_PAGE, "litellm")).toBe(false);
+    expect(agentUsesGatewayRoute(whole, PAST_PAGE, "litellm")).toBe(false);
+  });
+
+  it("is refused when the page lists the model as unavailable or the list is down", () => {
+    const delisted = claudeCode({
+      models: [{ ...embedded, providerModelId: PAST_PAGE, available: false }],
+    });
+    expect(agentOffersGatewayModel(delisted, PAST_PAGE, "litellm")).toBe(false);
+    const down = claudeCode({ freshness: "unavailable" });
+    expect(agentOffersGatewayModel(down, PAST_PAGE, "litellm")).toBe(false);
+  });
+
+  it("never stands in for a self-hosted alias its endpoint no longer serves", () => {
+    // The alias is the self-hosted list's to offer; the OpenRouter page says nothing.
+    expect(agentOffersGatewayModel(claudeCode(), ALIAS, "litellm")).toBe(false);
+    expect(agentUsesGatewayRoute(claudeCode(), ALIAS, "litellm")).toBe(false);
+  });
+});
+
 const SELF_HOSTED_JUDGE = {
   id: "self-hosted",
   state: "live" as const,

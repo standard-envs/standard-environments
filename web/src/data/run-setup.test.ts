@@ -123,3 +123,74 @@ describe("configuredRunRequest and the compaction switch", () => {
     );
   });
 });
+
+describe("configuredRunRequest for a gateway pick past the roster's embedded page", () => {
+  /** One available catalog row, shaped as `agentRosterFromWire` builds it. */
+  const row = (id: string, harbor: string) => ({
+    providerModelId: id,
+    harborModelName: harbor,
+    displayName: id,
+    contextLength: 200_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available: true,
+  });
+  // claude-code as production lists it: a subscription plus 200 of 440 gateway rows.
+  const claudeCode: AgentRosterEntry = {
+    name: "claude-code",
+    state: "available",
+    credentialProvider: "anthropic",
+    credentialKinds: ["oauth_subscription"],
+    satisfyingCredentialId: "cred-sub",
+    satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "shared-routing",
+      acceptedProviders: ["anthropic"],
+      credentialChannel: "model_connection",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["claude-opus-5-5"],
+      freshness: "fresh",
+      models: [row("claude-opus-5-5", "anthropic/claude-opus-5-5")],
+    },
+    gatewayModels: {
+      state: "gateway_proven",
+      choices: ["acme/embedded"],
+      freshness: "fresh",
+      models: [row("acme/embedded", "openrouter/acme/embedded")],
+      providerTotal: 440,
+      truncated: true,
+    },
+  };
+  // What the picker builds for a search row on this card: gateway, no credential.
+  const picked: RunTargetSelection = {
+    harness: "claude-code",
+    providerModelId: "mistralai/mistral-large-4-0",
+    gateway: "litellm",
+    modelFreshness: "fresh",
+  };
+
+  it("launches it through the gateway, never as a native run", () => {
+    const sent = configuredRunRequest({
+      roster: [claudeCode],
+      selectedTargets: [picked],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+    });
+
+    expect(sent).toMatchObject({ gateway: "litellm", selection: [picked] });
+    expect(sent).not.toHaveProperty("model");
+  });
+});
