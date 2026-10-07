@@ -686,8 +686,10 @@ function AddCredentialForm({
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
-        Stored behind a reference and injected into runs as environment
-        variables. It is never shown again — not to you, not to an admin.
+        {selected?.delivery === "compute"
+          ? "Stored behind a reference and used to start a run's machines on your own account. "
+          : "Stored behind a reference and injected into runs as environment variables. "}
+        It is never shown again — not to you, not to an admin.
       </p>
 
       <div className="mt-2.5 flex items-center gap-2">

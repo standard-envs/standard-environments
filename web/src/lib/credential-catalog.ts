@@ -177,6 +177,8 @@ export interface ProviderOption {
   readonly label: string;
   /** The kinds the server says satisfy some harness, in a stable order. */
   readonly kinds: readonly CredentialKind[];
+  /** The server's delivery for this path; `compute` starts machines, never a run's env. */
+  readonly delivery?: string;
 }
 
 /** Apply deployment narrowing to the server-authored credential options. */

@@ -281,6 +281,10 @@ describe("adding a credential", () => {
     expect(
       screen.getByText("Access token (hf_…) that can start Jobs", { exact: false }),
     ).toBeVisible();
+    expect(
+      screen.getByText(/used to start a run's machines on your own account/),
+    ).toBeVisible();
+    expect(screen.queryByText(/injected into runs/)).toBeNull();
   });
 
   it("refuses a short secret before it travels, naming the scrubber", async () => {
