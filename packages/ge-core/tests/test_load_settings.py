@@ -15,6 +15,7 @@ from ge_core.models.load_settings import (
     MAX_ARGUMENT_CHARACTERS,
     LoadSetting,
     configuration_settings,
+    describe_load_setting,
     load_request_fields,
     published_load_settings,
     reported_load_settings,
@@ -86,6 +87,15 @@ def test_the_published_form_names_arguments_by_fingerprint_never_by_text() -> No
     assert published_load_settings(None) == {}
     # Publishing what is already published changes nothing.
     assert published_load_settings(published) == published
+
+
+def test_a_message_names_an_argument_list_by_its_fingerprint() -> None:
+    """A refusal is stored where anyone who sees the run reads it."""
+    arguments = ("--api-key", "SECRET")
+    fingerprint = published_load_settings({"llama_extra_args": arguments})
+    assert describe_load_setting(arguments) == fingerprint["llama_extra_args"]
+    assert describe_load_setting("q8_0") == "q8_0"
+    assert describe_load_setting(None) == describe_load_setting(()) == "none"
 
 
 def test_a_request_without_arguments_says_so() -> None:

@@ -130,11 +130,20 @@ def load_request_fields(
     return fields
 
 
-def describe_load_setting(value: str | tuple[str, ...] | None) -> str:
-    """One setting's value in words: an argument list as typed, an unset one as none."""
+def _fingerprint(arguments: Sequence[str]) -> str:
+    """An argument list as `sha256:` and twelve hex digits, equal for equal lists."""
+    # A guessed list can be checked against this unkeyed digest; a strong secret is
+    # not guessable, and a keyed digest needs a secret the app does not hold.
+    digest = hashlib.sha256(json.dumps(list(arguments)).encode()).hexdigest()
+    return f"sha256:{digest[:12]}"
+
+
+def describe_load_setting(value: str | Sequence[str] | None) -> str:
+    """One setting's value for a message stored where anyone who sees the run reads
+    it: text as it is, an argument list as its fingerprint, an unset one as none."""
     if not value:
         return "none"
-    return value if isinstance(value, str) else " ".join(value)
+    return value if isinstance(value, str) else _fingerprint(value)
 
 
 def published_load_settings(
@@ -147,11 +156,7 @@ def published_load_settings(
         value = (values or {}).get(setting.name)
         if not value:
             continue
-        if isinstance(value, str):
-            published[setting.name] = value
-        else:
-            digest = hashlib.sha256(json.dumps(list(value)).encode()).hexdigest()
-            published[setting.name] = f"sha256:{digest[:12]}"
+        published[setting.name] = describe_load_setting(value)
     return published
 
 

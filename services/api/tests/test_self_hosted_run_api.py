@@ -35,6 +35,7 @@ from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     installed_source_sha256,
 )
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import self_hosted_canonical_model
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
@@ -646,7 +647,11 @@ async def test_a_retry_admits_a_speed_only_change_and_refuses_a_changed_kv_cache
     )
     refused = await client.post(f"/jobs/{changed.job_id}/retry-agent", headers=headers)
     assert refused.status_code == 409, refused.text
-    assert "Extra arguments changed from --top-k 1 to none" in refused.text
+    # The same text is stored on a queued run anyone may read, so it names the
+    # arguments by fingerprint.
+    was = published_load_settings(_LAST_LOAD)["llama_extra_args"]
+    assert f"Extra arguments changed from {was} to none" in refused.text
+    assert "--top-k" not in refused.text
 
 
 async def test_a_run_frozen_with_no_load_setting_refuses_a_retry_once_the_model_has_one(

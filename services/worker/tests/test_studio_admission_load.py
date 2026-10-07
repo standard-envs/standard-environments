@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -23,6 +24,7 @@ from ge_api.db.tables.endpoints import ModelEndpoint
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
+from ge_core.models.load_settings import published_load_settings
 from ge_core.models.self_hosted import EndpointStatus
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import _studio_load_outcome, studio_admission_for_tick
@@ -1183,6 +1185,12 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
     )
 
 
+_SECRET_ARGUMENTS = ("--api-key", "sk-SECRET-VALUE")
+_SECRET_FINGERPRINT = published_load_settings({"llama_extra_args": _SECRET_ARGUMENTS})[
+    "llama_extra_args"
+]
+
+
 @pytest.mark.parametrize(
     ("frozen", "refusal"),
     [
@@ -1190,12 +1198,18 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
             {"cache_type_kv": "q8_0"},
             "KV cache type changed from q8_0 to q4_0; submit a new run",
         ),
+        # The refusal is stored on the run, which anyone who sees the run reads.
+        (
+            {"cache_type_kv": "q4_0", "llama_extra_args": _SECRET_ARGUMENTS},
+            f"Extra arguments changed from {_SECRET_FINGERPRINT} to none; "
+            "submit a new run",
+        ),
         # Speculative decoding changes speed only, so the run is admitted.
         ({"cache_type_kv": "q4_0", "speculative_type": "off"}, None),
     ],
 )
 async def test_admission_refuses_a_route_whose_round_defining_load_setting_changed(
-    session, users, frozen: dict[str, str], refusal: str | None
+    session, users, frozen: dict[str, Any], refusal: str | None
 ) -> None:
     """The worker reads the route's load settings itself, apart from the API's retry
     path: a changed KV cache type fails the job and a changed speed mode does not."""
@@ -1236,6 +1250,7 @@ async def test_admission_refuses_a_route_whose_round_defining_load_setting_chang
             f"self-hosted model {alias}: {refusal}",
             False,
         )
+        assert "sk-SECRET-VALUE" not in second.load_failures[job_id][0]
 
 
 async def test_an_unusable_live_report_keeps_the_models_stored_settings(
