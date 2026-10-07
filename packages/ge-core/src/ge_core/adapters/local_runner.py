@@ -856,6 +856,8 @@ class LocalHarborRunner:
                     "a platform gateway run cannot also carry an agent credential"
                 )
             channel, gateway_model = self._gateway_delivery(spec)
+            # Compaction seam: `fill_compaction` fills the agents' templates here from
+            # `spec.gateway_runtime.context_length` once the templates' home is decided.
             platform_env = spec.gateway_runtime.as_env()
             # An agent-less config (the batch regrade) gets no agent channel.
             agent_platform_env = (
