@@ -14,6 +14,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
+from ge_core.harbor.reward_errors import (
+    InvalidRewardErrors,
+    normalize_reward_error_kind,
+    parse_reward_errors,
+)
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.task_tree import TaskPath
 
@@ -157,14 +162,14 @@ def graded_agent_timeout(
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
 ) -> bool:
-    """A typed agent timeout is non-fatal only after completed, error-free grading."""
+    """A typed agent timeout is non-fatal only after completed, successful grading."""
     finished_at = trial_result.get("finished_at")
     if isinstance(finished_at, str):
         try:
             finished_at = datetime.fromisoformat(finished_at)
         except ValueError:
             return False
-    if not isinstance(finished_at, datetime) or reward_errors:
+    if not isinstance(finished_at, datetime):
         return False
     records = [trial_result]
     steps = trial_result.get("step_results", [])
@@ -189,15 +194,31 @@ def graded_agent_timeout(
         return False
     verifier = trial_result.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
-    return (
-        isinstance(rewards, Mapping)
-        and PREFERRED_REWARD_DIMENSION in rewards
-        and all(
+    if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
+        return False
+    try:
+        finite_rewards = all(
             not isinstance(value, bool)
             and isinstance(value, (int, float))
             and math.isfinite(value)
             for value in rewards.values()
         )
+    except OverflowError:
+        return False
+    if not finite_rewards:
+        return False
+    if reward_errors is None:
+        return True
+    if not isinstance(reward_errors, Mapping):
+        return False
+    try:
+        errors = parse_reward_errors(dict(reward_errors))
+    except InvalidRewardErrors:
+        return False
+    return all(
+        normalize_reward_error_kind(outcome.get("kind")) == "aggregate"
+        and dimension in rewards
+        for dimension, outcome in errors.items()
     )
 
 

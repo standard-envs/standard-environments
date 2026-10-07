@@ -389,6 +389,9 @@ async def _backfill_graded_timeouts(
             )
             if complete is None:
                 continue
+            # Job.n_* stays Harbor JobStats verbatim (D11), including its timeout
+            # exception history. Effective grade completion comes from trials;
+            # rewriting these counters would disagree with live ingest/replay.
             submission.status = RunStatus.SUCCEEDED
             submission.terminal_status = RunStatus.SUCCEEDED
             submission.failure_stage = None

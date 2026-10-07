@@ -2994,10 +2994,30 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
 
 @pytest.mark.parametrize("sidecar", [False, True])
 @pytest.mark.parametrize("typed_calls", [False, True])
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.parametrize("timeout_location", ["root", "step"])
+@pytest.mark.parametrize(
+    "authority, reason",
+    [
+        ("legacy_unverified", None),
+        ("absent", "trial_cancelled"),
+        ("invalid", "artifact_hmac_mismatch"),
+        ("invalid", "verifier_isolation_unproven"),
+    ],
+)
 def test_analysis_selection_excludes_no_call_graded_timeout(
-    tmp_path: Path, sidecar: bool, typed_calls: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sidecar: bool,
+    typed_calls: bool,
+    protected: bool,
+    timeout_location: str,
+    authority: str,
+    reason: str | None,
 ) -> None:
-    """An invalid newer timeout cannot displace a valid older analyzer attempt."""
+    """A newer timeout needs model calls and the selection path's grade authority."""
+    from dataclasses import replace
+
     catalog, jobs, _, ref = _publication_evidence(tmp_path)
     if not sidecar:
         (jobs / ref / "task-a__trial/analysis.json").unlink()
@@ -3022,6 +3042,14 @@ def test_analysis_selection_excludes_no_call_graded_timeout(
         "n_cache_tokens": 0,
         "n_output_tokens": 0,
     }
+    if timeout_location == "step":
+        result["step_results"] = [
+            {
+                "exception_info": result.pop("exception_info"),
+                "agent_result": result.pop("agent_result"),
+                "agent_execution": result.pop("agent_execution"),
+            }
+        ]
     result_path.write_text(json.dumps(result))
     if typed_calls:
         trajectory = result_path.parent / "agent/trajectory.json"
@@ -3031,8 +3059,35 @@ def test_analysis_selection_excludes_no_call_graded_timeout(
         )
     aggregate["results"].append(report)
     aggregate_path.write_text(json.dumps(aggregate))
+    read_trials = cli_run_artifacts._read_trial_results
 
-    inventory = _publication_inventory(catalog, jobs)
+    def with_timeout_authority(*args, **kwargs):
+        """Supply platform-owned authority only for the newer timeout candidate."""
+        batch = read_trials(*args, **kwargs)
+        return replace(
+            batch,
+            candidates=[
+                replace(
+                    candidate,
+                    evidence=replace(
+                        candidate.evidence, authority=authority, reason=reason
+                    ),
+                )
+                if candidate.result.get("trial_name") == "analysis-newer-timeout"
+                else candidate
+                for candidate in batch.candidates
+            ],
+        )
+
+    monkeypatch.setattr(
+        cli_run_artifacts, "_read_trial_results", with_timeout_authority
+    )
+
+    inventory = (
+        _publication_inventory(catalog, jobs)
+        if protected
+        else inventory_cli_runs(catalog, jobs)
+    )
 
     assert not inventory.issues
     retained = next(
@@ -3040,8 +3095,13 @@ def test_analysis_selection_excludes_no_call_graded_timeout(
         for trial in inventory.datasets[0].trials
         if trial.trial_name == "task-a__trial"
     )
+    selected_timeout = typed_calls and (
+        authority == "legacy_unverified"
+        or reason == "verifier_isolation_unproven"
+        and not protected
+    )
     assert retained.analysis.source_trial_dir.name == (
-        "analysis-newer-timeout" if typed_calls else "analysis-0"
+        "analysis-newer-timeout" if selected_timeout else "analysis-0"
     )
 
 

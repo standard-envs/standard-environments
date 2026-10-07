@@ -352,7 +352,7 @@ nonerrored, and finitely graded; exact retained analyzer evidence must include
 supported outcomes for both `reward_hacking` and `task_specification`.
 
 A completed `AgentTimeoutError` trial remains eligible when Harbor produced finite,
-error-free rewards. This applies to real-agent and paired analyzer imports,
+successful grades, including aggregate errors superseded by the exact scored dimension. This applies to real-agent and paired analyzer imports,
 including protected evidence. The importer retains the earned score and raw timeout
 record while clearing the effective error. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks.
@@ -361,7 +361,10 @@ job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and
 cancelled trial counters during both real-agent and analyzer replay.
 Analyzer selection excludes failed-attempt timeouts before choosing the newest
-candidate, retaining an older valid analyzer when the newest timeout made no calls.
+candidate, retaining an older valid analyzer when the newest timeout made no calls
+or its authority is refused. Protected publication repairs apply their strict
+completed-grade evidence validator before selecting a timeout analyzer; ordinary
+imports retain the existing isolation-unproven compatibility policy.
 
 The explicit legacy `--evidence-policy numeric-grading-v1` option retains a
 complete original and creates a deterministic numeric derivative for indexed

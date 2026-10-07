@@ -455,6 +455,10 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
     assert trial.exception_type == ("AgentTimeoutError" if dry_run else None)
     assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
     assert submission.cancel_requested_at == finished
+    stats = await session.get(Job, job_id)
+    assert stats.n_total_trials == 1
+    assert stats.n_errored_trials == 1
+    assert stats.n_completed_trials == 0
     assert (
         trial.harbor_payload["exception_info"]["exception_type"] == "AgentTimeoutError"
     )

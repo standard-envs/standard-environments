@@ -120,8 +120,10 @@ existing handling. The transcript and run list use the effective exception
 column; operators can still inspect the raw Harbor timeout record.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
 clear a timeout; attested evidence and existing legacy compatibility retain their
-policy. Completion also requires a parseable finished timestamp and the primary
-`reward` dimension. A stepped timeout checks usage across every completed step, so all-zero
+policy. Completion also requires a parseable finished timestamp and finite primary
+`reward` grading. Valid aggregate errors superseded by a score for the exact same
+dimension are neutral, matching ingestion; other or malformed reward errors refuse
+completion, and oversized numeric values refuse admission without aborting inventory. A stepped timeout checks usage across every completed step, so all-zero
 steps remain failed attempts while a model call in any step prevents that verdict.
 
 `attempt-outcome-backfill --include-graded-timeouts --job-id <uuid> --dry-run`

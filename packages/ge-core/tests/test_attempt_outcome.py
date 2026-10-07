@@ -487,7 +487,9 @@ def test_graded_timeout_requires_finished_error_free_grading(score):
     assert not graded_agent_timeout(payload)
 
 
-@pytest.mark.parametrize("value", [True, None, "0", float("nan"), float("inf")])
+@pytest.mark.parametrize(
+    "value", [True, None, "0", float("nan"), float("inf"), 10**1000]
+)
 def test_malformed_reward_cannot_clear_agent_timeout(value):
     """Malformed rewards cannot establish successful grading."""
     from ge_core.harbor.attempt_outcome import graded_agent_timeout
@@ -499,6 +501,73 @@ def test_malformed_reward_cannot_clear_agent_timeout(value):
             "verifier_result": {"rewards": {"reward": value}},
         }
     )
+
+
+@pytest.mark.parametrize("score", [0.0, 0.5])
+def test_timeout_accepts_a_superseded_aggregate_reward_error(score):
+    """A scored dimension supersedes its valid aggregate error and keeps its grade."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": score}},
+    }
+    errors = {
+        "reward": {
+            "status": "errored",
+            "kind": "aggregate",
+            "error": "aggregate unavailable before final grade",
+            "attempts": 0,
+        }
+    }
+    assert graded_agent_timeout(payload, reward_errors=errors)
+    assert payload["verifier_result"]["rewards"]["reward"] == score
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        {"other": {"status": "errored", "kind": "aggregate", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "verifier", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "llm", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "unknown", "error": "failed"}},
+        {"reward": {"status": "scored", "kind": "aggregate", "error": "failed"}},
+        {"reward": {"status": "errored", "kind": "aggregate", "error": ""}},
+        {
+            "reward": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "failed",
+                "attempts": -1,
+            }
+        },
+        {
+            "reward": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "failed",
+                "attempts": True,
+            }
+        },
+        {"reward": []},
+        [],
+        {
+            "reward": {"status": "errored", "kind": "aggregate", "error": "failed"},
+            "criterion": {"status": "errored", "kind": "llm", "error": "failed"},
+        },
+    ],
+)
+def test_timeout_preserves_unsuperseded_or_malformed_reward_errors(errors):
+    """Only well-formed aggregate errors for an exact scored dimension are neutral."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)
 
 
 @pytest.mark.parametrize(

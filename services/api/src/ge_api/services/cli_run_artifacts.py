@@ -25,6 +25,7 @@ from ge_api.services.dataset_catalog import (
     parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
     classify_agent_phase,
@@ -852,6 +853,8 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> tuple[datetime, bool] |
 
 def _newest_non_errored_candidate(
     candidates: tuple[tuple[str, str, _TrialCandidate], ...],
+    *,
+    existing_publication_evidence: bool = False,
 ) -> tuple[str, str, _TrialCandidate]:
     """Select the newest usable analyzer, retaining failed-attempt timeout guards."""
     viable: list[tuple[datetime | None, bool | None, str, str, _TrialCandidate]] = []
@@ -865,10 +868,16 @@ def _newest_non_errored_candidate(
         )
         if candidate.result.get("exception_info") and not scored_timeout:
             continue
-        if scored_timeout and _completed_grade_attempt_failure(
-            candidate, graded_timeout=True
-        ):
-            continue
+        if scored_timeout:
+            if not timeout_grade_evidence(
+                candidate.evidence.authority, candidate.evidence.reason
+            ) or _completed_grade_attempt_failure(candidate, graded_timeout=True):
+                continue
+            if existing_publication_evidence:
+                try:
+                    _validate_completed_grade(candidate)
+                except ValueError:
+                    continue
         completion = _analysis_finished_at(candidate)
         finished_at, was_aware = completion if completion is not None else (None, None)
         viable.append((finished_at, was_aware, core, trial_name, candidate))
@@ -899,7 +908,9 @@ def _newest_non_errored_attempt(
     attempts: tuple[tuple[dict[str, Any], bytes], ...],
     *,
     source_trial_name: str,
+    existing_publication_evidence: bool = False,
 ) -> tuple[dict[str, Any], bytes, str, str, _TrialCandidate]:
+    """Pair the newest eligible analyzer with its exact aggregate report."""
     reports_by_core: dict[str, tuple[dict[str, Any], bytes]] = {}
     candidates: list[tuple[str, str, _TrialCandidate]] = []
     for report, raw in attempts:
@@ -912,7 +923,9 @@ def _newest_non_errored_attempt(
         candidates.extend(
             (core, trial_name, candidate) for trial_name, candidate in matches
         )
-    core, trial_name, candidate = _newest_non_errored_candidate(tuple(candidates))
+    core, trial_name, candidate = _newest_non_errored_candidate(
+        tuple(candidates), existing_publication_evidence=existing_publication_evidence
+    )
     report, raw = reports_by_core[core]
     return report, raw, core, trial_name, candidate
 
@@ -922,7 +935,9 @@ def _analysis_for_trial(
     *,
     source_directory: Path,
     source_trial_name: str,
+    existing_publication_evidence: bool = False,
 ) -> CliAnalysisArtifact:
+    """Resolve the selected analyzer under the inventory's evidence requirements."""
     matching_indexes = [
         index for index in indexes if source_trial_name in index.reports
     ]
@@ -954,12 +969,16 @@ def _analysis_for_trial(
             tuple(
                 (report_core, trial_name, candidate)
                 for trial_name, candidate in matches
-            )
+            ),
+            existing_publication_evidence=existing_publication_evidence,
         )
     else:
         report, report_raw, _, analysis_trial_name, candidate = (
             _newest_non_errored_attempt(
-                index, attempts, source_trial_name=source_trial_name
+                index,
+                attempts,
+                source_trial_name=source_trial_name,
+                existing_publication_evidence=existing_publication_evidence,
             )
         )
     if not isinstance(candidate.result, dict):
@@ -1027,7 +1046,9 @@ def _inventory_dataset(
     *,
     selected_run_id: str | None,
     publication_dataset_id: UUID | None,
+    existing_publication_evidence: bool = False,
 ) -> tuple[DatasetRunInventory | None, list[InventoryIssue]]:
+    """Pair source trials and analyzers using the requested publication policy."""
     dataset_id = entry.definition.catalog_dataset_id
     issues: list[InventoryIssue] = []
     try:
@@ -1153,6 +1174,7 @@ def _inventory_dataset(
                 analysis_indexes,
                 source_directory=source_directory,
                 source_trial_name=trial_name,
+                existing_publication_evidence=existing_publication_evidence,
             )
         except _AnalysisAmbiguousError as exc:
             issues.append(
@@ -1403,6 +1425,7 @@ def inventory_cli_runs(
                 entry,
                 selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
+                existing_publication_evidence=existing_publication_evidence,
             )
             if existing_publication_evidence and dataset is not None:
                 dataset = replace(dataset, existing_publication_evidence=True)

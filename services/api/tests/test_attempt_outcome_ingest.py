@@ -1308,8 +1308,9 @@ async def test_a_failed_re_ingest_clears_prior_scored_rewards_with_no_new_map(
 
 @pytest.mark.parametrize("score", [0.0, 0.5])
 @pytest.mark.parametrize("split_batch", [False, True])
+@pytest.mark.parametrize("superseded_aggregate_error", [False, True])
 async def test_graded_agent_timeout_has_no_effective_error(
-    session, users, score, split_batch
+    session, users, score, split_batch, superseded_aggregate_error
 ):
     """An agent time limit preserves the earned grade without an error status."""
     from ge_api.services.results import _TrialEvidence
@@ -1324,6 +1325,17 @@ async def test_graded_agent_timeout_has_no_effective_error(
     evidence = _TrialEvidence(
         authority="batch_attested" if split_batch else "host_attested",
         agent_record={"exception_info": timeout} if split_batch else None,
+        reward_errors=(
+            {
+                "reward": {
+                    "status": "errored",
+                    "error": "superseded",
+                    "kind": "aggregate",
+                }
+            }
+            if superseded_aggregate_error
+            else None
+        ),
     )
     await ingest_trial_result(
         session, result, submitted_by="dev-admin", _evidence=evidence
