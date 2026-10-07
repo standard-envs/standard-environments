@@ -477,6 +477,7 @@ def test_a_score_map_without_a_judge_is_programmatic_and_keeps_its_note(
 def test_a_score_map_of_another_shape_is_refused(
     tmp_path: Path, document: dict
 ) -> None:
+    """A total, score or name ingest could not store is refused as invalid details."""
     verifier = _trial(tmp_path, "grading_details.json", document)
 
     with pytest.raises(InvalidVerifierDetails):

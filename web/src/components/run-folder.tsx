@@ -34,11 +34,53 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Valid JSON text indented by two spaces: strings are decoded as `JSON.stringify`
+ * shows them, and every other token (a number too large for a JS number) is kept as written. */
+function indentJson(text: string): string {
+  const out: string[] = [];
+  let depth = 0;
+  const line = () => `\n${"  ".repeat(depth)}`;
+  const skipSpace = (from: number) => {
+    let at = from;
+    while (/\s/.test(text[at] ?? "")) at += 1;
+    return at;
+  };
+  for (let at = skipSpace(0); at < text.length; at = skipSpace(at + 1)) {
+    const char = text[at];
+    if (char === '"') {
+      let end = at + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      out.push(JSON.stringify(JSON.parse(text.slice(at, end + 1))));
+      at = end;
+    } else if (char === "{" || char === "[") {
+      const next = skipSpace(at + 1);
+      if (text[next] === "}" || text[next] === "]") {
+        out.push(char, text[next]);
+        at = next;
+      } else {
+        depth += 1;
+        out.push(char, line());
+      }
+    } else if (char === "}" || char === "]") {
+      depth -= 1;
+      out.push(line(), char);
+    } else if (char === ",") {
+      out.push(char, line());
+    } else if (char === ":") {
+      out.push(": ");
+    } else {
+      out.push(char);
+    }
+  }
+  return out.join("");
+}
+
 /** JSON reads better indented; anything that does not parse stays as written. */
 export function readable(text: string, mediaType: string, truncated: boolean): string {
   if (truncated || mediaType !== "application/json") return text;
   try {
-    return JSON.stringify(JSON.parse(text), null, 2);
+    JSON.parse(text);
+    return indentJson(text);
   } catch {
     return text;
   }

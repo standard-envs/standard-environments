@@ -95,6 +95,26 @@ it("indents whole JSON and leaves a truncated tail as written", () => {
   expect(readable("{not json", "application/json", false)).toBe("{not json");
 });
 
+it("indents JSON without changing a number it cannot hold", () => {
+  // A nanosecond timestamp is past 2^53: parsing it as a number shows another value.
+  const text = '{"at":1759865432123456789,"n":9007199254740993,"f":1.0,"e":[],"o":{},"s":"a\\u00e9 {,:}"}';
+  expect(readable(text, "application/json", false)).toBe(
+    [
+      "{",
+      '  "at": 1759865432123456789,',
+      '  "n": 9007199254740993,',
+      '  "f": 1.0,',
+      '  "e": [],',
+      '  "o": {},',
+      '  "s": "aé {,:}"',
+      "}",
+    ].join("\n"),
+  );
+  expect(readable("[1, [2, 3]]", "application/json", false)).toBe(
+    "[\n  1,\n  [\n    2,\n    3\n  ]\n]",
+  );
+});
+
 it("fetches one directory at a time, only when it is expanded", async () => {
   const user = userEvent.setup();
   const fetchSpy = renderFolder(folder);
