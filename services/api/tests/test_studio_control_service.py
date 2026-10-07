@@ -151,6 +151,8 @@ async def test_load_reservation_never_waits_on_endpoint_or_target(monkeypatch) -
 
     session = AsyncMock()
     session.scalar.return_value = None
+    # The saved-settings budget counts no saved rows on this owner yet.
+    session.execute.return_value = MagicMock(one=MagicMock(return_value=(0, 0)))
     endpoint = MagicMock(
         endpoint_id=uuid4(), revoked_at=None, server_kind=ServerKind.UNSLOTH_STUDIO
     )

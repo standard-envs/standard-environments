@@ -1754,8 +1754,12 @@ async def test_saved_settings_are_verified_without_a_local_load_job(
     server = _StudioServer(model.model_id, alias, parallel_slots=1)
     server.active_model = model.model_id
     server.context_length = 128000
-    # Studio reports the KV cache type it runs, which drifts from the saved q8_0.
-    server.loaded_with = {"cache_type_kv": "f16" if drift == "cache" else "q8_0"}
+    if drift != "legacy":
+        # Studio reports the KV cache type it runs, which drifts from the saved q8_0;
+        # the entry route froze the saved type, as a launch after the save does.
+        server.loaded_with = {"cache_type_kv": "f16" if drift == "cache" else "q8_0"}
+        if not judge:
+            job.gateway_route.model_load_cache_type_kv = "q8_0"
     admission = await _tick(
         session,
         sessionmaker=await _session_bound_sessionmaker(session),

@@ -2048,7 +2048,9 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
     assert progress.json()["state"] == "failed"
     assert "requested 128000, actual 4096" in progress.json()["error"]
     status = routes[("GET", "/v1/status")][1]
+    # Studio now serves the saved request, the KV cache type included.
     status["context_length"] = 128000
+    status["cache_type_kv"] = "q8_0"
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
         headers=headers,
