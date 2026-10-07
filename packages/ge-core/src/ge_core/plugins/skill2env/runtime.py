@@ -22,6 +22,8 @@ from ge_core.plugins.skill2env.contracts import (
     MAX_AUTH_BYTES,
     MAX_CANDIDATE_BYTES,
     MAX_CANDIDATE_FILES,
+    MAX_SOURCE_BYTES,
+    MAX_SOURCE_FILES,
     MAX_VARIANTS,
     PROGRESS_STATUSES,
     VALIDATION_CPUS,
@@ -36,8 +38,8 @@ from ge_core.plugins.skill2env.gcp_runner import (
     object_name,
 )
 
-MAX_HANDOFF_FILES = MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1
-MAX_HANDOFF_BYTES = MAX_VARIANTS * MAX_CANDIDATE_BYTES + 64 * 1024
+MAX_HANDOFF_FILES = MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + MAX_SOURCE_FILES + 2
+MAX_HANDOFF_BYTES = MAX_VARIANTS * MAX_CANDIDATE_BYTES + MAX_SOURCE_BYTES + 64 * 1024
 
 # Allow 8 KiB per entry for PAX metadata, headers and padding, plus 1% for gzip.
 MAX_CANDIDATE_ARCHIVE_BYTES = (

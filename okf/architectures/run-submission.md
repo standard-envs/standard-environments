@@ -1110,7 +1110,8 @@ CLI imports may retain private originals in a separately configured protected ev
 The import records that store's scope beside its private snapshot digest; the content sweep visits it and preserves live or shared roots.
 
 - **Shared CAS (`<project>-cas`):** every hash-named file. That covers task bundles,
-  phase trees, the runner wheels a Batch job ships (`_code_env` through
+  phase trees, Skill2Env pinned project snapshots and their private receipt references,
+  the runner wheels a Batch job ships (`_code_env` through
   `clients.tree_cas`, since U9 in #620), and the run folders local lanes ship
   (`run_outputs.ship_run_folder`, into the app's storage). New code writes these through the CAS client,
   never through `batch_cas`.

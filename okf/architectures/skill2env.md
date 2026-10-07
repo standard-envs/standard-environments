@@ -57,29 +57,99 @@ An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation.
 
-## Inputs and the project-commit gap
+## Inputs and pinned projects
 
 The GE form currently takes a skill, a saved Codex login, and generation options.
 A skill can be one Markdown file or a folder with supporting files. A GitHub
 skill is frozen at a commit. That commit identifies the **skill's source**, not
 the project the solver will work on.
 
-**The GE form does not currently accept a target project repository and commit.**
-Its planner recommends starting material, including real public repositories;
-the creator obtains and bundles that material. A user cannot currently require
-the app to use their own codebase at a selected commit.
+The optional **Use a project at a commit** section accepts a public GitHub
+repository URL, full target SHA, optional full comparison SHA, and assignment.
+These fields live in `GenerationOptions`, the generation's existing JSONB options,
+and the frozen `GenerationInput` inside its ordinary job submission. No migration
+or new runner image setting is required. Older option dictionaries normalize
+through the current model before idempotency comparison, so existing retries
+remain valid. A different project, SHA or assignment cannot reuse a request key.
 
-The separate local Skill2Env plugin accepts `--project <checkout>` and
-`--revision <commit>`. Its preparation helper resolves the commit SHA, snapshots
-tracked files with `git archive`, records an archive hash, and excludes working
-tree edits. The host agent then authors the task from that frozen project. Adding
-this project input to the GE form and generation request remains work to do.
+For example, choose `https://github.com/theskumar/python-dotenv`, target
+`2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6` and comparison
+`751f8c148222e58aa173c83c4e5e6cfccb2cc124`, then assign a review of that actual
+diff with file/line evidence and reproductions. The
+[package walkthrough](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#use-a-real-project)
+gives the form inputs, generated Dockerfiles and first-trial steps.
+
+Both Docker and GCP authoring call the same engine. Before native inference,
+trusted Git acquisition fetches the exact objects through generation egress
+into a 128 MiB/20,000-inode container tmpfs,
+without mounting the model login or running repository setup. Planning and every
+creator attempt receive independent copies of the snapshot and the same
+assignment. The creator cannot replace the supplied checkout with invented
+starting material. A source failure stops conversion before planning.
+
+The candidate keeps the initial checkout under `environment/project`, including
+Git objects, public tests and license files. Its world Dockerfile copies that
+tree to `/workspace/project`; the separate grader owns private answers and checks.
+Regular-file CAS transport uses `core.symlinks=false`: link blobs remain files,
+and the world Dockerfile persists `core.symlinks=true` before restoring links
+inside its container. The engine checks
+source bytes, executable modes and original objects/refs before retention.
+Git configuration, hooks and attributes are bound too; only `.git/index`,
+`.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` are mutable bookkeeping.
+
+The creation receipt records the requested repository, both commits, assignment,
+checkout representation and original snapshot's shared-CAS digest. Conversion
+history shows the selected target; `project-input.json` accompanies the retained
+task. Hash-named inputs stay in the shared CAS on hosted runs. Creation remains
+private without solver or quality scores. For every creation the validation
+phase builds the world through the ordinary source builder, then runs an
+offline, credential-free probe through the image’s `/bin/sh` without host mounts.
+The identity probe runs for tasks with or without a project. For supplied projects,
+Git enumeration must succeed before link checks. Its Git checks require the
+selected HEAD, unchanged tracked source/modes, an index matching the target and
+reachable objects from both supplied commits within the acquired shallow history,
+and an available comparison diff when supplied. Connectivity verifies object presence,
+not blob integrity. Link-bearing targets must keep effective symlink support for later
+solver checkouts; unset true defaults remain valid. Untracked installation outputs are
+allowed. These checks use the authored image’s tools, which can forge their output.
+Host snapshot binding includes Git configuration, hooks and attributes; an authored
+Dockerfile can change those inside the image. These checks provide runtime
+compatibility evidence, not hostile-image attestation or sharing approval; sharing still requires the separate security review.
+Harbor's configured execution override is preserved. With no override, the host
+uses the built image's safe user/group setting; unusual image names normalize to
+numeric IDs only after confirming unchanged UID, GID and supplementary groups.
+Framed probe and image-inspect values tolerate Docker and container warnings;
+those diagnostics remain in the build journal. This covers inherited and ARG-selected
+defaults without a Dockerfile parser. The grader
+still builds at ordinary trial time. The receipt roots the build journal and
+original snapshot for referenced-only sync and purge. Every generation keeps its
+receipt and build journal, including intermediate revalidations after the current
+receipt changes; non-project receipts use `world_identity` rather than `project_world`.
+Collection excludes the live checkout and any recursive ancestor such as `/workspace`.
+
+This initial project path supports public GitHub only. Acquired snapshots,
+including Git objects and directories, must fit 64 MiB and 5,000 entries before
+planning starts. The remaining half of the 128 MiB/10,000-entry task budget is
+available for authored recipes, tests, solution and metadata. An admitted project
+does not guarantee conversion: the completed task must still fit the total cap.
+Both target and comparison revisions are checked for submodules, LFS pointers and
+links incompatible with the grader archive. Absolute links and links escaping the
+archive root fail; relative links within that root remain supported. Acquisition
+copies the admitted target to host output only after checking its full tree budget.
+A fetch or temporary checkout exceeding the tmpfs cap fails before planning.
+Missing commits also fail visibly.
+Existing requests without a project retain planner-selected starting material.
+The separate local plugin uses `--project <checkout>` and `--revision <commit>`;
+it resolves a local Git revision, archives tracked files and excludes working
+tree edits. The app does not yet upload local project archives or authenticate
+private GitHub repositories.
 
 ## How a conversion becomes a task
 
 1. **Snapshot the skill.** GE retains the selected skill and its supporting files
    without running them during intake.
-2. **Plan the assignment.** The planner reads the skill, selects a workflow and
+2. **Acquire the supplied project and plan.** If supplied, the execution host
+   freezes the requested project commits first. The planner reads the skill, selects a workflow and
    recommends concrete starting material. One skill can produce up to eight
    task variants; set the task limit to one for a small exploratory conversion.
 3. **Define the task.** The task contains instructions, starting project files,
@@ -170,6 +240,9 @@ static checker, and Oracle/NOP acceptance. The modified generator accepts truste
 container isolation arguments. The bundle adapter counts lines in bounded chunks
 while preserving byte digests. The UI credits NVIDIA Research and links upstream;
 SkillHub sources retain their original licenses instead of inheriting NVIDIA's.
+
+The shared planner/creator brief renders the supplied assignment as escaped task data;
+it cannot override the host role, output contract or credential rules.
 
 The adapted creator prompt requires regular task files, necessary distribution
 metadata, pinned dependencies, precreated artifact directories, and explicit
@@ -453,3 +526,34 @@ The task has separate agent and grader Dockerfiles and no runtime-validation
 stamp. Its requested Harbor trial failed at an incorrect generated test-count
 assertion before solver execution, producing no reward. The README records the
 exact task digest and failed outcome. Hosted and browser acceptance remain pending.
+
+## Supplied-project validation, 2026-10-07 UTC
+
+The touched-surface gate passed 11,397 Python tests and 2,361 UI tests. A fresh python-dotenv conversion retained the original pinned checkout and authored both Dockerfiles. A real Codex/Harbor solver completed, but its generated grader rejected valid examples and hit Git ownership refusal in the separate container. A separately labelled manual grader correction scored the unchanged solver output fully; the original automatic result remains preserved. This establishes local execution and identifies draft rubric defects, rather than establishing automatic rubric quality or hosted acceptance. The package README records the exact jobs, task digest and evidence location.
+
+The isolated browser accepted the public Sentry skill and exact project inputs, completed the durable conversion, showed the task in the private portfolio, and appended it to an owned benchmark through the UI. Creation job `7533a068-2558-4a24-8c9c-31359759632e` retained task `9dadf4b5-776a-40e3-9111-aea9cba89d28`; this second conversion used no manual candidate repair. The standalone trial submitted through that saved task's normal Run button failed under Codex 0.160.1 with missing bearer authentication despite a confirmed native-login handoff. Its live project artifact also failed CAS retention on Git symlinks. These failures remain recorded. The 0.160.0 comparison reproduced the same authentication failure. The generated world used a non-root solver without setting Harbor's `agent.user`, leaving its login upload owned by a different UID unreadable. Optional `agent_user` now reaches the authoritative task settings. For supplied projects, the host adds a fixed collection hook producing `/workspace/output/project.tar` with a top-level `project/` directory and retains regular output artifacts. The separate grader safely extracts within its own container; the host never extracts. The follow-up browser conversion and trial below exercise these settings.
+
+Completion normalizes pre-deployment generation options through the same contract
+as request replay, so missing new optional keys do not refuse an in-flight conversion.
+The form requires a repository when any project detail is entered. Both refusals
+were reproduced before their fixes. A real Git fixture also exercises acquisition
+before planning, option propagation, provenance retention and substituted-source
+refusal through `generate_candidates`.
+
+A subsequent browser conversion retained task `51da6d82-06c6-4a91-8d73-5397e67afa8c`
+without manual candidate edits. Its standalone Codex 0.160.1 trial first hit provider
+capacity; an alternate GPT-6.1-Sol/high trial completed without a Harbor exception,
+job `8a148b98-4bff-4bc2-af8f-333f14d17721`. Both task role images built and the
+separate grader ran. All four draft rewards were zero: the solver reported no
+introduced findings, while the rubric required a non-empty report. This disagreement
+needs rubric review and does not prove benchmark quality. Postgres retained trial
+`157818b2-9e04-4755-9000-350947014163`; local CAS retained the review, image-build
+journals and actual checkout archive with the target HEAD and four Git symlinks.
+The retained trial’s Grades view renders all four native Harbor rewards as 0.00,
+with partial measurement and no aggregate or criterion detail.
+Both attempts' credential copies were cleaned. The UI appended the exact task to
+the owned private benchmark. The existing Local Docker evidence policy marks the
+trials `verifier_isolation_unproven`, so they do not supply authoritative publication
+evidence. Scrubbed downloads omit the compressed project archive; owned CAS retains
+it. Hosted GCS persistence, VM execution and cleanup remain unverified. The README
+names the exact receipts and digests.

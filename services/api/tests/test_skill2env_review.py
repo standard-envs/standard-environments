@@ -580,8 +580,9 @@ async def test_upload_streams_to_configured_disk_and_cleans_failure(
 
 
 @pytest.mark.parametrize("backend", ["gcpbatch", "docker"])
+@pytest.mark.parametrize("with_project", [False, True])
 async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
-    client, api_app, session, users, tmp_path, monkeypatch, backend
+    client, api_app, session, users, tmp_path, monkeypatch, backend, with_project
 ):
     """HTTP admission freezes source and credential with private lifecycle actions."""
     from datetime import timedelta
@@ -627,6 +628,15 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
         "reasoning_effort": "low",
         "idempotency_key": "request-1",
     }
+    if with_project:
+        body.update(
+            project={
+                "repository_url": "https://github.com/theskumar/python-dotenv",
+                "commit": "2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6",
+                "comparison_commit": "751f8c148222e58aa173c83c4e5e6cfccb2cc124",
+            },
+            assignment="Review the actual diff and cite actionable defects.",
+        )
     invalid = await client.post(
         "/skill2env/generations",
         headers=headers,
@@ -649,6 +659,33 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
         json={**body, "idempotency_key": "another-request"},
     )
     assert blocked.status_code == 409 and refreshed == [credential.credential_id]
+    persisted = await session.scalar(
+        sa.select(Skill2EnvGeneration).where(
+            Skill2EnvGeneration.generation_id == UUID(response["generation_id"])
+        )
+    )
+    if with_project:
+        assert persisted.options["project"] == body["project"]
+        assert response["options"]["project"] == body["project"]
+        changed = await client.post(
+            "/skill2env/generations",
+            headers=headers,
+            json={
+                **body,
+                "project": {
+                    **body["project"],
+                    "commit": body["project"]["comparison_commit"],
+                },
+            },
+        )
+        assert changed.status_code == 409
+    else:
+        persisted.options = {
+            key: value
+            for key, value in persisted.options.items()
+            if key not in {"project", "assignment"}
+        }
+        await session.flush()
     replay = await client.post("/skill2env/generations", headers=headers, json=body)
     assert (
         replay.status_code == 201
@@ -662,6 +699,14 @@ async def test_submit_replay_cancel_and_revalidate_owner_boundaries(
     assert conflict.status_code == 409 and refreshed == [credential.credential_id]
     job = await session.get(JobSubmission, UUID(response["job_id"]))
     assert job.environment == backend
+    if with_project:
+        assert (
+            job.harbor_job_config["skill2env"]["options"]["project"] == body["project"]
+        )
+        assert (
+            job.harbor_job_config["skill2env"]["options"]["assignment"]
+            == body["assignment"]
+        )
     assert (
         job.harbor_job_config["skill2env"]["source"]
         == (

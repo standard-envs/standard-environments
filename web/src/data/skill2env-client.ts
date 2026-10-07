@@ -26,10 +26,17 @@ const candidateSchema = z.object({
   task_id: z.string().nullish(),
   task_digest: z.string().nullish(),
 });
+const projectSchema = z.object({
+  repository_url: z.string(),
+  commit: z.string(),
+  comparison_commit: z.string().nullable(),
+});
 const optionsSchema = z.object({
   model: z.string(),
   reasoning_effort: z.string(),
   max_tasks_per_skill: z.number().nullable(),
+  project: projectSchema.nullish(),
+  assignment: z.string().nullish(),
 });
 const generationSchema = z.object({
   generation_id: z.string(),
@@ -74,6 +81,8 @@ export interface GenerationSubmission {
   reasoning_effort: string;
   max_tasks_per_skill: number | null;
   idempotency_key: string;
+  project?: z.infer<typeof projectSchema> | null;
+  assignment?: string | null;
 }
 
 /** A refused response can be retried with changed inputs; ambiguous failures retain the request key. */
