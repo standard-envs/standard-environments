@@ -39,6 +39,10 @@ verified:
     at: "2026-10-07T00:54:08Z"
     method: "Read only the private-source admission paragraph against runnable_generated_tasks and both sandbox call paths. Exact creation receipts permit first Docker/GCP standalone and grouped trials without setting runtime validation or sharing approval. Core/API/worker checks pass 1,445 with two deselected; this is not hosted acceptance."
     status: pass
+  - by: "claude/agent-compaction-switch"
+    at: "2026-10-07T11:55:55Z"
+    method: "Compaction switch (2026-10-07): searched this note for local_runner.py, test_local_runner.py, test_run_groups_api.py and for compaction, channel kwargs and intent-digest wording; it states nothing the change alters; the body was not re-read."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/harbor-fork-chain.md"

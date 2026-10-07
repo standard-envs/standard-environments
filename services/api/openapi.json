@@ -711,6 +711,27 @@
             "title": "Accepts Model Effort",
             "type": "boolean"
           },
+          "compaction": {
+            "default": false,
+            "title": "Compaction",
+            "type": "boolean"
+          },
+          "compaction_least_context": {
+            "default": 0,
+            "title": "Compaction Least Context",
+            "type": "integer"
+          },
+          "compaction_most_context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compaction Most Context"
+          },
           "credential_choice_overflow": {
             "default": 0,
             "title": "Credential Choice Overflow",
@@ -8649,6 +8670,18 @@
             "title": "Agents",
             "type": "array"
           },
+          "compaction": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Compaction",
+            "type": "object"
+          },
           "continue_until_budget": {
             "anyOf": [
               {
@@ -11370,6 +11403,18 @@
           "automatic_retry": {
             "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Input"
           },
+          "compaction": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Compaction",
+            "type": "object"
+          },
           "continue_until_budget": {
             "anyOf": [
               {
@@ -11561,6 +11606,18 @@
           },
           "automatic_retry": {
             "$ref": "#/components/schemas/RunGroupAutomaticRetryPolicy-Output"
+          },
+          "compaction": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Compaction",
+            "type": "object"
           },
           "continue_until_budget": {
             "anyOf": [

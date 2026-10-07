@@ -11,6 +11,7 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
     admit_continuation_kwargs,
@@ -23,9 +24,7 @@ from ge_core.harbor.launch_options import (
     provider_row_for_harness,
     user_facing_launch_options,
 )
-from ge_core.harbor.provider_support import (
-    gateway_channel_for,
-)
+from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
@@ -208,6 +207,14 @@ def _safe_secret_value(name: str, value: str) -> bool:
     return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
 
 
+def _is_harbor_redaction_of(name: str, expected: str, stored: str) -> bool:
+    """Whether `stored` is what Harbor keeps of `expected` under a name it treats as
+    sensitive (aider's `..._TOKENS` compaction variable is stored as `****`)."""
+    from harbor.utils.env import is_sensitive_env_key, redact_sensitive_value
+
+    return is_sensitive_env_key(name) and stored == redact_sensitive_value(expected)
+
+
 def _is_canonical_uuid(value: str) -> bool:
     try:
         return str(UUID(value)) == value
@@ -280,18 +287,30 @@ def _safe_retained_env(
     agent_credential_provider: CredentialProvider | None = None,
     channel: GatewayChannel | None = None,
     allow_runner_oauth_path: bool = False,
+    own_env: Mapping[str, str] | None = None,
 ) -> bool:
+    """Whether a retained env holds only what the route and, in `own_env`, the
+    agent's own compaction setting put there."""
     if not isinstance(value, Mapping):
         return False
+    own_env = own_env or {}
     base_url = _channel_base_url(channel, value) if channel is not None else None
     expected_channel_env: Mapping[str, str] = {}
     if channel is not None and base_url is not None:
         expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
-        if set(value) != set(expected_channel_env) | {channel.api_key_env}:
+        if set(value) != set(expected_channel_env) | {channel.api_key_env} | set(
+            own_env
+        ):
             return False
     for name, item in value.items():
         if not isinstance(name, str) or not isinstance(item, str):
             return False
+        if name in own_env:
+            if item != own_env[name] and not _is_harbor_redaction_of(
+                name, own_env[name], item
+            ):
+                return False
+            continue
         if name in PROVIDER_CREDENTIAL_ENV_NAMES or (
             channel is not None and name == channel.api_key_env
         ):
@@ -421,6 +440,40 @@ def _gateway_model(channel: GatewayChannel, requested_model: object) -> str | No
     )
 
 
+def _stored_gateway_model(channel: GatewayChannel, requested: object) -> str | None:
+    """The gateway model a stored agent entry ran on: ingest stores a self-hosted run
+    under the model's own name, any other name still carries the channel's prefix."""
+    if isinstance(requested, str) and is_self_hosted_model(requested):
+        return requested
+    return _gateway_model(channel, requested)
+
+
+def _expected_compaction(
+    frozen: object,
+    channel: GatewayChannel | None,
+    agent: Mapping[str, Any],
+    context_length: int | None,
+) -> tuple[dict[str, str], dict[str, Any]] | None:
+    """The compaction env and kwargs this entry must hold: the setting its job froze
+    for it, filled; empty when the job froze none for it; None when unreadable."""
+    if not isinstance(frozen, Mapping) or channel is None or context_length is None:
+        return {}, {}
+    try:
+        setting = CompactionSetting.from_mapping(frozen)
+    except (TypeError, ValueError):
+        return None
+    env = agent.get("env")
+    base_url = _channel_base_url(channel, env) if isinstance(env, Mapping) else None
+    gateway_model = _stored_gateway_model(channel, agent.get("model_name"))
+    if base_url is None or gateway_model is None:
+        return None
+    return setting.filled(
+        context_length,
+        base_url=channel.endpoint(base_url),
+        gateway_model=gateway_model,
+    )
+
+
 def _without_fixed_gateway_kwargs(
     channel: GatewayChannel,
     agent: Mapping[str, Any],
@@ -434,7 +487,7 @@ def _without_fixed_gateway_kwargs(
     if not isinstance(env, Mapping):
         return None
     base_url = _channel_base_url(channel, env)
-    gateway_model = _gateway_model(channel, agent.get("model_name"))
+    gateway_model = _stored_gateway_model(channel, agent.get("model_name"))
     if base_url is None or gateway_model is None:
         return None
     expected = channel.agent_kwargs_for(base_url=base_url, gateway_model=gateway_model)
@@ -447,6 +500,15 @@ def _without_fixed_gateway_kwargs(
     }
 
 
+def _compaction_context_length(
+    parameters: Mapping[str, float | int | str] | None,
+) -> int | None:
+    """The context length a route told its agents to compact against, or None."""
+    length = (parameters or {}).get("context_length")
+    applied = "compact_at" in (parameters or {})
+    return length if applied and isinstance(length, int) else None
+
+
 def _safe_options(
     harness: str,
     config: Mapping[str, Any],
@@ -454,7 +516,11 @@ def _safe_options(
     uses_gateway_route: bool,
     harness_version: str,
     agent_credential_provider: CredentialProvider | None,
-) -> tuple[dict[str, object], dict[str, object]] | None:
+    compaction_context_length: int | None = None,
+    compaction_settings: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, object], dict[str, object], bool] | None:
+    """A stored trial config's admitted options, its environment identity and whether
+    its agent was told to compact against the route's context length; None if unsafe."""
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
         for name in config
@@ -495,8 +561,11 @@ def _safe_options(
             )
         ):
             return None
+    # Review 761: not refused when the job froze a compaction setting. Harbor's
+    # `TrialConfig.agent` has a default factory, so every result it writes carries
+    # an agent entry; a payload without one never came from a run a launch started.
     if "agent" not in config:
-        return {}, environment_identity
+        return {}, environment_identity, False
     agent = config["agent"]
     if not isinstance(agent, Mapping):
         return None
@@ -530,7 +599,21 @@ def _safe_options(
             value = agent[name]
             if type(value) is not type(default) or value != default:
                 return None
+    compaction = _expected_compaction(
+        (compaction_settings or {}).get(harness),
+        agent_channel,
+        agent,
+        compaction_context_length,
+    )
+    if compaction is None:
+        return None
+    compaction_env, compaction_kwargs = compaction
+    # The switch is per agent: the route states it for the job, the entry for itself.
+    compacted = bool(compaction_env or compaction_kwargs)
     env = agent.get("env")
+    kwargs = agent.get("kwargs", {})
+    if not isinstance(kwargs, Mapping):
+        return None
     if env is not None and not _safe_retained_env(
         env,
         harness=harness,
@@ -538,13 +621,11 @@ def _safe_options(
         agent_credential_provider=agent_credential_provider,
         channel=agent_channel,
         allow_runner_oauth_path=True,
+        own_env=compaction_env,
     ):
         return None
-    if "kwargs" not in agent:
-        return {}, environment_identity
-    kwargs = agent["kwargs"]
-    if not isinstance(kwargs, Mapping):
-        return None
+    if "kwargs" not in agent and not compaction_kwargs:
+        return {}, environment_identity, compacted
     try:
         candidate_kwargs = (
             _without_fixed_gateway_kwargs(agent_channel, agent, kwargs)
@@ -553,6 +634,10 @@ def _safe_options(
         )
         if candidate_kwargs is None:
             return None
+        # The agent's own compaction kwargs are the route's, checked and set aside.
+        for name, value in compaction_kwargs.items():
+            if candidate_kwargs.pop(name, _MISSING) != value:
+                return None
         release = harness_release(harness)
         if release is not None and release.version_kwarg in candidate_kwargs:
             # A pin is identity only when Harbor echoed it as agent_info.version.
@@ -577,7 +662,7 @@ def _safe_options(
             # One GE label, not the agent's kwargs: continuation runs are one class.
             admit_continuation_kwargs(harness, continuation)
             validated[TASK_CONTINUATION_KEY] = True
-        return validated, environment_identity
+        return validated, environment_identity, compacted
     except (ImportError, ValueError):
         return None
 
@@ -717,6 +802,7 @@ def evaluation_config(
     model_quantization: str | None = None,
     judge_model_quantization: str | None = None,
     model_parameters: Mapping[str, float | int | str] | None = None,
+    compaction_settings: Mapping[str, Any] | None = None,
     self_hosted_model: str | None = None,
     judge_credential_source: CredentialSource | None = None,
     judge_credential_provider: CredentialProvider | None = None,
@@ -726,7 +812,7 @@ def evaluation_config(
     judge_model_exposed: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None. A
-    self-hosted run passes its route's frozen values and, if stored by alias, a name."""
+    routed run passes what its job froze: parameters and each agent's compaction."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (
@@ -765,10 +851,13 @@ def evaluation_config(
         uses_gateway_route,
         harness_version,
         agent_credential_provider,
+        # `compact_at` is on a route's parameters only when it applied compaction.
+        _compaction_context_length(model_parameters),
+        compaction_settings,
     )
     if safe_options is None:
         return None
-    options, environment_identity = safe_options
+    options, environment_identity, compacted = safe_options
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None
@@ -776,6 +865,9 @@ def evaluation_config(
     # A self-hosted route's frozen reasoning is the run's effort, stated once there;
     # it leaves the frozen values first, so they stay numbers whichever effort wins.
     frozen = dict(model_parameters or {})
+    if not compacted:
+        # The route states it for the job; the record states it per agent.
+        frozen.pop("compact_at", None)
     frozen_reasoning = _text(frozen.pop(REASONING, None))
     effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
     requested_env = {

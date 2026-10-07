@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -11,26 +12,55 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import EndpointModel, JobGatewayRoute, JobSubmission, Trial
+from ge_core.harbor.compaction import compaction_values
 from ge_core.models.model_shapes import self_hosted_canonical_model
 
-#: What a route froze for its model: the context window and each set field, the
-#: reasoning literal among them.
+#: What a route froze for its model: the context window, the token count its
+#: agents were told to compact at, and each set field, the reasoning literal among them.
 type ModelParameters = dict[str, float | int | str]
+
+#: Each agent's own compaction setting as its job froze it, by agent name.
+type FrozenCompaction = dict[str, Any]
+
+#: Where a job's config keeps them; a reader that already selects jobs adds it.
+FROZEN_COMPACTION = JobSubmission.harbor_job_config["gateway_compaction"]
 
 _PARAMETER_COLUMNS = (
     JobGatewayRoute.model_context_length,
+    JobGatewayRoute.compaction,
     *sampling_columns(JobGatewayRoute, "model_sampling_"),
 )
 
 
 def _parameters(
-    context_length: int | None, sampling: tuple[float | int | str | None, ...]
+    context_length: int | None,
+    compaction: bool,
+    sampling: tuple[float | int | str | None, ...],
 ) -> ModelParameters | None:
-    """The set values as one mapping; None when the route froze none."""
+    """The set values as one mapping; None when the route froze none. `compact_at`
+    is present only when the route applied compaction."""
     values: ModelParameters = dict(sampling_from(sampling) or {})
     if context_length is not None:
         values["context_length"] = context_length
+        if compaction:
+            values["compact_at"] = compaction_values(context_length)["compact_at"]
     return values or None
+
+
+def frozen_settings(value: object) -> FrozenCompaction | None:
+    """A job config's `gateway_compaction` as a mapping; None when it froze none."""
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+async def route_frozen_compaction(
+    session: AsyncSession, job_id: UUID
+) -> FrozenCompaction | None:
+    """Each agent's own compaction setting as this job froze it; None when none."""
+    return frozen_settings(
+        await session.scalar(
+            sa.select(FROZEN_COMPACTION).where(JobSubmission.job_id == job_id)
+        )
+    )
 
 
 async def route_model_parameters(
@@ -42,7 +72,7 @@ async def route_model_parameters(
             sa.select(*_PARAMETER_COLUMNS).where(JobGatewayRoute.job_id == job_id)
         )
     ).one_or_none()
-    return None if row is None else _parameters(row[0], tuple(row[1:]))
+    return None if row is None else _parameters(row[0], row[1], tuple(row[2:]))
 
 
 async def self_hosted_route_facts(
@@ -66,9 +96,9 @@ async def self_hosted_route_facts(
     return {
         job_id: (
             self_hosted_canonical_model(model_id) if model_id is not None else None,
-            _parameters(context_length, tuple(sampling)),
+            _parameters(context_length, bool(compaction), tuple(sampling)),
         )
-        for job_id, model_id, context_length, *sampling in rows
+        for job_id, model_id, context_length, compaction, *sampling in rows
     }
 
 
@@ -78,6 +108,8 @@ class SourceAgentQuantization:
     value: str | None = None
     #: The source agent route's frozen model parameters, read with its quantization.
     parameters: ModelParameters | None = None
+    #: The compaction settings the source agent job froze, by agent name.
+    compaction: FrozenCompaction | None = None
 
 
 async def source_agent_quantization(
@@ -102,6 +134,7 @@ async def source_agent_quantization(
             sa.select(
                 JobSubmission.job_id,
                 JobGatewayRoute.model_quantization,
+                FROZEN_COMPACTION,
                 *_PARAMETER_COLUMNS,
             )
             .outerjoin(
@@ -116,5 +149,6 @@ async def source_agent_quantization(
     return SourceAgentQuantization(
         proven=True,
         value=row.model_quantization,
-        parameters=_parameters(row[2], tuple(row[3:])),
+        parameters=_parameters(row[3], bool(row[4]), tuple(row[5:])),
+        compaction=frozen_settings(row[2]),
     )

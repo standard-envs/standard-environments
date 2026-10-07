@@ -1,12 +1,12 @@
 """A Hugging Face token is a credential: the first compute provider in the vault.
-Revision ID: f3b8a6d1c047. Revises: e7a41c9d2b58."""
+Revision ID: f3b8a6d1c047. Revises: f1c62d8a3e47."""
 
 from collections.abc import Sequence
 
 from alembic import op
 
 revision: str = "f3b8a6d1c047"
-down_revision: str | Sequence[str] | None = "e7a41c9d2b58"
+down_revision: str | Sequence[str] | None = "f1c62d8a3e47"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

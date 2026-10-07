@@ -15,6 +15,19 @@ __all__ = ["RoleCredentialChannel", "read_role_credential_channel"]
 _MAX_CHANNEL_BYTES = 1024 * 1024
 
 
+def _own_values(own: Any) -> bool:
+    """Whether one agent's own values are `{"env": str->str, "kwargs": object}`."""
+    if not isinstance(own, dict) or not set(own) <= {"env", "kwargs"}:
+        return False
+    env, kwargs = own.get("env", {}), own.get("kwargs", {})
+    return (
+        isinstance(env, dict)
+        and isinstance(kwargs, dict)
+        and all(isinstance(v, str) and v and k for k, v in env.items())
+        and all(kwargs)
+    )
+
+
 @dataclass(frozen=True)
 class RoleCredentialChannel(Mapping[str, str]):
     """Values to apply and contributed keys to delete for exactly one role.
@@ -28,14 +41,24 @@ class RoleCredentialChannel(Mapping[str, str]):
     #: Non-secret Harbor ``agents[].kwargs`` a delivery channel needs beside
     #: its variables (a gateway endpoint kwarg, a provider mode switch).
     kwargs: dict[str, Any] = field(default_factory=dict)
+    #: Non-secret values for single agent entries, keyed by `agents[].name`:
+    #: `{"env": {...}, "kwargs": {...}}`, applied after the shared values.
+    per_agent: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         env = dict(self.env)
         unset = frozenset(self.unset)
         try:
             kwargs = json.loads(json.dumps(dict(self.kwargs)))
-        except (TypeError, ValueError) as exc:
-            raise ValueError("credential channel kwargs must be JSON objects") from exc
+            per_agent = json.loads(json.dumps(dict(self.per_agent)))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "credential channel kwargs and per-agent values must be JSON objects"
+            ) from exc
+        if not all(name and _own_values(own) for name, own in per_agent.items()):
+            raise ValueError(
+                "credential channel per-agent values must be env and kwargs by agent"
+            )
         if not all(isinstance(name, str) and name for name in kwargs):
             raise ValueError("credential channel kwargs names must be non-empty")
         if not all(isinstance(name, str) and name for name in env):
@@ -47,6 +70,7 @@ class RoleCredentialChannel(Mapping[str, str]):
         object.__setattr__(self, "env", env)
         object.__setattr__(self, "unset", unset)
         object.__setattr__(self, "kwargs", kwargs)
+        object.__setattr__(self, "per_agent", per_agent)
 
     def __getitem__(self, name: str) -> str:
         return self.env[name]
@@ -58,15 +82,16 @@ class RoleCredentialChannel(Mapping[str, str]):
         return len(self.env)
 
     def __bool__(self) -> bool:
-        return bool(self.env or self.unset or self.kwargs)
+        return bool(self.env or self.unset or self.kwargs or self.per_agent)
 
     def __repr__(self) -> str:
         env_names = ", ".join(sorted(self.env))
         unset_names = ", ".join(sorted(self.unset))
         kwargs_names = ", ".join(sorted(self.kwargs))
+        agent_names = ", ".join(sorted(self.per_agent))
         return (
             f"RoleCredentialChannel(env=[{env_names}], unset=[{unset_names}], "
-            f"kwargs=[{kwargs_names}])"
+            f"kwargs=[{kwargs_names}], per_agent=[{agent_names}])"
         )
 
     __str__ = __repr__
@@ -75,12 +100,14 @@ class RoleCredentialChannel(Mapping[str, str]):
         payload: dict[str, object] = {"env": self.env, "unset": sorted(self.unset)}
         if self.kwargs:
             payload["kwargs"] = self.kwargs
+        if self.per_agent:
+            payload["per_agent"] = self.per_agent
         return payload
 
     @classmethod
     def from_payload(cls, value: Any) -> RoleCredentialChannel:
         if not isinstance(value, dict) or not (
-            {"env", "unset"} <= set(value) <= {"env", "unset", "kwargs"}
+            {"env", "unset"} <= set(value) <= {"env", "unset", "kwargs", "per_agent"}
         ):
             raise ValueError("credential channel must contain env and unset")
         env = value["env"]
@@ -88,6 +115,9 @@ class RoleCredentialChannel(Mapping[str, str]):
         kwargs = value.get("kwargs", {})
         if not isinstance(kwargs, dict):
             raise ValueError("credential channel kwargs is not an object")
+        per_agent = value.get("per_agent", {})
+        if not isinstance(per_agent, dict):
+            raise ValueError("credential channel per-agent values is not an object")
         if not isinstance(env, dict) or not all(
             isinstance(name, str) and isinstance(secret, str)
             for name, secret in env.items()
@@ -99,7 +129,7 @@ class RoleCredentialChannel(Mapping[str, str]):
             raise ValueError("credential channel unset is not a string list")
         if len(set(unset)) != len(unset):
             raise ValueError("credential channel unset contains duplicates")
-        return cls(env=env, unset=frozenset(unset), kwargs=kwargs)
+        return cls(env=env, unset=frozenset(unset), kwargs=kwargs, per_agent=per_agent)
 
 
 def read_role_credential_channel(

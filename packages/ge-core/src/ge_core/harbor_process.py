@@ -83,11 +83,15 @@ def _inject_channels(
             for name in agent_channel.unset:
                 existing.pop(name, None)
             existing.update(agent_channel.env)
-            if agent_channel.kwargs:
+            # An entry's own values (its compaction setting) follow the shared ones.
+            own = agent_channel.per_agent.get(agent.get("name") or "", {})
+            existing.update(own.get("env", {}))
+            channel_kwargs = {**agent_channel.kwargs, **own.get("kwargs", {})}
+            if channel_kwargs:
                 kwargs = agent.setdefault("kwargs", {})
                 if not isinstance(kwargs, dict):
                     raise ValueError("job config agent kwargs is not a mapping")
-                kwargs.update(agent_channel.kwargs)
+                kwargs.update(channel_kwargs)
 
     if verifier_channel:
         verifier = config.setdefault("verifier", {})
