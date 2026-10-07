@@ -758,3 +758,47 @@ def test_timeout_cannot_admit_malformed_or_conflicting_step_rewards(step):
         "step_results": [step],
     }
     assert not graded_agent_timeout(payload)
+
+
+@pytest.mark.parametrize(
+    "steps, accepted",
+    [
+        ([{"exception_info": {"exception_type": "AgentTimeoutError"}}], True),
+        ([{"exception_info": {"exception_type": "CancelledError"}}], False),
+        ({}, False),
+        ([None], False),
+    ],
+)
+def test_timeout_acceptance_reads_the_steps_of_a_separate_agent_record(steps, accepted):
+    """A Batch agent record whose timeout sits in a step counts like a primary one."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    agent_record = {"exception_info": None, "step_results": steps}
+    assert graded_agent_timeout(payload, agent_record=agent_record) is accepted
+
+
+def test_timeout_refuses_reward_errors_too_deep_to_sanitise():
+    """Every caller reads the sidecar as ingestion stores it: too deep is invalid."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    deep: dict = {}
+    for _ in range(200):
+        deep = {"nested": deep}
+    payload = {
+        "finished_at": FINISHED["finished_at"],
+        "exception_info": {"exception_type": "AgentTimeoutError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+    }
+    errors = {
+        "reward": {
+            "status": "errored",
+            "kind": "aggregate",
+            "error": "superseded",
+            "meta": deep,
+        }
+    }
+    assert not graded_agent_timeout(payload, reward_errors=errors)

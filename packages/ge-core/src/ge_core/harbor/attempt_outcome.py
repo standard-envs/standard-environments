@@ -12,8 +12,9 @@ import math
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 
+from ge_core.harbor.evidence import strip_reserved_fields
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
     InvalidRewardErrors,
@@ -172,17 +173,19 @@ def graded_agent_timeout(
             return False
     if not isinstance(finished_at, datetime):
         return False
-    records = [trial_result]
-    steps = trial_result.get("step_results", [])
-    if steps is None:
-        steps = []
-    if not isinstance(steps, list) or any(
-        not isinstance(step, Mapping) for step in steps
-    ):
-        return False
-    records.extend(steps)
-    if agent_record is not None:
-        records.append(agent_record)
+    records: list[Mapping[str, Any]] = []
+    for record in (trial_result, agent_record):
+        if record is None:
+            continue
+        # A separate Batch agent record's steps count like the primary record's.
+        steps = record.get("step_results", [])
+        if steps is None:
+            steps = []
+        if not isinstance(steps, list) or any(
+            not isinstance(step, Mapping) for step in steps
+        ):
+            return False
+        records.extend([record, *steps])
     timeout = False
     for record in records:
         info = record.get("exception_info")
@@ -206,8 +209,10 @@ def graded_agent_timeout(
     if not isinstance(reward_errors, Mapping):
         return False
     try:
-        errors = parse_reward_errors(dict(reward_errors))
-    except InvalidRewardErrors:
+        # Read the sidecar as ingestion stores it: too deep to sanitise is invalid.
+        sanitised = strip_reserved_fields(reward_errors)
+        errors = parse_reward_errors(dict(cast(Mapping[str, Any], sanitised)))
+    except (InvalidRewardErrors, ValueError, RecursionError):
         return False
     return all(
         normalize_reward_error_kind(outcome.get("kind")) == "aggregate"
