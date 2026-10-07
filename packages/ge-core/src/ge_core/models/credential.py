@@ -145,6 +145,9 @@ class CredentialProvider(StrEnum):
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
     SELF_HOSTED = "self_hosted"
+    #: A compute credential (`COMPUTE_PROVIDERS`): it starts a run's machines on
+    #: the user's own account and `env_for` never hands it to an agent or judge.
+    HUGGINGFACE = "huggingface"
 
 
 #: The name a person would recognise, keyed by provider id.
@@ -167,6 +170,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.DEEPSEEK: "DeepSeek",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
+    CredentialProvider.HUGGINGFACE: "Hugging Face",
 }
 
 
@@ -365,6 +369,21 @@ def _gateway_only(provider: CredentialProvider) -> bool:
     return provider in gateway_only_credential_providers()
 
 
+def _compute_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
+    """The kinds *provider* accepts as a compute credential, empty for a model
+    provider; the compute table imports this module, so it is read at call time."""
+    from ge_core.models.compute_providers import compute_credential_kinds
+
+    return compute_credential_kinds(provider)
+
+
+#: Why `env_for` refuses every compute credential, whatever its kind.
+_COMPUTE_REASON = (
+    "a compute credential starts a run's machines and is never given to an "
+    "agent or judge"
+)
+
+
 #: Suggested concurrent-trial cap per subscription (provider, kind) (429);
 #: an absent pair uses `DEFAULT_SUBSCRIPTION_MAX_CONCURRENCY`.
 SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS: dict[
@@ -430,10 +449,16 @@ class CredentialNotMaterialisable(Exception):
         #: the licence, with no re-registration. "No such path exists" is a
         #: fact about the provider and no amount of research changes it, so
         #: storing one only defers an inevitable failure to launch time.
-        self.measured_absent = (provider.value, kind.value) in self._REASONS
+        compute_kinds = _compute_kinds(provider)
+        # A compute provider's kinds are its registry row's: any other kind has no path.
+        self.measured_absent = (provider.value, kind.value) in self._REASONS or (
+            bool(compute_kinds) and kind not in compute_kinds
+        )
         reason = self._REASONS.get(
             (provider.value, kind.value),
-            "its subscription terms are unresearched (SPEC 5.3c), so a run "
+            _COMPUTE_REASON
+            if compute_kinds
+            else "its subscription terms are unresearched (SPEC 5.3c), so a run "
             "under it would be a guess about someone else's licence",
         )
         super().__init__(
@@ -476,7 +501,7 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     `health_of` already probes the same way, so this adds a caller, not a
     second source of truth.
     """
-    usable: set[CredentialKind] = set()
+    usable: set[CredentialKind] = set(_compute_kinds(provider))
     if _gateway_only(provider):
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
@@ -864,6 +889,10 @@ def env_for(
         case (candidate, CredentialKind.API_KEY) if _gateway_only(candidate):
             # Every LITELLM_BYOK row's key feeds the LiteLLM control plane only
             # (460): refusing materialization keeps it away from Harbor.
+            raise CredentialNotMaterialisable(provider, kind)
+
+        case (candidate, _) if _compute_kinds(candidate):
+            # A compute credential starts machines; no agent or judge ever reads it.
             raise CredentialNotMaterialisable(provider, kind)
 
         case _:
