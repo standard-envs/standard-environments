@@ -190,8 +190,6 @@ function GroupRow({
 }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  // 458: null until typed in, so the limit follows the retry-state's estimate.
-  const [typedRetrySpend, setRetrySpend] = useState<string | null>(null);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
@@ -232,21 +230,16 @@ function GroupRow({
   });
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
-  const retrySpend = typedRetrySpend ?? retryEstimate;
   const retry = useMutation({
     mutationFn: () => {
       if (retryableCount === 0) {
         throw new Error("No retryable failed runs remain.");
       }
-      // A kept intent is for a resend of the same request, so a new limit is a new one.
-      if (retryIntent.current?.spendCeilingUsd !== retrySpend) {
-        retryIntent.current = null;
-      }
+      // A kept intent is for a resend of the same request after a lost response.
       const intent = (retryIntent.current ??= {
         idempotencyKey: crypto.randomUUID(),
         reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
         maxReplacements: 256,
-        spendCeilingUsd: retrySpend,
       });
       return retryRunGroupFailures(group.groupId, intent);
     },
@@ -430,6 +423,8 @@ function GroupRow({
                   </p>
                 ) : cohort.data === undefined ? (
                   <p className="mt-1">loading cohort…</p>
+                ) : "ineligibleReason" in cohort.data ? (
+                  <p className="mt-1">{cohort.data.ineligibleReason}</p>
                 ) : (
                   <>
                     <p className="mt-1 text-muted">
@@ -556,24 +551,9 @@ function GroupRow({
             ) : null}
             {retryableCount > 0 ? (
               <div className="flex flex-wrap items-end gap-2">
-                <label className="grid gap-1">
-                  Retry spend limit (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    max="999999999999.99999999"
-                    step="0.00000001"
-                    value={retrySpend}
-                    onChange={(event) => {
-                      setRetrySpend(event.target.value);
-                      retryIntent.current = null;
-                    }}
-                    className="input w-24"
-                  />
-                </label>
                 <button
                   type="button"
-                  disabled={retry.isPending || !isValidRetrySpend(retrySpend)}
+                  disabled={retry.isPending}
                   onClick={() => retry.mutate()}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
@@ -592,6 +572,11 @@ function GroupRow({
                 {retry.data.affectedCount} affected · {retry.data.createdCount} created · {retry.data.skippedCount} skipped
                 {skippedReasonText(retry.data.skippedReasons)}
                 {retry.data.replayed ? " · idempotent replay" : ""}
+                {Object.entries(retry.data.skippedDetails).map(([detail, count]) => (
+                  <span key={detail} className="block break-words">
+                    {count} × {detail}
+                  </span>
+                ))}
               </span>
             ) : null}
             {retry.error ? (
@@ -852,13 +837,11 @@ function GroupRow({
 
 /** 458: API refusal codes in words; an unlisted reason shows as the API wrote it. */
 const SKIPPED_REASON_LABELS: Readonly<Record<string, string>> = {
-  spend_ceiling_exceeded: "over the spend limit",
   retry_count_exhausted: "out of retries",
   schedule_window_exceeded: "past the retry window",
   replacement_limit: "over the replacement limit",
-  retained_trials: "already hold a result",
   credential_unavailable: "credential unavailable",
-  refused: "refused by the platform (see the API log)",
+  refused: "refused by the platform",
 };
 
 function skippedReasonText(reasons: Readonly<Record<string, number>>): string {
@@ -878,14 +861,6 @@ function roundUpToCents(usd: string): string {
   if (cents === BigInt(0)) return "0";
   const text = cents.toString().padStart(3, "0");
   return `${text.slice(0, -2)}.${text.slice(-2)}`;
-}
-
-function isValidRetrySpend(value: string): boolean {
-  const match = /^(\d+)(?:\.(\d*))?$/.exec(value);
-  if (!match) return false;
-  const wholeDigits = (match[1] ?? "").replace(/^0+/, "").length;
-  const fractionalDigits = (match[2] ?? "").length;
-  return wholeDigits <= 12 && fractionalDigits <= 8;
 }
 
 function formatElapsed(seconds: number): string {

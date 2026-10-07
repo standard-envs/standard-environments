@@ -64,9 +64,9 @@ describe("run group cohort polling cadence", () => {
       { wrapper: Wrapper },
     );
 
-    await vi.waitFor(() => expect(mounted.result.current.data?.runCount).toBe(1));
+    await vi.waitFor(() => expect(mounted.result.current.data).toMatchObject({ runCount: 1 }));
     await act(async () => vi.advanceTimersByTimeAsync(30_100));
-    await vi.waitFor(() => expect(mounted.result.current.data?.runCount).toBe(2));
+    await vi.waitFor(() => expect(mounted.result.current.data).toMatchObject({ runCount: 2 }));
     expect(cohort).toHaveBeenCalledTimes(2);
   });
 });
