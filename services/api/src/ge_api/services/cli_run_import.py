@@ -48,14 +48,25 @@ from ge_api.services.cli_run_artifacts import (
     DatasetRunInventory,
     _validate_completed_grade,
 )
-from ge_api.services.results import ingest_job_result, prelock_trial_identities
+from ge_api.services.results import (
+    _TrialEvidence,
+    ingest_job_result,
+    prelock_trial_identities,
+)
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.bundle import task_reference_digest
+from ge_core.harbor.attempt_outcome import (
+    classify_agent_phase,
+    classify_grader_attestation,
+    classify_verifier_phase,
+    graded_agent_timeout,
+)
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -347,7 +358,36 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
         return None
 
 
-def _status(payload: dict) -> RunStatus:
+def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
+    """Successful grading makes an agent time limit a completed imported run."""
+    scored_timeout = graded_agent_timeout(
+        payload,
+        agent_record=evidence.agent_record if evidence else None,
+        reward_errors=evidence.reward_errors if evidence else None,
+    )
+    if scored_timeout:
+        failure = classify_agent_phase(
+            evidence.agent_record
+            if evidence and evidence.agent_record is not None
+            else payload,
+            # All callers follow immutable admin import validation, which also
+            # authorizes these retained typed calls for trial ingestion.
+            trajectory_model_calls=evidence.agent_model_calls if evidence else None,
+            graded_timeout=True,
+        )
+        if evidence:
+            failure = (
+                failure
+                or classify_verifier_phase(payload, evidence.verifier_stdout)
+                or classify_grader_attestation(evidence.reason)
+            )
+        return (
+            RunStatus.FAILED
+            if failure
+            or evidence
+            and not timeout_grade_evidence(evidence.authority, evidence.reason)
+            else RunStatus.SUCCEEDED
+        )
     exception = payload.get("exception_info")
     if not isinstance(exception, dict) or not exception:
         return RunStatus.SUCCEEDED
@@ -583,8 +623,7 @@ def _validate_batch_call_source(artifact) -> None:
 
 
 def _typed_calls_rescue_usage(candidate) -> bool:
-    from ge_core.harbor.attempt_outcome import classify_agent_phase
-
+    """Bind retained typed calls whenever they rescue a model-free source record."""
     evidence = candidate.evidence
     payload = (
         evidence.agent_record if evidence.agent_record is not None else candidate.result
@@ -592,7 +631,15 @@ def _typed_calls_rescue_usage(candidate) -> bool:
     return bool(
         (evidence.agent_model_calls or 0) > 0
         and isinstance(payload, Mapping)
-        and classify_agent_phase(payload) is not None
+        and classify_agent_phase(
+            payload,
+            graded_timeout=graded_agent_timeout(
+                candidate.result,
+                agent_record=evidence.agent_record,
+                reward_errors=evidence.reward_errors,
+            ),
+        )
+        is not None
     )
 
 
@@ -908,7 +955,7 @@ async def _create_run(
 ) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     session.add(
         _submission(
             job_id=item.run_job_id,
@@ -1035,9 +1082,10 @@ def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: Evidenc
 
 
 async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
+    """Project the retained real-agent trial and repair graded timeout failures."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     submission = await session.get(JobSubmission, item.run_job_id)
     if submission is None:
         raise CliRunImportConflict("run submission is missing")
@@ -1064,8 +1112,23 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     )
     if summary.n_trials != 1 or summary.n_quarantined:
         raise CliRunImportConflict("source trial could not be projected")
+    if (
+        status is RunStatus.SUCCEEDED
+        and submission.status is RunStatus.FAILED
+        and graded_agent_timeout(
+            payload,
+            agent_record=artifact.trial_candidate.evidence.agent_record,
+            reward_errors=artifact.trial_candidate.evidence.reward_errors,
+        )
+    ):
+        submission.status = status
+        submission.terminal_status = status
+        submission.last_error = None
+        submission.failure_stage = None
+        submission.failure_reason = None
+        submission.failure_retryable = None
     await _set_one_trial_stats(
-        session, item.run_job_id, status, artifact.source_trial_id
+        session, item.run_job_id, submission.status, artifact.source_trial_id
     )
 
 
@@ -1074,7 +1137,7 @@ async def _create_analysis(
 ) -> None:
     artifact = item.artifact.analysis
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     if status is not RunStatus.SUCCEEDED:
         raise CliRunImportConflict("selected analyzer trial did not succeed")
     session.add(
@@ -1107,9 +1170,10 @@ async def _create_analysis(
 
 
 async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
+    """Project the retained analyzer trial and repair graded timeout failures."""
     artifact = item.artifact.analysis
     payload = _candidate_payload(artifact)
-    status = _status(payload)
+    status = _status(payload, evidence=artifact.trial_candidate.evidence)
     if status is not RunStatus.SUCCEEDED:
         raise CliRunImportConflict("selected analyzer trial did not succeed")
     submission = await session.get(JobSubmission, item.analysis_job_id)
@@ -1136,10 +1200,25 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     )
     if summary.n_trials != 1 or summary.n_quarantined:
         raise CliRunImportConflict("analysis trial could not be projected")
+    if (
+        status is RunStatus.SUCCEEDED
+        and submission.status is RunStatus.FAILED
+        and graded_agent_timeout(
+            payload,
+            agent_record=artifact.trial_candidate.evidence.agent_record,
+            reward_errors=artifact.trial_candidate.evidence.reward_errors,
+        )
+    ):
+        submission.status = status
+        submission.terminal_status = status
+        submission.last_error = None
+        submission.failure_stage = None
+        submission.failure_reason = None
+        submission.failure_retryable = None
     await _set_one_trial_stats(
         session,
         item.analysis_job_id,
-        status,
+        submission.status,
         artifact.source_analysis_trial_id,
     )
     analysis.analysis_trial_id = artifact.source_analysis_trial_id

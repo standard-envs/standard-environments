@@ -3,10 +3,13 @@ the classification is applied to the stored documents."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
@@ -291,7 +294,12 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
     monkeypatch.setattr(cli, "resolve_trial_artifacts", resolve_trial_artifacts)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     args = Namespace(
-        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=True
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=True,
+        include_graded_timeouts=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -338,7 +346,12 @@ async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
     monkeypatch.setattr(cli, "_admin_trial_resolver", no_storage)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     args = Namespace(
-        limit=None, job_id=None, dry_run=True, after=None, include_score_reasons=False
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -384,3 +397,705 @@ async def test_a_protected_projection_gets_no_score_reason(monkeypatch) -> None:
 
     assert reasons is None
     assert resolved == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
+    session, users, dry_run
+):
+    """Repair graded timeout status without changing grades or cancellation intent."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_api.services.trial_policy import completed_graded_run
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+            cancel_requested_at=finished,
+            failure_stage="grader",
+            failure_reason="grader_transport",
+            failure_retryable=False,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    trial_id = trial.trial_id
+    session.add(
+        TrialReward(trial_id=trial_id, dimension="reward", value=0.0, status="scored")
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
+    )
+    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.repaired_job_ids == [job_id]
+    trial = await session.get(Trial, trial_id)
+    submission = await session.get(JobSubmission, job_id)
+    assert trial.exception_type == ("AgentTimeoutError" if dry_run else None)
+    assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
+    assert submission.cancel_requested_at == finished
+    stats = await session.get(Job, job_id)
+    assert stats.n_total_trials == 1
+    assert stats.n_errored_trials == 1
+    assert stats.n_completed_trials == 0
+    assert (
+        trial.harbor_payload["exception_info"]["exception_type"] == "AgentTimeoutError"
+    )
+    assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
+    if not dry_run:
+        assert (
+            await session.scalar(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == job_id, completed_graded_run()
+                )
+            )
+            == job_id
+        )
+        again = await backfill_attempt_outcomes(
+            session, job_id=job_id, include_graded_timeouts=True
+        )
+        assert again.graded_timeout_trial_ids == []
+        assert again.repaired_job_ids == []
+
+
+@pytest.mark.parametrize("error", [True, False])
+async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
+    session, users, error
+):
+    """A retained numeric payload cannot replace missing or errored reward rows."""
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    if error:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                status="errored",
+                error="judge failed",
+                kind="judge",
+            )
+        )
+        await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == []
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
+    session, users
+):
+    """Preclassified failures cannot consume the timeout repair page and skip grades."""
+    eligible = _trial(
+        412,
+        trial_id=UUID(int=102),
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    failed = _trial(
+        412,
+        trial_id=UUID(int=101),
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+            ATTEMPT_OUTCOME_KEY: "failed",
+        },
+    )
+    for trial in (eligible, failed):
+        trial.exception_type = "AgentTimeoutError"
+        trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+        session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=eligible.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    session.add(
+        TrialReward(
+            trial_id=failed.trial_id,
+            dimension="reward",
+            status="errored",
+            error="agent_environment_error",
+            kind="agent_failed",
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, include_graded_timeouts=True, limit=1
+    )
+    assert report.graded_timeout_trial_ids == [eligible.trial_id]
+    assert eligible.exception_type is None
+    assert failed.exception_type == "AgentTimeoutError"
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        "last_error",
+        "terminal_error",
+        "inventory",
+        "nonprimary",
+        "attempt_failed",
+        "zero_usage",
+        "absent_evidence",
+    ],
+)
+async def test_timeout_repair_preserves_unrelated_job_failures(session, users, guard):
+    """Incomplete inventory or unrelated errors cannot promote a timeout job."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    submission = JobSubmission(
+        job_id=job_id,
+        kind="harbor_run",
+        status="failed",
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        finished_at=finished,
+    )
+    if guard in {"last_error", "terminal_error"}:
+        setattr(submission, guard, "unrelated infrastructure failure")
+    session.add(submission)
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=2 if guard == "inventory" else 1))
+    await session.flush()
+    trial = _trial(
+        0 if guard == "zero_usage" else 412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "absent"
+            if guard == "absent_evidence"
+            else "host_attested",
+            **({ATTEMPT_OUTCOME_KEY: "failed"} if guard == "attempt_failed" else {}),
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="mean_score" if guard == "nonprimary" else "reward",
+            value=0.0,
+            status="scored",
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert report.repaired_job_ids == []
+    assert submission.status == RunStatus.FAILED
+    assert trial.exception_type == (
+        "AgentTimeoutError"
+        if guard in {"nonprimary", "attempt_failed", "zero_usage", "absent_evidence"}
+        else None
+    )
+
+
+async def test_timeout_repair_does_not_restore_no_answer_label(session, users):
+    """Combining repair flags retains the completed timeout's primary zero grade."""
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+
+    async def resolve(identifier):
+        """A repaired timeout should skip retained no-answer evidence reads."""
+        raise AssertionError("completed timeout must not be relabelled")
+
+    report = await backfill_attempt_outcomes(
+        session,
+        include_graded_timeouts=True,
+        include_score_reasons=True,
+        resolve=resolve,
+    )
+    assert report.graded_timeout_trial_ids == [trial.trial_id]
+    assert report.score_reasons_backfilled == 0
+    assert SCORE_REASON_KEY not in trial.harbor_payload
+
+
+async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
+    """An ungraded timeout consumes a page but cannot hide a later graded timeout."""
+    for identifier in (201, 202):
+        trial = _trial(
+            412,
+            trial_id=UUID(int=identifier),
+            payload_extra={
+                "finished_at": FINISHED["finished_at"],
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+                "_ge_evidence_authority": "host_attested",
+            },
+        )
+        trial.exception_type = "AgentTimeoutError"
+        trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+        session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=UUID(int=202), dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    first = await backfill_attempt_outcomes(
+        session, include_graded_timeouts=True, limit=1
+    )
+    assert first.graded_timeout_trial_ids == []
+    assert first.last_trial_id == UUID(int=201)
+    assert not first.page_exhausted
+    second = await backfill_attempt_outcomes(
+        session, include_graded_timeouts=True, limit=1, after=first.last_trial_id
+    )
+    assert second.graded_timeout_trial_ids == [UUID(int=202)]
+    assert second.last_trial_id == UUID(int=202)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_timeout_repairs_stay_within_interleaved_outcome_pages(
+    session, users, dry_run
+):
+    """Each timeout repair must belong to the reported page, including dry runs."""
+    for identifier in (301, 302, 303, 304):
+        timeout = identifier % 2 == 0
+        trial = _trial(
+            412,
+            trial_id=UUID(int=identifier),
+            payload_extra={
+                "finished_at": FINISHED["finished_at"],
+                "_ge_evidence_authority": "host_attested",
+                **(
+                    {"exception_info": {"exception_type": "AgentTimeoutError"}}
+                    if timeout
+                    else {}
+                ),
+            },
+        )
+        trial.exception_type = "AgentTimeoutError" if timeout else None
+        trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+        session.add(trial)
+    await session.flush()
+    for identifier in (301, 302, 303, 304):
+        session.add(
+            TrialReward(
+                trial_id=UUID(int=identifier),
+                dimension="reward",
+                value=0.0,
+                status="scored",
+            )
+        )
+    await session.flush()
+
+    after = None
+    for identifier in (301, 302, 303, 304):
+        report = await backfill_attempt_outcomes(
+            session,
+            include_graded_timeouts=True,
+            limit=1,
+            after=after,
+            dry_run=dry_run,
+        )
+        assert report.considered == 1
+        assert report.last_trial_id == UUID(int=identifier)
+        assert report.graded_timeout_trial_ids == (
+            [UUID(int=identifier)] if identifier % 2 == 0 else []
+        )
+        assert not report.page_exhausted
+        remaining_timeouts = list(
+            await session.scalars(
+                sa.select(Trial.trial_id)
+                .where(Trial.exception_type == "AgentTimeoutError")
+                .order_by(Trial.trial_id)
+            )
+        )
+        assert remaining_timeouts == [
+            UUID(int=value) for value in (302, 304) if dry_run or value > identifier
+        ]
+        after = report.last_trial_id
+
+
+@pytest.mark.parametrize(
+    ("authority", "reason", "repairable"),
+    [
+        ("host_attested", None, True),
+        ("batch_attested", None, True),
+        ("legacy_unverified", None, True),
+        ("invalid", "verifier_isolation_unproven", True),
+        ("invalid", "artifact_hmac_mismatch", False),
+        ("invalid", "typed_model_calls_changed", False),
+        ("invalid", "phase_attestation_missing", False),
+        ("absent", "retained_evidence_missing", False),
+        ("unexpected", None, False),
+        (None, None, False),
+    ],
+)
+async def test_timeout_repair_requires_counted_evidence(
+    session, users, authority, reason, repairable
+):
+    """Only counted or explicit legacy evidence may clear a graded timeout error."""
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": authority,
+            "_ge_evidence_reason": reason,
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == ([trial.trial_id] if repairable else [])
+    assert trial.exception_type == (None if repairable else "AgentTimeoutError")
+    assert await _reward_rows(session, trial.trial_id) == [(0.0, "scored", None)]
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("guard", ["inventory", "last_error", "terminal_error"])
+async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
+    session, users, guard, dry_run
+):
+    """A repaired trial can promote its job once an independent blocker clears."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    submission = JobSubmission(
+        job_id=job_id,
+        kind="harbor_run",
+        status="failed",
+        terminal_status="failed",
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        finished_at=finished,
+    )
+    if guard != "inventory":
+        setattr(submission, guard, "independent failure")
+    session.add(submission)
+    await session.flush()
+    job = Job(job_id=job_id, n_total_trials=2 if guard == "inventory" else 1)
+    session.add(job)
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    trial_id = trial.trial_id
+    session.add(
+        TrialReward(trial_id=trial_id, dimension="reward", value=0.0, status="scored")
+    )
+    await session.flush()
+
+    first = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert first.graded_timeout_trial_ids == [trial_id]
+    assert first.repaired_job_ids == []
+    assert trial.exception_type is None
+    assert submission.status == RunStatus.FAILED
+    if guard == "inventory":
+        job.n_total_trials = 1
+    else:
+        setattr(submission, guard, None)
+    await session.flush()
+
+    again = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True, dry_run=dry_run
+    )
+    assert again.graded_timeout_trial_ids == []
+    assert again.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
+    assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
+
+    final = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert final.graded_timeout_trial_ids == []
+    assert final.repaired_job_ids == ([job_id] if dry_run else [])
+    assert submission.status == RunStatus.SUCCEEDED
+
+
+async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
+    session, users
+):
+    """A job's positive gateway usage cannot prove a zero-usage trial called a model."""
+    trial = _trial(
+        0,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+            "_ge_gateway_usage": {"requests": 2, "failed_requests": 0},
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == []
+    await session.refresh(trial)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trials(
+    isolated_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent live ingest and timeout repair acquire submission locks first."""
+    from ge_api.db.tables import Job, JobSubmission, User
+    from ge_api.services.results import (
+        _TrialCandidate,
+        _TrialEvidence,
+        ingest_job_result,
+    )
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    job_ids = [UUID(int=1), UUID(int=2)]
+    trial_ids = [UUID(int=101), UUID(int=102)]
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    payloads = {}
+    async with factory() as setup:
+        setup.add(User(user_id="dev-admin", role="admin", display_name="Repair race"))
+        await setup.flush()
+        for job_id, trial_id in zip(reversed(job_ids), trial_ids, strict=True):
+            setup.add(
+                JobSubmission(
+                    job_id=job_id,
+                    kind="harbor_run",
+                    status="failed",
+                    terminal_status="failed",
+                    submitted_by="dev-admin",
+                    harbor_job_config={},
+                    finished_at=finished,
+                )
+            )
+            await setup.flush()
+            setup.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+            await setup.flush()
+            trial = _trial(
+                412,
+                trial_id=trial_id,
+                payload_extra={
+                    "finished_at": finished.isoformat(),
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                    "_ge_evidence_authority": "host_attested",
+                },
+            )
+            trial.job_id = job_id
+            trial.finished_at = finished
+            trial.exception_type = "AgentTimeoutError"
+            setup.add(trial)
+            await setup.flush()
+            setup.add(
+                TrialReward(
+                    trial_id=trial_id, dimension="reward", value=0.0, status="scored"
+                )
+            )
+            payloads[trial_id] = {
+                **trial.harbor_payload,
+                "id": str(trial_id),
+                "trial_name": trial.trial_name,
+                "task_name": trial.task_name,
+                "agent_info": {
+                    "name": "goose",
+                    "model_info": {"name": "openrouter/x:free", "provider": "openai"},
+                },
+            }
+        await setup.commit()
+
+    ingest_job_locked = asyncio.Event()
+    repair_lock_attempted = asyncio.Event()
+    ingest_trial_attempted = asyncio.Event()
+    repair_locks = []
+
+    def lock_target(statement):
+        """Identify the primary locked table, excluding tables in subqueries."""
+        if getattr(statement, "_for_update_arg", None) is None:
+            return None
+        return statement.get_final_froms()[0].name
+
+    async with factory() as ingestion, factory() as repair:
+        cached_submissions = list(await repair.scalars(sa.select(JobSubmission)))
+        cached_trials = list(
+            await repair.scalars(sa.select(Trial).order_by(Trial.trial_id))
+        )
+        ingest_scalar = ingestion.scalar
+        repair_scalars = repair.scalars
+
+        async def synchronize_ingest(statement, *args, **kwargs):
+            """Hold ingest's submission lock until repair tries its first lock."""
+            target = lock_target(statement)
+            if target == "trials":
+                ingest_trial_attempted.set()
+            value = await ingest_scalar(statement, *args, **kwargs)
+            if target == "job_submissions" and not ingest_job_locked.is_set():
+                ingest_job_locked.set()
+                await asyncio.wait_for(repair_lock_attempted.wait(), timeout=5)
+            return value
+
+        async def synchronize_repair(statement, *args, **kwargs):
+            """Expose the old inversion without preventing submission-first repair."""
+            target = lock_target(statement)
+            if target is not None:
+                repair_locks.append((target, str(statement)))
+            if target == "job_submissions":
+                repair_lock_attempted.set()
+            value = await repair_scalars(statement, *args, **kwargs)
+            if target == "trials" and not repair_lock_attempted.is_set():
+                repair_lock_attempted.set()
+                await asyncio.wait_for(ingest_trial_attempted.wait(), timeout=5)
+            return value
+
+        monkeypatch.setattr(ingestion, "scalar", synchronize_ingest)
+        monkeypatch.setattr(repair, "scalars", synchronize_repair)
+
+        async def ingest_and_commit():
+            """Replay one real graded timeout through the live ingest transaction."""
+            summary = await ingest_job_result(
+                ingestion,
+                job_ids[1],
+                {"n_total_trials": 1, "stats": {"n_errored_trials": 1}},
+                submitted_by="dev-admin",
+                credential_source=CredentialSource.UNKNOWN,
+                resolve_task_by_digest=False,
+                _trial_candidates=[
+                    _TrialCandidate(
+                        result=payloads[trial_ids[0]],
+                        evidence=_TrialEvidence(authority="host_attested"),
+                    )
+                ],
+                _record_harbor_job_id=False,
+            )
+            await ingestion.commit()
+            return summary
+
+        async def repair_and_commit():
+            """Repair exactly the selected page while the live ingest is active."""
+            report = await backfill_attempt_outcomes(
+                repair, limit=2, include_graded_timeouts=True
+            )
+            await repair.commit()
+            return report
+
+        ingest_task = asyncio.create_task(ingest_and_commit())
+        repair_task = None
+        try:
+            await asyncio.wait_for(ingest_job_locked.wait(), timeout=5)
+            repair_task = asyncio.create_task(repair_and_commit())
+            summary, report = await asyncio.wait_for(
+                asyncio.gather(ingest_task, repair_task), timeout=15
+            )
+        finally:
+            for task in (ingest_task, repair_task):
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+    assert summary.n_trials == 1
+    assert report.considered == 2
+    assert report.last_trial_id == trial_ids[1]
+    assert report.graded_timeout_trial_ids == [trial_ids[1]]
+    assert report.repaired_job_ids == job_ids
+    assert [submission.status for submission in cached_submissions] == [
+        "succeeded",
+        "succeeded",
+    ]
+    assert cached_trials[0].harbor_payload["id"] == str(trial_ids[0])
+    assert [target for target, _ in repair_locks] == ["job_submissions", "trials"]
+    assert "ORDER BY job_submissions.job_id" in repair_locks[0][1]
+    async with factory() as verify:
+        for job_id in job_ids:
+            submission = await verify.get(JobSubmission, job_id)
+            stats = await verify.get(Job, job_id)
+            assert submission.status == "succeeded"
+            assert stats.n_errored_trials == 1
+        for trial_id in trial_ids:
+            persisted = await verify.get(Trial, trial_id)
+            assert persisted.exception_type is None
+            assert (
+                persisted.harbor_payload["exception_info"]["exception_type"]
+                == "AgentTimeoutError"
+            )
+            assert await _reward_rows(verify, trial_id) == [(0.0, "scored", None)]

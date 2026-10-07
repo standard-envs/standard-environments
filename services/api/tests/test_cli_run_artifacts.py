@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -2730,12 +2731,19 @@ def test_explicit_publication_inventory_uses_typed_subscription_calls(
     assert path.read_bytes() == original
 
 
-def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
+@pytest.mark.parametrize(
+    "exception_type, accepted",
+    [("AgentTimeoutError", True), ("VerifierTimeoutError", False)],
+)
+def test_typed_subscription_calls_preserve_graded_timeout_policy(
+    tmp_path, exception_type, accepted
+):
+    """Only a graded agent time limit can complete interrupted publication evidence."""
     catalog, jobs, _, ref = _publication_evidence(tmp_path)
     trial = jobs / ref / "task-a__trial"
     path = trial / "result.json"
     result = json.loads(path.read_text())
-    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["exception_info"] = {"exception_type": exception_type}
     path.write_text(json.dumps(result))
     agent = trial / "agent"
     agent.mkdir(exist_ok=True)
@@ -2744,9 +2752,41 @@ def test_typed_subscription_calls_do_not_override_interrupted_trial(tmp_path):
             {"steps": [{"source": "agent", "model_name": "google/gemini-flash"}]}
         )
     )
-    assert any(
-        issue.code == "publication_evidence_incomplete"
-        for issue in _publication_inventory(catalog, jobs).issues
+    assert (
+        any(
+            issue.code == "publication_evidence_incomplete"
+            for issue in _publication_inventory(catalog, jobs).issues
+        )
+        is not accepted
+    )
+
+
+def test_completed_grade_accepts_a_superseded_step_aggregate_error(tmp_path):
+    """Protected publication validates the same step grades that ingestion persists."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    candidate = (
+        _publication_inventory(catalog, jobs).datasets[0].trials[0].trial_candidate
+    )
+    result = dict(candidate.result)
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    result["step_results"] = [
+        {
+            "step_name": "judge",
+            "verifier_result": {"rewards": {"quality": 0.25}},
+        }
+    ]
+    evidence = replace(
+        candidate.evidence,
+        reward_errors={
+            "judge/quality": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "superseded",
+            }
+        },
+    )
+    cli_run_artifacts._validate_completed_grade(
+        replace(candidate, result=result, evidence=evidence)
     )
 
 
@@ -2968,3 +3008,156 @@ def test_view_file_readback_with_an_oversized_line_count_is_quarantined(
 
     [issue] = inventory.issues
     assert issue.code == "analysis_invalid"
+
+
+def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path):
+    """The analysis aggregate may select an analyzer whose time limit still graded."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    paths = list(jobs.glob("**/analysis-0/result.json"))
+    assert paths
+    for path in paths:
+        result = json.loads(path.read_text())
+        result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+        path.write_text(json.dumps(result))
+    assert not _publication_inventory(catalog, jobs).issues
+
+
+@pytest.mark.parametrize("sidecar", [False, True])
+@pytest.mark.parametrize("typed_calls", [False, True])
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.parametrize("timeout_location", ["root", "step"])
+@pytest.mark.parametrize(
+    "authority, reason",
+    [
+        ("legacy_unverified", None),
+        ("absent", "trial_cancelled"),
+        ("invalid", "artifact_hmac_mismatch"),
+        ("invalid", "verifier_isolation_unproven"),
+    ],
+)
+def test_analysis_selection_excludes_no_call_graded_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sidecar: bool,
+    typed_calls: bool,
+    protected: bool,
+    timeout_location: str,
+    authority: str,
+    reason: str | None,
+) -> None:
+    """A newer timeout needs model calls and the selection path's grade authority."""
+    from dataclasses import replace
+
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    if not sidecar:
+        (jobs / ref / "task-a__trial/analysis.json").unlink()
+    analysis_dir = jobs / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    report = aggregate["results"][0]
+    _write_analysis_candidate(
+        analysis_dir,
+        trial_name="analysis-newer-timeout",
+        target_trial_name="task-a__trial",
+        report=report,
+        marker="d",
+        finished_at="2026-09-15T12:01:00Z",
+        exception_info={"exception_type": "AgentTimeoutError"},
+    )
+    result_path = analysis_dir / "analysis-newer-timeout/result.json"
+    result = json.loads(result_path.read_text())
+    result["agent_execution"] = {"finished_at": "2026-09-15T12:00:59Z"}
+    result["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    if timeout_location == "step":
+        result["step_results"] = [
+            {
+                "exception_info": result.pop("exception_info"),
+                "agent_result": result.pop("agent_result"),
+                "agent_execution": result.pop("agent_execution"),
+            }
+        ]
+    result_path.write_text(json.dumps(result))
+    if typed_calls:
+        trajectory = result_path.parent / "agent/trajectory.json"
+        trajectory.parent.mkdir()
+        trajectory.write_text(
+            json.dumps({"steps": [{"source": "agent", "model_name": "model"}]})
+        )
+    aggregate["results"].append(report)
+    aggregate_path.write_text(json.dumps(aggregate))
+    read_trials = cli_run_artifacts._read_trial_results
+
+    def with_timeout_authority(*args, **kwargs):
+        """Supply platform-owned authority only for the newer timeout candidate."""
+        batch = read_trials(*args, **kwargs)
+        return replace(
+            batch,
+            candidates=[
+                replace(
+                    candidate,
+                    evidence=replace(
+                        candidate.evidence, authority=authority, reason=reason
+                    ),
+                )
+                if candidate.result.get("trial_name") == "analysis-newer-timeout"
+                else candidate
+                for candidate in batch.candidates
+            ],
+        )
+
+    monkeypatch.setattr(
+        cli_run_artifacts, "_read_trial_results", with_timeout_authority
+    )
+
+    inventory = (
+        _publication_inventory(catalog, jobs)
+        if protected
+        else inventory_cli_runs(catalog, jobs)
+    )
+
+    assert not inventory.issues
+    retained = next(
+        trial
+        for trial in inventory.datasets[0].trials
+        if trial.trial_name == "task-a__trial"
+    )
+    selected_timeout = typed_calls and (
+        authority == "legacy_unverified"
+        or reason == "verifier_isolation_unproven"
+        and not protected
+    )
+    assert retained.analysis.source_trial_dir.name == (
+        "analysis-newer-timeout" if selected_timeout else "analysis-0"
+    )
+
+
+def test_ordinary_analysis_selection_preserves_existing_no_call_behavior(
+    tmp_path: Path,
+) -> None:
+    """The timeout selection guard leaves ordinary analyzer selection unchanged."""
+    from dataclasses import replace
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    older = _publication_inventory(catalog, jobs).datasets[0].trials[0].analysis
+    newer = replace(
+        older.trial_candidate,
+        result={
+            **older.trial_candidate.result,
+            "finished_at": "2026-09-15T12:01:00Z",
+            "agent_execution": {"finished_at": "2026-09-15T12:00:59Z"},
+            "agent_result": {
+                "n_input_tokens": 0,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+        },
+    )
+    assert cli_run_artifacts._newest_non_errored_candidate(
+        (("older", "analysis-0", older.trial_candidate), ("newer", "analysis-1", newer))
+    ) == ("newer", "analysis-1", newer)
+    with pytest.raises(ValueError, match="failed attempt"):
+        cli_run_artifacts._validate_completed_grade(newer)

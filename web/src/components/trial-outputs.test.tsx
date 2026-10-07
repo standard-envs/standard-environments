@@ -126,3 +126,152 @@ it("surfaces a direct manifest file alongside archived outputs", async () => {
   expect(screen.getByRole("button", { name: "artifacts/final.md" })).toBeInTheDocument();
   expect(resolveOutputHref("final.md", direct)).toMatch(/^#output-/);
 });
+
+it("opens a plain-text or JSON output inline, and leaves a binary one download-only", async () => {
+  // As `/trials/{id}/artifacts` lists a PinchBench run's outputs (trial e3e9887a).
+  const direct: readonly TrialTrace[] = [
+    {
+      name: "artifacts/workspace/humanized_blog.txt",
+      kind: "output-file",
+      mediaType: "text/plain",
+      sizeBytes: 3954,
+      modifiedAt: null,
+      truncated: false,
+      members: [],
+    },
+    {
+      name: "artifacts/logs/agent/trajectory.json",
+      kind: "output-file",
+      mediaType: "application/json",
+      sizeBytes: 69316,
+      modifiedAt: null,
+      truncated: false,
+      members: [],
+    },
+    {
+      name: "artifacts/workspace/chart.png",
+      kind: "output-file",
+      mediaType: "image/png",
+      sizeBytes: 900,
+      modifiedAt: null,
+      truncated: false,
+      members: [],
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const json = String(url).includes("trajectory.json");
+      return new Response(
+        JSON.stringify({
+          name: json
+            ? "artifacts/logs/agent/trajectory.json"
+            : "artifacts/workspace/humanized_blog.txt",
+          kind: "output-file",
+          media_type: json ? "application/json" : "text/plain",
+          size_bytes: 40,
+          modified_at: null,
+          truncated: false,
+          members: [],
+          text: json ? '{"steps":[1]}' : "Look, productivity is personal.",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }),
+  );
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-admin" rows={direct} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /show 3 outputs/i }));
+  expect(screen.queryByRole("button", { name: "artifacts/workspace/chart.png" })).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "artifacts/workspace/humanized_blog.txt" }),
+  );
+  expect(await screen.findByText("Look, productivity is personal.")).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "artifacts/logs/agent/trajectory.json" }),
+  );
+  // JSON is indented for reading, as the run folder shows it.
+  expect(await screen.findByText(/"steps": \[\s+1\s+\]/)).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(3);
+});
+
+it("opens a linked plain-text output from its hash, as it opens a linked Markdown one", async () => {
+  const direct: readonly TrialTrace[] = [
+    {
+      name: "artifacts/workspace/humanized_blog.txt",
+      kind: "output-file",
+      mediaType: "text/plain",
+      sizeBytes: 3954,
+      modifiedAt: null,
+      truncated: false,
+      members: [],
+    },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          name: "artifacts/workspace/humanized_blog.txt",
+          kind: "output-file",
+          media_type: "text/plain",
+          size_bytes: 40,
+          modified_at: null,
+          truncated: false,
+          members: [],
+          text: "Look, productivity is personal.",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+  // The hash `resolveOutputHref` navigates to for a transcript link to this file.
+  window.location.hash = resolveOutputHref("humanized_blog.txt", direct);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-admin" rows={direct} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("Look, productivity is personal.")).toBeInTheDocument();
+});
+
+it("gives outputs whose names differ only in punctuation their own link", () => {
+  const rows = ["a.b.txt", "a-b.txt"].map((name) => ({
+    kind: "output-file",
+    name,
+    mediaType: "text/plain",
+    sizeBytes: 1,
+  })) as unknown as TrialTrace[];
+  const dotted = resolveOutputHref("a.b.txt", rows);
+  const dashed = resolveOutputHref("a-b.txt", rows);
+  expect(dotted).toMatch(/^#output-/);
+  expect(dashed).toMatch(/^#output-/);
+  expect(dotted).not.toBe(dashed);
+});
+
+it("gives outputs whose names differ only in punctuation their own links", () => {
+  const output = (name: string): TrialTrace => ({
+    name,
+    kind: "output-file",
+    mediaType: "text/plain",
+    sizeBytes: 10,
+    modifiedAt: null,
+    truncated: false,
+    members: [],
+  });
+  const rows = [output("artifacts/a.b.txt"), output("artifacts/a-b.txt")];
+
+  const dotted = resolveOutputHref("a.b.txt", rows);
+  const dashed = resolveOutputHref("a-b.txt", rows);
+
+  expect(dotted).toMatch(/^#output-/);
+  expect(dashed).toMatch(/^#output-/);
+  expect(dotted).not.toBe(dashed);
+});
+

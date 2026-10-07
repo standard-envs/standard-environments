@@ -50,6 +50,44 @@ it("renders reported dimensions without inventing an aggregate or criteria", () 
   expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
 });
 
+it("calls a trial scored without details graded, and says only what is missing", () => {
+  // Stored with a score and no criteria: a Docker-lane PinchBench trial (e3e9887a).
+  renderPanel({
+    trialId: "score-only", reward: { reward: 0.9 },
+    rewardDetails: null, exceptionType: null,
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.90");
+  expect(screen.queryByText(/awaiting a graded trial/)).toBeNull();
+  expect(screen.queryByText(/nothing to explain it/)).toBeNull();
+  expect(screen.getByText(/reward\.json · one score/)).toBeInTheDocument();
+  expect(screen.getByText(/awaiting per-criterion details/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/No per-criterion details are recorded for this score/),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/files the grader wrote are in the run folder/)).toBeInTheDocument();
+});
+
+it("never calls a trial the verifier did not judge partly measured", () => {
+  // As ingest labels an unjudged zero: one reward, `no_answer`, no criteria.
+  renderPanel({
+    trialId: "no-answer-only", reward: { reward: 0 }, rewardDetails: null,
+    exceptionType: null, scoreReason: "no_answer",
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("not graded");
+  expect(screen.queryByText(/reward\.json · one score/)).toBeNull();
+  expect(screen.queryByText(/awaiting per-criterion details/)).toBeNull();
+  expect(screen.queryByText(/recorded for this score/)).toBeNull();
+  expect(screen.getByText(/awaiting a graded trial for this run/)).toBeInTheDocument();
+  expect(screen.getByText("The verifier did not judge this trial.")).toBeInTheDocument();
+});
+
+it("still awaits a graded trial when nothing was scored", () => {
+  renderPanel({
+    trialId: "ungraded", reward: null, rewardDetails: null, exceptionType: null,
+  }, null);
+  expect(screen.getByText(/awaiting a graded trial for this run/)).toBeInTheDocument();
+});
+
 it("shows a reward-only mean score independently of the aggregate", () => {
   renderPanel({
     trialId: "mean-only", reward: { reward: 0.25, mean_score: 0.75 },

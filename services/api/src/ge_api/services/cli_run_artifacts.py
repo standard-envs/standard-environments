@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import stat
@@ -25,12 +24,16 @@ from ge_api.services.dataset_catalog import (
     parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
+    AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
     classify_verifier_phase,
+    graded_agent_timeout,
 )
+from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -850,13 +853,31 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> tuple[datetime, bool] |
 
 def _newest_non_errored_candidate(
     candidates: tuple[tuple[str, str, _TrialCandidate], ...],
+    *,
+    existing_publication_evidence: bool = False,
 ) -> tuple[str, str, _TrialCandidate]:
+    """Select the newest usable analyzer, retaining failed-attempt timeout guards."""
     viable: list[tuple[datetime | None, bool | None, str, str, _TrialCandidate]] = []
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        if candidate.result.get("exception_info"):
+        scored_timeout = graded_agent_timeout(
+            candidate.result,
+            agent_record=candidate.evidence.agent_record,
+            reward_errors=candidate.evidence.reward_errors,
+        )
+        if candidate.result.get("exception_info") and not scored_timeout:
             continue
+        if scored_timeout:
+            if not timeout_grade_evidence(
+                candidate.evidence.authority, candidate.evidence.reason
+            ) or _completed_grade_attempt_failure(candidate, graded_timeout=True):
+                continue
+            if existing_publication_evidence:
+                try:
+                    _validate_completed_grade(candidate)
+                except ValueError:
+                    continue
         completion = _analysis_finished_at(candidate)
         finished_at, was_aware = completion if completion is not None else (None, None)
         viable.append((finished_at, was_aware, core, trial_name, candidate))
@@ -887,7 +908,9 @@ def _newest_non_errored_attempt(
     attempts: tuple[tuple[dict[str, Any], bytes], ...],
     *,
     source_trial_name: str,
+    existing_publication_evidence: bool = False,
 ) -> tuple[dict[str, Any], bytes, str, str, _TrialCandidate]:
+    """Pair the newest eligible analyzer with its exact aggregate report."""
     reports_by_core: dict[str, tuple[dict[str, Any], bytes]] = {}
     candidates: list[tuple[str, str, _TrialCandidate]] = []
     for report, raw in attempts:
@@ -900,7 +923,9 @@ def _newest_non_errored_attempt(
         candidates.extend(
             (core, trial_name, candidate) for trial_name, candidate in matches
         )
-    core, trial_name, candidate = _newest_non_errored_candidate(tuple(candidates))
+    core, trial_name, candidate = _newest_non_errored_candidate(
+        tuple(candidates), existing_publication_evidence=existing_publication_evidence
+    )
     report, raw = reports_by_core[core]
     return report, raw, core, trial_name, candidate
 
@@ -910,7 +935,9 @@ def _analysis_for_trial(
     *,
     source_directory: Path,
     source_trial_name: str,
+    existing_publication_evidence: bool = False,
 ) -> CliAnalysisArtifact:
+    """Resolve the selected analyzer under the inventory's evidence requirements."""
     matching_indexes = [
         index for index in indexes if source_trial_name in index.reports
     ]
@@ -942,12 +969,16 @@ def _analysis_for_trial(
             tuple(
                 (report_core, trial_name, candidate)
                 for trial_name, candidate in matches
-            )
+            ),
+            existing_publication_evidence=existing_publication_evidence,
         )
     else:
         report, report_raw, _, analysis_trial_name, candidate = (
             _newest_non_errored_attempt(
-                index, attempts, source_trial_name=source_trial_name
+                index,
+                attempts,
+                source_trial_name=source_trial_name,
+                existing_publication_evidence=existing_publication_evidence,
             )
         )
     if not isinstance(candidate.result, dict):
@@ -1015,7 +1046,9 @@ def _inventory_dataset(
     *,
     selected_run_id: str | None,
     publication_dataset_id: UUID | None,
+    existing_publication_evidence: bool = False,
 ) -> tuple[DatasetRunInventory | None, list[InventoryIssue]]:
+    """Pair source trials and analyzers using the requested publication policy."""
     dataset_id = entry.definition.catalog_dataset_id
     issues: list[InventoryIssue] = []
     try:
@@ -1141,6 +1174,7 @@ def _inventory_dataset(
                 analysis_indexes,
                 source_directory=source_directory,
                 source_trial_name=trial_name,
+                existing_publication_evidence=existing_publication_evidence,
             )
         except _AnalysisAmbiguousError as exc:
             issues.append(
@@ -1202,30 +1236,45 @@ def _inventory_dataset(
     )
 
 
+def _completed_grade_attempt_failure(
+    candidate: _TrialCandidate, *, graded_timeout: bool
+) -> AttemptFailure | None:
+    """Share retained agent and grader failure checks for completed grade admission."""
+    payload = cast(Mapping[str, Any], candidate.result)
+    evidence = candidate.evidence
+    return (
+        (None if graded_timeout else classify_agent_record(evidence.agent_record))
+        or classify_agent_phase(
+            evidence.agent_record if evidence.agent_record is not None else payload,
+            final_message=evidence.agent_final_message,
+            # Explicit admin ingestion binds retained typed ATIF bytes before
+            # admitting the same model-call count used by this inventory.
+            trajectory_model_calls=evidence.agent_model_calls,
+            graded_timeout=graded_timeout,
+        )
+        or classify_verifier_phase(payload, evidence.verifier_stdout)
+        or classify_grader_attestation(evidence.reason)
+    )
+
+
 def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
     payload = candidate.result
-    if not isinstance(payload, Mapping) or payload.get("exception_info"):
+    if not isinstance(payload, Mapping):
+        raise ValueError("trial failed or has no result")
+    evidence = candidate.evidence
+    scored_timeout = graded_agent_timeout(
+        payload,
+        agent_record=evidence.agent_record,
+        reward_errors=evidence.reward_errors,
+    )
+    if payload.get("exception_info") and not scored_timeout:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
     if candidate.evidence.authority in {"absent", "invalid"}:
         raise ValueError("trial evidence is unavailable or invalid")
-    evidence = candidate.evidence
-    if (
-        classify_agent_record(evidence.agent_record)
-        or classify_agent_phase(
-            evidence.agent_record if evidence.agent_record is not None else payload,
-            final_message=evidence.agent_final_message,
-            # This explicit admin inventory uses the same retained typed ATIF
-            # evidence as _ingest_run after its immutable source/publication
-            # checks. Authority and recorded usage remain unchanged; ordinary
-            # filesystem ingestion still does not trust this diagnostic count.
-            trajectory_model_calls=evidence.agent_model_calls,
-        )
-        or classify_verifier_phase(payload, evidence.verifier_stdout)
-        or classify_grader_attestation(evidence.reason)
-    ) is not None:
+    if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
@@ -1233,20 +1282,9 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial has no graded rewards")
     if "reward" not in rewards:
         raise ValueError("trial lacks the primary reward dimension")
-    for key, value in rewards.items():
-        if (
-            not isinstance(key, str)
-            or not key
-            or isinstance(value, bool)
-            or not isinstance(value, (int, float))
-        ):
-            raise ValueError("trial reward is not numeric")
-        try:
-            finite = math.isfinite(value)
-        except OverflowError:
-            finite = False
-        if not finite:
-            raise ValueError("trial reward is not finite")
+    if any(not isinstance(key, str) or not key for key in rewards):
+        raise ValueError("trial reward is not numeric")
+    dimensions, _ = collect_reward_dimensions(payload)
 
     errors = candidate.evidence.reward_errors
     if errors is not None and not isinstance(errors, Mapping):
@@ -1272,7 +1310,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         # scored value for that exact dimension. Other errors remain errored.
         if (
             normalize_reward_error_kind(outcome.get("kind")) != "aggregate"
-            or dimension not in rewards
+            or dimension not in dimensions
         ):
             raise ValueError("trial has an errored reward dimension")
 
@@ -1376,6 +1414,7 @@ def inventory_cli_runs(
                 entry,
                 selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
+                existing_publication_evidence=existing_publication_evidence,
             )
             if existing_publication_evidence and dataset is not None:
                 dataset = replace(dataset, existing_publication_evidence=True)

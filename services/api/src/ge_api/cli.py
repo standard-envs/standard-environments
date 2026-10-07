@@ -620,6 +620,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Recover no-answer labels from retained attested verifier details.",
     )
+    outcome_backfill.add_argument(
+        "--include-graded-timeouts",
+        action="store_true",
+        help="Clear historical agent timeout errors when persisted grading succeeded.",
+    )
     outcome_backfill.add_argument("--limit", type=int, default=None)
     outcome_backfill.add_argument("--job-id", type=UUID, default=None)
     outcome_backfill.add_argument(
@@ -3936,13 +3941,20 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             after=args.after,
             include_score_reasons=args.include_score_reasons,
+            include_graded_timeouts=args.include_graded_timeouts,
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled}"
+        f"no_answer={report.score_reasons_backfilled} "
+        f"graded_timeouts={len(report.graded_timeout_trial_ids)} "
+        f"repaired_jobs={len(report.repaired_job_ids)}"
     )
+    for trial_id in report.graded_timeout_trial_ids[:50]:
+        print(f"  graded_timeout: {trial_id}")
+    for identifier in report.repaired_job_ids[:50]:
+        print(f"  repaired_job: {identifier}")
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")
     for trial_id in report.no_answer_trial_ids[:50]:

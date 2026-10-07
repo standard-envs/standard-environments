@@ -84,8 +84,19 @@ def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
     )
 
 
-def completed_graded_run() -> sa.ColumnElement[bool]:
-    """Successful jobs whose authoritative trials all carry complete primary grades."""
+def timeout_grade_evidence(authority: object, reason: object) -> bool:
+    """Keep the counted evidence policy and explicit legacy import compatibility."""
+    return authority in ("host_attested", "batch_attested", "legacy_unverified") or (
+        authority == "invalid"
+        and isinstance(reason, str)
+        and reason in UNPROVEN_EVIDENCE_REASONS
+    )
+
+
+def completed_graded_run(
+    *, status: RunStatus = RunStatus.SUCCEEDED
+) -> sa.ColumnElement[bool]:
+    """Jobs with the selected status whose authoritative trials have complete grades."""
     primary_score = (
         sa.exists()
         .where(
@@ -148,7 +159,7 @@ def completed_graded_run() -> sa.ColumnElement[bool]:
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
     return sa.and_(
-        JobSubmission.status == RunStatus.SUCCEEDED,
+        JobSubmission.status == status,
         full_inventory,
         has_trial,
         ~incomplete,
