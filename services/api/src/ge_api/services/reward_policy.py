@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-PREFERRED_REWARD_DIMENSION = "reward"
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 
 
 def pick_reward(

@@ -1827,10 +1827,11 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
 @pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
 @pytest.mark.parametrize("timeout", [False, True])
 @pytest.mark.parametrize("historical_status", [RunStatus.FAILED, RunStatus.CANCELLED])
+@pytest.mark.parametrize("role", [CLI_TASK_RUN, CLI_TRIAL_ANALYSIS])
 async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
-    session, users, tmp_path, policy, timeout, historical_status
+    session, users, tmp_path, policy, timeout, historical_status, role
 ):
-    """Admin analysis typed calls survive zero usage projection."""
+    """Typed-call replay retains real-agent and analyzer cancellation counters."""
     from ge_api.services.cli_run_artifacts import _artifact_digest
     from ge_core.layer_manifest import digest_bytes
 
@@ -1839,8 +1840,9 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
     frozen = []
     for trial in inventory.trials:
         analysis = trial.analysis
+        projected_artifact = trial if role == CLI_TASK_RUN else analysis
         payload = {
-            **analysis.trial_candidate.result,
+            **projected_artifact.trial_candidate.result,
             **(
                 {"exception_info": {"exception_type": "AgentTimeoutError"}}
                 if timeout
@@ -1853,14 +1855,18 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
             },
             "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
         }
-        analysis = replace(
-            analysis,
+        projected_artifact = replace(
+            projected_artifact,
             trial_candidate=replace(
-                analysis.trial_candidate,
+                projected_artifact.trial_candidate,
                 result=payload,
-                evidence=_typed_calls_evidence(analysis.source_trial_dir),
+                evidence=_typed_calls_evidence(projected_artifact.source_trial_dir),
             ),
         )
+        if role == CLI_TASK_RUN:
+            trial = projected_artifact
+        else:
+            analysis = projected_artifact
         for artifact in (trial, analysis):
             root = artifact.source_trial_dir
             (root / "result.json").write_text(
@@ -1921,9 +1927,13 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
     if timeout:
         for artifact in inventory.trials:
             job_id = cli_run_import.projected_job_id(
-                CLI_TRIAL_ANALYSIS,
-                artifact.analysis.source_harbor_job_id,
-                artifact.analysis.source_analysis_trial_id,
+                role,
+                artifact.source_harbor_job_id
+                if role == CLI_TASK_RUN
+                else artifact.analysis.source_harbor_job_id,
+                artifact.source_trial_id
+                if role == CLI_TASK_RUN
+                else artifact.analysis.source_analysis_trial_id,
             )
             submission = await session.get(JobSubmission, job_id)
             submission.status = historical_status
@@ -1943,11 +1953,22 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
         )
         for artifact in inventory.trials:
             job_id = cli_run_import.projected_job_id(
-                CLI_TRIAL_ANALYSIS,
-                artifact.analysis.source_harbor_job_id,
-                artifact.analysis.source_analysis_trial_id,
+                role,
+                artifact.source_harbor_job_id
+                if role == CLI_TASK_RUN
+                else artifact.analysis.source_harbor_job_id,
+                artifact.source_trial_id
+                if role == CLI_TASK_RUN
+                else artifact.analysis.source_analysis_trial_id,
             )
             submission = await session.get(JobSubmission, job_id)
+            job = await session.get(Job, job_id)
+            assert job.n_total_trials == 1
+            assert job.n_completed_trials == int(historical_status is RunStatus.FAILED)
+            assert job.n_errored_trials == 0
+            assert job.n_cancelled_trials == int(
+                historical_status is RunStatus.CANCELLED
+            )
             if historical_status is RunStatus.FAILED:
                 assert submission.status == RunStatus.SUCCEEDED
                 assert submission.terminal_status == RunStatus.SUCCEEDED
@@ -1963,12 +1984,15 @@ async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
                 assert submission.failure_reason == "agent_timeout"
                 assert submission.failure_retryable is False
     for artifact in inventory.trials:
-        analysis_trial = await session.get(
-            Trial, artifact.analysis.source_analysis_trial_id
+        trial_id = (
+            artifact.source_trial_id
+            if role == CLI_TASK_RUN
+            else artifact.analysis.source_analysis_trial_id
         )
+        analysis_trial = await session.get(Trial, trial_id)
         reward = await session.scalar(
             sa.select(TrialReward).where(
-                TrialReward.trial_id == artifact.analysis.source_analysis_trial_id,
+                TrialReward.trial_id == trial_id,
                 TrialReward.dimension == "reward",
             )
         )

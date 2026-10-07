@@ -1128,7 +1128,7 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
         submission.failure_reason = None
         submission.failure_retryable = None
     await _set_one_trial_stats(
-        session, item.run_job_id, status, artifact.source_trial_id
+        session, item.run_job_id, submission.status, artifact.source_trial_id
     )
 
 
@@ -1218,7 +1218,7 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     await _set_one_trial_stats(
         session,
         item.analysis_job_id,
-        status,
+        submission.status,
         artifact.source_analysis_trial_id,
     )
     analysis.analysis_trial_id = artifact.source_analysis_trial_id

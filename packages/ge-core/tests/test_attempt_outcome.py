@@ -587,3 +587,41 @@ def test_timeout_step_usage_preserves_calls_from_an_earlier_step():
         for usage in (1, 0)
     ]
     assert classify_agent_phase({"step_results": steps}, graded_timeout=True) is None
+
+
+@pytest.mark.parametrize("finished", ["unknown", 1, True, {}, None])
+def test_graded_timeout_requires_a_parseable_completion(finished):
+    """A malformed completion value cannot establish a completed timeout."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": finished,
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"reward": 0.0}},
+        }
+    )
+
+
+def test_graded_timeout_requires_the_primary_reward():
+    """A secondary-only grade cannot complete a timeout missing the primary score."""
+    from ge_core.harbor.attempt_outcome import graded_agent_timeout
+
+    assert not graded_agent_timeout(
+        {
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": {"rewards": {"quality": 0.5}},
+        }
+    )
+
+
+@pytest.mark.parametrize("scope, failed", [("job", True), ("agent", False)])
+def test_timeout_gateway_calls_require_agent_scope(scope, failed):
+    """Positive job-wide calls cannot rescue a timeout's proven zero agent usage."""
+    result = _result(n_input_tokens=0, n_cache_tokens=0, n_output_tokens=0)
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    failure = classify_agent_phase(
+        result, graded_timeout=True, gateway_requests=3, gateway_requests_scope=scope
+    )
+    assert (failure is not None) is failed

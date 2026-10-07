@@ -315,13 +315,17 @@ async def _backfill_graded_timeouts(
         sa.select(Trial)
         .where(
             Trial.trial_id == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
-            Trial.exception_type == AGENT_TIMEOUT,
+            sa.or_(
+                Trial.exception_type == AGENT_TIMEOUT,
+                Trial.exception_type.is_(None),
+            ),
             ~Trial.harbor_payload.has_key(ATTEMPT_OUTCOME_KEY),
         )
         .order_by(Trial.trial_id)
     )
     repaired: list[UUID] = []
     jobs: list[UUID] = []
+    job_ids: set[UUID] = set()
     async with session.begin_nested() as transaction:
         trials = list(await session.scalars(query.with_for_update()))
         for trial in trials:
@@ -337,6 +341,7 @@ async def _backfill_graded_timeouts(
                 or classify_agent_phase(
                     payload,
                     gateway_requests=_gateway_requests(payload),
+                    gateway_requests_scope="job",
                     graded_timeout=True,
                 )
                 is not None
@@ -354,16 +359,14 @@ async def _backfill_graded_timeouts(
                 continue
             if not any(row.dimension == PREFERRED_REWARD_DIMENSION for row in rewards):
                 continue
-            trial.exception_type = None
-            payload.pop(SCORE_REASON_KEY, None)
-            trial.harbor_payload = payload
-            repaired.append(trial.trial_id)
+            if trial.exception_type == AGENT_TIMEOUT:
+                trial.exception_type = None
+                payload.pop(SCORE_REASON_KEY, None)
+                trial.harbor_payload = payload
+                repaired.append(trial.trial_id)
+            if trial.job_id is not None:
+                job_ids.add(trial.job_id)
         await session.flush()
-        job_ids = {
-            trial.job_id
-            for trial in trials
-            if trial.trial_id in repaired and trial.job_id is not None
-        }
         for identifier in sorted(job_ids):
             submission = await session.scalar(
                 sa.select(JobSubmission)

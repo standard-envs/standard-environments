@@ -10,9 +10,11 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
@@ -67,6 +69,7 @@ def classify_agent_phase(
     *,
     final_message: str | None = None,
     gateway_requests: int | None = None,
+    gateway_requests_scope: Literal["agent", "job"] = "agent",
     trajectory_model_calls: int | None = None,
     graded_timeout: bool = False,
 ) -> AttemptFailure | None:
@@ -96,6 +99,8 @@ def classify_agent_phase(
         if execution.get("finished_at") is None:
             return None
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
+    if graded_timeout and gateway_requests_scope == "job" and gateway_requests != 0:
+        gateway_requests = None
     if gateway_requests is not None:
         if gateway_requests > 0:
             return None
@@ -153,7 +158,13 @@ def graded_agent_timeout(
     reward_errors: Mapping[str, Any] | None = None,
 ) -> bool:
     """A typed agent timeout is non-fatal only after completed, error-free grading."""
-    if not trial_result.get("finished_at") or reward_errors:
+    finished_at = trial_result.get("finished_at")
+    if isinstance(finished_at, str):
+        try:
+            finished_at = datetime.fromisoformat(finished_at)
+        except ValueError:
+            return False
+    if not isinstance(finished_at, datetime) or reward_errors:
         return False
     records = [trial_result]
     steps = trial_result.get("step_results", [])
@@ -180,7 +191,7 @@ def graded_agent_timeout(
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     return (
         isinstance(rewards, Mapping)
-        and bool(rewards)
+        and PREFERRED_REWARD_DIMENSION in rewards
         and all(
             not isinstance(value, bool)
             and isinstance(value, (int, float))

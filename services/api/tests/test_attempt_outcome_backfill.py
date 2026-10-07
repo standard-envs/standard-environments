@@ -807,3 +807,107 @@ async def test_timeout_repair_requires_counted_evidence(
     assert report.graded_timeout_trial_ids == ([trial.trial_id] if repairable else [])
     assert trial.exception_type == (None if repairable else "AgentTimeoutError")
     assert await _reward_rows(session, trial.trial_id) == [(0.0, "scored", None)]
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("guard", ["inventory", "last_error", "terminal_error"])
+async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
+    session, users, guard, dry_run
+):
+    """A repaired trial can promote its job once an independent blocker clears."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 7, tzinfo=UTC)
+    submission = JobSubmission(
+        job_id=job_id,
+        kind="harbor_run",
+        status="failed",
+        terminal_status="failed",
+        submitted_by="dev-admin",
+        harbor_job_config={},
+        finished_at=finished,
+    )
+    if guard != "inventory":
+        setattr(submission, guard, "independent failure")
+    session.add(submission)
+    await session.flush()
+    job = Job(job_id=job_id, n_total_trials=2 if guard == "inventory" else 1)
+    session.add(job)
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    trial_id = trial.trial_id
+    session.add(
+        TrialReward(trial_id=trial_id, dimension="reward", value=0.0, status="scored")
+    )
+    await session.flush()
+
+    first = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert first.graded_timeout_trial_ids == [trial_id]
+    assert first.repaired_job_ids == []
+    assert trial.exception_type is None
+    assert submission.status == RunStatus.FAILED
+    if guard == "inventory":
+        job.n_total_trials = 1
+    else:
+        setattr(submission, guard, None)
+    await session.flush()
+
+    again = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True, dry_run=dry_run
+    )
+    assert again.graded_timeout_trial_ids == []
+    assert again.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
+    assert await _reward_rows(session, trial_id) == [(0.0, "scored", None)]
+
+    final = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert final.graded_timeout_trial_ids == []
+    assert final.repaired_job_ids == ([job_id] if dry_run else [])
+    assert submission.status == RunStatus.SUCCEEDED
+
+
+async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
+    session, users
+):
+    """A job's positive gateway usage cannot prove a zero-usage trial called a model."""
+    trial = _trial(
+        0,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "host_attested",
+            "_ge_gateway_usage": {"requests": 2, "failed_requests": 0},
+        },
+    )
+    trial.exception_type = "AgentTimeoutError"
+    trial.finished_at = datetime(2026, 10, 7, tzinfo=UTC)
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
+    assert report.graded_timeout_trial_ids == []
+    assert trial.exception_type == "AgentTimeoutError"

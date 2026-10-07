@@ -1541,3 +1541,57 @@ async def test_timeout_grade_retains_existing_counted_evidence_policy(
     assert trial.exception_type is None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize("mutation", ["secondary_only", "malformed_completion"])
+async def test_timeout_ingestion_requires_primary_grade_and_completion(
+    session, users, mutation
+):
+    """Partial grade schemas and malformed completion cannot clear timeout errors."""
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    if mutation == "secondary_only":
+        result["verifier_result"]["rewards"] = {"quality": 0.5}
+    else:
+        result["finished_at"] = "unknown"
+    await ingest_trial_result(session, result, submitted_by="dev-admin")
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type == "AgentTimeoutError"
+
+
+@pytest.mark.parametrize("trials_in_job", [1, 3])
+@pytest.mark.parametrize("trusted_calls", [False, True])
+async def test_timeout_cannot_borrow_verifier_or_sibling_gateway_calls(
+    session, users, trials_in_job, trusted_calls
+):
+    """Job-wide gateway calls cannot establish a zero-usage timed-out agent's work."""
+    from ge_api.services.results import _TrialEvidence
+    from ge_core.ports.gateway_route import GatewayUsage
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=0, rewards={"reward": 0.0})
+    result["exception_info"] = {"exception_type": "AgentTimeoutError"}
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _gateway_usage=GatewayUsage(4, 800, 100, 0.1),
+        _trials_in_job=trials_in_job,
+        _evidence=_TrialEvidence(
+            authority="host_attested",
+            agent_model_calls=2,
+            agent_model_calls_trusted=trusted_calls,
+        ),
+    )
+    trial = await session.get(Trial, trial_id)
+    if trusted_calls:
+        assert trial.exception_type is None
+        assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+        assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    else:
+        assert trial.exception_type == "AgentTimeoutError"
+        assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+        assert await _rows(session, trial_id) == [
+            ("reward", None, "errored", "agent_failed")
+        ]
