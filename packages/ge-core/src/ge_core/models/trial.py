@@ -32,7 +32,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ge_core.models.common import Digest
 from ge_core.models.market import CredentialSource
 
-
 PREFERRED_REWARD_DIMENSION = "reward"
 
 
