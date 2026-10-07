@@ -1679,6 +1679,11 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     assert incomplete["configuration"]["digest"] != listed[0]["configuration"]["digest"]
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
+    # Its digest is over exactly the fields the response publishes.
+    shown = {k: v for k, v in incomplete["configuration"].items() if k != "digest"}
+    assert incomplete["configuration"]["digest"] == (
+        public_evaluation_configuration_digest(shown)
+    )
 
 
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(
