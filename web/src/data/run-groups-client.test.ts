@@ -725,7 +725,7 @@ async function readBack(extra: Record<string, unknown>) {
   });
 }
 
-it("sends compaction only when it is switched off", async () => {
+it("sends each agent's compaction choice only when a card is switched off", async () => {
   const fetchMock = vi.fn().mockImplementation(
     async () =>
       new Response(JSON.stringify(groupWire()), {
@@ -745,7 +745,7 @@ it("sends compaction only when it is switched off", async () => {
     source: datasetSource(DATASET_ID),
     selection: { mode: "all" },
     idempotencyKey: "compaction-off",
-    run: { ...run, compaction: false },
+    run: { ...run, compaction: { goose: false } },
   });
   await submitRunGroup({
     source: datasetSource(DATASET_ID),
@@ -757,7 +757,7 @@ it("sends compaction only when it is switched off", async () => {
   const bodies = fetchMock.mock.calls.map(([, init]) =>
     JSON.parse((init as RequestInit).body as string),
   );
-  expect(bodies[0].run.compaction).toBe(false);
+  expect(bodies[0].run.compaction).toEqual({ goose: false });
   expect(bodies[1].run).not.toHaveProperty("compaction");
 });
 

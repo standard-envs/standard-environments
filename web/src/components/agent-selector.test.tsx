@@ -2077,11 +2077,32 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
     await userEvent.click(box);
 
-    // One gateway job has one route, so the switch moves every card in the order.
+    // Each card's switch stands alone: the other card keeps its own choice.
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { ...target, compaction: false },
-      { ...other, compaction: false },
+      other,
     ]);
+  });
+
+  it("shows two cards holding different compaction choices", () => {
+    const fresh = openRouterAgent("goose", [model("vendor/native")]);
+    const agent: AgentRosterEntry = {
+      ...fresh,
+      compaction: true,
+      routing: { ...fresh.routing, selfHostedSmokeProven: true },
+      selfHostedModels: selfHosted,
+    };
+    const target = { harness: "goose", providerModelId: ALIAS, gateway: "litellm" as const };
+    renderSelector(
+      [agent, { ...agent, name: "aider" }],
+      [
+        { ...target, compaction: false },
+        { ...target, harness: "aider" },
+      ],
+    );
+
+    expect(screen.getByRole("checkbox", { name: "goose compaction" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "aider compaction" })).toBeChecked();
   });
 
   it("hides the compaction switch on an agent that takes no setting, and on a hosted model", () => {

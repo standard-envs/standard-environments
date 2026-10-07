@@ -111,8 +111,8 @@ export type StartRunInput = RunSubject & {
   /** Keep a supporting agent working until its time budget; absent takes the
    *  task's own default (long-horizon tasks continue). */
   readonly continueUntilBudget?: boolean;
-  /** False sends no compaction setting to the agent; absent is on. */
-  readonly compaction?: boolean;
+  /** Harness -> false sends that agent no compaction setting; left out is on. */
+  readonly compaction?: Readonly<Record<string, false>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
 };
@@ -692,7 +692,9 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       ...(input.continueUntilBudget !== undefined
         ? { continue_until_budget: input.continueUntilBudget }
         : {}),
-      ...(input.compaction === false ? { compaction: false } : {}),
+      ...(input.compaction && Object.keys(input.compaction).length > 0
+        ? { compaction: input.compaction }
+        : {}),
     }),
   });
 }

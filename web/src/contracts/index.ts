@@ -490,7 +490,7 @@ export interface RunTargetSelection {
   readonly modelFreshness?: CatalogFreshness;
   /** The picked harness CLI release; absent freezes the newest at launch. */
   readonly harnessVersion?: string;
-  /** False switches compaction off for this card's run; absent is on. */
+  /** False switches compaction off for this card's agent alone; absent is on. */
   readonly compaction?: boolean;
 }
 

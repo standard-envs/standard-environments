@@ -355,7 +355,7 @@ export function usePlatformRun(
           ...(sandbox ? { sandbox } : {}),
           ...(gateway ? { gateway } : {}),
           ...(continueUntilBudget !== undefined ? { continueUntilBudget } : {}),
-          ...(compaction === false ? { compaction } : {}),
+          ...(compaction ? { compaction } : {}),
         });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(subjectKey, devUserId),

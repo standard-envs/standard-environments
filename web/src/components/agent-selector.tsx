@@ -1922,11 +1922,12 @@ export function AgentSelector({
                     type="checkbox"
                     aria-label={`${target.harness} compaction`}
                     checked={target.compaction !== false}
-                    // One gateway job has one route, so the switch moves every card.
                     onChange={(event) =>
                       onTargetsChange(
-                        targets.map((item) =>
-                          withCompaction(item, event.target.checked),
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? withCompaction(item, event.target.checked)
+                            : item,
                         ),
                       )
                     }

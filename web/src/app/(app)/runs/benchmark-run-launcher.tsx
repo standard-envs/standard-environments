@@ -485,7 +485,7 @@ function BenchmarkRunLauncherIntent({
         ? { maxSpendPerRunUsd: Number(maxSpend) }
         : {}),
       ...(continuation ? { continueUntilBudget: continuation === "on" } : {}),
-      ...(configured.compaction === false ? { compaction: false } : {}),
+      ...(configured.compaction ? { compaction: configured.compaction } : {}),
       ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
         ? { harnessVersions: harnessVersionsFor(roster, group) }
         : {}),
