@@ -150,6 +150,10 @@ def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str,
     ]
     # Only what the scrubber can replace safely, once each, so the budget below
     # counts real passes.
+    # Review (a key under 8 characters or 5 distinct ones stays): that floor is the
+    # scrubber's for every secret, since replacing `abc` or `1` would also cut up the
+    # server's own words. Withholding an error over any short token would withhold
+    # nearly all of them, as `--port` and `9` are short too.
     maskable = sorted({value for value in values if has_credential_shape(value)})
     return tuple(secret for secret in (api_key, *maskable) if secret)
 

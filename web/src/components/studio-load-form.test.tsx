@@ -299,6 +299,20 @@ describe("StudioLoadForm submit", () => {
     fireEvent.change(field(), { target: { value: "q8_0" } });
     rerender(form(reporting("q4_0")));
     expect(field()).toHaveValue("q4_0");
+
+    // The same when a report arrived while the edit was still there.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("q5_1")));
+    expect(field()).toHaveValue("f16");
+    fireEvent.change(field(), { target: { value: "q4_0" } });
+    rerender(form(reporting("q6_k")));
+    expect(field()).toHaveValue("q6_k");
+
+    // A report that says what the owner typed leaves nothing unsent either.
+    fireEvent.change(field(), { target: { value: "f16" } });
+    rerender(form(reporting("f16")));
+    rerender(form(reporting("q8_0")));
+    expect(field()).toHaveValue("q8_0");
   });
 
   it("labels the button Reload when the model is already loaded", () => {

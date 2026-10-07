@@ -161,8 +161,9 @@ export function StudioLoadForm({
   const [settled, setSettled] = useState(report);
   if (report !== seenReport) {
     setSeenReport(report);
-    setSettled(report);
-    if (fields === settled) {
+    // A report saying what the fields already hold leaves nothing unsent either.
+    if (fields === settled || fields === report) {
+      setSettled(report);
       setContextLength(reported.contextLength);
       setLanes(reported.lanes);
       setGgufVariant(reported.ggufVariant);
