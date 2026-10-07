@@ -26,6 +26,17 @@ it("loads GE permissions server-side and never passes tokens into the client ide
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
 });
 
+it("takes no name from the WorkOS session when GE holds none", async () => {
+  vi.mocked(withAuth).mockResolvedValue({
+    user: { id: "workos-alice", firstName: "Alice", lastName: "Liddell", email: "alice@example.com" },
+    accessToken: "secret",
+  } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    user_id: "ge-alice", role: "contributor", capabilities: [], display_name: null,
+  }))));
+  expect((await authenticatedIdentity()).displayName).toBe("");
+});
+
 it("accepts a dev the owner promoted", async () => {
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-bob" }, accessToken: "secret" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({

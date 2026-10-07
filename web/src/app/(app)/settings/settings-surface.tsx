@@ -12,21 +12,26 @@
  * principal and a role switcher (D2), and a credential is scoped to whoever
  * the server thinks you are — so "whose vault am I looking at?" has to be on
  * screen, or the first confusing bug report is someone who added a key as one
- * fixture user and looked for it as another.
+ * fixture user and looked for it as another. It reads as a name and a role
+ * label; the account id is never printed.
  */
 
 import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { UNNAMED } from "@/components/person-name";
 import { WorkspaceHeader } from "@/components/workspace-header";
-import { useIdentity } from "@/lib/identity";
+import { ownName } from "@/data/profile-client";
+import { useProfile } from "@/data/profile-hooks";
+import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
 import { People } from "./people";
+import { Profile } from "./profile";
 import { SpendLimit } from "./spend-limit";
 import {
   SETTINGS_SECTIONS,
@@ -38,6 +43,7 @@ import {
 export type { SettingsSection };
 
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
+  profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "spend-limit": () => <SpendLimit />,
   "dataset-imports": () => <DatasetImports />,
@@ -47,6 +53,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
+  const own = ownName(useProfile(identity.userId), identity.displayName);
   const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
   const allowed = sectionVisibleTo(current.audience, capabilities);
 
@@ -59,10 +66,10 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         description="Credentials, identity context, and dataset publication controls."
         actions={
           <>
-            <Chip tone="accent">{identity.displayName}</Chip>
-            <span className="hidden font-mono text-[10.5px] text-faint sm:inline">
-              {identity.userId}
-            </span>
+            {own.name || own.known ? (
+              <Chip tone="accent">{own.name ?? UNNAMED}</Chip>
+            ) : null}
+            <Chip>{roleLabel(identity.role)}</Chip>
           </>
         }
       />

@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import type { PersonName as PersonNameData } from "@/data/person-names-client";
+import { usePersonNames } from "@/data/person-names-hooks";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { formatViewerTime } from "@/lib/utils";
@@ -81,6 +84,8 @@ export function RunGroupsTable({
     !pageItems.some((group) => group.groupId === pinnedGroup.data?.groupId)
       ? [pinnedGroup.data, ...pageItems]
       : pageItems;
+  // One names request for the page's distinct owners; an account id is never printed.
+  const owners = usePersonNames(visibleItems.map((group) => group.submittedBy));
 
   return (
     <section className="surface-card m-4 overflow-hidden sm:m-5">
@@ -141,6 +146,8 @@ export function RunGroupsTable({
               <GroupRow
                 key={group.groupId}
                 group={group}
+                owner={owners.data?.get(group.submittedBy)}
+                ownersSettled={owners.isSuccess}
                 devUserId={devUserId}
                 source={source}
                 initiallyExpanded={group.groupId === initialGroupId}
@@ -180,11 +187,15 @@ export function RunGroupsTable({
 
 function GroupRow({
   group,
+  owner,
+  ownersSettled,
   devUserId,
   source,
   initiallyExpanded,
 }: {
   group: RunGroup;
+  owner: PersonNameData | undefined;
+  ownersSettled: boolean;
   devUserId: string;
   source: BenchmarkSource;
   initiallyExpanded: boolean;
@@ -848,8 +859,8 @@ function GroupRow({
           </span>
         ) : null}
       </td>
-      <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-        {group.submittedBy}
+      <td className="px-3.5 py-2.5 text-[11.5px] text-muted">
+        <PersonName person={owner} settled={ownersSettled} />
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
         {group.environment}

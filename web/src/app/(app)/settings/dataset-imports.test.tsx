@@ -25,7 +25,10 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   start: vi.fn(),
   cancel: vi.fn(),
+  names: vi.fn(),
 }));
+
+vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: mocks.names }));
 
 vi.mock("@/data/dataset-pipeline-hooks", () => ({
   useDatasetPipelineDefinitions: mocks.definitions,
@@ -121,9 +124,31 @@ beforeEach(() => {
   mocks.sync.mockReturnValue(mutation());
   mocks.start.mockReturnValue(mutation());
   mocks.cancel.mockReturnValue(mutation());
+  mocks.names.mockReset().mockReturnValue({ data: new Map(), isSuccess: true });
 });
 
 describe("DatasetImports", () => {
+  it("names who requested a run with a role label and never prints the account id", () => {
+    mocks.names.mockReturnValue({
+      data: new Map([["dev-admin", { name: "Ada Lovelace", role: "admin" }]]),
+      isSuccess: true,
+    });
+    setDefinitions([definition()]);
+    setRuns([run(), run({ runId: RETRY_RUN_ID, requestedBy: "7b1c2f6e-0000-4000-8000-000000000001" })]);
+
+    render(<DatasetImports />);
+
+    expect(mocks.names).toHaveBeenCalledWith([
+      "dev-admin",
+      "7b1c2f6e-0000-4000-8000-000000000001",
+    ]);
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("admin")).toBeInTheDocument();
+    expect(screen.getByText("Unnamed")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("dev-admin");
+    expect(document.body).not.toHaveTextContent("7b1c2f6e");
+  });
+
   it("loads definitions without synchronizing and keeps blockers visible", async () => {
     const sync = mutation();
     const start = mutation();
