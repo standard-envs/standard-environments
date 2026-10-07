@@ -437,7 +437,7 @@ export function StudioLoadForm({
             step={1}
             value={contextLength}
             onChange={edit(setContextLength)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           {options?.nativeContextLength != null ? (
             <span>native max {options.nativeContextLength.toLocaleString()}</span>
@@ -455,7 +455,7 @@ export function StudioLoadForm({
             step={1}
             value={lanes}
             onChange={edit(setLanes)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
         </div>
       </div>
@@ -468,7 +468,7 @@ export function StudioLoadForm({
             className={FIELD}
             value={ggufVariant}
             onChange={edit(setGgufVariant)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
         </div>
         <div className="grid gap-0.5 font-mono text-[10px] text-faint">
@@ -480,7 +480,7 @@ export function StudioLoadForm({
             list={`${listId}-cacheTypeKv`}
             value={cacheTypeKv}
             onChange={edit(setCacheTypeKv)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-cacheTypeKv`}>
             {STUDIO_LOAD_HELP.cacheTypeKv.values.map((value) => (
@@ -497,7 +497,7 @@ export function StudioLoadForm({
             list={`${listId}-speculativeType`}
             value={speculativeType}
             onChange={edit(setSpeculativeType)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-speculativeType`}>
             {STUDIO_LOAD_HELP.speculativeType.values.map((value) => (
@@ -514,7 +514,7 @@ export function StudioLoadForm({
             list={`${listId}-gpuMemoryMode`}
             value={gpuMemoryMode}
             onChange={edit(setGpuMemoryMode)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-gpuMemoryMode`}>
             {STUDIO_LOAD_HELP.gpuMemoryMode.values.map((value) => (
@@ -535,7 +535,7 @@ export function StudioLoadForm({
           className={`${FIELD} h-14 resize-none`}
           value={extraArgs}
           onChange={edit(setExtraArgs)}
-          disabled={loading}
+          disabled={loading || submitting}
         />
         {!extraArgsValid ? (
           <p role="alert" className="font-mono text-[10.5px] text-danger">

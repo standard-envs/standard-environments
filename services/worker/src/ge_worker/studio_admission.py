@@ -261,6 +261,7 @@ async def _refresh_lane_facts(
         for model in endpoint.models:
             model.loaded = model.model_id == live.active_model
             if model.loaded:
+                served_before = _served_facts(model)
                 model.parallel_slots = live.parallel_slots
                 if live.context_length is not None:
                     model.context_length = live.context_length
@@ -275,15 +276,27 @@ async def _refresh_lane_facts(
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
-                    changed_build = live.gguf_variant != model.effective_quantization
                     model.quantization = live.gguf_variant
-                    # The full refresh's invariant: a changed build voids the cert.
-                    if changed_build and model.judge_certified_at is not None:
-                        model.judge_certified_at = None
-                        model.judge_certification_reason = (
-                            "the served model changed; certify again"
-                        )
+                # As the full refresh does: a changed context or build voids the cert.
+                if (
+                    model.judge_certified_at is not None
+                    and _served_facts(model) != served_before
+                ):
+                    model.judge_certified_at = None
+                    model.judge_certification_reason = (
+                        "the served model changed; certify again"
+                    )
     await session.flush()
+
+
+def _served_facts(model: EndpointModel) -> tuple[object, ...]:
+    """The live-refreshed facts whose change voids a judge certification; lanes are
+    left out, since more or fewer slots do not change how the judge grades."""
+    return (
+        model.context_length,
+        model.training_context_length,
+        model.effective_quantization,
+    )
 
 
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:

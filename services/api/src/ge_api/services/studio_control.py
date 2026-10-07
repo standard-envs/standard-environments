@@ -442,6 +442,9 @@ async def begin_load(
                 **options.settings,
             }
         ).model_dump()
+    # Review (Codex, PR 766): a restart mid-wait loses this process's task and the
+    # lease stands until it expires; no job state is persisted to resume it, as
+    # the lease's own expiry already bounds the wait. Load again after it lapses.
     lease_until = datetime.now(UTC) + timedelta(seconds=_SETTINGS_LEASE_SECONDS)
     endpoint.studio_load_expires_at = lease_until
     await session.flush()
@@ -469,6 +472,9 @@ async def begin_load(
         try:
             try:
                 options.to_request(model_id, load_request_id)
+                # Review (Codex, PR 766): without a wait, the route is the one this
+                # request just read under the lock; an edit landing in the moments
+                # before dispatch is caught by the post-load routing check below.
                 if endpoint_in_use:
                     await _wait_for_endpoint(sessionmaker, endpoint_id, job)
                     async with sessionmaker() as route_session:
@@ -658,8 +664,8 @@ async def unload(
     target = await _target(session, store, settings, resolver, endpoint)
     await unload_model(_load_transport(transport), target, model.model_id)
     # Studio accepted the unload; forget the job regardless of whether the
-    # post-unload refresh below succeeds.
-    jobs.pop(endpoint.endpoint_id, None)
+    # post-unload refresh below succeeds, cancelling a load still waiting to send.
+    evict_job(jobs, endpoint.endpoint_id)
     refreshed, _ = await refresh_endpoint(
         session,
         store,

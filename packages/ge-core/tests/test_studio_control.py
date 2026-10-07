@@ -213,6 +213,24 @@ async def test_status_parses_loaded_model() -> None:
     assert result.load_settings == {}
 
 
+async def test_status_reads_a_fact_no_database_integer_holds_as_unknown() -> None:
+    """Context and lanes are stored as 32-bit integers, so a larger report is
+    unknown, as the catalog probe reads it; a byte count is not capped."""
+    payload = {
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "context_length": 2**31,
+        "native_context_length": 2**40,
+        "parallel_slots": 2**31,
+    }
+    transport = FakeTransport(200, json.dumps(payload).encode())
+    result = await status(transport, TARGET)
+    assert (result.context_length, result.native_context_length) == (None, None)
+    assert result.parallel_slots is None
+    edge = {**payload, "context_length": 2**31 - 1}
+    transport = FakeTransport(200, json.dumps(edge).encode())
+    assert (await status(transport, TARGET)).context_length == 2**31 - 1
+
+
 async def test_status_reports_the_active_models_load_settings() -> None:
     """A live status read carries the active model's reported load settings."""
     transport = FakeTransport(200, _fixture("v1_status_loaded_extra_args.json"))

@@ -1518,6 +1518,48 @@ async def test_a_studio_side_reload_to_another_variant_voids_the_judge_certifica
     assert row.judge_certification_reason == "the served model changed; certify again"
 
 
+async def test_a_studio_side_reload_to_another_context_voids_the_judge_certification(
+    session, users
+) -> None:
+    """PR 766 (Codex P1): a live refresh that records a new context clears the judge
+    certification, as the full refresh does for any changed served fact."""
+    alias = "sh-00000146-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-ctx",
+        alias=alias,
+        parallel_slots=4,
+        loaded=True,
+    )
+    model.quantization = "UD-IQ1_M"
+    model.context_length = 65536
+    model.judge_certified_at = datetime.now(UTC)
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    model_pk = (model.endpoint_id, model.gateway_alias)
+
+    server = _StudioServer(model_id, alias)
+    server.active_model = model_id
+    server.context_length = 131072
+    sessionmaker = await _session_bound_sessionmaker(session)
+    await _tick(session, sessionmaker=sessionmaker, load_jobs={}, transport=server)
+    session.expire_all()
+
+    row = await session.scalar(
+        sa.select(type(model)).where(
+            type(model).endpoint_id == model_pk[0],
+            type(model).gateway_alias == model_pk[1],
+        )
+    )
+    assert row is not None
+    assert row.context_length == 131072
+    assert row.judge_certified_at is None
+    assert row.judge_certification_reason == "the served model changed; certify again"
+
+
 async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(
     session, users
 ) -> None:

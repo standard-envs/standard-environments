@@ -1255,6 +1255,10 @@ async def test_unload_clears_the_job_registry_entry(
     job = api_app.state.studio_loads[endpoint_uuid]
     await job.task
     assert job.state == "loaded"
+    # A load still waiting for running trials (PR 766, Codex): unload must cancel
+    # it, or it sends /v1/load once they drain and the model is resident again.
+    waiting = asyncio.create_task(asyncio.sleep(3600))
+    job.task = waiting
 
     fake.routes[("POST", "/v1/unload")] = (
         200,
@@ -1270,6 +1274,8 @@ async def test_unload_clears_the_job_registry_entry(
     )
     assert unloaded.status_code == 200, unloaded.text
     assert endpoint_uuid not in api_app.state.studio_loads
+    await asyncio.sleep(0)
+    assert waiting.cancelled()
 
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",

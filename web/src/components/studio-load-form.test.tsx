@@ -197,6 +197,25 @@ describe("StudioLoadForm submit", () => {
     );
   });
 
+  it("locks every load field while its settings are being applied", async () => {
+    // The request was captured at submit; an edit now would not be the one verified.
+    const onLoad = vi.fn().mockReturnValue(new Promise(() => {}));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(screen.getByLabelText(STUDIO_LOAD_HELP.contextLength.label)).toBeDisabled();
+    expect(screen.getByLabelText(/extra arguments/i)).toBeDisabled();
+  });
+
   it("mounts with the last load's settings and submits them unchanged", async () => {
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
     const base = model();
