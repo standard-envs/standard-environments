@@ -41,6 +41,7 @@ class _StudioServer:
         #: The GGUF variant every route reports, as the recorded fixtures do.
         self.quant = "UD-IQ1_M"
         self.active_model: str | None = None
+        self.context_length: int | None = None
         self.fail_load = False
         self.fail_message: str | None = None
         #: Set to block `/v1/load` forever, simulating a load that never
@@ -71,6 +72,8 @@ class _StudioServer:
                     500, json.dumps({"error": {"message": message}}).encode()
                 )
             self.active_model = json_body["model_path"]
+            self.context_length = json_body["max_seq_length"]
+            self.parallel_slots = json_body["n_parallel"]
             body = {
                 "model": self.active_model,
                 "display_name": self.display_name,
@@ -85,6 +88,7 @@ class _StudioServer:
                 "active_model": self.active_model,
                 "model_identifier": self.active_model,
                 "loaded": [],
+                "context_length": self.context_length,
                 "is_gguf": self.active_model is not None,
                 "gguf_variant": self.quant if self.active_model else None,
                 "llama_cpp_installed_tag": "b10909",
@@ -230,7 +234,7 @@ async def test_a_model_unloaded_again_after_loading_gets_a_fresh_load(
         users,
         label="studio-load-f",
         alias=alias,
-        parallel_slots=None,
+        parallel_slots=4,
         loaded=False,
     )
     first_job = _job(status=RunStatus.PENDING, alias=alias)
@@ -938,7 +942,10 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
     )
     assert first.blocked_job_ids == [job_id]
     await load_jobs[endpoint.endpoint_id].task
-    assert load_jobs[endpoint.endpoint_id].state == "loaded"
+    assert load_jobs[endpoint.endpoint_id].state == "failed"
+    assert (
+        "requested UD-IQ1_M, actual UD-Q4_K_XL" in load_jobs[endpoint.endpoint_id].error
+    )
     # The worker's next tick opens a fresh session; drop the setup's cached rows.
     session.expire_all()
 
@@ -1216,3 +1223,29 @@ async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshn
 
     assert second.load_failures == {}
     assert second.reservations.get(job_id) == 1
+
+
+def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> None:
+    """A failed first load must not replace the user's explicit 128k request."""
+    from ge_api.db.tables import EndpointModel
+    from ge_worker.studio_admission import _auto_load_options
+
+    model = EndpointModel(
+        context_length=4096,
+        parallel_slots=1,
+        requested_load_options={
+            "context_length": 128000,
+            "lanes": 2,
+            "gguf_variant": "Q4_K_M",
+            "cache_type_kv": "q8_0",
+            "llama_extra_args": ["--flash-attn", "on"],
+        },
+    )
+    options = _auto_load_options(model)
+    assert options.context_length == 128000
+    assert options.lanes == 2
+    assert options.cache_type_kv == "q8_0"
+    assert options.to_request("muse", "request")["llama_extra_args"] == [
+        "--flash-attn",
+        "on",
+    ]

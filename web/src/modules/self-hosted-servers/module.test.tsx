@@ -692,7 +692,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
       }),
     ]);
     await user.click(screen.getByRole("button", { name: "Models" }));
-    await user.click(screen.getByRole("button", { name: /^load$/i }));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(load).toHaveBeenCalledWith(
       "1a2b3c4d-0000-4000-8000-000000000001",
       ALIAS,
@@ -722,7 +722,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
       },
     );
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
-    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await vi.advanceTimersByTimeAsync(0);
     for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
     await vi.advanceTimersByTimeAsync(0);

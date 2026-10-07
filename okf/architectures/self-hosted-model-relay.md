@@ -268,7 +268,14 @@ rows are never rewritten.
    refreshes the same way. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
    `context_length`, `parallel_slots`, quantization, `speculative_decoding`,
-   `server_build`); it is null for every other server kind. The background
+   `server_build`); it is null for every other server kind. `load_options.requested`
+   carries the owner's saved load request from `endpoint_models.requested_load_options`.
+   These preferences are stored before loading and never overwrite observed facts.
+   Manual loads wait for running trials on the endpoint. After refresh commits,
+   the load verifies model identity, context length, lanes and requested GGUF variant
+   against live Studio status; a mismatch fails the load with requested and actual
+   values and clears loaded flags. The same check applies after process-local load
+   tracking is lost. This applies to all Unsloth models. The background
    job's state flips to `loaded` only once that post-load refresh commits
    (or, on a partial gateway refusal, once the partial rows commit) --
    never before, so a progress poll never reports `loaded` against a still-
@@ -299,7 +306,7 @@ rows are never rewritten.
    The decision reads the database, not the worker's process-local load
    registry, so a restarted worker, a sibling worker, or a reload from
    Studio's own UI is judged the same; the live refresh also persists the
-   active `gguf_variant` into `EndpointModel.quantization`, so a Studio-side
+   active context length, native context length and `gguf_variant` into the model row, so a Studio-side
    reload to another build is visible. A changed quantization, changed sampling
    or a cleared judge certification fails the job, non-retryable, naming the
    alias and both values. A failed load's task keeps its endpoint exclusive
@@ -457,13 +464,13 @@ refreshed after a model reload.
 
 `EndpointModelRead.load_options` (layer 1) maps to `EndpointModel.loadOptions`
 in `web/src/data/client.ts`, non-null only for `unsloth_studio`. The shared
-`StudioLoadForm` component (`web/src/components/studio-load-form.tsx`) renders
+`ModelSettingsForm` combines `ModelSamplingForm` and the load editor, and renders
 wherever a model's `loadOptions` is non-null: the settings card
 (`self-hosted-servers/module.tsx`, per model row) and the run launcher
 (`agent-selector.tsx`, inline under the model picker for a chosen self-hosted
 target). Context length and lanes are never defaulted by the client — the
-form prefills from `loadOptions.contextLength`/`parallelSlots` only when the
-server reports them non-null, otherwise the field starts empty and required.
+form prefills from `loadOptions.requested`, then observed context and lanes,
+otherwise the field starts empty and required.
 The module action registry gained `endpoints.load` / `endpoints.unload` /
 `endpoints.loadProgress`, self-scoped (`null` capability) like the other
 endpoint writes; `useVault` implements them against `loadStudioModel` /
@@ -641,3 +648,14 @@ database but not lifecycle ownership. Provider catalog retirement selects only
 rows tagged `ge_platform_provider=cheaperinference`; endpoint detach continues
 to select its existing self-hosted provenance fields. Focused sync tests prove
 that stale provider cleanup does not delete unrelated registrations.
+
+### Unified Studio settings (2026-10-07)
+
+The launcher and Servers page share `ModelSettingsForm`. Save settings saves
+sampling through its existing API, then applies changed or unloaded Studio
+settings through the load API and waits for verification. Run uses that same
+sequence before submitting. Failures retain entered values and prevent submission;
+a sampling-only change does not reload a resident model. Worker automatic loads
+prefer saved load options over observed defaults; frozen-route admission still
+refuses a context, quantization or sampling change. Other server kinds retain
+their sampling-only form.

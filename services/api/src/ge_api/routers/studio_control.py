@@ -40,7 +40,9 @@ def _jobs(request: Request) -> dict[UUID, StudioLoadJob]:
 def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
     if job is None:
         return StudioLoadStatus(state="idle")
-    return StudioLoadStatus(state=job.state, error=job.error, started_at=job.started_at)
+    return StudioLoadStatus(
+        state=job.state, error=job.error, started_at=job.started_at, phase=job.phase
+    )
 
 
 def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
@@ -50,7 +52,9 @@ def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
         started_at=view.job.started_at if view.job is not None else None,
     )
     if view.progress is not None:
-        body.phase = view.progress.phase
+        body.phase = (
+            view.job.phase if view.job is not None else None
+        ) or view.progress.phase
         body.bytes_loaded = view.progress.bytes_loaded
         body.bytes_total = view.progress.bytes_total
         body.fraction = view.progress.fraction

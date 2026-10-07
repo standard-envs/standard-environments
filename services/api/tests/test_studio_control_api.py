@@ -282,6 +282,7 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
     (model,) = body["models"]
     alias = model["gateway_alias"]
     assert model["load_options"] == {
+        "requested": None,
         "native_context_length": None,
         "context_length": None,
         "parallel_slots": None,
@@ -295,6 +296,8 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -375,6 +378,8 @@ async def test_progress_reports_loading_until_the_post_load_refresh_commits(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     blocking = BlockingRefreshServer(
@@ -500,6 +505,8 @@ async def test_a_failed_refresh_clears_the_previously_loaded_alias(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1008,6 +1015,8 @@ async def test_unload_clears_the_job_registry_entry(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1116,6 +1125,8 @@ async def test_load_progress_for_a_different_alias_is_not_reported_as_the_tracke
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1195,6 +1206,8 @@ async def test_a_partial_gateway_refusal_after_load_still_persists_first_row(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1637,6 +1650,8 @@ async def test_a_cancelled_load_clears_the_loaded_alias_too(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1704,6 +1719,8 @@ async def test_a_dropped_connection_after_the_load_was_sent_clears_the_loaded_al
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1788,6 +1805,8 @@ async def test_a_failed_load_stays_exclusive_until_its_flag_clear_lands(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1846,3 +1865,54 @@ async def test_a_failed_load_stays_exclusive_until_its_flag_clear_lands(
     accepted = await client.post(url, json=payload, headers=headers)
     assert accepted.status_code == 202, accepted.text
     await api_app.state.studio_loads[_uuid.UUID(endpoint_id)].task
+
+
+async def test_load_refuses_silent_context_reduction_and_retains_requested_settings(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """The MUSE failure must surface at Save settings, before a trial starts."""
+    from uuid import UUID
+
+    headers = as_user(users["contributor"])
+    routes = {
+        ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+        ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+        ("POST", "/v1/messages"): (400, {}),
+    }
+    api_app.state.endpoint_transport = FakeServer(routes)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    alias = body["models"][0]["gateway_alias"]
+    routes[("POST", "/v1/load")] = (
+        200,
+        {"model": "unsloth/Qwen3.8-Flash-Next-GGUF", "context_length": 4096},
+    )
+    routes[("GET", "/v1/status")] = (
+        200,
+        {
+            **UNSLOTH_STUDIO_STATUS_IDLE,
+            "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "is_gguf": True,
+            "gguf_variant": "UD-IQ1_M",
+            "context_length": 4096,
+            "parallel_slots": 1,
+        },
+    )
+    api_app.state.endpoint_transport = FakeServer(routes)
+    response = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 128000, "lanes": 1, "cache_type_kv": "q8_0"},
+        headers=headers,
+    )
+    assert response.status_code == 202
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert "requested 128000, actual 4096" in job.error
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    model = listed.json()["models"][0]
+    assert model["loaded"] is False
+    assert model["load_options"]["requested"]["context_length"] == 128000
+    assert model["load_options"]["requested"]["cache_type_kv"] == "q8_0"
+    assert model["context_length"] == 4096

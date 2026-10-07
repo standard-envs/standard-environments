@@ -241,6 +241,8 @@ async def _refresh_lane_facts(
             model.loaded = model.model_id == live.active_model
             if model.loaded:
                 model.parallel_slots = live.parallel_slots
+                model.context_length = live.context_length
+                model.training_context_length = live.native_context_length
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
@@ -258,6 +260,8 @@ async def _refresh_lane_facts(
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
     """The manual Load form's default prefill (`load_options_for`) as a
     load request; admission has no user to ask for anything else."""
+    if model.requested_load_options:
+        return StudioLoadOptions(**model.requested_load_options)
     context_length = model.context_length or model.training_context_length or 4096
     return StudioLoadOptions(
         context_length=context_length,

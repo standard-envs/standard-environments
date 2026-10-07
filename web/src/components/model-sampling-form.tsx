@@ -5,7 +5,7 @@
  * registry (`model.samplingFields`); a blank field uses the server's default.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FieldHelp } from "@/components/ui/field-help";
@@ -19,7 +19,14 @@ const ACTION_UNAVAILABLE = "Sampling cannot be saved in this view.";
 const ANTHROPIC_NOTE =
   "Not applied for agents that use the Anthropic protocol, such as Claude Code.";
 
+export type SettingsSave = () => Promise<boolean>;
+
 export interface ModelSamplingFormProps {
+  children?: ReactNode;
+  applyLoad?: () => Promise<void>;
+  loadDirty?: boolean;
+  loadInvalid?: boolean;
+  onSaveReady?: (save: SettingsSave | null) => void;
   endpointId: string;
   model: EndpointModel;
   onSave: (
@@ -95,6 +102,7 @@ export function ModelSamplingForm({
   model,
   onSave,
   onPendingChange,
+  children, applyLoad, loadDirty = false, loadInvalid = false, onSaveReady,
 }: ModelSamplingFormProps) {
   const fields = model.samplingFields ?? [];
   const baseId = useId();
@@ -104,7 +112,7 @@ export function ModelSamplingForm({
   const [failure, setFailure] = useState<string | null>(null);
   const text = (field: SamplingField) =>
     edits[field.name] ?? stored(model.sampling, field.name);
-  const dirty = fields.some(
+  const dirty = loadDirty || fields.some(
     (field) => text(field).trim() !== stored(model.sampling, field.name),
   );
   const pending = saving || dirty;
@@ -119,33 +127,47 @@ export function ModelSamplingForm({
   // save with a submission (`_hold_sampling`), so a run launched then waits for
   // the save and freezes its values (review, 2026-10-04).
   useEffect(() => () => onPendingChangeRef.current?.(false, baseId), [baseId]);
-  if (fields.length === 0) return null;
+
 
   const parsed = fields.map((field) => ({ field, result: parseField(field, text(field)) }));
   const firstError = parsed.find(({ result }) => "error" in result)?.result;
 
-  async function save() {
+  const saveRef = useRef<SettingsSave>(async () => false);
+  useEffect(() => {
+    onSaveReady?.(() => saveRef.current());
+    return () => onSaveReady?.(null);
+  }, [onSaveReady]);
+
+  /** Save sampling and await verified load settings before releasing the launch. */
+  async function save(): Promise<boolean> {
+    if (saving || loadInvalid) return false;
     const sampling: Record<string, number | string | null> = {};
     for (const { field, result } of parsed) {
-      if ("error" in result) return;
+      if ("error" in result) return false;
       sampling[field.name] = result.value;
     }
     setSaving(true);
     setFailure(null);
     try {
       await onSave(endpointId, model.gatewayAlias, sampling);
+      await applyLoad?.();
       setEdits({});
+      return true;
     } catch (error) {
       setFailure(error instanceof Error ? error.message : ACTION_UNAVAILABLE);
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
+  useEffect(() => { saveRef.current = save; });
+  if (fields.length === 0 && !children) return null;
+
   return (
     <form
       className="grid min-w-0 gap-1"
-      aria-label={`Sampling for ${model.displayName}`}
+      aria-label={`${applyLoad ? "Settings" : "Sampling"} for ${model.displayName}`}
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -222,15 +244,16 @@ export function ModelSamplingForm({
           );
         })}
       </div>
+      <fieldset disabled={saving} className="min-w-0">{children}</fieldset>
       <div className="flex min-w-0 items-center gap-2">
         {/* A real button, accented once there is an edit: as plain text it went unfound. */}
         <Button
           type="submit"
           variant={dirty ? "primary" : "default"}
           size="sm"
-          disabled={saving || !dirty || firstError !== undefined}
+          disabled={saving || !dirty || loadInvalid || firstError !== undefined}
         >
-          {saving ? "Saving…" : "Save sampling"}
+          {saving ? "Saving…" : applyLoad ? "Save settings" : "Save sampling"}
         </Button>
         <p
           className={cn(
@@ -242,7 +265,7 @@ export function ModelSamplingForm({
           {firstError && "error" in firstError
             ? firstError.error
             : failure ??
-              "Sent on every request of a run that does not set its own. Blank uses the server default."}
+              (applyLoad ? "Saves sampling and applies model load settings. Run also applies pending changes." : "Sent on every request of a run that does not set its own. Blank uses the server default.")}
         </p>
       </div>
     </form>

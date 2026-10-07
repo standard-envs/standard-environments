@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useModelSettings } from "@/lib/use-model-settings";
 import { AgentSelector } from "@/components/agent-selector";
 import {
   JudgeControls,
@@ -155,6 +156,7 @@ function BenchmarkRunLauncherIntent({
   totalTaskCount?: number;
 }) {
   const queryClient = useQueryClient();
+  const modelSettings = useModelSettings();
   const controlled = taskSelection !== undefined;
   const [taskOffset, setTaskOffset] = useState(0);
   // Only a publication can list its own tasks here; a custom page always passes a selection.
@@ -525,6 +527,8 @@ function BenchmarkRunLauncherIntent({
     setError(null);
     let created: readonly RunGroup[] = [];
     try {
+      await modelSettings.save();
+      if (stale()) return;
       // Another tab deciding the same request waits here, then reuses this key.
       const key =
         typeof navigator !== "undefined" && navigator.locks
@@ -719,6 +723,7 @@ function BenchmarkRunLauncherIntent({
           onStudioLoadSettled={vault.actions["endpoints.refresh"]}
           onSetModelSampling={vault.actions["endpoints.setSampling"]}
           onModelSamplingPending={onModelSamplingPending}
+          onModelSettingsReady={modelSettings.register}
           onStudioLoadActive={onStudioLoadActive}
           onCredentialListingsChange={setCredentialListings}
           pickHarnessVersions

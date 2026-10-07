@@ -72,7 +72,15 @@ function blankToNull(value: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export interface StudioSettingsController {
+  dirty: boolean;
+  valid: boolean;
+  apply: () => Promise<void>;
+}
+
 export interface StudioLoadFormProps {
+  onController?: (controller: StudioSettingsController) => void;
+  embedded?: boolean;
   readonly endpointId: string;
   readonly model: EndpointModel;
   /** `undefined` is a host that omitted this write (module NOOP_SYNC). */
@@ -88,7 +96,7 @@ export interface StudioLoadFormProps {
   ) => Promise<StudioLoadStatus | undefined>;
   /** Called once the poll (or the load call itself) reaches `loaded`, gives
    *  up after retries, or reports `idle` -- every point a re-check helps. */
-  readonly onLoaded: () => void;
+  readonly onLoaded: () => void | Promise<void>;
   /** Mirrors whether a load is in flight, so a launch gate can refuse mid-reload. */
   readonly onActiveChange?: (active: boolean) => void;
 }
@@ -100,12 +108,13 @@ export function StudioLoadForm({
   onUnload,
   onLoadProgress,
   onLoaded,
-  onActiveChange,
+  onActiveChange, onController, embedded = false,
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
+  const saved = options?.requested;
   const listId = useId();
   const [contextLength, setContextLength] = useState(
-    options?.contextLength != null
+    saved?.contextLength != null ? String(saved.contextLength) : options?.contextLength != null
       ? String(options.contextLength)
       : options?.nativeContextLength != null
         ? String(options.nativeContextLength)
@@ -113,13 +122,13 @@ export function StudioLoadForm({
   );
   // Never a literal default: empty when the server reports nothing loaded.
   const [lanes, setLanes] = useState(
-    options?.parallelSlots != null ? String(options.parallelSlots) : "",
+    saved?.lanes != null ? String(saved.lanes) : options?.parallelSlots != null ? String(options.parallelSlots) : "",
   );
-  const [ggufVariant, setGgufVariant] = useState(options?.ggufVariant ?? "");
-  const [cacheTypeKv, setCacheTypeKv] = useState("");
-  const [speculativeType, setSpeculativeType] = useState("");
-  const [gpuMemoryMode, setGpuMemoryMode] = useState("");
-  const [extraArgs, setExtraArgs] = useState("");
+  const [ggufVariant, setGgufVariant] = useState(saved?.ggufVariant ?? options?.ggufVariant ?? "");
+  const [cacheTypeKv, setCacheTypeKv] = useState(saved?.cacheTypeKv ?? "");
+  const [speculativeType, setSpeculativeType] = useState(saved?.speculativeType ?? "");
+  const [gpuMemoryMode, setGpuMemoryMode] = useState(saved?.gpuMemoryMode ?? "");
+  const [extraArgs, setExtraArgs] = useState(saved?.llamaExtraArgs.join("\n") ?? "");
   const [status, setStatus] = useState<StudioLoadStatus | null>(null);
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -159,7 +168,7 @@ export function StudioLoadForm({
   const canSubmit = contextValid && lanesValid && extraArgsValid && !loading && !unloading;
 
   const onActiveChangeRef = useRef(onActiveChange);
-  onActiveChangeRef.current = onActiveChange;
+  useEffect(() => { onActiveChangeRef.current = onActiveChange; });
   useEffect(() => {
     onActiveChangeRef.current?.(loading);
   }, [loading]);
@@ -267,13 +276,75 @@ export function StudioLoadForm({
     }
   }
 
+  const request: StudioLoadRequest = {
+    contextLength: contextValue, lanes: lanesValue,
+    ggufVariant: blankToNull(ggufVariant), cacheTypeKv: blankToNull(cacheTypeKv),
+    speculativeType: blankToNull(speculativeType), gpuMemoryMode: blankToNull(gpuMemoryMode),
+    llamaExtraArgs: extraArgsList,
+  };
+  const observed: StudioLoadRequest = {
+    contextLength: options?.contextLength ?? 0, lanes: options?.parallelSlots ?? 0,
+    ggufVariant: options?.ggufVariant ?? null, cacheTypeKv: null,
+    speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: [],
+  };
+  const [applied, setApplied] = useState<string | null>(null);
+  const requestKey = JSON.stringify(request);
+  const dirty = status?.state === "failed" || model.loaded !== true || requestKey !== (applied ?? JSON.stringify(saved ?? observed)) || (contextValue !== options?.contextLength || lanesValue !== options?.parallelSlots || blankToNull(ggufVariant) !== options?.ggufVariant);
+  const applyRef = useRef(async () => {});
+  const controllerRef = useRef(onController);
+  useEffect(() => { controllerRef.current = onController; });
+  useEffect(() => {
+    controllerRef.current?.({ dirty, valid: canSubmit, apply: () => applyRef.current() });
+  }, [dirty, canSubmit, requestKey]);
+
+  /** Apply this editor's values and wait until the API verifies the loaded configuration. */
+  async function applySettings() {
+    if (!canSubmit) throw new Error("Enter valid context length and lanes before saving settings.");
+    if (!dirty) return;
+    stopPolling();
+    const token = pollTokenRef.current;
+    setSubmitting(true);
+    try {
+      let next = await onLoad(endpointId, model.gatewayAlias, request);
+      const deadline = Date.now() + 900_000;
+      let failures = 0;
+      while (next?.state === "loading" && Date.now() < deadline) {
+        setStatus(next);
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+        try {
+          next = await onLoadProgress(endpointId, model.gatewayAlias);
+          failures = 0;
+        } catch (error) {
+          failures += 1;
+          if (failures > MAX_PROGRESS_FAILURES) {
+            await onLoaded();
+            throw error;
+          }
+        }
+      }
+      if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+      if (next?.state !== "loaded") throw new Error(next?.error ?? "Model settings could not be verified. Try saving again.");
+      setStatus(next);
+      setApplied(requestKey);
+      await onLoaded();
+    } catch (error) {
+      setStatus(idleStatus("failed", error instanceof Error ? error.message : "Settings failed"));
+      throw error;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  useEffect(() => { applyRef.current = applySettings; });
+  const Container = embedded ? "div" : "form";
+
   return (
-    <form
+    <Container
       className="grid gap-1.5"
       aria-label={`Load ${model.displayName}`}
       onSubmit={(event) => {
         event.preventDefault();
-        void handleLoad();
+        if (!embedded) void handleLoad();
       }}
     >
       <div className="grid grid-cols-2 gap-1.5">
@@ -396,14 +467,14 @@ export function StudioLoadForm({
         ) : null}
       </div>
       <div className="flex items-center gap-1.5">
-        <Button
+        {!embedded ? <Button
           type="submit"
           variant="primary"
           size="sm"
           disabled={!canSubmit || submitting}
         >
           {loading ? "Loading…" : model.loaded ? "Reload" : "Load"}
-        </Button>
+        </Button> : null}
         {model.loaded ? (
           <Button
             type="button"
@@ -432,6 +503,6 @@ export function StudioLoadForm({
           {IDLE_MESSAGE}
         </p>
       ) : null}
-    </form>
+    </Container>
   );
 }

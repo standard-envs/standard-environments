@@ -2212,9 +2212,33 @@ class EndpointUpdate(BaseModel):
         return self
 
 
+class StudioLoadRequest(BaseModel):
+    """``POST .../models/{gateway_alias}/load`` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    context_length: int = Field(ge=1024)
+    lanes: int = Field(ge=1, le=64)
+    gguf_variant: str | None = None
+    cache_type_kv: str | None = None
+    speculative_type: str | None = None
+    gpu_memory_mode: str | None = None
+    llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("llama_extra_args")
+    @classmethod
+    def _args_are_short(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 200 for item in value):
+            raise ValueError(
+                "each llama_extra_args entry must be 200 characters or fewer"
+            )
+        return value
+
+
 class StudioLoadOptionsRead(BaseModel):
     """What the launcher prefills for this model; null off an Unsloth Studio."""
 
+    requested: StudioLoadRequest | None = None
     native_context_length: int | None
     context_length: int | None
     parallel_slots: int | None
@@ -2355,29 +2379,6 @@ class EndpointCreated(BaseModel):
 # --------------------------------------------------------------------------
 # Studio load/unload (studio-load, layer 1 of 3)
 # --------------------------------------------------------------------------
-
-
-class StudioLoadRequest(BaseModel):
-    """``POST .../models/{gateway_alias}/load`` body."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    context_length: int = Field(ge=1024)
-    lanes: int = Field(ge=1, le=64)
-    gguf_variant: str | None = None
-    cache_type_kv: str | None = None
-    speculative_type: str | None = None
-    gpu_memory_mode: str | None = None
-    llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
-
-    @field_validator("llama_extra_args")
-    @classmethod
-    def _args_are_short(cls, value: list[str]) -> list[str]:
-        if any(len(item) > 200 for item in value):
-            raise ValueError(
-                "each llama_extra_args entry must be 200 characters or fewer"
-            )
-        return value
 
 
 class StudioLoadStatus(BaseModel):

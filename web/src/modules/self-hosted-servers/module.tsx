@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
-import { StudioLoadForm } from "@/components/studio-load-form";
+import { ModelSettingsForm } from "@/components/model-settings-form";
 import type {
   AgentVerdict,
   EndpointAccess,
@@ -492,7 +492,7 @@ function ModelRow({
             {declaring ? "Clearing…" : "Clear declared quantization"}
           </Button>
         ) : null}
-        {!revoked && model.samplingFields?.length ? (
+        {!revoked && !model.loadOptions && model.samplingFields?.length ? (
           <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">
             <ModelSamplingForm
               endpointId={endpointId}
@@ -503,7 +503,8 @@ function ModelRow({
         ) : null}
         {!revoked && model.loadOptions ? (
           <div className="mt-1.5 rounded-[var(--radius)] border border-border-soft bg-bg p-1.5">
-            <StudioLoadForm
+            <ModelSettingsForm
+              onSave={onSetSampling}
               key={`${endpointId}:${model.gatewayAlias}`}
               endpointId={endpointId}
               model={model}

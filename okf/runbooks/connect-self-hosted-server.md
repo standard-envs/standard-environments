@@ -157,12 +157,13 @@ context and build for the model that is loaded, so load it before you press
 
 Each model row has **Temperature**, **Top-p** and **Top-k** fields, on the
 server's model list and inline in the run launcher once you pick that model.
-Type the values a run group should use and press **Save sampling**; a blank
+Type the values a run group should use and press **Save settings** on Studio
+or **Save sampling** on other servers; a blank
 field uses the server's own default. The platform sends the saved values on
 every request of a run that does not set its own, and each run records the
-values it was submitted with. The launcher does not launch while an edit there
-is unsaved: the button turns highlighted when there is an edit to save, and the
-launch warning names it. Undoing the edit also clears the warning.
+values it was submitted with. On Studio, Run saves and applies pending settings
+before submitting. Other servers require Save sampling before launch.
+The save button is highlighted when there is an edit.
 
 A model whose server reports a thinking switch (Unsloth Studio, style
 `enable_thinking`) also has a **Reasoning** select beside those fields, with the
@@ -194,19 +195,18 @@ absent for a model with no reported switch.
 
 ## Load or unload a Studio model (studio-load layer 2)
 
-An Unsloth Studio row's model carries a **Load** (or **Reload**, once
-something is loaded) and **Unload** control, identical on the server's model
-list here and inline in the run launcher once you pick that model. Context
-length and lanes (llama.cpp parallel slots) are required fields: the form
-prefills them only from what the server currently reports loaded, never a
-platform default, so the first load of a given model always asks. GGUF
-variant, KV cache type, speculative decoding, GPU memory mode, and extra
-llama.cpp arguments are optional. Press **Load** to start it; the form polls
-progress (phase and percent) until the server reports loaded or failed, and
-**Unload** appears once it is. The launcher does not block **Launch run group**
-on an unloaded Studio target: the button reads "Load and run" and loads the
-model first. It blocks only while a manual load is in flight or the endpoints
-are unresolved (`studioLoadRefusal` in `web/src/lib/harness-routing.ts`).
+Unsloth Studio models share one **Save settings** action for sampling and load
+settings on the Servers page and launcher. Context length and lanes are required;
+the form uses saved preferences, then observed values, and otherwise asks for
+input. GGUF variant, KV cache type, speculative decoding, GPU memory mode and
+extra llama.cpp arguments are optional. **Unload** remains separate.
+
+The server must report the requested model, context length, lanes and GGUF
+variant before a load succeeds. A mismatch shows requested and actual values
+and retains the entered settings. **Run** applies pending settings and waits for
+verification before submitting. Sampling-only changes do not reload the model.
+Saved load settings survive page refreshes and feed automatic reloads; a manual
+load waits for running trials on the endpoint to finish.
 
 Every field of the load form, and each sampling field, has a **?** beside its
 label. Hover, focus or click it to read what the field does and what to enter.
