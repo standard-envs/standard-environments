@@ -20,6 +20,7 @@ import {
   type RunGroup,
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
+  type RunGroupOperatorRetryResult,
 } from "@/data/run-groups-client";
 
 function targetHarnessLabel(target: RunGroup["targets"][number]): string {
@@ -191,6 +192,7 @@ function GroupRow({
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
+  const regradeIntent = useRef<RetryRunGroupFailuresInput | null>(null);
   const [lineageCursors, setLineageCursors] = useState<(string | null)[]>([
     null,
   ]);
@@ -229,6 +231,25 @@ function GroupRow({
     },
   });
   const retryableCount = retryState.data?.retryableCount ?? 0;
+  const regradableCount = retryState.data?.regradableCount ?? 0;
+  // A rerun and a regrade both replace slots, so both refresh the same reads.
+  const refreshAfterRetry = () =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: ["run-group", devUserId, group.groupId],
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-groups", devUserId, sourceKey(source)],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-group-lineage", devUserId, group.groupId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["run-group-retry-state", devUserId, group.groupId],
+      }),
+      queryClient.invalidateQueries({ queryKey: ["runs"] }),
+    ]);
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
@@ -245,22 +266,22 @@ function GroupRow({
     },
     onSuccess: async () => {
       retryIntent.current = null;
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["run-group", devUserId, group.groupId],
-          exact: true,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-groups", devUserId, sourceKey(source)],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-group-lineage", devUserId, group.groupId],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["run-group-retry-state", devUserId, group.groupId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["runs"] }),
-      ]);
+      await refreshAfterRetry();
+    },
+  });
+  const regrade = useMutation({
+    mutationFn: () => {
+      const intent = (regradeIntent.current ??= {
+        idempotencyKey: crypto.randomUUID(),
+        reasonCodes: OPERATOR_RUN_GROUP_RETRY_REASONS,
+        maxReplacements: 256,
+        action: "regrade",
+      });
+      return retryRunGroupFailures(group.groupId, intent);
+    },
+    onSuccess: async () => {
+      regradeIntent.current = null;
+      await refreshAfterRetry();
     },
   });
   const recoverableCount = retryState.data?.recoverableCount ?? 0;
@@ -564,24 +585,31 @@ function GroupRow({
                 </span>
               </div>
             ) : null}
-            {retry.data ? (
-              <span
-                role={retry.data.createdCount === 0 ? "alert" : "status"}
-                className={retry.data.createdCount === 0 ? "text-err" : "text-ok"}
-              >
-                {retry.data.affectedCount} affected · {retry.data.createdCount} created · {retry.data.skippedCount} skipped
-                {skippedReasonText(retry.data.skippedReasons)}
-                {retry.data.replayed ? " · idempotent replay" : ""}
-                {Object.entries(retry.data.skippedDetails).map(([detail, count]) => (
-                  <span key={detail} className="block break-words">
-                    {count} × {detail}
-                  </span>
-                ))}
-              </span>
-            ) : null}
+            {retry.data ? <OperatorRetryResult result={retry.data} /> : null}
             {retry.error ? (
               <span role="alert" className="text-err">
                 {retry.error.message}
+              </span>
+            ) : null}
+            {regradableCount > 0 ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <button
+                  type="button"
+                  disabled={regrade.isPending}
+                  onClick={() => regrade.mutate()}
+                  className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                >
+                  {regrade.isPending ? "Regrading…" : "Regrade"}
+                </button>
+                <span className="text-muted">
+                  {regradableCount} failed at grading; grades them again without running the agent
+                </span>
+              </div>
+            ) : null}
+            {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}
+            {regrade.error ? (
+              <span role="alert" className="text-err">
+                {regrade.error.message}
               </span>
             ) : null}
           </div>
@@ -832,6 +860,25 @@ function GroupRow({
         </time>
       </td>
     </tr>
+  );
+}
+
+/** One operator retry's counts, with each refusal in its own words under them. */
+function OperatorRetryResult({ result }: { result: RunGroupOperatorRetryResult }) {
+  return (
+    <span
+      role={result.createdCount === 0 ? "alert" : "status"}
+      className={result.createdCount === 0 ? "text-err" : "text-ok"}
+    >
+      {result.affectedCount} affected · {result.createdCount} created · {result.skippedCount} skipped
+      {skippedReasonText(result.skippedReasons)}
+      {result.replayed ? " · idempotent replay" : ""}
+      {Object.entries(result.skippedDetails).map(([detail, count]) => (
+        <span key={detail} className="block break-words">
+          {count} × {detail}
+        </span>
+      ))}
+    </span>
   );
 }
 

@@ -11983,6 +11983,15 @@
         "additionalProperties": false,
         "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
         "properties": {
+          "action": {
+            "default": "rerun",
+            "enum": [
+              "rerun",
+              "regrade"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
           "idempotency_key": {
             "maxLength": 200,
             "minLength": 1,
@@ -12034,6 +12043,12 @@
             "default": 0,
             "minimum": 0.0,
             "title": "Recoverable Count",
+            "type": "integer"
+          },
+          "regradable_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Regradable Count",
             "type": "integer"
           },
           "retryable_count": {
