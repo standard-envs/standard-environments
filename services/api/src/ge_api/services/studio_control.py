@@ -45,7 +45,6 @@ from ge_core.adapters.studio_control import (
     status as fetch_status,
 )
 from ge_core.config import Settings
-from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
@@ -67,7 +66,7 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
-_SCRUB_WINDOW = 2 * MAX_ARGUMENT_CHARACTERS
+_MAX_MASKED_ARGUMENTS = 32
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
 
@@ -134,14 +133,28 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
 
 
+def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
+    """What a load sent that its error must not repeat: the endpoint's key and each
+    argument value (a flag's name stays), as the worker keeps the error on the run."""
+    values = [
+        token.partition("=")[2] if token.startswith("-") else token
+        for value in options.settings.values()
+        if not isinstance(value, str)
+        for token in value
+    ]
+    # Each one is another pass over text the endpoint sizes, and a reported list can
+    # hold thousands, so the longest few are masked: a key or a path, not a number.
+    longest = sorted(filter(None, values), key=len, reverse=True)[
+        :_MAX_MASKED_ARGUMENTS
+    ]
+    return tuple(secret for secret in (api_key, *longest) if secret)
+
+
 def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
     """Scrub, then bound, a Studio-supplied error before it is retained: the
     endpoint controls the text and may echo the key it was sent (423 security)."""
-    # The endpoint sizes the text and a load's arguments can be thousands of values,
-    # so only a head long enough to hold the whole argument list twice is scrubbed.
-    cut = len(message) > _SCRUB_WINDOW
-    message = scrub(message[:_SCRUB_WINDOW], secrets)
-    if len(message) <= _MAX_ERROR_LENGTH and not cut:
+    message = scrub(message, secrets)
+    if len(message) <= _MAX_ERROR_LENGTH:
         return message
     return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
 
@@ -245,17 +258,7 @@ async def begin_load(
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
 
-    # The worker keeps a failed load's error on the run, which anyone who sees the
-    # run reads, and Studio may repeat an argument's value; a flag's name stays.
-    arguments = [
-        token.partition("=")[2] if token.startswith("-") else token
-        for value in options.settings.values()
-        if not isinstance(value, str)
-        for token in value
-    ]
-    sent_secrets = tuple(
-        secret for secret in (getattr(target, "api_key", None), *arguments) if secret
-    )
+    sent_secrets = _sent_secrets(getattr(target, "api_key", None), options)
 
     async def run() -> None:
         load_sent = False

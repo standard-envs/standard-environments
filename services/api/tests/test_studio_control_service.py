@@ -28,27 +28,29 @@ def test_truncate_error_bounds_a_long_message() -> None:
     assert truncated.endswith("[truncated]")
 
 
-def test_truncate_error_scrubs_only_the_head_of_an_endpoint_sized_message(
-    monkeypatch,
-) -> None:
-    """The endpoint sizes the text and a load's arguments can be thousands of values,
-    so the scrub reads a bounded head and the result still says it was cut."""
-    from ge_api.services import studio_control
+def test_a_loads_secrets_are_its_key_and_a_bounded_set_of_argument_values() -> None:
+    """Each masked value is one more pass over text the endpoint sizes, and a reported
+    list can hold thousands, so only the longest few are registered."""
+    from ge_api.services.studio_control import _MAX_MASKED_ARGUMENTS, _sent_secrets
+    from ge_core.adapters.studio_control import StudioLoadOptions
 
-    scrubbed: list[int] = []
+    def options(*arguments: str) -> StudioLoadOptions:
+        """A load with these extra arguments."""
+        return StudioLoadOptions(
+            context_length=4096,
+            lanes=1,
+            settings={"cache_type_kv": "q8_0", "llama_extra_args": arguments},
+        )
 
-    def recording_scrub(text: str, secrets=()) -> str:
-        """Record how much text the scrubber was handed."""
-        scrubbed.append(len(text))
-        return text
+    few = _sent_secrets("endpoint-key-123", options("--lora", "/p/a.gguf", "--k=v9"))
+    assert few == ("endpoint-key-123", "/p/a.gguf", "v9")
+    assert _sent_secrets(None, options()) == ()
 
-    monkeypatch.setattr(studio_control, "scrub", recording_scrub)
-    result = studio_control._truncate_error("x" * 2_000_000, ("a-long-value-1",))
-
-    assert scrubbed[0] <= 100_000
-    assert scrubbed == [studio_control._SCRUB_WINDOW]
-    assert result.endswith("...[truncated]")
-    assert len(result) == studio_control._MAX_ERROR_LENGTH
+    many = [f"value-{index:05d}-{'x' * (index % 7)}" for index in range(4000)]
+    secrets = _sent_secrets("endpoint-key-123", options(*many))
+    assert len(secrets) == 1 + _MAX_MASKED_ARGUMENTS
+    assert secrets[0] == "endpoint-key-123"
+    assert min(map(len, secrets[1:])) == max(map(len, many))
 
 
 def test_truncate_error_leaves_a_short_message_untouched() -> None:
