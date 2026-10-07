@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -555,6 +556,59 @@ async def test_a_failed_refresh_clears_the_previously_loaded_alias(
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert listed.status_code == 200, listed.text
     assert all(row["loaded"] is not True for row in listed.json()["models"])
+
+
+@pytest.mark.parametrize("refusal", [False, True], ids=["refreshed", "partial-refusal"])
+async def test_a_settings_mismatch_after_load_names_the_mismatch_not_a_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch, refusal
+) -> None:
+    """Studio reporting other settings than requested is the load's outcome, not a
+    refresh or commit failure, on both refresh paths."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            # Studio still reports no active model after the load.
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _refreshed(session, *args, **kwargs):
+        if refusal:
+            raise EndpointRefused("partial gateway refusal")
+        return None, SimpleNamespace(ok=True, reason=None)
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _refreshed)
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+
+    assert job.state == "failed"
+    assert job.error.startswith("Studio model: requested ")
+    assert "Settings were not applied." in job.error
+    assert "refresh" not in job.error
 
 
 async def test_a_partial_refresh_commit_failure_fails_the_job(

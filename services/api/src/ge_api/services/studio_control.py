@@ -564,6 +564,11 @@ async def begin_load(
                             f"model loaded but the post-load probe failed: {reason}",
                             sent_secrets,
                         )
+                except StudioControlError as exc:
+                    # Studio serving other settings is the load's outcome, already
+                    # committed; it is reported as itself, not as a refresh failure.
+                    job.state = "failed"
+                    job.error = _truncate_error(exc.message, sent_secrets)
                 except EditSuperseded:
                     # Closes the race between the check above and this refresh,
                     # under refresh_endpoint's own lock; same outcome as above.
@@ -581,6 +586,9 @@ async def begin_load(
                             await fetch_status(resolved_transport, target),
                         )
                         job.state = "loaded"
+                    except StudioControlError as exc:
+                        job.state = "failed"
+                        job.error = _truncate_error(exc.message, sent_secrets)
                     except Exception as exc:
                         # A commit failure here is unhandled by the generic
                         # except below (raised inside this except clause), so
