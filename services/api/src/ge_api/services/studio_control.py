@@ -48,7 +48,7 @@ from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import scrub
+from ge_core.scrubber import has_credential_shape, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,10 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
-_MAX_MASKED_ARGUMENTS = 32
+#: Characters scanned per error, across every secret: 32 passes over a body at
+#: the control client's 2 MiB limit.
+_SCRUB_BUDGET = 32 * 2 * 1024 * 1024
+_UNSCRUBBABLE = "the server's error was too long to show with this many arguments"
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
 
@@ -142,17 +145,19 @@ def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str,
         if not isinstance(value, str)
         for token in value
     ]
-    # Each one is another pass over text the endpoint sizes, and a reported list can
-    # hold thousands, so the longest few are masked: a key or a path, not a number.
-    longest = sorted(filter(None, values), key=len, reverse=True)[
-        :_MAX_MASKED_ARGUMENTS
-    ]
-    return tuple(secret for secret in (api_key, *longest) if secret)
+    # Only what the scrubber can replace safely, once each, so the budget below
+    # counts real passes.
+    maskable = sorted({value for value in values if has_credential_shape(value)})
+    return tuple(secret for secret in (api_key, *maskable) if secret)
 
 
 def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
     """Scrub, then bound, a Studio-supplied error before it is retained: the
     endpoint controls the text and may echo the key it was sent (423 security)."""
+    # Each secret is another pass over text the endpoint sizes; past the budget the
+    # text is withheld whole, since a cut before scrubbing can show part of a key.
+    if len(message) * len(secrets) > _SCRUB_BUDGET:
+        return _UNSCRUBBABLE
     message = scrub(message, secrets)
     if len(message) <= _MAX_ERROR_LENGTH:
         return message
