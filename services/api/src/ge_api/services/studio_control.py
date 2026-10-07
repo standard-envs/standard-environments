@@ -144,11 +144,14 @@ def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str,
     argument value (a flag's name stays), as the worker keeps the error on the run."""
     values = []
     for value in options.settings.values():
+        after_bare_flag = False
         for token in () if isinstance(value, str) else value:
-            name, _, assigned = token.partition("=")
-            # `--flag` stays and `--flag=value` gives its value; a token that is not
-            # shaped like a flag, a value starting with a dash included, is a value.
-            values.append(assigned if _FLAG_NAME.fullmatch(name) else token)
+            name, assigns, assigned = token.partition("=")
+            # `--flag=value` gives its value. A bare `--flag` keeps its name unless it
+            # follows another bare flag, where it may be that flag's value.
+            is_flag = bool(_FLAG_NAME.fullmatch(name)) and not after_bare_flag
+            values.extend([assigned] if is_flag else [token, assigned])
+            after_bare_flag = is_flag and not assigns
     # Only what the scrubber can replace safely, once each, so the budget below
     # counts real passes.
     maskable = sorted({value for value in values if has_credential_shape(value)})

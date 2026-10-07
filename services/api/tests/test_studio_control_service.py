@@ -55,9 +55,20 @@ def test_a_loads_secrets_are_its_key_and_every_maskable_argument_value() -> None
     assert _sent_secrets(None, _load_with("--api-key", "-privateToken123")) == (
         "-privateToken123",
     )
+    # A value can be shaped like a flag (a lowercase hex key that starts with a
+    # dash), so position decides: whatever follows a bare flag may be its value, and
+    # is masked whole and by any part after `=`.
+    for flag_shaped in ("-a1b2c3d4e5f6a7b8", "--private-token"):
+        assert _sent_secrets(None, _load_with("--api-key", flag_shaped)) == (
+            flag_shaped,
+        )
     assert _sent_secrets(
         None, _load_with("--lora-scaled", "--api-key=Tok3n-Value")
-    ) == ("Tok3n-Value",)
+    ) == ("--api-key=Tok3n-Value", "Tok3n-Value")
+    # The flag that opens a list, and one that follows a value, keep their names.
+    assert _sent_secrets(
+        None, _load_with("--lora-scaled", "/private/a.gguf", "--mlock-pages")
+    ) == ("/private/a.gguf",)
 
     paths = [f"/models/private/adapter-{index:03d}.gguf" for index in range(40)]
     secrets = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))
