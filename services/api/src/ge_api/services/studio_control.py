@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import secrets as _secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -67,8 +66,6 @@ _State = Literal["loading", "loaded", "failed", "idle"]
 #: Studio's error.message is attacker-sized; bound what a job retains.
 _MAX_ERROR_LENGTH = 2000
 _TRUNCATION_SUFFIX = "...[truncated]"
-#: A llama-server flag's name: lowercase letters, digits and hyphens.
-_FLAG_NAME = re.compile(r"--?[a-z][a-z0-9-]*")
 #: Characters scanned per error, across every secret: 32 passes over a body at
 #: the control client's 2 MiB limit.
 _SCRUB_BUDGET = 32 * 2 * 1024 * 1024
@@ -140,18 +137,17 @@ def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
 
 
 def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
-    """What a load sent that its error must not repeat: the endpoint's key and each
-    argument value (a flag's name stays), as the worker keeps the error on the run."""
-    values = []
-    for value in options.settings.values():
-        after_bare_flag = False
-        for token in () if isinstance(value, str) else value:
-            name, assigns, assigned = token.partition("=")
-            # `--flag=value` gives its value. A bare `--flag` keeps its name unless it
-            # follows another bare flag, where it may be that flag's value.
-            is_flag = bool(_FLAG_NAME.fullmatch(name)) and not after_bare_flag
-            values.extend([assigned] if is_flag else [token, assigned])
-            after_bare_flag = is_flag and not assigns
+    """What a load sent that its error must not repeat: the endpoint's key and every
+    argument token, as the worker keeps the error on the run."""
+    # Nothing reads which token is a flag: a key can be shaped like one and sit
+    # anywhere, so every token and every part after `=` is a candidate.
+    values = [
+        part
+        for value in options.settings.values()
+        if not isinstance(value, str)
+        for token in value
+        for part in (token, token.partition("=")[2])
+    ]
     # Only what the scrubber can replace safely, once each, so the budget below
     # counts real passes.
     maskable = sorted({value for value in values if has_credential_shape(value)})

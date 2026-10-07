@@ -630,11 +630,11 @@ async def test_a_failed_loads_stored_error_masks_an_argument_studio_echoes(
     )
 
     reason, _retryable = second.load_failures[job.job_id]
-    # A flag's name is not private and says what failed; only values are masked.
-    assert "llama-server exited: --lora-scaled cannot open" in reason
-    assert "--api-key=" in reason
+    # The server's own words stay; every argument token it repeated is masked.
+    assert "llama-server exited:" in reason and "cannot open" in reason
     assert private_path not in reason
     assert _KEY not in reason
+    assert "--lora-scaled" not in reason
 
 
 async def test_the_argument_columns_bound_total_characters_not_elements(

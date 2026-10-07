@@ -39,41 +39,45 @@ def _load_with(*arguments: str):
     )
 
 
-def test_a_loads_secrets_are_its_key_and_every_maskable_argument_value() -> None:
-    """Flag names, repeats and values too short to replace safely are left out; no
-    count of long paths can push a shorter key out of the set."""
+def test_a_loads_secrets_are_its_key_and_every_maskable_argument_token() -> None:
+    """Nothing reads which token is a flag, since a key can be shaped like one and sit
+    anywhere: every token and part after `=` the scrubber can replace is masked."""
     from ge_api.services.studio_control import _sent_secrets
 
-    few = _sent_secrets(
+    secrets = _sent_secrets(
         "endpoint-key-123",
-        _load_with("--lora", "/private/a.gguf", "--k=v9", "--lora", "/private/a.gguf"),
+        _load_with(
+            "--mlock",
+            "--api-key",
+            "-a1b2c3d4e5f6a7b8",
+            "--lora-scaled",
+            "/private/a.gguf",
+            "--token=Tok3n-Value",
+            "--port",
+            "9",
+            "--lora-scaled",
+            "/private/a.gguf",
+        ),
     )
-    assert few == ("endpoint-key-123", "/private/a.gguf")
+    assert secrets[0] == "endpoint-key-123"
+    # `--mlock`, `--port` and `9` are too short to replace safely; repeats count once.
+    assert sorted(secrets[1:]) == sorted(
+        [
+            "--api-key",
+            "-a1b2c3d4e5f6a7b8",
+            "--lora-scaled",
+            "/private/a.gguf",
+            "--token=Tok3n-Value",
+            "Tok3n-Value",
+        ]
+    )
     assert _sent_secrets(None, _load_with()) == ()
-    # A value that itself starts with a dash is not a flag: a flag is lowercase
-    # letters, digits and hyphens, and anything else is masked whole.
-    assert _sent_secrets(None, _load_with("--api-key", "-privateToken123")) == (
-        "-privateToken123",
-    )
-    # A value can be shaped like a flag (a lowercase hex key that starts with a
-    # dash), so position decides: whatever follows a bare flag may be its value, and
-    # is masked whole and by any part after `=`.
-    for flag_shaped in ("-a1b2c3d4e5f6a7b8", "--private-token"):
-        assert _sent_secrets(None, _load_with("--api-key", flag_shaped)) == (
-            flag_shaped,
-        )
-    assert _sent_secrets(
-        None, _load_with("--lora-scaled", "--api-key=Tok3n-Value")
-    ) == ("--api-key=Tok3n-Value", "Tok3n-Value")
-    # The flag that opens a list, and one that follows a value, keep their names.
-    assert _sent_secrets(
-        None, _load_with("--lora-scaled", "/private/a.gguf", "--mlock-pages")
-    ) == ("/private/a.gguf",)
 
+    # No count of long paths pushes a shorter key out of the set.
     paths = [f"/models/private/adapter-{index:03d}.gguf" for index in range(40)]
-    secrets = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))
-    assert "k3y-Sh0rter" in secrets
-    assert set(paths) <= set(secrets)
+    many = _sent_secrets(None, _load_with(*paths, "--api-key=k3y-Sh0rter"))
+    assert "k3y-Sh0rter" in many
+    assert set(paths) <= set(many)
 
 
 def test_an_error_too_large_to_scrub_within_budget_is_not_shown(monkeypatch) -> None:
