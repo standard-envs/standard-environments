@@ -256,3 +256,32 @@ async def test_a_tree_past_the_reader_entry_limit_is_refused(
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
         )
+
+
+def _pax_record(key: str, value: str) -> bytes:
+    """One PAX record, whose length prefix counts itself."""
+    body = f" {key}={value}\n".encode()
+    length = len(body) + 1
+    while len(str(length).encode()) + len(body) != length:
+        length += 1
+    return str(length).encode() + body
+
+
+async def test_extended_headers_are_capped_together(tmp_path) -> None:
+    """Security review (2026-10-08): tarfile keeps global PAX headers for the whole
+    stream, so three 600 KiB ones are refused together, not passed one by one."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Three global headers with distinct keys, then a task.toml."""
+        for at in range(3):
+            data = _pax_record(f"comment.{at}", "x" * (600 * 1024))
+            info = tarfile.TarInfo(f"pax_global_header_{at}")
+            info.type = tarfile.XGLTYPE
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="header"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )

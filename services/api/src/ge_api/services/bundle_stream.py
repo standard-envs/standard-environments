@@ -127,13 +127,44 @@ _EXTENDED_HEADERS = (
 )
 
 
+#: Headers one member may carry (a PAX record and a GNU long name or link, in practice).
+MAX_TAR_HEADER_CHAIN = 8
+
+
+@dataclass
+class _HeaderBudget:
+    """Extended-header bytes read so far: global ones for the whole stream, local
+    ones since the last member, since tarfile holds both in memory."""
+
+    global_bytes: int = 0
+    local_bytes: int = 0
+    local_count: int = 0
+
+
 class _BoundedTarInfo(tarfile.TarInfo):
-    """A tar header that refuses an extended header past the cap before reading it."""
+    """A tar header that refuses extended headers past the caps before reading them."""
 
     def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
-        """Check an extended header's declared size, then parse as tarfile does."""
-        if self.type in _EXTENDED_HEADERS and self.size > MAX_TAR_HEADER_BYTES:
-            raise UploadRefused(f"bundle has a {self.size}-byte tar header; refused")
+        """Charge an extended header to its budget, then parse as tarfile does."""
+        budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
+        cost = tarfile.BLOCKSIZE + self.size
+        if self.type == tarfile.XGLTYPE:
+            budget.global_bytes += cost
+            over = budget.global_bytes > MAX_TAR_HEADER_BYTES
+        elif self.type in _EXTENDED_HEADERS:
+            budget.local_bytes += cost
+            budget.local_count += 1
+            over = (
+                budget.local_bytes > MAX_TAR_HEADER_BYTES
+                or budget.local_count > MAX_TAR_HEADER_CHAIN
+            )
+        else:
+            budget.local_bytes = budget.local_count = 0
+            over = False
+        if over:
+            raise UploadRefused(
+                f"bundle's tar headers pass {MAX_TAR_HEADER_BYTES} bytes; refused"
+            )
         return super()._proc_member(tarfile_)  # type: ignore[misc]
 
 

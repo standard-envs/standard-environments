@@ -781,8 +781,9 @@ A completed round can carry published analyses (2026-10-08): reports a plugin su
 run-analysis wrote about the round's member trials. `POST /rounds/{round_id}/analyses` takes
 the report packed as `.tar.gz` with `SUMMARY.md` at its root. It refuses, recording nothing: a
 body past the upload cap (413); a report past 64 MB unpacked or 5,000 members, counting a
-repeated path and the archive root each time; any tar extended header past 1 MiB (checked before
-tarfile reads it, as for every `store_streamed_bundle` upload); a tree past the reader's 100,000
+repeated path and the archive root each time; tar extended headers past 1 MiB (global ones summed over the
+upload, a member's own summed and at most 8, checked before tarfile reads them, as for every
+`store_streamed_bundle` upload); a tree past the reader's 100,000
 entries once parent directories are filled in; a file past the 2 MiB a reader can open; a
 manifest past the reader's 16 MiB; or a `SUMMARY.md` that is missing or not UTF-8 (each 422).
 An unknown round is a 404; a revision the round never had, or a round removed while the body
