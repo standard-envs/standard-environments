@@ -36,7 +36,6 @@ from ge_api.services.task_tree import (
     TaskFileUnsupported,
     TaskTreeUnavailable,
 )
-from ge_core.models.common import DIGEST_PATTERN
 from ge_core.storage_stream import TooLarge
 
 router = APIRouter(prefix="/rounds", tags=["datasets"])
@@ -136,21 +135,26 @@ async def publish_round_analysis(
     producer: Annotated[str, Query(min_length=1, max_length=200)],
     model: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
-    membership_digest: Annotated[str | None, Query(pattern=DIGEST_PATTERN)] = None,
 ) -> RoundAnalysisRead:
     """The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root;
     it is stored file by file in CAS as it arrives."""
-    found = await _round(session, round_id)
+    if revision is not None and revision > (await _round(session, round_id)).revision:
+        # Refused before the body is read; the service checks again after it lands.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"round {round_id} has no revision {revision}",
+        )
+    if revision is None:
+        await _round(session, round_id)
     try:
         row = await store_round_analysis(
             session,
             storage,
-            found,
+            round_id,
             _capped(request, MAX_ANALYSIS_UPLOAD_BYTES),
             producer=producer,
             model=model,
             revision=revision,
-            membership_digest=membership_digest,
             submitted_by=principal.user_id,
         )
     except _UploadTooLarge as exc:
@@ -166,7 +170,7 @@ async def publish_round_analysis(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     await session.commit()
-    return await _analysis_read(session, row, found)
+    return await _analysis_read(session, row, await _round(session, round_id))
 
 
 @router.get(

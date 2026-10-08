@@ -37,9 +37,12 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** CSV rows as records keyed by the header row; short rows read missing cells as "". */
+/** CSV rows as records keyed by the header row; short rows read missing cells as "",
+ * and a byte-order mark or a blank line is not read as data. */
 export function csvRecords(text: string): Record<string, string>[] {
-  const [header, ...rows] = parseCsv(text);
+  const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, "")).filter(
+    (row) => !(row.length === 1 && row[0] === ""),
+  );
   if (!header) return [];
   return rows.map((cells) => Object.fromEntries(header.map((name, at) => [name, cells[at] ?? ""])));
 }

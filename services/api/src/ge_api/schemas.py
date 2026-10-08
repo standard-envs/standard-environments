@@ -3328,7 +3328,9 @@ class RoundAnalysisRead(BaseModel):
     round_revision: int = Field(ge=1)
     current_revision: int = Field(ge=1)
     stale: bool
-    membership_digest: str
+    membership_digest: str | None = Field(
+        default=None, description="Null when the analysis read an earlier revision."
+    )
     file_count: int = Field(ge=1)
     unpacked_bytes: int = Field(ge=0)
     producer: str

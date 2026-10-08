@@ -1903,7 +1903,7 @@ async def test_a_round_analysis_goes_stale_when_its_round_changes(
     client, session, two_publications, tmp_path: Path
 ) -> None:
     """An analysis of revision 1 reads as stale once the round is at revision 2,
-    and one that names revision 1 after the bump keeps that revision's digest."""
+    and one that names revision 1 after the bump records no membership digest."""
     stored = await _stored_round(session, two_publications["alpha"])
     headers = {**as_user(READER), "content-type": "application/gzip"}
     first = await client.post(
@@ -1911,7 +1911,6 @@ async def test_a_round_analysis_goes_stale_when_its_round_changes(
         content=_report(tmp_path / "a"),
         headers=headers,
     )
-    old_digest = stored.membership_digest
     await session.execute(
         sa.update(CompletedRound)
         .where(CompletedRound.round_id == stored.round_id)
@@ -1919,8 +1918,7 @@ async def test_a_round_analysis_goes_stale_when_its_round_changes(
     )
     await session.commit()
     late = await client.post(
-        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
-        f"&membership_digest={old_digest}",
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
         content=_report(tmp_path / "b"),
         headers=headers,
     )
@@ -1933,7 +1931,97 @@ async def test_a_round_analysis_goes_stale_when_its_round_changes(
         (True, 2),
         (True, 2),
     ]
-    assert late.json()["membership_digest"] == old_digest
+    assert late.json()["membership_digest"] is None
+
+
+async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (2026-10-08): a late upload of an earlier revision does not replace the
+    link to an analysis of the round's current membership."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    current = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers=headers,
+    )
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
+        f"&membership_digest=sha256:{'a' * 64}",
+        content=_report(tmp_path / "b"),
+        headers=headers,
+    )
+    assert late.status_code == 201, late.text
+    # One transaction gives both rows the same now(); date the current one earlier.
+    await session.execute(
+        sa.update(RoundAnalysis)
+        .where(RoundAnalysis.analysis_id == UUID(current.json()["analysis_id"]))
+        .values(created_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+    await session.commit()
+
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+    assert (
+        board.json()["items"][0]["latest_analysis_id"]
+        == (current.json()["analysis_id"])
+    )
+
+
+async def test_an_upload_cannot_name_a_store_root(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (2026-10-08): the digest of an earlier revision is not taken from the
+    client, and the analysis's membership digest is never a content-store root."""
+    from ge_api.services.content_store_sweep import live_root_digests
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    pinned = "sha256:" + "e" * 64
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
+        f"&membership_digest={pinned}",
+        content=_report(tmp_path / "a"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert late.status_code == 201, late.text
+    assert late.json()["membership_digest"] is None
+    assert pinned not in await live_root_digests(session)
+    stored_row = (await session.scalars(sa.select(RoundAnalysis))).one()
+    assert stored_row.manifest_digest in await live_root_digests(session)
+
+
+async def test_an_oversized_or_unreadable_upload_records_nothing(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (2026-10-08): a body past the cap is a 413 and one that is not a gzip
+    archive a 422, and neither leaves a row."""
+    import ge_api.routers.rounds as rounds_router
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis"
+    garbage = await client.post(url, content=b"not a gzip archive", headers=headers)
+    monkeypatch.setattr(rounds_router, "MAX_ANALYSIS_UPLOAD_BYTES", 100)
+    oversized = await client.post(url, content=_report(tmp_path / "a"), headers=headers)
+
+    assert garbage.status_code == 422, garbage.text
+    assert oversized.status_code == 413, oversized.text
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
 
 
 async def test_a_round_analysis_manifest_is_a_live_store_root(

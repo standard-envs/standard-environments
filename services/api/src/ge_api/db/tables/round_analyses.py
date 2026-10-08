@@ -29,7 +29,11 @@ class RoundAnalysis(Base):
             "model IS NULL OR char_length(model) BETWEEN 1 AND 200",
             name="model_length",
         ),
-        digest_check("membership_digest"),
+        # Not `digest_check`: that marks a CAS root, and this digest names no object.
+        sa.CheckConstraint(
+            "membership_digest ~ '^sha256:[a-f0-9]{64}$'",
+            name="membership_digest_shape",
+        ),
         digest_check("manifest_digest"),
         sa.Index("ix_round_analyses_round_created", "round_id", "created_at"),
     )
@@ -41,7 +45,9 @@ class RoundAnalysis(Base):
         nullable=False,
     )
     round_revision: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    membership_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The round's membership digest when the analysis read its current revision;
+    #: NULL for an earlier revision, whose digest the round no longer holds.
+    membership_digest: Mapped[str | None] = mapped_column(sa.Text)
     manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     file_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)

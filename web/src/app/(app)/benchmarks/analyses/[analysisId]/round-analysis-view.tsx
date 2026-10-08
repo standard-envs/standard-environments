@@ -7,12 +7,12 @@ import { useMemo, useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { Markdown } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
+import type { ManifestEntry } from "@/data/dataset-client";
 import {
   fetchRoundAnalyses,
   fetchRoundAnalysis,
   fetchRoundAnalysisFile,
-  type ManifestEntry,
-} from "@/data/dataset-client";
+} from "@/data/round-analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";

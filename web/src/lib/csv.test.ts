@@ -16,6 +16,10 @@ describe("parseCsv", () => {
 });
 
 describe("csvRecords", () => {
+  it("drops a byte-order mark and blank lines", () => {
+    expect(csvRecords("\uFEFFa,b\n\n1,2\n\n")).toEqual([{ a: "1", b: "2" }]);
+  });
+
   it("keys each row by the header, as run-analysis's results.csv is read", () => {
     const text = "task_name,outcome,error_type\npinchbench/blog,scored,\npinchbench/gws,failed,infra_error\n";
     expect(csvRecords(text)).toEqual([

@@ -42,25 +42,18 @@ class AnalysisRefused(ValueError):
 async def store_round_analysis(
     session: AsyncSession,
     storage: ObjectStorage,
-    round_row: CompletedRound,
+    round_id: UUID,
     body: AsyncIterator[bytes],
     *,
     producer: str,
     model: str | None,
     revision: int | None,
-    membership_digest: str | None,
     submitted_by: str,
 ) -> RoundAnalysis:
-    """Stream a packed report into CAS and record it against *round_row*; the
+    """Stream a packed report into CAS, then record it against the round; the
     revision it read defaults to the round's current one."""
-    if revision is None:
-        revision, membership_digest = round_row.revision, round_row.membership_digest
-    elif not 1 <= revision <= round_row.revision:
-        raise AnalysisRefused(f"round {round_row.round_id} has no revision {revision}")
-    elif revision == round_row.revision:
-        membership_digest = round_row.membership_digest
-    elif membership_digest is None:
-        raise AnalysisRefused("an earlier revision needs its membership digest")
+    # The body may take minutes to arrive; hold no pooled connection while it does.
+    await session.rollback()
     streamed = await store_streamed_bundle(
         storage,
         body,
@@ -68,10 +61,17 @@ async def store_round_analysis(
         max_entries=MAX_ANALYSIS_ENTRIES,
         entry_file=ENTRY_FILE,
     )
+    round_row = await session.get(CompletedRound, round_id)
+    if round_row is None:
+        raise AnalysisRefused(f"round {round_id} is gone")
+    revision = round_row.revision if revision is None else revision
+    if not 1 <= revision <= round_row.revision:
+        raise AnalysisRefused(f"round {round_id} has no revision {revision}")
+    current = revision == round_row.revision
     row = RoundAnalysis(
-        round_id=round_row.round_id,
+        round_id=round_id,
         round_revision=revision,
-        membership_digest=membership_digest,
+        membership_digest=round_row.membership_digest if current else None,
         manifest_digest=streamed.manifest.digest,
         file_count=sum(not entry.directory for entry in streamed.entries),
         unpacked_bytes=streamed.unpacked_bytes,

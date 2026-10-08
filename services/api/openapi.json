@@ -11256,8 +11256,16 @@
             "type": "array"
           },
           "membership_digest": {
-            "title": "Membership Digest",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the analysis read an earlier revision.",
+            "title": "Membership Digest"
           },
           "model": {
             "anyOf": [
@@ -11305,7 +11313,6 @@
           "round_revision",
           "current_revision",
           "stale",
-          "membership_digest",
           "file_count",
           "unpacked_bytes",
           "producer",
@@ -11349,8 +11356,16 @@
             "type": "integer"
           },
           "membership_digest": {
-            "title": "Membership Digest",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the analysis read an earlier revision.",
+            "title": "Membership Digest"
           },
           "model": {
             "anyOf": [
@@ -11393,7 +11408,6 @@
           "round_revision",
           "current_revision",
           "stale",
-          "membership_digest",
           "file_count",
           "unpacked_bytes",
           "producer",
@@ -24243,23 +24257,6 @@
                 }
               ],
               "title": "Revision"
-            }
-          },
-          {
-            "in": "query",
-            "name": "membership_digest",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^sha256:[a-f0-9]{64}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Membership Digest"
             }
           }
         ],

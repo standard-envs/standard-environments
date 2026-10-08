@@ -23,7 +23,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("round_revision", sa.Integer(), nullable=False),
-        sa.Column("membership_digest", sa.Text(), nullable=False),
+        sa.Column("membership_digest", sa.Text(), nullable=True),
         sa.Column("manifest_digest", sa.Text(), nullable=False),
         sa.Column("file_count", sa.Integer(), nullable=False),
         sa.Column("unpacked_bytes", sa.BigInteger(), nullable=False),
@@ -52,8 +52,7 @@ def upgrade() -> None:
             name="model_length",
         ),
         sa.CheckConstraint(
-            f"membership_digest IS NULL OR membership_digest ~ '{_DIGEST}'",
-            name="membership_digest_format",
+            f"membership_digest ~ '{_DIGEST}'", name="membership_digest_shape"
         ),
         sa.CheckConstraint(
             f"manifest_digest IS NULL OR manifest_digest ~ '{_DIGEST}'",

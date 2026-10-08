@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import * as datasetApi from "@/data/dataset-client";
+import * as analysesApi from "@/data/round-analyses-client";
 
 import { RoundAnalysisView } from "./round-analysis-view";
 
@@ -15,7 +15,7 @@ function file(path: string) {
 }
 
 /** A report laid out as run-analysis writes one (its 2026-10-07 pinchbench run). */
-const DETAIL: datasetApi.RoundAnalysisDetail = {
+const DETAIL: analysesApi.RoundAnalysisDetail = {
   analysisId: ANALYSIS_ID,
   roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
   roundRevision: 1,
@@ -54,12 +54,12 @@ function renderView() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  vi.spyOn(datasetApi, "fetchRoundAnalysis").mockResolvedValue(DETAIL);
-  vi.spyOn(datasetApi, "fetchRoundAnalyses").mockResolvedValue([
+  vi.spyOn(analysesApi, "fetchRoundAnalysis").mockResolvedValue(DETAIL);
+  vi.spyOn(analysesApi, "fetchRoundAnalyses").mockResolvedValue([
     DETAIL,
     { ...DETAIL, analysisId: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", roundRevision: 1, createdAt: "2026-10-07T09:00:00Z" },
   ]);
-  vi.spyOn(datasetApi, "fetchRoundAnalysisFile").mockImplementation(async (_id, path) => ({
+  vi.spyOn(analysesApi, "fetchRoundAnalysisFile").mockImplementation(async (_id, path) => ({
     path,
     content: CONTENT[path] ?? "",
     digest: `sha256:${"a".repeat(64)}`,

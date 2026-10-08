@@ -780,17 +780,21 @@ registered, and the sweep then reports the failure. Responses carry
 A completed round can carry published analyses (2026-10-08): reports a plugin such as
 run-analysis wrote about the round's member trials. `POST /rounds/{round_id}/analyses` takes
 the report packed as `.tar.gz` with `SUMMARY.md` at its root (64 MB unpacked, 5,000 entries),
-streams it file by file into CAS through `store_streamed_bundle`, and records a
-`round_analyses` row: the round revision and membership digest it read (the current ones
-unless the upload names an earlier revision), its manifest digest (a CAS root the sweep
-keeps), file count, producer, model and publisher. Nothing is written to the host's disk.
+streams it file by file into CAS through `store_streamed_bundle` without holding a database
+connection, and records a `round_analyses` row: the round revision it read (the current one
+unless the upload names an earlier revision), the round's membership digest when that
+revision is current (null otherwise; the client never supplies it, and it is not a store
+root), its manifest digest (a CAS root the sweep keeps), file count, producer, model and
+publisher. Nothing is written to the host's disk.
 Any signed-in member may publish and may read every analysis, as they read the leaderboard;
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists them newest first with `stale`
 once the round's revision has moved on, `GET /round-analyses/{id}` adds the file tree, and
 `GET /round-analyses/{id}/files/content` returns one bounded UTF-8 file through the task
-tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, and the table's
+tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then
+the newest upload, and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
-capability group's reports and `results.csv` as a filterable table. The plugin itself stays
+capability group's reports and `results.csv` as a filterable table; images in a report
+render as their alt text, so a published report cannot make a reader's browser fetch a URL. The plugin itself stays
 on the analyst's machine: only its report is uploaded, never the run files it read.
 
 The leaderboard executes its ranked page, exact total, communal progress, and

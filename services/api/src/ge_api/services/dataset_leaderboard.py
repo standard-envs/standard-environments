@@ -663,7 +663,11 @@ async def dataset_leaderboard(
     latest_analysis = (
         sa.select(RoundAnalysis.analysis_id)
         .where(RoundAnalysis.round_id == CompletedRound.round_id)
-        .order_by(RoundAnalysis.created_at.desc(), RoundAnalysis.analysis_id.desc())
+        .order_by(
+            RoundAnalysis.round_revision.desc(),
+            RoundAnalysis.created_at.desc(),
+            RoundAnalysis.analysis_id.desc(),
+        )
         .limit(1)
         .correlate(CompletedRound)
         .scalar_subquery()

@@ -106,6 +106,7 @@ class TaskFile:
 
 
 def project_entries(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
+    """The manifest entries as wire tree entries, sorted by path."""
     return tuple(
         TaskTreeEntry(
             path=entry.path,
