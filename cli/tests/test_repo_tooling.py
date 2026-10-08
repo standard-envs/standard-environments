@@ -357,6 +357,24 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
 
 
+def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
+    """Drafts, forks and Dependabot are not reviewed; the last two get no secrets."""
+    workflow = yaml.safe_load(
+        (
+            Path(__file__).parents[2] / ".github" / "workflows" / "code-review.yml"
+        ).read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["review"]
+    guard = " ".join(job["if"].split())
+    assert "!github.event.pull_request.draft" in guard
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in guard
+    assert "github.actor != 'dependabot[bot]'" in guard
+    assert guard.count("&&") == 2  # every guard must hold, none is optional
+    checkout = job["steps"][0]
+    assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
+    assert checkout["with"]["persist-credentials"] is False
+
+
 def test_no_file_is_tracked_under_docs() -> None:
     """okf/ is the only documentation; plans and working notes go to .notes."""
     repo = Path(__file__).parents[2]
@@ -1186,6 +1204,7 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
 def test_pre_push_vendored_code_review_tool_gets_lint_not_the_full_gate(
     tmp_path: Path,
 ):
+    """A change under .code-review/ is linted here, never sent to the full gate."""
     calls, output = _hook_make_calls_for_change(
         tmp_path, ".code-review/src/review_core/cli.py", capture_all=True
     )
