@@ -55,6 +55,9 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
+#: Configuration keys that describe grading, not the model under test; a round's
+#: identity leaves them out so a round can finish under another judge.
+GRADING_KEYS = frozenset({"judge"})
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
 PUBLIC_REASONING_EFFORTS = frozenset(
@@ -972,16 +975,26 @@ def evaluation_config(
     if load_settings:
         # Absent when neither was set, so a run without them keeps its digest.
         document["model_load_settings"] = load_settings
+    digest = round_identity_digest(document)
+    return None if digest is None else (document, digest)
+
+
+def round_identity_digest(document: Mapping[str, object]) -> str | None:
+    """The `sha256:` digest a round is keyed on: every key except the judge, which is
+    recorded on the document but may differ between a round's tasks."""
+    identity = {
+        key: value for key, value in document.items() if key not in GRADING_KEYS
+    }
     try:
         encoded = json.dumps(
-            document,
+            identity,
             allow_nan=False,
             separators=(",", ":"),
             sort_keys=True,
         ).encode()
     except (TypeError, ValueError):
         return None
-    return document, f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+    return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
 
 
 def public_reasoning_effort(*, harness: object, kwargs: object) -> str | None:
