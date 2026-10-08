@@ -2948,6 +2948,35 @@ class DatasetLeaderboardRow(BaseModel):
     runtime_covered_tasks: int = Field(ge=0)
     attempt_count: int = Field(ge=1)
     imported_task_count: int = Field(ge=0)
+    round_id: UUID | None = Field(
+        default=None,
+        description="The round's stored id; null until the round registry records it.",
+    )
+
+
+class CompletedRoundMemberRead(BaseModel):
+    """One trial counted in a completed round, with the job and run group it ran in."""
+
+    trial_id: UUID
+    task_id: UUID
+    job_id: UUID
+    run_group_id: UUID | None = None
+
+
+class CompletedRoundRead(BaseModel):
+    """A completed round by its stored id: its position, revision and member trials."""
+
+    round_id: UUID
+    dataset_id: UUID
+    config_digest: str
+    round_pool: str
+    round_number: int = Field(ge=1)
+    revision: int = Field(ge=1)
+    membership_digest: str
+    completed_at: datetime
+    incomplete_since: datetime | None = None
+    registered_at: datetime
+    members: list[CompletedRoundMemberRead]
 
 
 class DatasetLeaderboardMissingTaskRead(BaseModel):

@@ -44,6 +44,7 @@ from ge_api.db.tables.cli_job_imports import (
     CLI_TRIAL_ANALYSIS,
     CliJobImport,
 )
+from ge_api.db.tables.completed_rounds import CompletedRound
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.dataset_pipelines import (
@@ -173,6 +174,7 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",

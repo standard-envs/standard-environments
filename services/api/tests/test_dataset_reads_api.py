@@ -41,6 +41,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     CliJobImport,
+    CompletedRound,
     Dataset,
     Job,
     JobSubmission,
@@ -51,6 +52,10 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
     User,
+)
+from ge_api.services.completed_rounds import (
+    membership_digest,
+    register_completed_rounds,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
@@ -1465,6 +1470,155 @@ async def test_leaderboard_numbers_a_second_full_run_as_the_next_communal_round(
         2: [{"name": "Dev Reviewer", "task_count": 3}],
     }
     assert all("submitted_by" not in row for row in rows)
+
+
+async def _complete_round(
+    session: AsyncSession, dataset_id: UUID, *, seed: str, finished_at: datetime
+) -> list[Trial]:
+    """One scored trial per task of `dataset_id`: a complete communal round."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    trials = []
+    for index, member in enumerate(memberships):
+        task = await session.get(Task, member.task_id)
+        assert task is not None
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trials.append(
+            await _score(
+                session,
+                job,
+                task,
+                seed=f"{seed}-{index}",
+                config_version="1.0.0",
+                finished_at=finished_at,
+            )
+        )
+    return trials
+
+
+async def test_a_complete_round_gets_a_stored_id_once(
+    client, session, two_publications
+) -> None:
+    """2026-10-08: a completed round had no stored id; the registry gives it one,
+    the leaderboard row carries it, and a second sweep changes nothing."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="ids", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    url = f"/datasets/{dataset}/leaderboard"
+    before = (await client.get(url, headers=as_user(READER))).json()
+
+    assert await register_completed_rounds(session) == 1
+    assert await register_completed_rounds(session) == 0
+
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    assert (stored.dataset_id, stored.round_number, stored.revision) == (dataset, 1, 1)
+    assert sorted(stored.member_trial_ids) == sorted(t.trial_id for t in trials)
+    assert stored.membership_digest == membership_digest([t.trial_id for t in trials])
+    after = (await client.get(url, headers=as_user(READER))).json()
+    assert before["items"][0]["round_id"] is None
+    assert after["items"][0]["round_id"] == str(stored.round_id)
+
+
+async def test_a_round_whose_members_change_keeps_its_id(
+    session, two_publications
+) -> None:
+    """A trial that newly counts and finished earlier renumbers its task's rounds:
+    round 1 keeps its id, records the new members and bumps its revision."""
+    dataset = two_publications["alpha"]
+    await _complete_round(
+        session, dataset, seed="first", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    old_id, old_digest = stored.round_id, stored.membership_digest
+    member = (
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    ).first()
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    earlier = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="earlier",
+        config_version="1.0.0",
+        finished_at=datetime(2026, 9, 19, tzinfo=UTC),
+    )
+
+    assert await register_completed_rounds(session) == 1
+
+    await session.refresh(stored)
+    assert stored.round_id == old_id
+    assert stored.revision == 2
+    assert stored.membership_digest != old_digest
+    assert earlier.trial_id in stored.member_trial_ids
+
+
+async def test_a_round_that_loses_coverage_keeps_its_id(
+    session, two_publications
+) -> None:
+    """A member that stops counting leaves the round incomplete: its row stays, with
+    `incomplete_since` set, so the id survives until the round is whole again."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="dip", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    await session.execute(
+        sa.update(TrialReward)
+        .where(TrialReward.trial_id == trials[0].trial_id)
+        .values(
+            status=RewardStatus.ERRORED,
+            value=None,
+            error="verifier failed",
+            kind="verifier_error",
+        )
+    )
+
+    assert await register_completed_rounds(session) == 1
+
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    assert stored.incomplete_since is not None
+    assert stored.revision == 1
+
+
+async def test_a_round_reads_its_members_by_id(
+    client, session, two_publications, visitors
+) -> None:
+    """`GET /rounds/{id}` names each member's trial, task and job to a signed-in
+    caller, refuses a visitor, and answers 404 for an id it does not hold."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="read", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    await session.commit()
+
+    signed_in = await client.get(f"/rounds/{stored.round_id}", headers=as_user(READER))
+    visitor = await client.get(f"/rounds/{stored.round_id}")
+    missing = await client.get(f"/rounds/{uuid4()}", headers=as_user(READER))
+
+    assert signed_in.status_code == 200, signed_in.text
+    body = signed_in.json()
+    assert body["round_number"] == 1 and body["revision"] == 1
+    assert sorted(m["trial_id"] for m in body["members"]) == sorted(
+        str(t.trial_id) for t in trials
+    )
+    assert {m["job_id"] for m in body["members"]} == {str(t.job_id) for t in trials}
+    assert visitor.status_code == 401
+    assert missing.status_code == 404
 
 
 async def test_leaderboard_credits_unattributed_jobs_as_imported(

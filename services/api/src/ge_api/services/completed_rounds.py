@@ -1,0 +1,139 @@
+"""Give each complete community round a stored id, and read a round's members."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Sequence
+from datetime import datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.clock import database_now
+from ge_api.db.tables import CanonicalDatasetTask, CompletedRound, Trial
+from ge_api.db.tables.run_groups import RunGroupJob
+from ge_api.services.dataset_leaderboard import eligible_round_trials
+
+__all__ = ["membership_digest", "register_completed_rounds", "round_members"]
+
+
+def membership_digest(trial_ids: Sequence[UUID]) -> str:
+    """A round's member trials as one `sha256:` digest, independent of their order."""
+    joined = ",".join(sorted(str(trial_id) for trial_id in trial_ids))
+    return "sha256:" + hashlib.sha256(joined.encode()).hexdigest()
+
+
+async def register_completed_rounds(session: AsyncSession) -> int:
+    """Record every complete community round; returns how many rows changed."""
+    task_counts = await session.execute(
+        sa.select(CanonicalDatasetTask.dataset_id, sa.func.count()).group_by(
+            CanonicalDatasetTask.dataset_id
+        )
+    )
+    changed = 0
+    for dataset_id, task_count in task_counts.all():
+        changed += await _register_dataset(session, dataset_id, int(task_count))
+    return changed
+
+
+async def _register_dataset(
+    session: AsyncSession, dataset_id: UUID, task_count: int
+) -> int:
+    """Upsert one dataset's complete rounds and mark the ones that lost coverage."""
+    eligible = eligible_round_trials(dataset_id)
+    complete = await session.execute(
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            sa.func.array_agg(eligible.c.trial_id),
+            sa.func.max(eligible.c.finished_at),
+        )
+        .group_by(
+            eligible.c.config_digest, eligible.c.round_pool, eligible.c.round_number
+        )
+        .having(sa.func.count() == task_count)
+    )
+    stored = {
+        (row.config_digest, row.round_pool, row.round_number): row
+        for row in await session.scalars(
+            sa.select(CompletedRound)
+            .where(CompletedRound.dataset_id == dataset_id)
+            .with_for_update()
+        )
+    }
+    now = await database_now(session)
+    changed = 0
+    seen: set[tuple[str, str, int]] = set()
+    for digest, pool, number, trial_ids, completed_at in complete.all():
+        key = (digest, pool, number)
+        seen.add(key)
+        members = sorted(trial_ids)
+        changed += await _apply(
+            session, stored.get(key), dataset_id, key, members, completed_at, now
+        )
+    for key, row in stored.items():
+        if key not in seen and row.incomplete_since is None:
+            row.incomplete_since = now
+            row.updated_at = now
+            changed += 1
+    await session.flush()
+    return changed
+
+
+async def _apply(
+    session: AsyncSession,
+    row: CompletedRound | None,
+    dataset_id: UUID,
+    key: tuple[str, str, int],
+    members: list[UUID],
+    completed_at: datetime,
+    now: datetime,
+) -> int:
+    """Insert a new round, or bring a stored one up to its current members."""
+    digest = membership_digest(members)
+    if row is None:
+        # Every deployment's worker runs this sweep against one database; a round two
+        # of them see at once is inserted by one, and the other's insert is a no-op.
+        inserted = await session.execute(
+            insert(CompletedRound)
+            .values(
+                round_id=uuid4(),
+                dataset_id=dataset_id,
+                config_digest=key[0],
+                round_pool=key[1],
+                round_number=key[2],
+                member_trial_ids=members,
+                membership_digest=digest,
+                revision=1,
+                completed_at=completed_at,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(constraint="uq_completed_round_position")
+        )
+        return int(inserted.rowcount or 0)  # type: ignore[attr-defined]
+    if row.membership_digest == digest and row.incomplete_since is None:
+        return 0
+    if row.membership_digest != digest:
+        row.member_trial_ids = members
+        row.membership_digest = digest
+        row.revision += 1
+    row.completed_at = completed_at
+    row.incomplete_since = None
+    row.updated_at = now
+    return 1
+
+
+async def round_members(
+    session: AsyncSession, round_row: CompletedRound
+) -> list[tuple[UUID, UUID, UUID, UUID | None]]:
+    """Each member as (trial, task, job, run group), ordered by trial id."""
+    rows = await session.execute(
+        sa.select(Trial.trial_id, Trial.task_id, Trial.job_id, RunGroupJob.group_id)
+        .outerjoin(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+        .where(Trial.trial_id.in_(round_row.member_trial_ids))
+        .order_by(Trial.trial_id)
+    )
+    return [(row[0], row[1], row[2], row[3]) for row in rows.all()]

@@ -53,6 +53,7 @@ from ge_api.routers import (
     owned_run_deletion,
     people,
     review,
+    rounds,
     run_groups,
     run_purge,
     runs,
@@ -534,6 +535,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
+    app.include_router(rounds.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(owned_run_deletion.router)

@@ -328,7 +328,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                   .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
                   .join(", ") || "default";
                 return (
-                  <tr key={`${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
+                  <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                     <td className="px-2 py-2">
                       {row.configuration.modelProvider}/{row.configuration.modelName}
