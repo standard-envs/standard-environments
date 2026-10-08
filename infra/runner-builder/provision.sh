@@ -91,7 +91,7 @@ echo "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967  ${cache}
 tar -xzf "${cache}/uv.tgz" -C "${cache}" uv-x86_64-unknown-linux-gnu/uv
 install -m 0755 "${cache}/uv-x86_64-unknown-linux-gnu/uv" /opt/ge-runner/bin/uv
 /opt/ge-runner/bin/uv sync --project "${RELEASE}" --package ge-orchestrator \
-  --frozen --no-dev --python "$(cat "${RELEASE}/.python-version")" --quiet
+  --frozen --no-dev --python "$(cat "${RELEASE}/.python-version")" --compile-bytecode --quiet
 # Reuse the reviewed runner recipe pins, installing only the client and registry inspector.
 eval "$(sed -n 's/^ARG \(DOCKER_CLI_.*\|BUILDX_.*\)=/\1=/p' "${RELEASE}/images/batch-runner/Dockerfile")"
 curl -fsSL --max-time 120 -o "${cache}/docker.tgz" \
@@ -104,6 +104,10 @@ curl -fsSL --max-time 120 -o "${cache}/buildx" \
   "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"
 echo "${BUILDX_SHA256}  ${cache}/buildx" | sha256sum -c --quiet -
 install -m 0755 "${cache}/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
+# Precompile the workspace sources: the signer cannot write bytecode here, and compiling
+# ge_api on every start outran systemd's start deadline (2026-10-07).
+"${RELEASE}/.venv/bin/python" -m compileall -q "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src >/dev/null
+chmod -R a+rX,go-w "${RELEASE}"/services/*/src "${RELEASE}"/packages/*/src
 git config --system --add safe.directory "${RELEASE}"
 git config --system --add safe.directory "$(git -C "${RELEASE}" rev-parse --absolute-git-dir)"
 previous_release=

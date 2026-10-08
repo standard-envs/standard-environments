@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -141,8 +142,35 @@ def test_provision_sync_uses_reviewed_candidate_python_version(tmp_path):
         "--no-dev",
         "--python",
         "3.15.1",
+        "--compile-bytecode",
         "--quiet",
     ]
+
+
+def test_provision_precompiles_the_signers_read_only_sources(tmp_path):
+    """2026-10-07: the signer cannot write bytecode into its release, so every start
+    recompiled ge_api (117 of 130 s) and outran systemd's 120-second start deadline."""
+    script = Path(__file__).resolve().parents[3] / "infra/runner-builder/provision.sh"
+    step = script.read_text().split("# Precompile", 1)[1].split("\n", 1)[1]
+    step = step.split("git config --system", 1)[0]
+    release = tmp_path / "release"
+    module = release / "services" / "api" / "src" / "ge_api" / "schemas.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("VALUE = 1\n")
+    core = release / "packages" / "ge-core" / "src" / "ge_core" / "__init__.py"
+    core.parent.mkdir(parents=True)
+    core.write_text("")
+    (release / ".venv" / "bin").mkdir(parents=True)
+    (release / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\numask 077\n" + step],
+        env={**os.environ, "RELEASE": str(release)},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    (compiled,) = (module.parent / "__pycache__").glob("schemas.*.pyc")
+    assert compiled.stat().st_mode & 0o044 == 0o044
 
 
 def test_existing_source_imports_new_reviewed_seed_revision(tmp_path):
