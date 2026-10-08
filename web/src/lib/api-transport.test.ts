@@ -287,6 +287,48 @@ describe("API-key bridge (TM-01)", () => {
     await Promise.all(pending);
   });
 
+  it("counts a round-analysis upload against the same upload slots", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response("{}", { status: 201 });
+    });
+    const analysis = () => forwardApiKeyRequest(
+      new Request("https://ge.test/api/ge/rounds/r-1/analyses", {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
+      }),
+      ["rounds", "r-1", "analyses"], configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const pending = [analysis(), analysis()];
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+    expect((await analysis()).status).toBe(429);
+    holds.forEach((release) => release());
+    await Promise.all(pending);
+  });
+
+  it("keeps an unverified key's body small on every route but an upload", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Response(init?.body).arrayBuffer();
+      return new Response("{}", { status: 200 });
+    });
+    const send = (path: string[], bytes: number, length = true) => forwardApiKeyRequest(
+      new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer ge-sk-0123456789ab.secret",
+          ...(length ? { "content-length": String(bytes) } : {}),
+        },
+        body: new Uint8Array(bytes),
+      }),
+      path, configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const trust = ["tasks", "00000000-0000-0000-0000-000000000001", "trust"];
+    expect((await send(trust, 2 * 1024 * 1024)).status).toBe(413);
+    expect((await send(trust, 2 * 1024 * 1024, false)).status).toBe(413);
+    expect((await send(trust, 4096)).status).toBe(200);
+    expect((await send(["bundles"], 2 * 1024 * 1024)).status).toBe(200);
+  });
+
   it("leaves other API-key mutations alone while uploads are in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {

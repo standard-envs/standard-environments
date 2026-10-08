@@ -14,6 +14,8 @@ async function forwardIdentifiedRequest(
   authHeader: [name: string, value: string],
   fetcher: typeof fetch,
   ambient = true,
+  // Bundle limit plus multipart framing; the API's own cap is authoritative.
+  maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024,
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -32,8 +34,6 @@ async function forwardIdentifiedRequest(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  // Bundle limit plus multipart framing; the API's own cap is authoritative.
-  const maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024;
   if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
   let exceeded = false;
   let received = 0;
@@ -145,11 +145,20 @@ const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
 /** Runs *forward* holding an upload slot when the request is a bundle upload, else directly. */
+/** The routes that stream into one of the API's few bundle readers: bundles and round analyses. */
+function isUpload(request: Request, path: string[]): boolean {
+  if (request.method !== "POST") return false;
+  return (path.length === 1 && path[0] === "bundles")
+    || (path.length === 3 && path[0] === "rounds" && path[2] === "analyses");
+}
+
+/** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
+const API_KEY_BODY_BYTES = 1024 * 1024;
+
 async function withUploadSlot(
   request: Request, path: string[], identity: string, forward: () => Promise<Response>,
 ): Promise<Response> {
-  // Only bundle ingest holds one of the API's few upload readers; other mutations pass.
-  if (!(request.method === "POST" && path.length === 1 && path[0] === "bundles")) return forward();
+  if (!isUpload(request, path)) return forward();
   const active = uploadsInFlight.get(identity) ?? 0;
   if (active >= MAX_UPLOADS_PER_IDENTITY || uploadsTotal >= MAX_UPLOADS_TOTAL) {
     return Response.json({ detail: "Too many uploads in flight; retry shortly" }, {
@@ -175,8 +184,9 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
+  const limit = isUpload(request, path) ? undefined : API_KEY_BODY_BYTES;
   return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false,
+    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false, limit,
   ));
 }
 
