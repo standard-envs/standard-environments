@@ -191,6 +191,10 @@ def _member_path(name: str) -> str | None:
     raw = name.removeprefix("./").rstrip("/")
     if raw in ("", "."):
         return None
+    try:
+        raw.encode()
+    except UnicodeEncodeError:
+        raise UploadRefused(f"bundle member name is not UTF-8: {name!r}") from None
     path = PurePosixPath(raw)
     if (
         "\\" in raw

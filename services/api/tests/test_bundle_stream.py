@@ -300,3 +300,17 @@ async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> 
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
         )
+
+
+async def test_a_member_name_that_is_not_utf8_is_refused(tmp_path) -> None:
+    """Review (Gitar, PR 783): tarfile decodes a bad byte to a lone surrogate, which
+    must be refused as an upload fault, not raise while the path is measured."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, b"caf\xe9.txt".decode("utf-8", "surrogateescape"), b"x")
+
+    with pytest.raises(UploadRefused, match="UTF-8"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(raw.getvalue())
+        )
