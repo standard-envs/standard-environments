@@ -376,11 +376,12 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     )
     job = workflow["jobs"]["review"]
     guard = " ".join(job["if"].split())
-    assert "!github.event.pull_request.draft" in guard
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in guard
-    assert "github.event.pull_request.user.login != 'dependabot[bot]'" in guard
-    assert "(github.event.action != 'edited' || github.event.changes.base)" in guard
-    assert guard.count("&&") == 3  # every guard must hold, none is optional
+    assert guard == (  # exact: every condition must hold, and nothing may widen it
+        "!github.event.pull_request.draft && "
+        "github.event.pull_request.head.repo.full_name == github.repository && "
+        "github.event.pull_request.user.login != 'dependabot[bot]' && "
+        "(github.event.action != 'edited' || github.event.changes.base)"
+    )
     checkout = job["steps"][0]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
     assert checkout["with"]["persist-credentials"] is False
@@ -1234,11 +1235,8 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
 def test_pre_push_vendored_code_review_tool_gets_lint_not_the_full_gate(
     tmp_path: Path,
 ):
-    """A change under .code-review/ is linted here, never sent to the full gate.
-
-    Markdown there still runs cli/tests on purpose: the temp-folder guard reads the code
-    blocks of every doc, vendored ones included.
-    """
+    """Code under .code-review/ is linted here, never sent to the full gate; its
+    Markdown still runs cli/tests, whose temp-folder guard reads doc code blocks."""
     calls, output = _hook_make_calls_for_change(
         tmp_path, ".code-review/src/review_core/cli.py", capture_all=True
     )
