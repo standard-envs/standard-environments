@@ -2,7 +2,7 @@ import { withAuth } from "@workos-inc/authkit-nextjs";
 import { cookies } from "next/headers";
 
 import { authConfiguration, workosEnabled } from "@/lib/auth-config";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
+import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequest, presentedApiKey } from "@/lib/api-transport";
 import { devUserCookieName } from "@/lib/identity-store";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -27,6 +27,9 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
 
   if (oidc) {
     const session = await withAuth();
+    // No session: a CLI's own ge-sk key passes through for the API to verify (TM-01).
+    const apiKey = !session.user || !session.accessToken ? presentedApiKey(request) : null;
+    if (apiKey) return forwardApiKeyRequest(request, path, authConfiguration(), apiKey);
     if (!session.user || !session.accessToken) return Response.json({ detail: "Sign-in required" }, {
       status: 401, headers: { "Cache-Control": "no-store" },
     });

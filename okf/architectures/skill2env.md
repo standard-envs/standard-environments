@@ -10,9 +10,9 @@ sources:
   - resource: "services/api/src/ge_api/services/skill2env.py"
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
 verified:
-  by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T01:53:57Z"
-  method: "Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
+  by: "claude/owner-trusted-private-tasks"
+  at: "2026-10-08T23:30:00Z"
+  method: "Test timeouts (2026-10-08): read the deletion-cap and sharing-selection sentences against the two tests; both still assert the 200-run cap and selection past offset 1,000. Earlier: Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
   status: pass
 stale_after: "2027-01-01"
 related:

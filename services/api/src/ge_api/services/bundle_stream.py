@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, Any, TypeVar
 
+from ge_api.services.authoring import MAX_TREE_ENTRIES
+from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES, MAX_BUNDLE_ENTRIES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -25,10 +27,10 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
-#: The most an upload may unpack to; a gzip bomb stops here (principal, 2026-10-01).
-MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
-#: The most entries an upload may hold, the per-task limit dataset import applies.
-MAX_BUNDLE_ENTRIES = 100_000
+#: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
+MAX_TAR_HEADER_BYTES = 1024 * 1024
+#: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
+MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, never on the default pool their storage calls need.
@@ -56,7 +58,11 @@ class _Collected:
     """The entries stored so far and the bytes they unpacked to."""
 
     entries: dict[str, LayerEntry] = field(default_factory=dict)
+    #: Every member read, a repeated path included: each one costs a storage write.
+    members: int = 0
     unpacked: int = 0
+    #: Every path the written tree will list, its folders included, as members arrive.
+    listed: set[str] = field(default_factory=set)
 
 
 class _QueueReader(io.RawIOBase):
@@ -113,11 +119,79 @@ class _ArchiveReader(io.RawIOBase):
         return len(data)
 
 
+_EXTENDED_HEADERS = (
+    tarfile.GNUTYPE_LONGNAME,
+    tarfile.GNUTYPE_LONGLINK,
+    tarfile.XHDTYPE,
+    tarfile.XGLTYPE,
+    tarfile.SOLARIS_XHDTYPE,
+)
+
+
+#: Headers one member may carry (a PAX record and a GNU long name or link, in practice).
+MAX_TAR_HEADER_CHAIN = 8
+
+
+@dataclass
+class _HeaderBudget:
+    """Extended-header bytes read so far: global ones for the whole stream, local
+    ones since the last member, since tarfile holds both in memory."""
+
+    global_bytes: int = 0
+    local_bytes: int = 0
+    local_count: int = 0
+
+
+class _BoundedTarInfo(tarfile.TarInfo):
+    """A tar header that refuses extended headers past the caps before reading them."""
+
+    def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
+        """Charge an extended header to its budget, then parse as tarfile does."""
+        budget = tarfile_.__dict__.setdefault("_ge_header_budget", _HeaderBudget())
+        cost = tarfile.BLOCKSIZE + self.size
+        if self.type == tarfile.XGLTYPE:
+            budget.global_bytes += cost
+            over = budget.global_bytes > MAX_TAR_HEADER_BYTES
+        elif self.type in _EXTENDED_HEADERS:
+            budget.local_bytes += cost
+            budget.local_count += 1
+            over = (
+                budget.local_bytes > MAX_TAR_HEADER_BYTES
+                or budget.local_count > MAX_TAR_HEADER_CHAIN
+            )
+        else:
+            budget.local_bytes = budget.local_count = 0
+            over = False
+        if over:
+            raise UploadRefused(
+                f"bundle's tar headers pass {MAX_TAR_HEADER_BYTES} bytes; refused"
+            )
+        return super()._proc_member(tarfile_)  # type: ignore[misc]
+
+
+def _count_folders(collected: _Collected, path: str) -> None:
+    """Add *path* and its folders to the tree count, refusing a path or tree the
+    reader could not hold, before any parent is built."""
+    if len(path.encode()) > MAX_MEMBER_PATH_BYTES:
+        raise UploadRefused(f"bundle member path is too long: {path[:80]!r}...")
+    while path and path not in collected.listed:
+        collected.listed.add(path)
+        path = path.rpartition("/")[0]
+    if len(collected.listed) > MAX_TREE_ENTRIES:
+        raise UploadRefused(
+            f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
+        )
+
+
 def _member_path(name: str) -> str | None:
     """The member's canonical relative path, None for the archive root itself."""
     raw = name.removeprefix("./").rstrip("/")
     if raw in ("", "."):
         return None
+    try:
+        raw.encode()
+    except UnicodeEncodeError:
+        raise UploadRefused(f"bundle member name is not UTF-8: {name!r}") from None
     path = PurePosixPath(raw)
     if (
         "\\" in raw
@@ -149,13 +223,19 @@ def _consume(
 
     collected = _Collected()
     try:
-        with tarfile.open(fileobj=body, mode="r|gz") as archive:
+        with tarfile.open(
+            fileobj=body, mode="r|gz", tarinfo=_BoundedTarInfo
+        ) as archive:
             for member in archive:
+                if collected.members >= max_entries:
+                    raise UploadRefused(f"bundle has more than {max_entries} entries")
+                collected.members += 1
                 path = _member_path(member.name)
                 if path is None:
+                    if not member.isdir():
+                        raise UploadRefused("bundle has a file at its archive root")
                     continue
-                if len(collected.entries) >= max_entries:
-                    raise UploadRefused(f"bundle has more than {max_entries} entries")
+                _count_folders(collected, path)
                 if member.isdir():
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue
@@ -187,10 +267,10 @@ def _consume(
     return collected
 
 
-def _bundle_prefix(entries: dict[str, LayerEntry]) -> str:
-    """`_uploaded_bundle_root`'s rule over entries: `task.toml` at the top, else
+def _bundle_prefix(entries: dict[str, LayerEntry], entry_file: str) -> str:
+    """`_uploaded_bundle_root`'s rule over entries: *entry_file* at the top, else
     exactly one non-hidden top-level directory."""
-    top = entries.get("task.toml")
+    top = entries.get(entry_file)
     if top is not None and not top.directory:
         return ""
     visible = sorted(
@@ -201,13 +281,13 @@ def _bundle_prefix(entries: dict[str, LayerEntry]) -> str:
         named = entries.get(visible[0])
         if named is None or named.directory:
             return f"{visible[0]}/"
-    raise UploadRefused("bundle has no task.toml at its root")
+    raise UploadRefused(f"bundle has no {entry_file} at its root")
 
 
-def _rooted(entries: dict[str, LayerEntry]) -> tuple[LayerEntry, ...]:
+def _rooted(entries: dict[str, LayerEntry], entry_file: str) -> tuple[LayerEntry, ...]:
     """Entries under the bundle root, re-rooted, with every parent directory
     present, as the written tree would list them."""
-    prefix = _bundle_prefix(entries)
+    prefix = _bundle_prefix(entries, entry_file)
     rooted: dict[str, LayerEntry] = {}
     for path, entry in entries.items():
         if not path.startswith(prefix) or path == prefix.rstrip("/"):
@@ -220,9 +300,9 @@ def _rooted(entries: dict[str, LayerEntry]) -> tuple[LayerEntry, ...]:
             rooted.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    task = rooted.get("task.toml")
-    if task is None or task.directory:
-        raise UploadRefused("bundle has no task.toml at its root")
+    top = rooted.get(entry_file)
+    if top is None or top.directory:
+        raise UploadRefused(f"bundle has no {entry_file} at its root")
     return tuple(sorted(rooted.values(), key=lambda entry: entry.path))
 
 
@@ -232,8 +312,10 @@ async def store_streamed_bundle(
     *,
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
+    entry_file: str = "task.toml",
 ) -> StreamedBundle:
-    """Store a `.tar.gz` arriving as *body* chunks; return its layer manifest."""
+    """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits;
+    return its layer manifest."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
@@ -269,7 +351,7 @@ async def store_streamed_bundle(
     await put(_END)
     collected = await consumer
     try:
-        entries = _rooted(collected.entries)
+        entries = _rooted(collected.entries, entry_file)
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )

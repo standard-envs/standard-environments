@@ -1,0 +1,855 @@
+"""`ge auth` and `ge push`: stored key, discovery, refusals, upload flow."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import tarfile
+from pathlib import Path
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _push
+from ge_cli.main import app
+
+runner = CliRunner()
+URL = "https://ge.test/api/ge"
+KEY = "ge-sk-0123456789ab." + "s" * 32
+
+
+def make_task(root: Path, name: str = "acme/widget") -> Path:
+    """A minimal task directory that passes the structure checks."""
+    for sub in ("environment", "solution", "tests"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    (root / "task.toml").write_text(
+        f'schema_version = "1.4"\n[task]\nname = "{name}"\n'
+    )
+    (root / "instruction.md").write_text("Do the thing.\n")
+    (root / "environment" / "Dockerfile").write_text("FROM python:3.13-slim\n")
+    (root / "solution" / "solve.sh").write_text("#!/bin/bash\ntrue\n")
+    (root / "tests" / "test.sh").write_text("#!/bin/bash\ntrue\n")
+    return root
+
+
+@pytest.fixture
+def login(tmp_path, monkeypatch) -> _push.Login:
+    """A stored login in a private config home."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    login = _push.Login(url=URL, key=KEY)
+    _push.save_login(login)
+    return login
+
+
+def mock_platform(monkeypatch, handler, user="dev-contributor") -> list[httpx.Request]:
+    """Route `_push.client()` to *handler*, answering whoami as *user* unless None;
+    returns the requests *handler* saw."""
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        """Record *request*, answering whoami itself unless told not to."""
+        if user is not None and request.url.path.endswith("/identity/current"):
+            return httpx.Response(200, json={"user_id": user})
+        seen.append(request)
+        return handler(request)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(record))
+    )
+    return seen
+
+
+def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
+    """The key is checked against the platform, then written 0600 and never echoed."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
+    )
+    result = runner.invoke(app, ["auth", "--url", URL + "/", "--key-stdin"], input=KEY)
+    assert result.exit_code == 0, result.output
+    assert KEY not in result.output and "dev-contributor" in result.output
+    assert seen[0].url == URL + "/identity/current"
+    assert seen[0].headers["authorization"] == f"Bearer {KEY}"
+    path = _push.config_path()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert json.loads(path.read_text()) == {"url": URL, "key": KEY}
+
+
+def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
+    """A key the platform refuses leaves no login behind."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    mock_platform(monkeypatch, lambda request: httpx.Response(401), user=None)
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+    assert result.exit_code == 1
+    assert not _push.config_path().exists()
+
+
+def test_task_dirs_finds_every_task_once(tmp_path):
+    """A parent folder yields its tasks; a task's own subfolders are not tasks."""
+    a = make_task(tmp_path / "set" / "a")
+    b = make_task(tmp_path / "set" / "nested" / "b")
+    make_task(a / "tests" / "fixture")
+    assert _push.task_dirs([tmp_path / "set", a]) == [a, b]
+    with pytest.raises(_push.PushRefused, match="no task.toml"):
+        _push.task_dirs([tmp_path / "set" / "a" / "environment"])
+
+
+@pytest.mark.parametrize(
+    ("plant", "reason"),
+    [
+        (lambda t: (t / "link").symlink_to("/etc/passwd"), "link: symlink"),
+        (lambda t: (t / "environment" / ".env").write_text("A=1\n"), "credential file"),
+        (
+            lambda t: (t / "tests" / "conf.py").write_text("K = 'sk-ant-" + "a" * 30),
+            "looks like a credential",
+        ),
+    ],
+    ids=["symlink", "env-file", "token-text"],
+)
+def test_unsafe_reasons_refuse_links_and_credentials(tmp_path, plant, reason):
+    """Each kind of leak is named by its path."""
+    task = make_task(tmp_path / "t")
+    assert _push.unsafe_reasons(task) == []
+    plant(task)
+    assert any(reason in r for r in _push.unsafe_reasons(task))
+
+
+def test_unsafe_reasons_look_inside_tarballs(tmp_path):
+    """A credential file inside a shipped archive is refused by member name."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("repo/.env")
+        archive.addfile(info, io.BytesIO(b""))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/.env: credential file name"
+    ]
+
+
+def test_a_truncated_tarball_keeps_its_findings_and_is_refused(tmp_path):
+    """A read error later in the stream neither erases a found .env nor passes."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(tarfile.TarInfo("repo/.env"), io.BytesIO(b""))
+        body = b"x" * 4096
+        info = tarfile.TarInfo("repo/big.bin")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar").write_bytes(buffer.getvalue()[:1024])
+    reasons = _push.unsafe_reasons(task)
+    assert reasons[0] == "environment/repo.tar!repo/.env: credential file name"
+    assert reasons[1].startswith("environment/repo.tar: unreadable archive")
+
+
+def test_package_configs_pass_unless_they_hold_auth(tmp_path):
+    """A settings-only .npmrc ships; one holding auth, loose or archived, does not."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / ".npmrc").write_text("engine-strict=true\n")
+    (task / "environment" / "credentials").mkdir()
+    assert _push.unsafe_reasons(task) == []
+    (task / "environment" / ".npmrc").write_text("//registry.npmjs.org/:_authToken=x\n")
+    assert _push.unsafe_reasons(task) == ["environment/.npmrc: looks like a credential"]
+    (task / "environment" / ".npmrc").unlink()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = b"_auth = c2VjcmV0\n"
+        info = tarfile.TarInfo("repo/.npmrc")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/.npmrc: looks like a credential"
+    ]
+
+
+def test_pack_is_deterministic(tmp_path):
+    """Equal trees pack to equal bytes whatever their timestamps."""
+    first = make_task(tmp_path / "a")
+    second = make_task(tmp_path / "b")
+    os.utime(second / "task.toml", (1, 1))
+    assert _push.pack(first) == _push.pack(second)
+
+
+def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login):
+    """Two tasks upload once each; the output names the state and the site link."""
+    make_task(tmp_path / "set" / "a", "acme/a")
+    make_task(tmp_path / "set" / "b", "acme/b")
+
+    names = iter("ab")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
+        name = next(names)
+        task = {
+            "task_id": f"id-{name}",
+            "org": "acme",
+            "name": name,
+            "version": 1,
+            "state": "draft",
+            "visibility": "private",
+            "contributor_id": "dev-contributor",
+        }
+        return httpx.Response(201, json={"task": task, "created": True})
+
+    seen = mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    assert result.exit_code == 0, result.output
+    assert [r.url.path for r in seen] == ["/api/ge/bundles", "/api/ge/bundles"]
+    assert "acme/a v1: uploaded, state draft, visibility private" in result.output
+    assert "https://ge.test/tasks/id-b" in result.output
+
+
+def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
+    tmp_path, monkeypatch, login
+):
+    """A refused task exits 1 without stopping the others."""
+    make_task(tmp_path / "set" / "a", "acme/a")
+    bad = make_task(tmp_path / "set" / "b", "acme/b")
+    (bad / "environment" / "auth.json").write_text("{}")
+    task = {"task_id": "id-a", "org": "acme", "name": "a", "version": 1}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task, "created": True}),
+    )
+    result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    assert result.exit_code == 1
+    assert len(seen) == 1
+    assert "auth.json: credential file name" in result.output
+
+
+def test_push_trust_needs_a_clean_local_gate(tmp_path, monkeypatch, login):
+    """--trust uploads nothing when the local oracle does not score 1.0."""
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=0.5, exceptions=0),
+            None,
+        ),
+    )
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert seen == []
+    assert "local gate did not pass" in result.output
+
+
+def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
+    """A clean gate uploads, then trusts the new version with the gate as evidence."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        ),
+    )
+    task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
+        if request.url.path.endswith("/trust"):
+            return httpx.Response(
+                200, json={"digest": "sha256:" + "a" * 64, "trusted_at": "now"}
+            )
+        return httpx.Response(201, json={"task": task, "created": True})
+
+    seen = mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 0, result.output
+    assert seen[1].url.path == "/api/ge/tasks/id-t/trust"
+    evidence = json.loads(seen[1].read())["evidence"]
+    assert (evidence["nop_reward"], evidence["oracle_reward"]) == (0.0, 1.0)
+    assert "trusted sha256:" in result.output
+
+
+def test_an_unreadable_file_refuses_its_task_and_the_push_goes_on(
+    tmp_path, monkeypatch, login
+):
+    """An OSError on one task is a refusal of that task, not a crash of the batch."""
+    bad = make_task(tmp_path / "set" / "a", "acme/a")
+    make_task(tmp_path / "set" / "b", "acme/b")
+    locked = bad / "tests" / "locked.txt"
+    locked.write_text("x")
+    locked.chmod(0)
+    task = {"task_id": "id-b", "org": "acme", "name": "b", "version": 1}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task, "created": True}),
+    )
+    try:
+        result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    finally:
+        locked.chmod(0o600)
+    assert result.exit_code == 1
+    assert len(seen) == 1
+    assert "1 of 2 refused" in result.output
+
+
+def test_a_password_fixture_ships_but_a_pypirc_password_does_not(tmp_path):
+    """Config text is task data; only package-manager configs are read for auth."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "app.yaml").write_text("db:\n  password: hunter2\n")
+    (task / "environment" / "notes.txt").write_text("the password\n= is below\n")
+    assert _push.unsafe_reasons(task) == []
+    (task / "environment" / ".pypirc").write_text("[pypi]\npassword = s3cret\n")
+    assert _push.unsafe_reasons(task) == [
+        "environment/.pypirc: looks like a credential"
+    ]
+
+
+def test_save_login_never_writes_the_key_under_a_wider_mode(tmp_path, monkeypatch):
+    """An existing world-readable file is narrowed before the key goes in."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    path = _push.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("{}")
+    path.chmod(0o644)
+    modes = []
+    real_dump = json.dump
+
+    def dump(obj, handle):
+        """Record the file's mode at the moment the key is written."""
+        modes.append(stat.S_IMODE(os.stat(path).st_mode))
+        real_dump(obj, handle)
+
+    monkeypatch.setattr(_push.json, "dump", dump)
+    _push.save_login(_push.Login(url=URL, key=KEY))
+    assert modes == [0o600]
+
+
+def test_a_login_file_that_is_not_an_object_asks_for_ge_auth(tmp_path, monkeypatch):
+    """Valid JSON of the wrong shape is a missing login, not a traceback."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    path = _push.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[]")
+    with pytest.raises(_push.PushRefused, match="run `ge auth`"):
+        _push.load_login()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://ge.example.org/api/ge", "ftp://ge.test/api/ge", "ge.test/api/ge"],
+)
+def test_auth_refuses_a_plaintext_or_odd_url_before_sending_the_key(
+    tmp_path, monkeypatch, url
+):
+    """The key only ever goes over HTTPS, or plain HTTP to this machine."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(
+        monkeypatch, lambda request: httpx.Response(200, json={}), user=None
+    )
+    result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
+    assert result.exit_code == 1
+    assert seen == []
+    assert not _push.config_path().exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:8000", "http://127.0.0.1:8000/api/ge", "http://[::1]:8000"],
+)
+def test_auth_allows_plain_http_to_loopback(tmp_path, monkeypatch, url):
+    """Local development keeps working over HTTP on loopback."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev"}),
+        user=None,
+    )
+    result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-svcacct-" + "A1b2C3d4" * 3,
+        "ASIA" + "ABCDEFGHIJKLMNOP",
+        "ghp_" + "a1B2c3D4e5F6g7H8",
+    ],
+)
+def test_the_canonical_credential_shapes_are_refused(tmp_path, token):
+    """Shapes come from the platform's sensitive-key registry, not a private list."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "notes.txt").write_text(f"key = {token}\n")
+    assert _push.unsafe_reasons(task) == [
+        "environment/notes.txt: looks like a credential"
+    ]
+
+
+def test_every_archive_member_is_scanned_for_tokens(tmp_path):
+    """A token in an ordinary file inside a shipped archive is refused."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = b"TOKEN=ghp_" + b"a1B2c3D4e5F6g7H8" * 2 + b"\n"
+        info = tarfile.TarInfo("repo/settings.txt")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/settings.txt: looks like a credential"
+    ]
+
+
+def test_pack_ships_only_what_harbor_publishes(tmp_path):
+    """No .git, caches or local run output: Harbor's own publishable file set."""
+    task = make_task(tmp_path / "t")
+    (task / ".git").mkdir()
+    (task / ".git" / "config").write_text("[core]\n")
+    (task / "runs").mkdir()
+    (task / "runs" / "result.json").write_text("{}")
+    (task / "tests" / "__pycache__").mkdir()
+    (task / "tests" / "__pycache__" / "x.pyc").write_bytes(b"\0")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(task)), mode="r:gz") as archive:
+        names = sorted(archive.getnames())
+    assert names == [
+        "environment/Dockerfile",
+        "instruction.md",
+        "solution/solve.sh",
+        "task.toml",
+        "tests/test.sh",
+    ]
+
+
+def test_trust_refuses_when_files_change_during_the_gate(tmp_path, monkeypatch, login):
+    """The gate's evidence binds to the uploaded bytes: an edit mid-gate refuses."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    task_dir = make_task(tmp_path / "t")
+
+    def ladder(*args, **kwargs):
+        """A clean gate during which an editor rewrites the instruction."""
+        (task_dir / "instruction.md").write_text("Do another thing.\n")
+        return (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    result = runner.invoke(app, ["push", "--trust", str(task_dir)])
+    assert result.exit_code == 1
+    assert "changed while the gate ran" in result.output
+    assert seen == []
+
+
+def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, login):
+    """Fake test tokens ship only when the author names them, each shown as a note."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "fixture.py").write_text(
+        'KEY = "sk-ant-' + "x1" * 12 + '"\n'
+    )
+    (task / "environment" / "real.txt").write_text(
+        "ghp_" + "a1B2c3D4e5F6g7H8" * 2 + "\n"
+    )
+    task_body = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task_body |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task_body, "created": True}),
+    )
+    partial = runner.invoke(
+        app, ["push", "--allow", "environment/fixture.py", str(task)]
+    )
+    assert partial.exit_code == 1
+    assert "environment/real.txt" in partial.output and seen == []
+    both = runner.invoke(
+        app,
+        [
+            "push",
+            "--allow",
+            "environment/fixture.py",
+            "--allow",
+            "*/real.txt",
+            str(task),
+        ],
+    )
+    assert both.exit_code == 0, both.output
+    assert "allowed: environment/fixture.py: looks like a credential" in both.output
+    assert len(seen) == 1
+
+
+def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
+    """Bytes another user already uploaded never count as landing in your My tasks."""
+    make_task(tmp_path / "t")
+    theirs = {"task_id": "id-x", "org": "acme", "name": "widget", "version": 1}
+    theirs |= {"state": "draft", "visibility": "private", "contributor_id": "someone"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
+        return httpx.Response(200, json={"task": theirs, "created": False})
+
+    mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert "another user" in result.output
+
+
+def test_pack_stops_at_the_upload_limit(tmp_path, monkeypatch):
+    """Past the limit, packing refuses as it writes and never buffers beyond it."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "blob.bin").write_bytes(os.urandom(2 * 1024 * 1024))
+    monkeypatch.setattr(_push, "MAX_BUNDLE_BYTES", 256 * 1024)
+    sizes: list[int] = []
+    original = _push._CappedSink.write
+
+    def record(self, data):
+        """Note the buffer size at every write, then write as normal."""
+        sizes.append(self.tell())
+        return original(self, data)
+
+    monkeypatch.setattr(_push._CappedSink, "write", record)
+    with pytest.raises(_push.PushRefused, match="over the upload limit"):
+        _push.pack(task)
+    assert max(sizes) <= 256 * 1024
+
+
+def test_pack_is_identical_across_clock_seconds(tmp_path, monkeypatch):
+    """No packing time in the gzip header: the same tree packs to the same bytes."""
+    import gzip
+
+    task = make_task(tmp_path / "t")
+    monkeypatch.setattr(gzip.time, "time", lambda: 1_000_000.0)
+    first = _push.pack(task)
+    monkeypatch.setattr(gzip.time, "time", lambda: 2_000_000.0)
+    assert _push.pack(task) == first
+
+
+def test_a_truncated_gzip_is_refused_not_raised(tmp_path):
+    """A .tar.gz cut before its end marker is an unreadable archive, not a crash."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = os.urandom(64 * 1024)
+        info = tarfile.TarInfo("repo/data.bin")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    data = buffer.getvalue()
+    (task / "environment" / "repo.tar.gz").write_bytes(data[: len(data) // 2])
+    assert _push.unsafe_reasons(task)[0].startswith(
+        "environment/repo.tar.gz: unreadable archive"
+    )
+
+
+def test_a_token_past_the_first_megabytes_is_found(tmp_path):
+    """The whole file is scanned, loose or archived, not only its first 4 MiB."""
+    token = b"\nsk-ant-" + b"x1" * 12 + b"\n"
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "big.txt").write_bytes(b"a" * (5 * 1024 * 1024) + token)
+    body = b"b" * (5 * 1024 * 1024) + token
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("repo/big.txt")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/big.txt: looks like a credential",
+        "environment/repo.tar.gz!repo/big.txt: looks like a credential",
+    ]
+
+
+def test_the_scan_reads_the_bundle_that_uploads(tmp_path):
+    """Content is checked in the packed bytes; an edit after packing changes nothing."""
+    task = make_task(tmp_path / "t")
+    bundle = _push.pack(task)
+    (task / "environment" / "late.txt").write_text("ghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    assert _push.unsafe_reasons(task, bundle) == []
+    dirty = make_task(tmp_path / "d")
+    (dirty / "environment" / "late.txt").write_text("ghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    assert _push.unsafe_reasons(task, _push.pack(dirty)) == [
+        "environment/late.txt: looks like a credential"
+    ]
+
+
+def test_the_ignore_policy_ships_with_the_bundle(tmp_path):
+    """A task's .gitignore travels with it, so the server selects the same files."""
+    task = make_task(tmp_path / "t")
+    (task / ".gitignore").write_text("*.log\n")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(task)), mode="r:gz") as archive:
+        assert ".gitignore" in archive.getnames()
+
+
+@pytest.mark.parametrize("name", [".env.local", ".env.production", "app.env"])
+def test_dotenv_variants_are_refused(tmp_path, name):
+    """Any dotenv file is refused by name, whatever its values look like."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / name).write_text("DATABASE_PASSWORD=correct-horse\n")
+    assert _push.unsafe_reasons(task) == [f"environment/{name}: credential file name"]
+
+
+@pytest.mark.parametrize(
+    "name", [".env.example", ".env.sample", ".env.template", ".env.local.example"]
+)
+def test_dotenv_templates_still_ship(tmp_path, name):
+    """Committed templates carry placeholders, not credentials."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / name).write_text("DATABASE_PASSWORD=\n")
+    assert _push.unsafe_reasons(task) == []
+
+
+def _tar_bytes(members: dict[str, bytes], mode: str = "w:gz") -> bytes:
+    """A tar archive holding *members*."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode=mode) as archive:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    """A deflated zip archive holding *members*."""
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in members.items():
+            archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+TOKEN = b"\nsk-ant-" + b"x1" * 12 + b"\n"
+
+
+def test_nested_archives_are_opened_at_every_level(tmp_path):
+    """A credential inside a tar inside a tar, or inside a zip, is refused."""
+    task = make_task(tmp_path / "t")
+    inner = _tar_bytes({"repo/.env": b"A=1\n", "repo/notes.txt": TOKEN})
+    (task / "environment" / "outer.tar").write_bytes(
+        _tar_bytes({"inner.tar.gz": inner}, mode="w")
+    )
+    (task / "environment" / "source.zip").write_bytes(
+        _zip_bytes({"repo/.env": b"A=1\n", "repo/key.txt": TOKEN})
+    )
+    assert _push.unsafe_reasons(task) == [
+        "environment/outer.tar!inner.tar.gz!repo/.env: credential file name",
+        "environment/outer.tar!inner.tar.gz!repo/notes.txt: looks like a credential",
+        "environment/source.zip!repo/.env: credential file name",
+        "environment/source.zip!repo/key.txt: looks like a credential",
+    ]
+
+
+def test_archives_nested_past_the_depth_limit_are_refused(tmp_path):
+    """An archive too deep to inspect is refused rather than shipped unread."""
+    task = make_task(tmp_path / "t")
+    body = _tar_bytes({"leaf.txt": b"ok"})
+    for level in range(4):
+        body = _tar_bytes({f"level{level}.tar.gz": body})
+    (task / "environment" / "deep.tar.gz").write_bytes(body)
+    reasons = _push.unsafe_reasons(task)
+    assert len(reasons) == 1 and "nested too deep" in reasons[0]
+
+
+def test_the_deployments_own_key_prefix_is_refused(tmp_path):
+    """A key under a custom prefix is caught when the scan is told the prefix."""
+    task = make_task(tmp_path / "t")
+    key = "acme-sk-0123456789ab." + "s" * 32
+    (task / "environment" / "notes.txt").write_text(f"\n{key}\n")
+    assert _push.unsafe_reasons(task, key_prefix="acme-sk-") == [
+        "environment/notes.txt: looks like a credential"
+    ]
+    assert _push.key_prefix(key) == "acme-sk-"
+
+
+def test_trust_refuses_when_the_stored_archive_differs(tmp_path, monkeypatch, login):
+    """Same content digest, different stored bytes (modes): the gate never saw those."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        ),
+    )
+    task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task |= {"state": "draft", "visibility": "private"}
+    task |= {
+        "contributor_id": "dev-contributor",
+        "archive_digest": "sha256:" + "a" * 64,
+    }
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "task": task,
+                "created": False,
+                "archive_digest": "sha256:" + "b" * 64,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert "stored archive differs" in result.output
+    assert not any(r.url.path.endswith("/trust") for r in seen)
+
+
+def test_archive_inspection_has_a_decompressed_budget(tmp_path, monkeypatch):
+    """A small archive that expands past the budget is refused, not read to the end."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "bomb.tar.gz").write_bytes(
+        _tar_bytes({"zeros.bin": b"\0" * (4 * 1024 * 1024)})
+    )
+    monkeypatch.setattr(_push, "_MAX_INSPECT_BYTES", 1024 * 1024)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons == [
+        "environment/bomb.tar.gz: archive expands past the inspection limit"
+    ]
+
+
+def test_archive_inspection_has_a_member_budget(tmp_path, monkeypatch):
+    """An archive with more members than the budget is refused."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "many.tar.gz").write_bytes(
+        _tar_bytes({f"f{i}.txt": b"x" for i in range(20)})
+    )
+    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons == [
+        "environment/many.tar.gz: archive has too many members to inspect"
+    ]
+
+
+@pytest.mark.parametrize("name", ["source.ZIP", "backup.TAR.GZ", "repo.Tgz"])
+def test_archive_suffixes_match_in_any_case(tmp_path, name):
+    """An upper-case archive name is opened like any other."""
+    task = make_task(tmp_path / "t")
+    data = (
+        _zip_bytes({"repo/.env": b"A=1\n"})
+        if name.lower().endswith(".zip")
+        else _tar_bytes({"repo/.env": b"A=1\n"}, mode="w:gz")
+    )
+    (task / "environment" / name).write_bytes(data)
+    assert _push.unsafe_reasons(task) == [
+        f"environment/{name}!repo/.env: credential file name"
+    ]
+
+
+def test_an_encrypted_zip_entry_is_an_unreadable_archive(tmp_path, monkeypatch):
+    """A zip member that cannot be opened is refused by name, not a traceback."""
+    import zipfile
+
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "locked.zip").write_bytes(_zip_bytes({"a.txt": b"x"}))
+
+    def locked(self, *args, **kwargs):
+        """Raise the way zipfile does for an encrypted entry with no password."""
+        raise RuntimeError("File 'a.txt' is encrypted, password required")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", locked)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons[0].startswith("environment/locked.zip: unreadable archive")
+
+
+def test_a_symlink_does_not_skip_the_bundle_scan(tmp_path):
+    """Symlinks are reported, and the bundle is still scanned for credentials."""
+    task = make_task(tmp_path / "t")
+    (task / ".venv").mkdir()
+    (task / ".venv" / "python").symlink_to("/usr/bin/python3")
+    (task / "environment" / "notes.txt").write_text("\nghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    reasons = _push.unsafe_reasons(task, _push.pack(task))
+    assert ".venv/python: symlink" in reasons
+    assert "environment/notes.txt: looks like a credential" in reasons
+
+
+def test_task_toml_refuses_literal_values_under_sensitive_keys(tmp_path):
+    """task.toml may name a secret by placeholder, never by literal value."""
+    task = make_task(tmp_path / "t")
+    with (task / "task.toml").open("a") as toml:
+        toml.write(
+            '[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY:-}"\n'
+            'REWARDKIT_MODEL = "gemini-3.6-flash"\n'
+            'UNLISTED_VENDOR_API_KEY = "correct-horse-battery-staple"\n'
+        )
+    assert _push.unsafe_reasons(task) == [
+        "task.toml: verifier.env.UNLISTED_VENDOR_API_KEY holds a literal secret"
+    ]
+
+
+def test_pack_stops_at_the_servers_entry_limit(tmp_path, monkeypatch):
+    """Packing refuses past the API's entry limit instead of sending a doomed upload."""
+    task = make_task(tmp_path / "t")
+    for i in range(12):
+        (task / "environment" / f"f{i}.txt").write_text("x")
+    monkeypatch.setattr(_push, "MAX_BUNDLE_ENTRIES", 10)
+    with pytest.raises(_push.PushRefused, match="more files than the server accepts"):
+        _push.pack(task)
+
+
+def test_pack_stops_at_the_servers_unpacked_limit(tmp_path, monkeypatch):
+    """Highly compressible data past the API's unpacked limit refuses while packing."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "zeros.bin").write_bytes(b"\0" * (2 * 1024 * 1024))
+    monkeypatch.setattr(_push, "MAX_BUNDLE_DECOMPRESSED_BYTES", 1024 * 1024)
+    with pytest.raises(_push.PushRefused, match="unpacks past what the server accepts"):
+        _push.pack(task)
+
+
+def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkeypatch):
+    """A credential found before the budget ran out is still reported."""
+    task = make_task(tmp_path / "t")
+    members = {"repo/.env": b"A=1\n", **{f"f{i}.txt": b"x" for i in range(20)}}
+    (task / "environment" / "big.tar.gz").write_bytes(_tar_bytes(members))
+    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    assert _push.unsafe_reasons(task) == [
+        "environment/big.tar.gz!repo/.env: credential file name",
+        "environment/big.tar.gz: archive has too many members to inspect",
+    ]

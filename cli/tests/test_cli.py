@@ -31,6 +31,8 @@ runner = CliRunner()
         ["criteria", "--help"],
         ["criteria", "list", "--help"],
         ["doctor", "--help"],
+        ["auth", "--help"],
+        ["push", "--help"],
     ],
     ids=lambda a: " ".join(a),
 )

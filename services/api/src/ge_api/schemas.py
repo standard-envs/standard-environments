@@ -1358,6 +1358,21 @@ class ShareRead(ORMModel):
     granted_at: datetime
 
 
+class TrustCreate(BaseModel):
+    """The local validity gate document (`ge task validate --json`) it rests on."""
+
+    evidence: dict[str, Any]
+
+
+class TrustRead(ORMModel):
+    """The receipt for one trusted version: its exact digest, by whom and when."""
+
+    task_id: UUID
+    digest: str
+    trusted_by: str
+    trusted_at: datetime
+
+
 class BundleIngestResponse(BaseModel):
     task: TaskRead
     #: Harbor's content digest for the bundle.
@@ -2986,6 +3001,10 @@ class DatasetLeaderboardRow(BaseModel):
         default=None,
         description="The round's stored id; null until the round registry records it.",
     )
+    latest_analysis_id: UUID | None = Field(
+        default=None,
+        description="The round's newest published analysis, if it has one.",
+    )
 
 
 class CompletedRoundMemberRead(BaseModel):
@@ -3363,3 +3382,33 @@ class InvitationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(min_length=3, max_length=320)
+
+
+class RoundAnalysisRead(BaseModel):
+    """A published analysis of a completed round; `stale` once the round has moved
+    past the revision it read."""
+
+    analysis_id: UUID
+    round_id: UUID
+    round_revision: int = Field(ge=1)
+    current_revision: int = Field(ge=1)
+    stale: bool
+    membership_digest: str | None = Field(
+        default=None, description="Null when the analysis read an earlier revision."
+    )
+    file_count: int = Field(ge=1)
+    unpacked_bytes: int = Field(ge=0)
+    producer: str
+    model: str | None = None
+    author: str = Field(description="`contributor_label` of the publisher, never an id")
+    created_at: datetime
+
+
+class RoundAnalysisDetailRead(RoundAnalysisRead):
+    """One analysis with its round's position and every file in its tree."""
+
+    dataset_id: UUID
+    config_digest: str
+    round_number: int = Field(ge=1)
+    entry_file: str
+    files: list[TaskTreeEntryRead]

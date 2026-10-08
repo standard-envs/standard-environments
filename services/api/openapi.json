@@ -4581,6 +4581,19 @@
             "title": "Imported Task Count",
             "type": "integer"
           },
+          "latest_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The round's newest published analysis, if it has one.",
+            "title": "Latest Analysis Id"
+          },
           "round_id": {
             "anyOf": [
               {
@@ -11336,6 +11349,216 @@
         ],
         "title": "Role",
         "type": "string"
+      },
+      "RoundAnalysisDetailRead": {
+        "description": "One analysis with its round's position and every file in its tree.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "author": {
+            "description": "`contributor_label` of the publisher, never an id",
+            "title": "Author",
+            "type": "string"
+          },
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "minimum": 1.0,
+            "title": "Current Revision",
+            "type": "integer"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "entry_file": {
+            "title": "Entry File",
+            "type": "string"
+          },
+          "file_count": {
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTreeEntryRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "membership_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the analysis read an earlier revision.",
+            "title": "Membership Digest"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "producer": {
+            "title": "Producer",
+            "type": "string"
+          },
+          "round_id": {
+            "format": "uuid",
+            "title": "Round Id",
+            "type": "string"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "round_revision": {
+            "minimum": 1.0,
+            "title": "Round Revision",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unpacked_bytes": {
+            "minimum": 0.0,
+            "title": "Unpacked Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "round_id",
+          "round_revision",
+          "current_revision",
+          "stale",
+          "file_count",
+          "unpacked_bytes",
+          "producer",
+          "author",
+          "created_at",
+          "dataset_id",
+          "config_digest",
+          "round_number",
+          "entry_file",
+          "files"
+        ],
+        "title": "RoundAnalysisDetailRead",
+        "type": "object"
+      },
+      "RoundAnalysisRead": {
+        "description": "A published analysis of a completed round; `stale` once the round has moved\npast the revision it read.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "author": {
+            "description": "`contributor_label` of the publisher, never an id",
+            "title": "Author",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "minimum": 1.0,
+            "title": "Current Revision",
+            "type": "integer"
+          },
+          "file_count": {
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "membership_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the analysis read an earlier revision.",
+            "title": "Membership Digest"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "producer": {
+            "title": "Producer",
+            "type": "string"
+          },
+          "round_id": {
+            "format": "uuid",
+            "title": "Round Id",
+            "type": "string"
+          },
+          "round_revision": {
+            "minimum": 1.0,
+            "title": "Round Revision",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unpacked_bytes": {
+            "minimum": 0.0,
+            "title": "Unpacked Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "round_id",
+          "round_revision",
+          "current_revision",
+          "stale",
+          "file_count",
+          "unpacked_bytes",
+          "producer",
+          "author",
+          "created_at"
+        ],
+        "title": "RoundAnalysisRead",
+        "type": "object"
       },
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
@@ -18368,6 +18591,52 @@
         "title": "TrialScoreRead",
         "type": "object"
       },
+      "TrustCreate": {
+        "description": "The local validity gate document (`ge task validate --json`) it rests on.",
+        "properties": {
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          }
+        },
+        "required": [
+          "evidence"
+        ],
+        "title": "TrustCreate",
+        "type": "object"
+      },
+      "TrustRead": {
+        "description": "The receipt for one trusted version: its exact digest, by whom and when.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trusted_at": {
+            "format": "date-time",
+            "title": "Trusted At",
+            "type": "string"
+          },
+          "trusted_by": {
+            "title": "Trusted By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest",
+          "trusted_by",
+          "trusted_at"
+        ],
+        "title": "TrustRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -23994,6 +24263,103 @@
         ]
       }
     },
+    "/round-analyses/{analysis_id}": {
+      "get": {
+        "description": "The analysis, its round's position and every file it holds.",
+        "operationId": "readRoundAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundAnalysisDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One round analysis with its file tree",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/round-analyses/{analysis_id}/files/content": {
+      "get": {
+        "description": "One bounded, verified UTF-8 file of the analysis.",
+        "operationId": "readRoundAnalysisFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One text file of a round analysis",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/rounds/{round_id}": {
       "get": {
         "description": "Signed-in callers only, and only the members whose job the caller may see: the\nmembers name jobs and run groups, which the public leaderboard does not show.",
@@ -24033,6 +24399,165 @@
           }
         },
         "summary": "A completed round's position, revision and member trials",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/rounds/{round_id}/analyses": {
+      "get": {
+        "description": "The newest *limit* analyses; every signed-in member reads every analysis, as\nthey read the leaderboard.",
+        "operationId": "listAnalyses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Round Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoundAnalysisRead"
+                  },
+                  "title": "Response Listanalyses",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A completed round's published analyses, newest first",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root;\nit is stored file by file in CAS as it arrives.",
+        "operationId": "publishRoundAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Round Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "producer",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Producer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundAnalysisRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish an analysis of a completed round",
         "tags": [
           "datasets"
         ]
@@ -28226,6 +28751,60 @@
           }
         },
         "summary": "Browse a published task's file tree",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/trust": {
+      "post": {
+        "description": "Admit on-demand image builds for this exact version, for anyone who can see it.\n\nAuthor-only, and only for a private, shared or collaborative version whose server\nand local gates passed (`services.owner_trust`); a refusal is a 409 naming why.",
+        "operationId": "createTrust",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trust a private version so it may build its images on demand",
         "tags": [
           "tasks"
         ]

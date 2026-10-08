@@ -89,7 +89,7 @@ function errorDetail(payload: unknown, status: number): string {
   return `Dataset request failed with HTTP ${status}`;
 }
 
-async function datasetJson(
+export async function datasetJson(
   path: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
@@ -200,6 +200,8 @@ export interface DatasetLeaderboardRow {
   readonly importedTaskCount: number;
   /** The round's stored id; null until the server's round registry records it. */
   readonly roundId: string | null;
+  /** The round's newest published analysis, if it has one. */
+  readonly latestAnalysisId: string | null;
 }
 
 export interface DatasetLeaderboardMissingTask {
@@ -342,6 +344,7 @@ const datasetLeaderboardWireSchema = z.object({
     attempt_count: z.number().int().positive(),
     imported_task_count: z.number().int().nonnegative(),
     round_id: z.string().uuid().nullable().optional(),
+    latest_analysis_id: z.string().uuid().nullable().optional(),
   })),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
@@ -727,6 +730,7 @@ export async function fetchDatasetLeaderboard(
       attemptCount: row.attempt_count,
       importedTaskCount: row.imported_task_count,
       roundId: row.round_id ?? null,
+      latestAnalysisId: row.latest_analysis_id ?? null,
     })),
   };
 }
@@ -1301,7 +1305,7 @@ export interface ManifestEntry {
   readonly mode: string | null;
 }
 
-const manifestEntryWireSchema = z.object({
+export const manifestEntryWireSchema = z.object({
   path: z.string().min(1),
   directory: z.boolean(),
   size_bytes: z.number().int().nonnegative().nullable(),
@@ -1318,14 +1322,18 @@ const manifestWireSchema = z.object({
 
 const TASK_MANIFEST_PAGE_SIZE = 500;
 
-function manifestEntriesFromWire(page: z.infer<typeof manifestWireSchema>): ManifestEntry[] {
-  return page.entries.map((entry) => ({
+export function manifestEntryFromWire(entry: z.infer<typeof manifestEntryWireSchema>): ManifestEntry {
+  return {
     path: entry.path,
     directory: entry.directory,
     sizeBytes: entry.size_bytes,
     digest: entry.digest,
     mode: entry.mode,
-  }));
+  };
+}
+
+function manifestEntriesFromWire(page: z.infer<typeof manifestWireSchema>): ManifestEntry[] {
+  return page.entries.map(manifestEntryFromWire);
 }
 
 /**
@@ -1382,7 +1390,7 @@ export interface TaskFile {
   readonly mode: string;
 }
 
-const taskFileWireSchema = z.object({
+export const taskFileWireSchema = z.object({
   path: z.string().min(1),
   content: z.string(),
   digest: z.string(),
@@ -1401,7 +1409,11 @@ export async function fetchTaskFile(
     `/tasks/${encodeURIComponent(taskId)}/file?${query}`,
     signal,
   );
-  const file = taskFileWireSchema.parse(payload);
+  return taskFileFromWire(taskFileWireSchema.parse(payload));
+}
+
+/** One bounded file's wire form, mapped to the client's names. */
+export function taskFileFromWire(file: z.infer<typeof taskFileWireSchema>): TaskFile {
   return {
     path: file.path,
     content: file.content,

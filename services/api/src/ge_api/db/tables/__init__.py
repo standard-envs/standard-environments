@@ -132,6 +132,7 @@ from ge_api.db.tables.market import (
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.review import Review, ReviewComment, Submission
+from ge_api.db.tables.round_analyses import RoundAnalysis
 from ge_api.db.tables.run_groups import (
     GcpZoneStockout,
     RunGroup,
@@ -167,6 +168,7 @@ from ge_api.db.tables.tasks import (
     LISTING_PROVENANCE_TRIGGER,
     TASK_VISIBILITY_TRIGGER,
     Task,
+    TaskOwnerTrust,
     TaskShare,
     ValidityGateResult,
     ValidityGateRun,
@@ -263,6 +265,7 @@ __all__ = [
     "RelaySlot",
     "Review",
     "ReviewComment",
+    "RoundAnalysis",
     "RunGroup",
     "RunGroupAttemptCurrentExecution",
     "RunGroupAttemptExecution",
@@ -293,6 +296,7 @@ __all__ = [
     "Task",
     "TaskDraft",
     "TaskEnvironmentImage",
+    "TaskOwnerTrust",
     "TaskShare",
     "TaskTaxonomyAlias",
     "TaskTaxonomyAssignment",

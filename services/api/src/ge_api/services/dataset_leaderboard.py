@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     CliJobImport,
     CompletedRound,
     JobSubmission,
+    RoundAnalysis,
     Task,
     Trial,
     TrialReward,
@@ -716,11 +717,28 @@ async def dataset_leaderboard(
         .select_from(missing_window)
         .scalar_subquery()
     )
+    # Review (Codex, PR 783), shown edge-case: after a complete round's members change,
+    # this still links the old analysis until the next round-registry sweep (five
+    # minutes) bumps the revision. Closing that gap would hash every round's members
+    # on each leaderboard read.
+    latest_analysis = (
+        sa.select(RoundAnalysis.analysis_id)
+        .where(RoundAnalysis.round_id == CompletedRound.round_id)
+        .order_by(
+            RoundAnalysis.round_revision.desc(),
+            RoundAnalysis.created_at.desc(),
+            RoundAnalysis.analysis_id.desc(),
+        )
+        .limit(1)
+        .correlate(CompletedRound)
+        .scalar_subquery()
+    )
     result = await session.execute(
         sa.select(
             round_total.c.total,
             *page.c,
             CompletedRound.round_id,
+            latest_analysis.label("latest_analysis_id"),
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
             nearest.c.judges.label("progress_judges"),
@@ -781,6 +799,7 @@ async def dataset_leaderboard(
                 attempt_count=row["attempt_count"],
                 imported_task_count=row["imported_task_count"],
                 round_id=row["round_id"],
+                latest_analysis_id=row["latest_analysis_id"],
             )
         )
     nearest_incomplete_round = None

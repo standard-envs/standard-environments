@@ -46,6 +46,8 @@ from ge_api.schemas import (
     TaskRead,
     TaskTreeEntryRead,
     TaskTreeRead,
+    TrustCreate,
+    TrustRead,
     VisibilityUpdate,
 )
 from ge_api.services.authored_runs import authored_task_run_status
@@ -63,6 +65,7 @@ from ge_api.services.gate import (
     quality_check_credential_id,
 )
 from ge_api.services.gate_read import read_task_validity_gate
+from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_reads import attach_task_taxonomy, task_read, task_reads
 from ge_api.services.task_tree import (
@@ -716,6 +719,33 @@ async def update_visibility(
     except VisibilityForbidden as exc:
         raise _forbidden(exc) from exc
     return await task_read(session, task)
+
+
+@router.post(
+    "/{task_id}/trust",
+    response_model=TrustRead,
+    summary="Trust a private version so it may build its images on demand",
+)
+async def create_trust(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    body: TrustCreate,
+) -> TrustRead:
+    """Admit on-demand image builds for this exact version, for anyone who can see it.
+
+    Author-only, and only for a private, shared or collaborative version whose server
+    and local gates passed (`services.owner_trust`); a refusal is a 409 naming why.
+    """
+    task = await _own_task(session, principal, task_id)
+    try:
+        trust = await trust_task(session, storage, task, principal, body.evidence)
+    except TrustRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    return TrustRead.model_validate(trust)
 
 
 @router.get(

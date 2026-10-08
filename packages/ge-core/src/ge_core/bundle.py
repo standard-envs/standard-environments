@@ -51,6 +51,14 @@ STEP_COMPOSE_FILES: tuple[str, ...] = (
     "steps/*/tests/docker-compose.yaml",
     "steps/*/tests/docker-compose.yml",
 )
+#: Refused before reading the body into memory. Bundles are source trees plus
+#: seed data; anything past this is either a mistake or an image that should
+#: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+#: The most an upload may unpack to; a gzip bomb stops here (principal, 2026-10-01).
+MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
+#: The most entries an upload may hold, the per-task limit dataset import applies.
+MAX_BUNDLE_ENTRIES = 100_000
 #: Declared steps whose Compose a view reads; a task past this ships none.
 MAX_STEP_COMPOSE_STEPS = 32
 #: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),

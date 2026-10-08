@@ -157,6 +157,7 @@ it("aborts an in-flight later page when task actions unmount", async () => {
   expect(later?.aborted).toBe(true);
 });
 
+// Pages through 1,001 rows: 24 s alone, past 30 s under the full parallel suite.
 it("caps selection at 1000 while later pages remain accessible", async () => {
   const api = apiPages(async (offset) => page(
     Array.from({ length: Math.min(50, 1001 - offset) }, (_, n) => trial(offset + n)), offset, 1001));
@@ -180,4 +181,4 @@ it("caps selection at 1000 while later pages remain accessible", async () => {
   expect(api.posted[0]).toContain(id(1000));
   expect(api.posted[0]).not.toContain(id(0));
   expect(api.offsets).toEqual(Array.from({ length: 21 }, (_, n) => n * 50));
-}, 30000);
+}, 90000);
