@@ -32,6 +32,9 @@ async def test_a_created_key_is_shown_once_and_listed_without_its_secret(
     assert key.startswith(f"ge-sk-{prefix}.")
     listed = (await client.get(KEYS, headers=as_user("dev-contributor"))).json()
     assert [(k["prefix"], k["label"]) for k in listed] == [(prefix, "laptop")]
+    # The deployment's key prefix comes from the server, never hard-coded in the page.
+    assert listed[0]["starts_with"] == key.split(".", 1)[0]
+    assert body["api_key"]["starts_with"] == key.split(".", 1)[0]
     assert key.split(".", 1)[1] not in str(listed)
     row = await session.get(ApiKey, prefix)
     salt, secret = row.salt, key.split(".", 1)[1]

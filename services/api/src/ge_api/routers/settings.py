@@ -36,6 +36,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import User, UserCredential
+from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
     CoreServices,
@@ -740,15 +741,31 @@ async def write_spend_limit(
     return body
 
 
+def _key_read(row: ApiKey, key_prefix: str) -> ApiKeyRead:
+    """One key for Settings, its visible start built from the deployment's prefix."""
+    return ApiKeyRead(
+        prefix=row.prefix,
+        starts_with=f"{key_prefix}{row.prefix}",
+        label=row.label,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+    )
+
+
 @router.get(
     "/api-keys",
     response_model=list[ApiKeyRead],
     summary="Your own API keys, newest first",
 )
-async def read_api_keys(principal: SessionUser, session: DbSession) -> list[ApiKeyRead]:
+async def read_api_keys(
+    principal: SessionUser, session: DbSession, services: CoreServices
+) -> list[ApiKeyRead]:
     """Prefixes, names and dates only; a secret is shown once, at creation."""
+    key_prefix = services.settings.identity.api_key_prefix
     return [
-        ApiKeyRead.model_validate(row)
+        _key_read(row, key_prefix)
         for row in await list_own_keys(session, principal.user_id)
     ]
 
@@ -787,7 +804,9 @@ async def create_api_key(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
-    return ApiKeyCreated(key=key, api_key=ApiKeyRead.model_validate(row))
+    return ApiKeyCreated(
+        key=key, api_key=_key_read(row, services.settings.identity.api_key_prefix)
+    )
 
 
 @router.delete(

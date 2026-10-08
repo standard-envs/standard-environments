@@ -1024,10 +1024,15 @@
               }
             ],
             "title": "Revoked At"
+          },
+          "starts_with": {
+            "title": "Starts With",
+            "type": "string"
           }
         },
         "required": [
           "prefix",
+          "starts_with",
           "label",
           "created_at",
           "last_used_at",

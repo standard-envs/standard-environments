@@ -14,6 +14,7 @@ function response(payload: unknown, status = 200): Response {
 
 const LAPTOP = {
   prefix: "0123456789ab",
+  starts_with: "acme-key-0123456789ab",
   label: "laptop",
   created_at: "2026-10-08T12:00:00Z",
   last_used_at: null,
@@ -61,17 +62,17 @@ describe("ApiKeys", () => {
       label: "laptop",
       expires_in_days: null,
     });
-    expect(await screen.findByText("ge-sk-0123456789ab…")).toBeInTheDocument();
+    expect(await screen.findByText("acme-key-0123456789ab…")).toBeInTheDocument();
     expect(screen.getByText("never used")).toBeInTheDocument();
   });
 
   it("leaves an expired key out of the active list", async () => {
-    const expired = { ...LAPTOP, prefix: "ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
+    const expired = { ...LAPTOP, prefix: "ffffffffffff", starts_with: "acme-key-ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));
     mount();
 
-    expect(await screen.findByText("ge-sk-0123456789ab…")).toBeInTheDocument();
-    expect(screen.queryByText("ge-sk-ffffffffffff…")).not.toBeInTheDocument();
+    expect(await screen.findByText("acme-key-0123456789ab…")).toBeInTheDocument();
+    expect(screen.queryByText("acme-key-ffffffffffff…")).not.toBeInTheDocument();
   });
 
   it("revokes a key and shows the API's refusal on a capped create", async () => {

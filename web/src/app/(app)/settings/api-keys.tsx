@@ -83,7 +83,7 @@ export function ApiKeys() {
           {live.map((key) => (
             <li key={key.prefix} className="flex flex-wrap items-center gap-4 py-2">
               <span className="font-medium">{key.label ?? "unnamed"}</span>
-              <code className="font-mono text-[11.5px] text-muted">ge-sk-{key.prefix}…</code>
+              <code className="font-mono text-[11.5px] text-muted">{key.startsWith}…</code>
               <span className="text-faint">created {formatViewerDate(key.createdAt)}</span>
               <span className="text-faint">
                 {key.lastUsedAt ? `last used ${formatViewerDate(key.lastUsedAt)}` : "never used"}

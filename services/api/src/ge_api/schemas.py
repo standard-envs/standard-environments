@@ -1324,6 +1324,8 @@ class ApiKeyRead(ORMModel):
     """One key as Settings lists it: never its secret or hash."""
 
     prefix: str
+    #: How the key's text begins: this deployment's key prefix, then `prefix`.
+    starts_with: str
     label: str | None
     created_at: datetime
     last_used_at: datetime | None

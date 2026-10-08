@@ -5,6 +5,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 /** `ApiKeyRead` as `routers/settings.py` returns it: never a secret or hash. */
 const apiKeyWireSchema = z.object({
   prefix: z.string(),
+  starts_with: z.string(),
   label: z.string().nullable(),
   created_at: z.string(),
   last_used_at: z.string().nullable(),
@@ -14,6 +15,8 @@ const apiKeyWireSchema = z.object({
 
 export interface ApiKey {
   readonly prefix: string;
+  /** How the key's text begins, with this deployment's configured key prefix. */
+  readonly startsWith: string;
   readonly label: string | null;
   readonly createdAt: string;
   readonly lastUsedAt: string | null;
@@ -40,6 +43,7 @@ export class ApiKeyRequestError extends Error {
 function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   return {
     prefix: wire.prefix,
+    startsWith: wire.starts_with,
     label: wire.label,
     createdAt: wire.created_at,
     lastUsedAt: wire.last_used_at,
