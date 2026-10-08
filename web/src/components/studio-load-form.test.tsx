@@ -197,6 +197,25 @@ describe("StudioLoadForm submit", () => {
     );
   });
 
+  it("locks every load field while its settings are being applied", async () => {
+    // The request was captured at submit; an edit now would not be the one verified.
+    const onLoad = vi.fn().mockReturnValue(new Promise(() => {}));
+    render(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={vi.fn()}
+        onLoaded={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /load/i }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalled());
+    expect(screen.getByLabelText(STUDIO_LOAD_HELP.contextLength.label)).toBeDisabled();
+    expect(screen.getByLabelText(/extra arguments/i)).toBeDisabled();
+  });
+
   it("mounts with the last load's settings and submits them unchanged", async () => {
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loaded"));
     const base = model();
@@ -583,6 +602,22 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     expect(onLoadProgress).toHaveBeenCalledTimes(3);
     expect(onLoaded).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([false, true])("reconciles a failed standalone load (polled: %s) and retains edits", async (polled) => {
+    vi.useFakeTimers();
+    const failed = {...idleStatus("failed"), error: "requested Q8_0, actual Q4_K_M"};
+    const onLoaded = vi.fn();
+    const onLoad = vi.fn().mockResolvedValue(polled ? idleStatus("loading") : failed);
+    render(<StudioLoadForm endpointId={ENDPOINT_ID} model={model()}
+      onLoad={onLoad} onUnload={vi.fn()} onLoadProgress={vi.fn().mockResolvedValue(failed)}
+      onLoaded={onLoaded} />);
+    fireEvent.change(screen.getByLabelText("GGUF variant"), {target: {value: "Q8_0"}});
+    fireEvent.click(screen.getByRole("button", {name: /^load$/i}));
+    await vi.advanceTimersByTimeAsync(polled ? 2000 : 0);
+    expect(onLoaded).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("GGUF variant")).toHaveValue("Q8_0");
+    expect(screen.getByText(failed.error)).toBeVisible();
   });
 
   it("gives up after four consecutive progress failures and re-checks via onLoaded", async () => {
@@ -974,5 +1009,52 @@ describe("StudioLoadForm field help", () => {
       speculativeType: "ngram-map",
       gpuMemoryMode: "custom",
     });
+  });
+});
+
+describe("saved requests with observed load settings", () => {
+  it("keeps an explicit clear across refreshes without overwriting an unsent edit", () => {
+    const base = model();
+    const requested = {
+      contextLength: 128000, lanes: 1, ggufVariant: "UD-IQ1_M",
+      cacheTypeKv: null, speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: [],
+    };
+    const callbacks = {
+      onLoad: vi.fn(), onUnload: vi.fn(), onLoadProgress: vi.fn(), onLoaded: vi.fn(),
+    };
+    /** A refresh reports optional values independently of the saved request. */
+    const subject = (kv: string) => model({
+      loadOptions: { ...base.loadOptions!, requested, settings: { cache_type_kv: kv } },
+    });
+    const { rerender } = render(
+      <StudioLoadForm endpointId={ENDPOINT_ID} model={subject("q8_0")} {...callbacks} />,
+    );
+    expect(screen.getByLabelText("KV cache type")).toHaveValue("");
+    expect(screen.getByLabelText("Context length")).toHaveValue(128000);
+    fireEvent.change(screen.getByLabelText("KV cache type"), { target: { value: "f16" } });
+    rerender(<StudioLoadForm endpointId={ENDPOINT_ID} model={subject("q4_0")} {...callbacks} />);
+    expect(screen.getByLabelText("KV cache type")).toHaveValue("f16");
+    expect(screen.getByLabelText("Context length")).toHaveValue(128000);
+  });
+
+  it("verifies clean observed optional settings without reloading", async () => {
+    const base = model();
+    const onLoad = vi.fn();
+    const onController = vi.fn();
+    const onLoadProgress = vi.fn().mockResolvedValue(idleStatus("loaded"));
+    render(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={onLoad} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={vi.fn()} onController={onController}
+    />);
+    const controller = onController.mock.lastCall![0];
+    expect(controller.dirty).toBe(false);
+    await act(async () => { await controller.apply(); });
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(onLoadProgress).toHaveBeenCalledOnce();
   });
 });

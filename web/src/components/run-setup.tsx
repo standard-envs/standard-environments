@@ -1265,6 +1265,8 @@ export function EmptyRun({
           ) : null}
           <fieldset className="min-w-0 grid gap-3">
             <legend className="mb-2 text-sm font-semibold text-text">Agent</legend>
+            {/* Workbench has no Studio settings editor; admission verifies saved preferences
+                against live loaded context, lanes and explicit variant. */}
             <AgentSelector
               agents={picker.agents}
               rows={picker.rows}

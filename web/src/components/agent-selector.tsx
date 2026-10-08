@@ -46,6 +46,9 @@ import {
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
+import type { StudioSettingsModel } from "@/lib/use-model-settings";
+import { ModelSettingsForm } from "@/components/model-settings-form";
+import type { SettingsSave } from "@/components/model-sampling-form";
 import { HarnessVersionPicker } from "@/components/harness-version-picker";
 import {
   type CardPick,
@@ -733,6 +736,7 @@ export function AgentSelector({
   onStudioLoadActive,
   onSetModelSampling,
   onModelSamplingPending,
+  onModelSettingsReady,
   pickHarnessVersions = false,
   onLoadAgentModels,
   onRelist,
@@ -788,6 +792,7 @@ export function AgentSelector({
     sampling: Readonly<Record<string, number | string | null>>,
   ) => Promise<void>;
   /** Mirrors one sampling form's unsaved or in-flight edits to the launch gate. */
+  onModelSettingsReady?: (model: StudioSettingsModel, save: SettingsSave | null) => void;
   onModelSamplingPending?: (
     gatewayAlias: string,
     pending: boolean,
@@ -1942,7 +1947,7 @@ export function AgentSelector({
                       endpoints,
                       target.providerModelId,
                     );
-                    if (!found?.model.samplingFields?.length) return null;
+                    if (!found?.model.samplingFields?.length || (found.model.loadOptions && onLoadStudioModel && onUnloadStudioModel && onLoadStudioProgress && onStudioLoadSettled)) return null;
                     return (
                       <div
                         data-launch-step="model-sampling"
@@ -1976,12 +1981,25 @@ export function AgentSelector({
                       endpoints,
                       target.providerModelId,
                     );
-                    if (!found) return null;
+                    if (!found || targets.slice(0, index).some((previous) =>
+                      previous.providerModelId === found.model.gatewayAlias)) return null;
                     return (
                       <div
                         data-launch-step="studio-load"
                         className="grid min-w-0 gap-1"
                       >
+                        {/* Studio settings use awaited presubmit saves, not the sampling pending gate.
+                            Untouched unknown load fields remain eligible for worker auto-load. */}
+                        {onSetModelSampling ? <ModelSettingsForm
+                          key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                          endpointId={found.endpointId} model={found.model}
+                          onSave={onSetModelSampling}
+                          onSaveReady={(save) => onModelSettingsReady?.({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
+                          onLoad={onLoadStudioModel} onUnload={onUnloadStudioModel}
+                          onLoadProgress={onLoadStudioProgress}
+                          onLoaded={() => onStudioLoadSettled(found.endpointId)}
+                          onActiveChange={(active) => onStudioLoadActive?.(found.model.gatewayAlias, active)}
+                        /> : (
                         <StudioLoadForm
                           key={`${found.endpointId}:${found.model.gatewayAlias}`}
                           endpointId={found.endpointId}
@@ -1994,6 +2012,7 @@ export function AgentSelector({
                             onStudioLoadActive?.(found.model.gatewayAlias, active)
                           }
                         />
+                        )}
                       </div>
                     );
                   })()

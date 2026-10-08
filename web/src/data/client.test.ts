@@ -3384,6 +3384,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     const [endpoint] = await client.fetchEndpoints();
 
     expect(endpoint.models[0].loadOptions).toEqual({
+      requested: null,
       nativeContextLength: 262144,
       contextLength: 40553,
       parallelSlots: 4,

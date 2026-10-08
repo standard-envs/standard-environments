@@ -119,6 +119,7 @@ class JobGatewayRoute(Base):
     judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     #: The self-hosted model's context window as its server ran it at submission.
     model_context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    judge_model_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     #: Whether this run's agents were told to compact against that window; false
     #: for every route that sent no compaction setting, older ones included.
     compaction: Mapped[bool] = mapped_column(

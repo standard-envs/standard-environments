@@ -18,6 +18,7 @@ from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
+    "last_attempt",
     "LISTING_TIMED_OUT",
     "ListingClaim",
     "claim_listings",
@@ -66,6 +67,27 @@ def _with_entry(
     return {**versions, version: {**versions.get(version, {}), credential_id: entry}}
 
 
+def _checked(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A kept list stamped with this failed attempt, so readers wait to ask again."""
+    return {**entry, "checked_at": now.isoformat()}
+
+
+def _kept_list(
+    versions: dict[str, Any], version: str, credential_id: str
+) -> tuple[str, dict[str, Any]] | None:
+    """The list a failure at `version` would keep: its own, else the sign-in's newest
+    good list at another release, since a relist may be asked under a new release."""
+    own = versions.get(version, {}).get(credential_id)
+    if own is not None and own["models"]:
+        return version, own
+    good = [
+        (listed, sign_ins[credential_id])
+        for listed, sign_ins in versions.items()
+        if credential_id in sign_ins and sign_ins[credential_id]["models"]
+    ]
+    return max(good, key=lambda item: item[1]["listed_at"]) if good else None
+
+
 def _keeps_last_list(previous: dict[str, Any] | None, reason: str | None) -> bool:
     """True when a failed result leaves the last good list in place; a dead sign-in
     replaces it, since the user has to act on that."""
@@ -81,6 +103,11 @@ def _serves(request: dict[str, Any], credential_id: UUID) -> bool:
     """True when `request` is this sign-in's; one listing of the CLI the main VM
     baked answers every version a card asked for (plan revision 2026-10-02)."""
     return request["credential_id"] == str(credential_id)
+
+
+def last_attempt(entry: dict[str, Any]) -> datetime:
+    """When this entry was last listed or, for a kept list, last tried."""
+    return datetime.fromisoformat(entry.get("checked_at") or entry["listed_at"])
 
 
 async def _locked_row(
@@ -162,8 +189,12 @@ async def record_listing(
     entry = _entry(
         models=models, reason=reason, reported_version=reported_version, listed_at=now
     )
-    previous = row.versions.get(version, {}).get(str(credential_id))
-    if not _keeps_last_list(previous, reason):
+    kept = _kept_list(row.versions, version, str(credential_id))
+    if kept is not None and _keeps_last_list(kept[1], reason):
+        row.versions = _with_entry(
+            row.versions, kept[0], str(credential_id), _checked(kept[1], now)
+        )
+    else:
         row.versions = _with_entry(row.versions, version, str(credential_id), entry)
     row.requested = [r for r in row.requested if not _serves(r, credential_id)]
     row.updated_at = now
@@ -222,10 +253,11 @@ async def claim_listings(
                 )
         versions = dict(row.versions)
         for request in failed:
-            previous = versions.get(request["version"], {}).get(
-                request["credential_id"]
-            )
-            if _keeps_last_list(previous, LISTING_TIMED_OUT):
+            last = _kept_list(versions, request["version"], request["credential_id"])
+            if last is not None and _keeps_last_list(last[1], LISTING_TIMED_OUT):
+                versions = _with_entry(
+                    versions, last[0], request["credential_id"], _checked(last[1], now)
+                )
                 continue
             timed_out = _entry(
                 models=(),

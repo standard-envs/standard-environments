@@ -102,7 +102,17 @@ function blankToNull(value: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/** Current edits and the action that applies them. */
+export interface StudioSettingsController {
+  automatic: boolean;
+  dirty: boolean;
+  valid: boolean;
+  apply: () => Promise<void>;
+}
+
 export interface StudioLoadFormProps {
+  onController?: (controller: StudioSettingsController) => void;
+  embedded?: boolean;
   readonly endpointId: string;
   readonly model: EndpointModel;
   /** `undefined` is a host that omitted this write (module NOOP_SYNC). */
@@ -116,13 +126,14 @@ export interface StudioLoadFormProps {
     endpointId: string,
     gatewayAlias: string,
   ) => Promise<StudioLoadStatus | undefined>;
-  /** Called once the poll (or the load call itself) reaches `loaded`, gives
-   *  up after retries, or reports `idle` -- every point a re-check helps. */
-  readonly onLoaded: () => void;
+  /** Reconcile cached model identity after terminal load outcomes, lost tracking,
+   *  or exhausted progress retries. */
+  readonly onLoaded: () => void | Promise<void>;
   /** Mirrors whether a load is in flight, so a launch gate can refuse mid-reload. */
   readonly onActiveChange?: (active: boolean) => void;
 }
 
+/** Edit one Studio load request and report verified completion. */
 export function StudioLoadForm({
   endpointId,
   model,
@@ -130,12 +141,18 @@ export function StudioLoadForm({
   onUnload,
   onLoadProgress,
   onLoaded,
-  onActiveChange,
+  onActiveChange, onController, embedded = false,
 }: StudioLoadFormProps) {
   const options = model.loadOptions;
+  const saved = options?.requested;
   const listId = useId();
   // The model's last load as the server reported it.
-  const reported = reportedFields(options);
+  const reported = saved ? {
+    contextLength: String(saved.contextLength), lanes: String(saved.lanes),
+    ggufVariant: saved.ggufVariant ?? "", cacheTypeKv: saved.cacheTypeKv ?? "",
+    speculativeType: saved.speculativeType ?? "", gpuMemoryMode: saved.gpuMemoryMode ?? "",
+    extraArgs: saved.llamaExtraArgs.join("\n"),
+  } : reportedFields(options);
   const [contextLength, setContextLength] = useState(reported.contextLength);
   const [lanes, setLanes] = useState(reported.lanes);
   const [ggufVariant, setGgufVariant] = useState(reported.ggufVariant);
@@ -218,16 +235,17 @@ export function StudioLoadForm({
   const canSubmit = contextValid && lanesValid && extraArgsValid && !loading && !unloading;
 
   const onActiveChangeRef = useRef(onActiveChange);
-  onActiveChangeRef.current = onActiveChange;
+  useEffect(() => { onActiveChangeRef.current = onActiveChange; });
   useEffect(() => {
     onActiveChangeRef.current?.(loading);
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
 
+  /** Track a load and reconcile terminal model identity changes. */
   function schedulePoll(token: number) {
     pollTimerRef.current = setTimeout(() => {
       onLoadProgress(endpointId, model.gatewayAlias)
-        .then((next) => {
+        .then(async (next) => {
           if (pollTokenRef.current !== token) return;
           if (!next) {
             stopPolling();
@@ -238,14 +256,15 @@ export function StudioLoadForm({
           setStatus(next);
           if (next.state === "loaded") {
             stopPolling();
-            onLoaded();
+            await onLoaded();
           } else if (next.state === "failed") {
             stopPolling();
+            await onLoaded();
           } else if (next.state === "idle") {
             // The API no longer tracks this job; polling it forever would
             // never resolve, so a re-check is the only way forward.
             stopPolling();
-            onLoaded();
+            await onLoaded();
           } else {
             schedulePoll(token);
           }
@@ -277,6 +296,7 @@ export function StudioLoadForm({
     schedulePoll(pollTokenRef.current);
   }
 
+  /** Submit the standalone editor and reconcile successful or failed terminal loads. */
   async function handleLoad() {
     const request: StudioLoadRequest = {
       contextLength: contextValue,
@@ -301,7 +321,7 @@ export function StudioLoadForm({
       }
       setStatus(initial);
       if (initial.state === "loading") startPolling();
-      else if (initial.state === "loaded") onLoaded();
+      else if (initial.state === "loaded" || initial.state === "failed") await onLoaded();
     } catch (error) {
       if (pollTokenRef.current !== token) return;
       setStatus(
@@ -327,13 +347,82 @@ export function StudioLoadForm({
     }
   }
 
+  const request: StudioLoadRequest = {
+    contextLength: contextValue, lanes: lanesValue,
+    ggufVariant: blankToNull(ggufVariant), cacheTypeKv: blankToNull(cacheTypeKv),
+    speculativeType: blankToNull(speculativeType), gpuMemoryMode: blankToNull(gpuMemoryMode),
+    llamaExtraArgs: extraArgsList,
+  };
+  const observed: StudioLoadRequest = {
+    contextLength: options?.contextLength ?? 0, lanes: options?.parallelSlots ?? 0,
+    ggufVariant: options?.ggufVariant ?? null,
+    cacheTypeKv: blankToNull(reportedText(options, "cache_type_kv")),
+    speculativeType: blankToNull(reportedText(options, "speculative_type")),
+    gpuMemoryMode: blankToNull(reportedText(options, "gpu_memory_mode")),
+    llamaExtraArgs: parseExtraArgs(reportedText(options, "llama_extra_args")),
+  };
+
+  const requestKey = JSON.stringify(request);
+  const dirty = status?.state === "failed" || model.loaded !== true || requestKey !== JSON.stringify(saved ?? observed) || (contextValue !== options?.contextLength || lanesValue !== options?.parallelSlots || (request.ggufVariant !== null && request.ggufVariant !== options?.ggufVariant));
+  const [initialRequestKey] = useState(requestKey);
+  const automatic = !saved && model.loaded !== true && !canSubmit && requestKey === initialRequestKey;
+  const applyRef = useRef(async () => {});
+  const controllerRef = useRef(onController);
+  useEffect(() => { controllerRef.current = onController; });
+  useEffect(() => {
+    controllerRef.current?.({ dirty, valid: canSubmit, automatic, apply: () => applyRef.current() });
+  }, [dirty, canSubmit, automatic, requestKey]);
+
+  /** Apply this editor's values and wait until the API verifies the loaded configuration. */
+  async function applySettings() {
+    if (!canSubmit) throw new Error("Enter valid context length and lanes before saving settings.");
+    stopPolling();
+    const token = pollTokenRef.current;
+    setSubmitting(true);
+    setSettled(fields);
+    try {
+      let next = dirty
+        ? await onLoad(endpointId, model.gatewayAlias, request)
+        : await onLoadProgress(endpointId, model.gatewayAlias);
+      // The server owns the wait and load deadlines; keep tracking its outcome.
+      let failures = 0;
+      while (next?.state === "loading") {
+        setStatus(next);
+        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+        if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+        try {
+          next = await onLoadProgress(endpointId, model.gatewayAlias);
+          failures = 0;
+        } catch (error) {
+          failures += 1;
+          if (failures > MAX_PROGRESS_FAILURES) {
+            await onLoaded();
+            throw error;
+          }
+        }
+      }
+      if (token !== pollTokenRef.current) throw new Error("Settings editor changed during load.");
+      if (next?.state === "failed") await onLoaded();
+      if (next?.state !== "loaded") throw new Error(next?.error ?? "Model settings could not be verified. Try saving again.");
+      setStatus(next);
+      await onLoaded();
+    } catch (error) {
+      setStatus(idleStatus("failed", error instanceof Error ? error.message : "Settings failed"));
+      throw error;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  useEffect(() => { applyRef.current = applySettings; });
+  const Container = embedded ? "div" : "form";
+
   return (
-    <form
+    <Container
       className="grid gap-1.5"
       aria-label={`Load ${model.displayName}`}
       onSubmit={(event) => {
         event.preventDefault();
-        void handleLoad();
+        if (!embedded) void handleLoad();
       }}
     >
       <div className="grid grid-cols-2 gap-1.5">
@@ -348,7 +437,7 @@ export function StudioLoadForm({
             step={1}
             value={contextLength}
             onChange={edit(setContextLength)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           {options?.nativeContextLength != null ? (
             <span>native max {options.nativeContextLength.toLocaleString()}</span>
@@ -366,7 +455,7 @@ export function StudioLoadForm({
             step={1}
             value={lanes}
             onChange={edit(setLanes)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
         </div>
       </div>
@@ -379,7 +468,7 @@ export function StudioLoadForm({
             className={FIELD}
             value={ggufVariant}
             onChange={edit(setGgufVariant)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
         </div>
         <div className="grid gap-0.5 font-mono text-[10px] text-faint">
@@ -391,7 +480,7 @@ export function StudioLoadForm({
             list={`${listId}-cacheTypeKv`}
             value={cacheTypeKv}
             onChange={edit(setCacheTypeKv)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-cacheTypeKv`}>
             {STUDIO_LOAD_HELP.cacheTypeKv.values.map((value) => (
@@ -408,7 +497,7 @@ export function StudioLoadForm({
             list={`${listId}-speculativeType`}
             value={speculativeType}
             onChange={edit(setSpeculativeType)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-speculativeType`}>
             {STUDIO_LOAD_HELP.speculativeType.values.map((value) => (
@@ -425,7 +514,7 @@ export function StudioLoadForm({
             list={`${listId}-gpuMemoryMode`}
             value={gpuMemoryMode}
             onChange={edit(setGpuMemoryMode)}
-            disabled={loading}
+            disabled={loading || submitting}
           />
           <datalist id={`${listId}-gpuMemoryMode`}>
             {STUDIO_LOAD_HELP.gpuMemoryMode.values.map((value) => (
@@ -446,7 +535,7 @@ export function StudioLoadForm({
           className={`${FIELD} h-14 resize-none`}
           value={extraArgs}
           onChange={edit(setExtraArgs)}
-          disabled={loading}
+          disabled={loading || submitting}
         />
         {!extraArgsValid ? (
           <p role="alert" className="font-mono text-[10.5px] text-danger">
@@ -456,14 +545,14 @@ export function StudioLoadForm({
         ) : null}
       </div>
       <div className="flex items-center gap-1.5">
-        <Button
+        {!embedded ? <Button
           type="submit"
           variant="primary"
           size="sm"
           disabled={!canSubmit || submitting}
         >
           {loading ? "Loading…" : model.loaded ? "Reload" : "Load"}
-        </Button>
+        </Button> : null}
         {model.loaded ? (
           <Button
             type="button"
@@ -492,6 +581,6 @@ export function StudioLoadForm({
           {IDLE_MESSAGE}
         </p>
       ) : null}
-    </form>
+    </Container>
   );
 }

@@ -1105,6 +1105,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         judge_model="sh-1a2b3c4d-gemma",
         model_quantization="UD-IQ1_M",
         judge_model_quantization="Q4_K_M",
+        judge_model_context_length=128000,
         model_context_length=32768,
         model_supports_reasoning=True,
         model_default_reasoning_effort="high",
@@ -1119,6 +1120,7 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone.model == source.model
     assert clone.model_quantization == "UD-IQ1_M"
     assert clone.judge_model_quantization == "Q4_K_M"
+    assert clone.judge_model_context_length == 128000
     assert clone.model_context_length == 32768
     assert clone.model_supports_reasoning is True
     assert clone.model_default_reasoning_effort == "high"
@@ -2273,7 +2275,7 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
     await session.execute(
         sa.update(EndpointModel)
         .where(EndpointModel.gateway_alias == judge_alias)
-        .values(judge_certified_at=datetime.now(UTC))
+        .values(judge_certified_at=datetime.now(UTC), context_length=64000)
     )
     await session.commit()
 
@@ -2287,6 +2289,8 @@ async def test_a_regrade_onto_a_self_hosted_judge_freezes_that_judges_sampling(
     )
 
     assert route is not None and route.model == route.judge_model == judge_alias
+    assert route.model_context_length == 64000
+    assert route.judge_model_context_length == 64000
     assert route.model_sampling == {"temperature": 0.2}
     assert route.judge_model_sampling == {"temperature": 0.2}
     refusal = await self_hosted_route_refusal(
@@ -2443,3 +2447,70 @@ async def test_a_self_hosted_judges_sampling_is_frozen_and_checked_on_retry(
     assert refused.status_code == 409, refused.text
     assert f"self-hosted judge {judge_alias} sampling changed" in refused.text
     assert "temperature 0.2" in refused.text and "temperature 0.5" in refused.text
+
+
+async def test_judge_context_is_frozen_retried_and_checked_for_drift(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    """Judge context survives direct retries and refuses a changed serving window."""
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = next(
+        m["gateway_alias"]
+        for m in endpoint["models"]
+        if m["model_id"].startswith("qwen")
+    )
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(context_length=128000, judge_certified_at=datetime.now(UTC))
+    )
+    await session.commit()
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+            "env": {"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, UUID(created.json()["job_id"]))
+    assert source is not None
+    assert source.gateway_route.judge_model_context_length == 128000
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.commit()
+    retried = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retried.status_code == 202, retried.text
+    clone = await session.get(JobSubmission, UUID(retried.json()["job_id"]))
+    assert clone is not None
+    assert clone.gateway_route.judge_model_context_length == 128000
+    clone.status = RunStatus.FAILED
+    clone.failure_stage = "agent"
+    clone.failure_reason = "runner_transport"
+    clone.failure_retryable = True
+    clone.finished_at = datetime.now(UTC)
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == judge_alias)
+        .values(context_length=4096)
+    )
+    await session.commit()
+    refused = await client.post(
+        f"/jobs/{clone.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 409, refused.text
+    assert (
+        f"self-hosted judge {judge_alias} context window changed from 128000 to 4096"
+        in refused.text
+    )

@@ -19,6 +19,7 @@ adding pagination to a shipped array response is a breaking change.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -26,6 +27,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     BaseModel,
     ConfigDict,
@@ -2216,9 +2218,68 @@ class EndpointUpdate(BaseModel):
         return self
 
 
+def _no_nul(value: str) -> str:
+    """Refuse NUL, which Postgres cannot store, before a request is persisted."""
+    if "\x00" in value:
+        raise ValueError("Studio load settings cannot contain NUL")
+    return value
+
+
+_StudioLoadSetting = Annotated[
+    str, StringConstraints(max_length=200), AfterValidator(_no_nul)
+]
+
+
+class StudioLoadRequest(BaseModel):
+    """``POST .../models/{gateway_alias}/load`` body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    context_length: int = Field(ge=1024)
+    lanes: int = Field(ge=1, le=64)
+    gguf_variant: _StudioLoadSetting | None = None
+    cache_type_kv: _StudioLoadSetting | None = None
+    speculative_type: _StudioLoadSetting | None = None
+    gpu_memory_mode: _StudioLoadSetting | None = None
+    llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("llama_extra_args")
+    @classmethod
+    def _args_are_short(cls, value: list[str]) -> list[str]:
+        """Bound each extra argument before forwarding it to Studio."""
+        if any(len(item) > 200 for item in value):
+            raise ValueError(
+                "each llama_extra_args entry must be 200 characters or fewer"
+            )
+        for item in value:
+            _no_nul(item)
+        return value
+
+    @model_validator(mode="after")
+    def _persisted_size_is_bounded(self) -> Self:
+        """Bound the JSON serialization stored and returned for each load request."""
+        if len(json.dumps(self.model_dump()).encode("utf-8")) > 32768:
+            raise ValueError(
+                "Studio load settings must serialize to 32768 bytes or fewer"
+            )
+        return self
+
+    def settings(self) -> LoadSettingValues:
+        """The set optional settings, by `LOAD_SETTINGS` name."""
+        values = {
+            setting.name: getattr(self, setting.name) for setting in LOAD_SETTINGS
+        }
+        return {
+            name: tuple(value) if isinstance(value, list) else value
+            for name, value in values.items()
+            if value
+        }
+
+
 class StudioLoadOptionsRead(BaseModel):
     """What the launcher prefills for this model; null off an Unsloth Studio."""
 
+    requested: StudioLoadRequest | None = None
     native_context_length: int | None
     context_length: int | None
     parallel_slots: int | None
@@ -2362,40 +2423,6 @@ class EndpointCreated(BaseModel):
 # --------------------------------------------------------------------------
 # Studio load/unload (studio-load, layer 1 of 3)
 # --------------------------------------------------------------------------
-
-
-class StudioLoadRequest(BaseModel):
-    """``POST .../models/{gateway_alias}/load`` body."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    context_length: int = Field(ge=1024)
-    lanes: int = Field(ge=1, le=64)
-    gguf_variant: str | None = None
-    cache_type_kv: str | None = None
-    speculative_type: str | None = None
-    gpu_memory_mode: str | None = None
-    llama_extra_args: list[str] = Field(default_factory=list, max_length=32)
-
-    @field_validator("llama_extra_args")
-    @classmethod
-    def _args_are_short(cls, value: list[str]) -> list[str]:
-        if any(len(item) > 200 for item in value):
-            raise ValueError(
-                "each llama_extra_args entry must be 200 characters or fewer"
-            )
-        return value
-
-    def settings(self) -> LoadSettingValues:
-        """The set optional settings, by `LOAD_SETTINGS` name."""
-        values = {
-            setting.name: getattr(self, setting.name) for setting in LOAD_SETTINGS
-        }
-        return {
-            name: tuple(value) if isinstance(value, list) else value
-            for name, value in values.items()
-            if value
-        }
 
 
 class StudioLoadStatus(BaseModel):

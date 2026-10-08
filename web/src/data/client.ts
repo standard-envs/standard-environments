@@ -1757,7 +1757,26 @@ export async function refreshCredentialModels(
  * Mirrors `/settings/endpoints` field for field. No secret is readable here:
  * the read model carries shadows (`has_upstream_key`), never material.
  */
+const studioLoadRequestWireSchema = z.object({
+  context_length: z.number().int().positive(),
+  lanes: z.number().int().positive(),
+  gguf_variant: z.string().nullable(),
+  cache_type_kv: z.string().nullable(),
+  speculative_type: z.string().nullable(),
+  gpu_memory_mode: z.string().nullable(),
+  llama_extra_args: z.array(z.string()),
+});
+
+/** Translate saved load preferences without replacing the observed server facts. */
+function studioRequestFromWire(value: z.infer<typeof studioLoadRequestWireSchema>): StudioLoadRequest {
+  return { contextLength: value.context_length, lanes: value.lanes,
+    ggufVariant: value.gguf_variant, cacheTypeKv: value.cache_type_kv,
+    speculativeType: value.speculative_type, gpuMemoryMode: value.gpu_memory_mode,
+    llamaExtraArgs: value.llama_extra_args };
+}
+
 const studioLoadOptionsWireSchema = z.object({
+  requested: studioLoadRequestWireSchema.nullable().default(null),
   native_context_length: z.number().int().positive().nullable(),
   context_length: z.number().int().positive().nullable(),
   parallel_slots: z.number().int().positive().nullable(),
@@ -1912,6 +1931,7 @@ function endpointFromWire(
         seenAt: model.seen_at,
         loadOptions: model.load_options
           ? {
+              requested: model.load_options.requested ? studioRequestFromWire(model.load_options.requested) : null,
               nativeContextLength: model.load_options.native_context_length,
               contextLength: model.load_options.context_length,
               parallelSlots: model.load_options.parallel_slots,

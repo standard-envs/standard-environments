@@ -296,6 +296,7 @@ class PlatformGatewayIntent:
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_context_length: int | None = None
+    judge_model_context_length: int | None = None
     #: The agents told to compact against that window, sorted: applied, not asked.
     compaction: tuple[str, ...] = ()
     model_supports_reasoning: bool | None = None
@@ -303,6 +304,9 @@ class PlatformGatewayIntent:
     model_sampling: SamplingValues | None = None
     judge_model_sampling: SamplingValues | None = None
     #: The Studio model's last-load settings and lanes, frozen beside its sampling.
+    #: Review (Codex, PR 766): the judge's load settings are not frozen, by design. A
+    #: judge reloaded while a run is queued grades with what it serves; refusing that
+    #: run would be one more internal-match refusal the owner asked to dial back.
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     credential_id: UUID | None = None
@@ -332,6 +336,7 @@ class PlatformGatewayIntent:
             self.model_sampling or None,
             self.judge_model_sampling or None,
             self.model_context_length,
+            self.judge_model_context_length,
             configuration_settings(self.model_load_settings),
             self.compaction,
         )
@@ -352,6 +357,7 @@ class PlatformGatewayIntent:
             model_quantization=self.model_quantization,
             judge_model_quantization=self.judge_model_quantization,
             model_context_length=self.model_context_length,
+            judge_model_context_length=self.judge_model_context_length,
             compaction=bool(self.compaction),
             model_supports_reasoning=self.model_supports_reasoning,
             model_default_reasoning_effort=self.model_default_reasoning_effort,
@@ -567,6 +573,9 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
         model_context_length=model_context_length,
+        judge_model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
         # Applied per agent, only where its card is not switched off and its row's
         # setting lands on 90% of the window the route froze. A name this launch does
         # not run is not refused: on is the default, so a stray key switches nothing
@@ -733,6 +742,9 @@ async def _litellm_byok_intent(
             judge_model=judge_model,
             judge_model_quantization=judge_model_quantization,
             judge_model_sampling=judge_sampling(self_hosted, judge_model),
+            judge_model_context_length=self_hosted[judge_model].context_length
+            if judge_model is not None and judge_model in self_hosted
+            else None,
             credential_id=credential.credential_id,
             credential_secret_ref=credential.secret_ref,
             provider=credential.provider,
@@ -789,6 +801,9 @@ async def _litellm_byok_intent(
         judge_model=judge_model,
         judge_model_quantization=judge_model_quantization,
         judge_model_sampling=judge_sampling(self_hosted, judge_model),
+        judge_model_context_length=self_hosted[judge_model].context_length
+        if judge_model is not None and judge_model in self_hosted
+        else None,
         credential_id=credential.credential_id,
         credential_secret_ref=admitted_ref,
         provider=credential.provider,
@@ -906,6 +921,7 @@ async def _readmit_self_hosted_route(
         model_sampling=source.model_sampling,
         judge_model_sampling=source.judge_model_sampling,
         model_context_length=source.model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
         model_load_settings=source.model_load_settings,
         protocol=source.protocol,
         require_snapshot_match=True,
@@ -954,6 +970,7 @@ async def _retry_gateway_route(
         model_quantization=source.model_quantization,
         judge_model_quantization=source.judge_model_quantization,
         model_context_length=source.model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
         compaction=source.compaction,
         model_supports_reasoning=source.model_supports_reasoning,
         model_default_reasoning_effort=source.model_default_reasoning_effort,
@@ -1024,8 +1041,13 @@ async def _regrade_judge_route(
         judge_model=judge_model,
         model_quantization=quantization,
         judge_model_quantization=quantization,
-        # `model` is the judge here, so admission compares both to its sampling, and
-        # the model's load settings to the judge's.
+        model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
+        judge_model_context_length=facts[judge_model].context_length
+        if judge_model is not None and judge_model in facts
+        else None,
+        # `model` is the judge here; both snapshots describe its current settings.
         model_sampling=judge_sampling(facts, judge_model),
         judge_model_sampling=judge_sampling(facts, judge_model),
         model_load_settings=judge_facts.load_settings if judge_facts else None,
@@ -2513,6 +2535,7 @@ def _incompatible_active_fields(
             active.gateway_route.model_sampling or None,
             active.gateway_route.judge_model_sampling or None,
             active.gateway_route.model_context_length,
+            active.gateway_route.judge_model_context_length,
             configuration_settings(active.gateway_route.model_load_settings),
             tuple(sorted(active.harbor_job_config.get("gateway_compaction") or ())),
         )
