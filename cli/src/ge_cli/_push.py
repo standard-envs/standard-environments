@@ -36,12 +36,25 @@ _SECRET_TEXT = re.compile(
     rb"(sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj|or-v1)-[A-Za-z0-9_-]{20,}|"
     rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|"
     rb"AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|"
-    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
-    rb"^\s*(\S*:)?_(authToken|auth|password)\s*=|^\s*password\s*[=:])",
-    re.MULTILINE,
+    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
 )
 #: Package-manager configs: committed for settings, refused only when they carry auth.
+#: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|/)\.(npmrc|pypirc)$")
+_CONFIG_AUTH = re.compile(
+    rb"^[ \t]*(\S*:)?_(authToken|auth|password)[ \t]*=|^[ \t]*password[ \t]*[=:]",
+    re.MULTILINE,
+)
+
+
+def _leaks(name: str, data: bytes) -> bool:
+    """Whether *data*, read from a file called *name*, holds a credential."""
+    return bool(
+        _SECRET_TEXT.search(data)
+        or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
+    )
+
+
 _SCAN_BYTES = 4 * 1024 * 1024
 
 
@@ -79,9 +92,10 @@ def save_login(login: Login) -> Path:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT's mode binds only a new file; narrow an existing one before the key lands.
+    os.fchmod(fd, 0o600)
     with os.fdopen(fd, "w") as handle:
         json.dump({"url": login.url, "key": login.key}, handle)
-    os.chmod(path, 0o600)
     return path
 
 
@@ -91,7 +105,7 @@ def load_login() -> Login:
     try:
         raw = json.loads(path.read_text())
         return Login(url=raw["url"], key=raw["key"])
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PushRefused(f"no login at {path}; run `ge auth` first") from exc
 
 
@@ -132,7 +146,7 @@ def _archive_reasons(path: Path, rel: str) -> list[str]:
                     reasons.append(f"{where}: credential file name")
                 elif _CONFIG_NAMES.search(member.name):
                     handle = archive.extractfile(member)
-                    if handle and _SECRET_TEXT.search(handle.read(_SCAN_BYTES)):
+                    if handle and _leaks(member.name, handle.read(_SCAN_BYTES)):
                         reasons.append(f"{where}: looks like a credential")
     except (tarfile.TarError, OSError):
         return []
@@ -152,7 +166,7 @@ def unsafe_reasons(task_dir: Path) -> list[str]:
                 reasons.append(f"{rel}: credential file name")
             elif path.is_file():
                 with path.open("rb") as handle:
-                    if _SECRET_TEXT.search(handle.read(_SCAN_BYTES)):
+                    if _leaks(rel, handle.read(_SCAN_BYTES)):
                         reasons.append(f"{rel}: looks like a credential")
                 if name.endswith((".tar", ".tar.gz", ".tgz")):
                     reasons += _archive_reasons(path, rel)

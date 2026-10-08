@@ -260,3 +260,69 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
     evidence = json.loads(seen[1].read())["evidence"]
     assert (evidence["nop_reward"], evidence["oracle_reward"]) == (0.0, 1.0)
     assert "trusted sha256:" in result.output
+
+
+def test_an_unreadable_file_refuses_its_task_and_the_push_goes_on(
+    tmp_path, monkeypatch, login
+):
+    """An OSError on one task is a refusal of that task, not a crash of the batch."""
+    bad = make_task(tmp_path / "set" / "a", "acme/a")
+    make_task(tmp_path / "set" / "b", "acme/b")
+    locked = bad / "tests" / "locked.txt"
+    locked.write_text("x")
+    locked.chmod(0)
+    task = {"task_id": "id-b", "org": "acme", "name": "b", "version": 1}
+    task |= {"state": "draft", "visibility": "private"}
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task, "created": True}),
+    )
+    try:
+        result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    finally:
+        locked.chmod(0o600)
+    assert result.exit_code == 1
+    assert len(seen) == 1
+    assert "1 of 2 refused" in result.output
+
+
+def test_a_password_fixture_ships_but_a_pypirc_password_does_not(tmp_path):
+    """Config text is task data; only package-manager configs are read for auth."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "app.yaml").write_text("db:\n  password: hunter2\n")
+    (task / "environment" / "notes.txt").write_text("the password\n= is below\n")
+    assert _push.unsafe_reasons(task) == []
+    (task / "environment" / ".pypirc").write_text("[pypi]\npassword = s3cret\n")
+    assert _push.unsafe_reasons(task) == [
+        "environment/.pypirc: looks like a credential"
+    ]
+
+
+def test_save_login_never_writes_the_key_under_a_wider_mode(tmp_path, monkeypatch):
+    """An existing world-readable file is narrowed before the key goes in."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    path = _push.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("{}")
+    path.chmod(0o644)
+    modes = []
+    real_dump = json.dump
+
+    def dump(obj, handle):
+        """Record the file's mode at the moment the key is written."""
+        modes.append(stat.S_IMODE(os.stat(path).st_mode))
+        real_dump(obj, handle)
+
+    monkeypatch.setattr(_push.json, "dump", dump)
+    _push.save_login(_push.Login(url=URL, key=KEY))
+    assert modes == [0o600]
+
+
+def test_a_login_file_that_is_not_an_object_asks_for_ge_auth(tmp_path, monkeypatch):
+    """Valid JSON of the wrong shape is a missing login, not a traceback."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    path = _push.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("[]")
+    with pytest.raises(_push.PushRefused, match="run `ge auth`"):
+        _push.load_login()

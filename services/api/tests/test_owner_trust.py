@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.db.tables import Rfq, RfqSubmission, Task, ValidityGateResult
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user, write_bundle
 
@@ -163,3 +163,47 @@ async def test_only_the_author_may_trust(client, session, users, tmp_path):
     response = await trust(client, task_id, user="dev-dev")
     assert response.status_code == 409
     assert "author" in response.json()["detail"]
+
+
+async def test_a_wider_visibility_stops_admission_until_narrowed_again(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """The receipt admits only while the author keeps the version private or shared."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    assert (await trust(client, task_id)).status_code == 200
+    task = await session.get(Task, UUID(task_id))
+    rfq = Rfq(
+        lab_id="dev-lab",
+        title="Review",
+        spec_markdown="Review code",
+        target_volume=1,
+        price_band_min_usd_cents=0,
+        price_band_max_usd_cents=100,
+    )
+    session.add(rfq)
+    await session.flush()
+    session.add(
+        RfqSubmission(
+            rfq_id=rfq.rfq_id, contributor_id=task.contributor_id, task_id=task.task_id
+        )
+    )
+    await session.flush()
+    task.visibility = type(task.visibility).RFQ_SUBMITTED
+    await session.flush()
+    with pytest.raises(JobSubmissionRefused, match="accepted task version"):
+        await docker_admission(session, bundle_storage, monkeypatch, task)
+    task.visibility = type(task.visibility).PRIVATE
+    await session.flush()
+    _, kwargs = await docker_admission(session, bundle_storage, monkeypatch, task)
+    assert kwargs["source_build_images"] == {"python:3.12-slim": PINNED}
+
+
+@pytest.mark.parametrize("value", [True, 1, "1.0"])
+async def test_oracle_evidence_must_be_the_number_one(client, users, tmp_path, value):
+    """A boolean, an int or a string never stands in for an oracle reward of 1.0."""
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    response = await trust(client, task_id, {"nop_reward": 0.0, "oracle_reward": value})
+    assert response.status_code == 409
+    assert "oracle did not score 1.0" in response.json()["detail"]

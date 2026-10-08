@@ -36,11 +36,17 @@ class TrustRefused(ValueError):
 
 
 def _gate_evidence(evidence: Mapping[str, Any]) -> list[str]:
-    """Why a local gate document does not show nop 0.0 and oracle 1.0."""
+    """Why a local gate document does not show nop 0.0 and oracle 1.0 as floats.
+
+    The document is the author's own attestation; the source approval and the isolated
+    builder below are what make running the bytes safe, not this check."""
     return [
         f"{rung.value} did not score {target}"
         for rung, target in RUNG_TARGETS.items()
-        if evidence.get(f"{rung.value}_reward") != target
+        if not (
+            type(reward := evidence.get(f"{rung.value}_reward")) is float
+            and reward == target
+        )
     ]
 
 

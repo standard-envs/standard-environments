@@ -585,7 +585,7 @@ def push(
                 _push_one(
                     login, http, task_dir, trust, judge, judge_model, judge_env_file
                 )
-            except (_push.PushRefused, httpx.HTTPError, ValueError) as exc:
+            except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
     if refused:
