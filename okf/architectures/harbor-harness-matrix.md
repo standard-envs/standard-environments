@@ -549,4 +549,4 @@ length the row lands on.
 The next agent costs one `compaction` entry on its row and one live run, with no code,
 when Harbor already hands that agent an env value or an argument.
 
-The shared harness selector uses the theme field border and 12px text for native select controls on both launch forms. Options, registry verdicts and selected target values retain their existing behavior.
+The shared harness selector uses the theme field border and 12px text for native select controls, including harness versions and inline launch options, on both launch forms. Options, registry verdicts and selected target values retain their existing behavior.

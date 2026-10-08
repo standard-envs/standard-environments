@@ -1392,6 +1392,7 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
   return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
 }
 
+/** Load a trial transcript with its retained task identity and outcome. */
 export async function fetchTranscript(
   trialId: string,
   devUserId?: string,

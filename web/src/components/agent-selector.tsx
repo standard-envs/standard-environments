@@ -714,6 +714,7 @@ function credentialRouteLabel(credential: Credential): string {
   return `${credential.label} — ${providerLabel(credential.provider)} ${KIND_LABEL[credential.kind]}`;
 }
 
+/** Pick harness, route, model and launch options for the selected run targets. */
 export function AgentSelector({
   agents,
   targets,

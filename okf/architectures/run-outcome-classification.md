@@ -83,7 +83,7 @@ covers:
 
 Across local Docker and cloud execution lanes, the verifier panel treats a recorded scalar reward (including zero) as a scored result without requiring per-criterion details or a task validity gate. No-answer and void outcomes retain their distinct labels; absent results are not described as completed grades. The validity gate is presented separately from the trial score.
 
-The browser reads the associated task's bounded `task.toml` file for a simple `[metadata].grading_type` declaration and labels `automated`, `llm_judge`, and `hybrid` accordingly. This is the task's declared method, not proof of which checks ran; unknown, unsupported, or unreadable metadata leaves the score visible without an inferred method. Scalar-only results are described neutrally because automated checks, LLM judges, and hybrid verifiers may report them.
+The browser reads the associated task's bounded `task.toml` file for a simple `[metadata].grading_type` declaration and labels `automated`, `llm_judge`, and `hybrid` accordingly. This is the task's declared method, not proof of which checks ran; missing, unsupported, or unreadable metadata leaves the score visible without an inferred method. Other simple identifiers are displayed with underscores replaced by spaces. Scalar-only results are described neutrally because automated checks, LLM judges, and hybrid verifiers may report them.
 
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 

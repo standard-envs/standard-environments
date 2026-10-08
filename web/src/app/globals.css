@@ -45,7 +45,7 @@
   --accent-fg: oklch(0.16 0.025 235);
   --ok: #4ac26b;
   --ok-dim: #4ac26b1a;
-  --err: #f4645c;
+  --err: #f68079;
   --err-dim: #f4645c1a;
   --warn: #d6a53a;
   --warn-dim: #d6a53a1a;
@@ -107,15 +107,15 @@
   --accent-dim: color-mix(in oklab, var(--accent) 12%, transparent);
   --accent-fg: #ffffff;
   --field-border: oklch(0.6 0.025 230);
-  --ok: #1a7f37;
+  --ok: #197a35;
   --ok-dim: #1a7f3712;
-  --err: #cf222e;
+  --err: #cd222e;
   --err-dim: #cf222e12;
-  --warn: #9a6700;
+  --warn: #8f6000;
   --warn-dim: #9a670012;
   --model: #7048b8;
   --model-dim: #7048b812;
-  --cost: #087990;
+  --cost: #08748a;
   --cost-dim: #08799012;
   --scrim: #1c1c2166;
   --entity-aqua: oklch(0.52 0.14 220);

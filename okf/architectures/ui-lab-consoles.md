@@ -163,3 +163,5 @@ Trial headers display the task name retained by the trial API, with a secondary 
 An empty structured-criteria list does not assert that a task cannot pass its validity gate: imported tasks can carry their own verifier or judge rubric. A filtered view with no matching criteria is labeled separately. The gate's server-reported outcome remains authoritative.
 
 The live activity list also describes a missing trial destination without claiming the trajectory is private; link and log authorization remain unchanged.
+
+Status text colors meet the same 4.5:1 contrast threshold as neutral text on the four theme surfaces; this includes error text on the lighter dark surfaces.

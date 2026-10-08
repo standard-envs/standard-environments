@@ -21,7 +21,7 @@ const STYLES = {
   inline: {
     label: "flex items-center gap-2 font-mono text-[10px] text-faint",
     control:
-      "h-6 rounded-sm border border-border bg-bg px-1 font-mono text-[10px] text-muted",
+      "h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted",
   },
   stacked: {
     label: "grid gap-1 font-mono text-[10.5px] text-faint",

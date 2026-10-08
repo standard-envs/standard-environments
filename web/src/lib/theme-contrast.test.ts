@@ -42,7 +42,7 @@ for (const [theme, selector] of [["dark", ":root"], ["light", '[data-theme="ligh
   const tokens = Object.fromEntries([...`${base}\n${block}`.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]]));
   describe(`${theme} theme contrast`, () => {
     it.each(["bg", "panel", "elev", "elev2"])("keeps text readable on %s", (surface) => {
-      for (const text of ["text", "muted", "faint", "accent"]) {
+      for (const text of ["text", "muted", "faint", "accent", "ok", "err", "warn", "model", "cost"]) {
         expect(contrast(tokens, text, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
       }
     });
