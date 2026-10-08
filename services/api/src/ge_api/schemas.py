@@ -2895,11 +2895,18 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     harness_version: str
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
-    judge: DatasetLeaderboardJudgeConfigurationRead
+    #: Each judge that graded the round's tasks, most tasks first; not identity.
+    judges: list[DatasetLeaderboardRoundJudgeRead]
+
+
+class DatasetLeaderboardRoundJudgeRead(DatasetLeaderboardJudgeConfigurationRead):
+    """One judge of a round and how many of its tasks it graded."""
+
+    trial_count: int = Field(ge=1)
 
 
 class DatasetLeaderboardProgressJudgeConfigurationRead(
-    DatasetLeaderboardJudgeConfigurationRead
+    DatasetLeaderboardRoundJudgeRead
 ):
     """Judge identity a contributor needs to add runs to this round."""
 
@@ -2923,7 +2930,7 @@ class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfiguratio
     # 2026-09-30: route categories are not secret on an open platform, so every
     # viewer gets them; a credential id or secret is never part of this identity.
     credential_source: CredentialSource
-    judge: DatasetLeaderboardProgressJudgeConfigurationRead
+    judges: list[DatasetLeaderboardProgressJudgeConfigurationRead]  # type: ignore[assignment]
 
 
 class DatasetLeaderboardContributorRead(BaseModel):

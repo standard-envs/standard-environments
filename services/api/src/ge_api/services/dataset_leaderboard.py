@@ -335,7 +335,12 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             Trial.trial_id,
             roots.c.root_trial_id,
             Trial.evaluation_config_digest.label("config_digest"),
-            Trial.evaluation_config.label("config"),
+            # The model half is the same for every trial of a digest; the judge may
+            # differ per task, so it travels beside it.
+            Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
+                "config"
+            ),
+            Trial.evaluation_config["judge"].label("judge"),
             round_pool.label("round_pool"),
             root_agent_job.submitted_by.label("contributor_user_id"),
             Trial.task_id.label("task_id"),
@@ -384,6 +389,7 @@ def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
             numbered.c.trial_id,
             numbered.c.config_digest,
             numbered.c.config,
+            numbered.c.judge,
             numbered.c.round_pool,
             numbered.c.contributor_user_id,
             numbered.c.task_id,
@@ -509,8 +515,51 @@ async def dataset_leaderboard(
         )
         .cte("round_contributors")
     )
+    judge_shares = (
+        sa.select(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.judge,
+            sa.func.count().label("trial_count"),
+        )
+        .group_by(
+            eligible.c.config_digest,
+            eligible.c.round_pool,
+            eligible.c.round_number,
+            eligible.c.judge,
+        )
+        .cte("round_judge_shares")
+    )
+    round_judges = (
+        sa.select(
+            judge_shares.c.config_digest,
+            judge_shares.c.round_pool,
+            judge_shares.c.round_number,
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_object(
+                        "judge",
+                        judge_shares.c.judge,
+                        "trial_count",
+                        judge_shares.c.trial_count,
+                    ),
+                    judge_shares.c.trial_count.desc(),
+                    sa.cast(judge_shares.c.judge, sa.Text),
+                )
+            ).label("judges"),
+        )
+        .group_by(
+            judge_shares.c.config_digest,
+            judge_shares.c.round_pool,
+            judge_shares.c.round_number,
+        )
+        .cte("round_judges")
+    )
     rounds = (
-        sa.select(*round_scores.c, round_contributors.c.contributors)
+        sa.select(
+            *round_scores.c, round_contributors.c.contributors, round_judges.c.judges
+        )
         .select_from(round_scores)
         .join(
             round_contributors,
@@ -518,6 +567,14 @@ async def dataset_leaderboard(
                 round_contributors.c.config_digest == round_scores.c.config_digest,
                 round_contributors.c.round_pool == round_scores.c.round_pool,
                 round_contributors.c.round_number == round_scores.c.round_number,
+            ),
+        )
+        .join(
+            round_judges,
+            sa.and_(
+                round_judges.c.config_digest == round_scores.c.config_digest,
+                round_judges.c.round_pool == round_scores.c.round_pool,
+                round_judges.c.round_number == round_scores.c.round_number,
             ),
         )
         .cte("community_rounds")
@@ -666,6 +723,7 @@ async def dataset_leaderboard(
             CompletedRound.round_id,
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
+            nearest.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
@@ -701,7 +759,7 @@ async def dataset_leaderboard(
         # join; no leaderboard item does.
         if row["config_digest"] is None:
             continue
-        configuration = _public_configuration(row["config"])
+        configuration = _public_configuration(row["config"], row["judges"])
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
@@ -730,7 +788,9 @@ async def dataset_leaderboard(
         candidate = result_rows[0]
         nearest_incomplete_round = DatasetLeaderboardProgressRead(
             configuration=_progress_configuration(
-                candidate["progress_config"], candidate["progress_config_digest"]
+                candidate["progress_config"],
+                candidate["progress_config_digest"],
+                candidate["progress_judges"],
             ),
             contributors=_contributors(candidate["progress_contributors"]),
             round_number=candidate["progress_round_number"],
@@ -779,10 +839,9 @@ def _contributors(
 
 
 def _progress_configuration(
-    document: dict[str, Any], digest: str
+    document: dict[str, Any], digest: str, judges: list[dict[str, Any]]
 ) -> DatasetLeaderboardProgressConfigurationRead:
     """Project the route identity a contributor needs to add runs to this round."""
-    judge = document["judge"]
     configuration = DatasetLeaderboardProgressConfigurationRead.model_validate(
         {
             "digest": digest,
@@ -798,14 +857,14 @@ def _progress_configuration(
             "reasoning_effort": document["reasoning_effort"],
             "agent_options": document["agent_options"],
             "credential_source": document["credential_source"],
-            "judge": {
-                "backend": judge["backend"],
-                "model": judge["model"],
-                "effort": judge["effort"],
-                "model_quantization": judge.get("model_quantization"),
-                "credential_source": judge.get("credential_source"),
-                "credential_provider": judge.get("credential_provider"),
-            },
+            "judges": [
+                {
+                    **_public_judge(share["judge"]),
+                    **_judge_route(share["judge"]),
+                    "trial_count": share["trial_count"],
+                }
+                for share in judges
+            ],
         }
     )
     configuration._stored_digest = digest
@@ -815,17 +874,35 @@ def _progress_configuration(
         # environment, a lane identity that keeps rounds on two lanes apart.
         configuration.digest = public_evaluation_configuration_digest(
             {
-                **configuration.model_dump(mode="json", exclude={"digest"}),
+                **configuration.model_dump(mode="json", exclude={"digest", "judges"}),
                 "environment": document["environment"],
             }
         )
     return configuration
 
 
+def _public_judge(judge: dict[str, Any]) -> dict[str, Any]:
+    """The judge fields anyone may see."""
+    return {
+        "backend": judge["backend"],
+        "model": judge["model"],
+        "effort": judge["effort"],
+        "model_quantization": judge.get("model_quantization"),
+    }
+
+
+def _judge_route(judge: dict[str, Any]) -> dict[str, Any]:
+    """The judge's funding route, which a contributor needs to replay it."""
+    return {
+        "credential_source": judge.get("credential_source"),
+        "credential_provider": judge.get("credential_provider"),
+    }
+
+
 def _public_configuration(
-    document: dict[str, Any],
+    document: dict[str, Any], judges: list[dict[str, Any]]
 ) -> DatasetLeaderboardConfigurationRead:
-    judge = document["judge"]
+    """The round's model identity, its digest over those fields, and its judges."""
     public_document: dict[str, Any] = {
         "model_provider": document["model_provider"],
         "model_name": document["model_name"],
@@ -834,12 +911,6 @@ def _public_configuration(
         "harness_version": document["harness_version"],
         "reasoning_effort": document["reasoning_effort"],
         "agent_options": document["agent_options"],
-        "judge": {
-            "backend": judge["backend"],
-            "model": judge["model"],
-            "effort": judge["effort"],
-            "model_quantization": judge.get("model_quantization"),
-        },
     }
     if document.get("model_parameters"):
         # Only when present, so a hosted configuration's public digest does not move.
@@ -854,5 +925,9 @@ def _public_configuration(
         {
             "digest": public_evaluation_configuration_digest(public_document),
             **public_document,
+            "judges": [
+                {**_public_judge(share["judge"]), "trial_count": share["trial_count"]}
+                for share in judges
+            ],
         }
     )

@@ -12,6 +12,7 @@ from ge_api.services.evaluation_config import (
     judge_model_exposed_to_agent,
     public_reasoning_effort,
     retained_reasoning_effort,
+    round_identity_digest,
 )
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
@@ -774,7 +775,7 @@ def test_admitted_options_are_canonicalized_or_rejected() -> None:
     assert resolved_config(excessive) is None
 
 
-def test_codex_judge_effort_changes_the_configuration_identity() -> None:
+def test_codex_judge_effort_is_recorded_but_leaves_the_round_identity() -> None:
     low = resolved_config(
         payload(),
         judge_env={
@@ -797,10 +798,10 @@ def test_codex_judge_effort_changes_the_configuration_identity() -> None:
     assert low is not None and ultra is not None
     assert low[0]["judge"]["effort"] == "low"
     assert ultra[0]["judge"]["effort"] == "ultra"
-    assert low[1] != ultra[1]
+    assert low[1] == ultra[1]
 
 
-def test_harness_version_and_judge_change_compatibility() -> None:
+def test_a_harness_version_changes_the_round_identity_and_a_judge_does_not() -> None:
     original_payload = payload()
     changed_version_payload = payload(version="1.2.4")
     changed_judge_payload = payload()
@@ -820,7 +821,9 @@ def test_harness_version_and_judge_change_compatibility() -> None:
     assert original is not None
     assert changed_version is not None
     assert changed_judge is not None
-    assert len({original[1], changed_version[1], changed_judge[1]}) == 3
+    assert original[1] != changed_version[1]
+    assert original[0]["judge"] != changed_judge[0]["judge"]
+    assert original[1] == changed_judge[1]
 
 
 def pinned_payload(*, pinned: object = "1.2.3", observed: str = "1.2.3") -> dict:
@@ -890,7 +893,7 @@ def test_unknown_observed_version_is_not_comparable(version: str) -> None:
     assert resolved_config(payload(version=version)) is None
 
 
-def test_task_default_judge_credential_provider_changes_identity() -> None:
+def test_task_default_judge_credential_provider_is_recorded_not_identity() -> None:
     common = {"judge_credential_source": CredentialSource.BYO_API_KEY}
     openai = resolved_config(
         payload(),
@@ -907,7 +910,7 @@ def test_task_default_judge_credential_provider_changes_identity() -> None:
     assert openai is not None and anthropic is not None
     assert openai[0]["judge"]["credential_provider"] == "openai"
     assert anthropic[0]["judge"]["credential_provider"] == "anthropic"
-    assert openai[1] != anthropic[1]
+    assert openai[1] == anthropic[1]
     assert missing is None
 
 
@@ -1047,7 +1050,7 @@ def test_cli_judge_without_an_explicit_model_is_unresolved() -> None:
         )
 
 
-def test_judge_funding_source_changes_configuration_identity() -> None:
+def test_judge_funding_source_is_recorded_not_identity() -> None:
     judge_env = {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.5",
@@ -1067,10 +1070,10 @@ def test_judge_funding_source_changes_configuration_identity() -> None:
     assert oauth is not None and api_key is not None
     assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
     assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
-    assert oauth[1] != api_key[1]
+    assert oauth[1] == api_key[1]
 
 
-def test_task_default_judge_funding_source_changes_configuration_identity() -> None:
+def test_task_default_judge_funding_source_is_recorded_not_identity() -> None:
     unbound = resolved_config(payload())
     unresolved = resolved_config(
         payload(), judge_credential_source=CredentialSource.UNKNOWN
@@ -1091,8 +1094,7 @@ def test_task_default_judge_funding_source_changes_configuration_identity() -> N
     assert "credential_source" not in unbound[0]["judge"]
     assert oauth[0]["judge"]["credential_source"] == "byo_oauth"
     assert api_key[0]["judge"]["credential_source"] == "byo_api_key"
-    assert unbound[1] != oauth[1]
-    assert oauth[1] != api_key[1]
+    assert unbound[1] == oauth[1] == api_key[1]
 
 
 def test_resolved_model_identity_replaces_a_moving_alias() -> None:
@@ -1695,3 +1697,16 @@ def test_a_trial_stored_under_its_alias_is_named_by_its_endpoint_model(
         model,
     )
     assert alias not in json.dumps(named[0])
+
+
+def test_the_round_identity_ignores_the_judge_and_nothing_else() -> None:
+    """A round finishes under another judge; every model key still splits rounds."""
+    projected = resolved_config(payload())
+    assert projected is not None
+    document, digest = projected
+    other_judge = {**document, "judge": {"backend": "claude-code", "model": "x"}}
+
+    assert round_identity_digest(other_judge) == digest
+    for key in document.keys() - {"judge"}:
+        changed = {**document, key: "changed"}
+        assert round_identity_digest(changed) != digest, key
