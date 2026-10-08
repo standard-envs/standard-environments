@@ -15,6 +15,7 @@ import {
   type DatasetLeaderboardProgress,
   type CompletionJudge,
   type RoundJudge,
+  type RoundCompletion,
   type RoundRegrade,
   knownLicense,
   type DatasetSummary,
@@ -416,7 +417,13 @@ type CompletionPlan = {
 
 type CompleteRoundState =
   | { readonly step: "idle" | "preparing" | "launching" }
-  | { readonly step: "confirm"; readonly plan: CompletionPlan; readonly changed?: boolean }
+  | {
+      readonly step: "confirm";
+      // Null while the round's own judge route refuses this caller (`refusal`).
+      readonly plan: CompletionPlan | null;
+      readonly refusal?: string;
+      readonly changed?: boolean;
+    }
   | {
       readonly step: "launched";
       readonly plan: CompletionPlan;
@@ -491,26 +498,28 @@ function CompleteRoundAction({
   const { identity } = useIdentity();
   const settingsSpendLimit = useSpendLimit(identity.userId).data?.maxSpendPerRunUsd;
   const configuration = progress.configuration;
-  const fetchPlan = async (
-    chosen: CompletionJudge | null,
-  ): Promise<CompletionPlan | string> => {
-    const completion = await fetchRoundCompletion(
-      datasetId,
-      configuration.digest,
-      incompleteRoundOffset,
-      chosen,
-    );
-    return completion.kind === "ready" ? completion : completion.reason;
+  const fetchPlan = (chosen: CompletionJudge | null) =>
+    fetchRoundCompletion(datasetId, configuration.digest, incompleteRoundOffset, chosen);
+  // A refusal only the round's judge route causes keeps the confirm open, so the
+  // caller can pick a judge they can run.
+  const planned = (completion: RoundCompletion): CompleteRoundState => {
+    if (completion.kind === "ready") return { step: "confirm", plan: completion };
+    return completion.judgeReplaceable
+      ? { step: "confirm", plan: null, refusal: completion.reason }
+      : { step: "refused", message: completion.reason };
+  };
+  const prefill = (completion: RoundCompletion) => {
+    if (completion.kind !== "ready") return;
+    setCap(planCap(completion));
+    setSpend(planSpendLimit(completion));
   };
   const prepare = async (chosen: CompletionJudge | null) => {
     setState({ step: "preparing" });
     try {
-      const plan = await fetchPlan(chosen);
-      if (typeof plan !== "string") {
-        setCap(planCap(plan));
-        setSpend(planSpendLimit(plan));
-      }
-      setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
+      const completion = await fetchPlan(chosen);
+      prefill(completion);
+      if (completion.kind === "refused" && completion.judgeReplaceable) setChoosingJudge(true);
+      setState(planned(completion));
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
     }
@@ -520,8 +529,9 @@ function CompleteRoundAction({
   const replan = async (chosen: CompletionJudge | null) => {
     setReplanning(true);
     try {
-      const plan = await fetchPlan(chosen);
-      setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
+      const completion = await fetchPlan(chosen);
+      if (state.step === "confirm" && state.plan === null) prefill(completion);
+      setState(planned(completion));
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
     } finally {
@@ -538,8 +548,8 @@ function CompleteRoundAction({
     const groupIds: string[] = [];
     try {
       const plan = await fetchPlan(judge);
-      if (typeof plan === "string") {
-        setState({ step: "refused", message: plan });
+      if (plan.kind !== "ready") {
+        setState(planned(plan));
         return;
       }
       if (
@@ -580,15 +590,16 @@ function CompleteRoundAction({
     }
   };
   if (state.step === "confirm") {
-    const tasks = taskCount(state.plan.missingTaskCount);
+    const plan = state.plan;
+    const tasks = taskCount(plan?.missingTaskCount ?? progress.missingTaskTotal);
     const limit = fieldNumber(cap);
-    const gateway = planUsesGateway(state.plan);
+    const gateway = plan !== null && planUsesGateway(plan);
     const spendRefusal = gateway ? spendLimitRefusal(spend) : null;
     const capRefusal =
       limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
         ? "Enter a positive whole number, or leave it blank to run every task at once."
         : null;
-    const regraded = new Set(state.plan.regrades.map((regrade) => regrade.taskId));
+    const regraded = new Set(plan?.regrades.map((regrade) => regrade.taskId));
     return (
       <section
         role="group"
@@ -614,9 +625,11 @@ function CompleteRoundAction({
         <ul aria-label="Tasks to complete" className="grid gap-1">
           {progress.missingTasks.map((task) => (
             <li key={task.taskId} className="flex items-center gap-2">
-              <Chip tone={regraded.has(task.taskId) ? "accent" : "neutral"}>
-                {regraded.has(task.taskId) ? "regrade" : "re-run"}
-              </Chip>
+              {plan ? (
+                <Chip tone={regraded.has(task.taskId) ? "accent" : "neutral"}>
+                  {regraded.has(task.taskId) ? "regrade" : "re-run"}
+                </Chip>
+              ) : null}
               <Link className="underline" href={`/tasks/${task.taskId}`}>{task.name}</Link>
             </li>
           ))}
@@ -636,6 +649,9 @@ function CompleteRoundAction({
             />
             {`Keep the round's judge (${judgesText(configuration.judges)})`}
           </label>
+          {state.refusal ? (
+            <p role="alert" className="text-err">{`${state.refusal}, or choose another judge.`}</p>
+          ) : null}
           <label className="flex items-center gap-2">
             <input
               type="radio"
@@ -659,7 +675,7 @@ function CompleteRoundAction({
           ) : null}
         </fieldset>
         <div className="flex flex-wrap items-center gap-2">
-          {state.plan.requests.length ? (
+          {plan?.requests.length ? (
             <label className="flex items-center gap-1">
               At most
               <input
@@ -695,12 +711,13 @@ function CompleteRoundAction({
             variant="primary"
             size="sm"
             disabled={
+              plan === null ||
               replanning ||
               capRefusal !== null ||
               spendRefusal !== null ||
               (choosingJudge && (judge === null || judgeRefusal !== null))
             }
-            onClick={() => void launch(state.plan, limit, fieldNumber(spend))}
+            onClick={() => plan && void launch(plan, limit, fieldNumber(spend))}
           >
             {`Launch ${tasks}`}
           </Button>

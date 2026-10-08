@@ -19,6 +19,7 @@ from run_groups_api_support import (
 
 from ge_api.db.tables import (
     Job,
+    JobCredential,
     JobSubmission,
     RunGroup,
     RunGroupJob,
@@ -34,6 +35,7 @@ from ge_core.harbor.provider_support import compaction_setting_for
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
+    CredentialRole,
     subscription_max_concurrency_default,
 )
 from ge_core.models.market import CredentialSource
@@ -1126,6 +1128,40 @@ async def test_completion_refuses_a_judge_that_is_not_reviewed(
 
     assert response.status_code == 422, response.text
     assert "not a reviewed judge" in response.json()["detail"]
+
+
+async def test_a_judge_route_the_caller_lacks_leaves_the_judge_open_to_change(
+    client, session, users, fake_catalogs
+) -> None:
+    """Browser check 2026-10-08: the round's judge rode its contributor's own
+    subscription, so the plan was refused before the caller could pick another."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    source_judge = _oauth_credential(label="the contributor's judge")
+    session.add(source_judge)
+    await session.flush()
+    session.add_all(
+        JobCredential(
+            job_id=child.job_id,
+            role=CredentialRole.JUDGE,
+            credential_id=source_judge.credential_id,
+        )
+        for child in children
+    )
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the bindings
+    url = _completion_url(dataset_id)
+
+    kept = await client.get(url, headers=as_user(OTHER))
+    chosen = await client.get(
+        f"{url}&{urlencode(_LARGER_JUDGE)}", headers=as_user(OTHER)
+    )
+
+    assert kept.status_code == 409, kept.text
+    detail = kept.json()["detail"]
+    assert detail["judge_replaceable"] is True
+    assert "credential for the judge" in detail["reason"]
+    assert chosen.status_code == 200, chosen.text
 
 
 async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(

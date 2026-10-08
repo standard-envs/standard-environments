@@ -498,7 +498,10 @@ ran the current task revision and keeps evidence `retry-grading` accepts;
 those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge. The confirm shows the
 model locked, each task as a re-run or a regrade, and the round's judge or the
-launcher's judge picker; a judge change re-plans inside the open confirm.
+launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
+the round's judge route causes (the caller holds no credential of its provider and kind)
+answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
+confirm opens with the model locked, that reason shown and "Choose another judge" picked.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. The response groups

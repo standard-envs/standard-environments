@@ -742,7 +742,7 @@ export type RoundCompletion =
       /** Missing tasks whose agent finished: regrade these trials instead. */
       readonly regrades: readonly RoundRegrade[];
     }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly judgeReplaceable: boolean };
 
 /** A missing task whose agent finished in the round's configuration. */
 export interface RoundRegrade {
@@ -788,7 +788,20 @@ export async function fetchRoundCompletion(
   );
   const payload: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
-    return { kind: "refused", reason: requestErrorDetail(payload, 409, "Run group") };
+    // Only the round's judge route refuses: the page offers another judge.
+    const detail = (payload as { detail?: unknown } | null)?.detail;
+    if (detail && typeof detail === "object" && "reason" in detail && typeof detail.reason === "string") {
+      return {
+        kind: "refused",
+        reason: detail.reason,
+        judgeReplaceable: "judge_replaceable" in detail && detail.judge_replaceable === true,
+      };
+    }
+    return {
+      kind: "refused",
+      reason: requestErrorDetail(payload, 409, "Run group"),
+      judgeReplaceable: false,
+    };
   }
   if (!response.ok) {
     throw new ApiRequestError(

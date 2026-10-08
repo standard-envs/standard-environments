@@ -572,6 +572,19 @@ describe("fetchRoundCompletion", () => {
     await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0)).resolves.toEqual({
       kind: "refused",
       reason: "codex 0.159.2 can no longer be launched: retired",
+      judgeReplaceable: false,
+    });
+  });
+
+  it("marks a refusal only the round's judge route causes", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      detail: { reason: "needs your own judge credential", judge_replaceable: true },
+    }, 409)));
+
+    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0)).resolves.toEqual({
+      kind: "refused",
+      reason: "needs your own judge credential",
+      judgeReplaceable: true,
     });
   });
 });

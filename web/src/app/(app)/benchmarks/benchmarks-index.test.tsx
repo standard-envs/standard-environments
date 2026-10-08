@@ -741,8 +741,8 @@ describe("BenchmarksPage", () => {
       expect(await screen.findByRole("status")).toHaveTextContent("Launched 2 tasks for this round.");
     });
 
-    it("re-plans under a chosen judge and regrades with the same judge", async () => {
-      const user = userEvent.setup();
+    /** The launcher's judge picker offering one codex judge on the caller's key. */
+    const stubJudgePicker = () => {
       const judgeSources: readonly JudgeSourceCatalog[] = [{
         id: "codex",
         state: "live",
@@ -769,6 +769,48 @@ describe("BenchmarksPage", () => {
       vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue(judgeSources);
       vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([credential]);
       vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    };
+
+    it("offers another judge when only the round's judge route refuses", async () => {
+      // Browser check 2026-10-08: the plan was refused before a judge could be picked.
+      const user = userEvent.setup();
+      stubJudgePicker();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+        async (_dataset, _digest, _offset, judge) => judge
+          ? { kind: "ready", missingTaskCount: 2, requests: [{ idempotency_key: "with-judge" }], regrades: [] }
+          : {
+              kind: "refused",
+              reason: "completing this round needs your own anthropic subscription credential for the judge; add one in Settings",
+              judgeReplaceable: true,
+            },
+      );
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+      const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+      expect(
+        within(confirm).getByText(/for the judge; add one in Settings, or choose another judge\.$/),
+      ).toHaveAttribute("role", "alert");
+      expect(within(confirm).getByRole("radio", { name: "Choose another judge" })).toBeChecked();
+      expect(within(confirm).getByRole("button", { name: "Launch 2 tasks" })).toBeDisabled();
+      await user.selectOptions(await screen.findByRole("combobox", { name: "judge" }), "codex");
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: /^judge model/ }),
+        "gpt-5.6-sol",
+      );
+      const launch = screen.getByRole("button", { name: "Launch 2 tasks" });
+      await waitFor(() => expect(launch).toBeEnabled());
+      await user.click(launch);
+
+      expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
+    });
+
+    it("re-plans under a chosen judge and regrades with the same judge", async () => {
+      const user = userEvent.setup();
+      stubJudgePicker();
       const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
         async (_dataset, _digest, _offset, judge) => ({
           kind: "ready",
@@ -818,6 +860,7 @@ describe("BenchmarksPage", () => {
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "refused",
         reason: "completing this round needs your own openai subscription credential for the agent; add one in Settings",
+        judgeReplaceable: false,
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
       await showRound(user);

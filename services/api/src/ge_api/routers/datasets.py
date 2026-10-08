@@ -62,6 +62,7 @@ from ge_api.services.dataset_reads import (
 )
 from ge_api.services.round_completion import (
     JudgeOverride,
+    JudgeRouteRefused,
     RoundCompletionRefused,
     round_completion,
 )
@@ -462,6 +463,12 @@ async def get_round_completion(
                     harness_versions_enabled=services.settings.harness_versions_enabled,
                     judge=override,
                 )
+    except JudgeRouteRefused as exc:
+        # The page offers another judge for this one; any other refusal stays a string.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"reason": str(exc), "judge_replaceable": True},
+        ) from exc
     except RoundCompletionRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)

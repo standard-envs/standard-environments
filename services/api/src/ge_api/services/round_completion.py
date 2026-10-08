@@ -67,6 +67,10 @@ class RoundCompletionRefused(Exception):
     """A round this caller cannot complete exactly; the message says why."""
 
 
+class JudgeRouteRefused(RoundCompletionRefused):
+    """Only the round's judge route stops this caller; another judge would not."""
+
+
 @dataclass(frozen=True, slots=True)
 class JudgeOverride:
     """A judge chosen to finish a round: its reviewed selectors and credential.
@@ -501,9 +505,10 @@ async def _own_credential(
     """The caller's usable credential with the source's provider and kind."""
     if source_id is None:
         return None
+    refused = JudgeRouteRefused if role == "judge" else RoundCompletionRefused
     source = await session.get(UserCredential, source_id)
     if source is None:
-        raise RoundCompletionRefused(f"the round's {role} credential route is unknown")
+        raise refused(f"the round's {role} credential route is unknown")
     now = datetime.now(UTC)
     own = await session.scalar(
         sa.select(UserCredential.credential_id)
@@ -525,7 +530,7 @@ async def _own_credential(
         .limit(1)
     )
     if own is None:
-        raise RoundCompletionRefused(
+        raise refused(
             f"completing this round needs your own {source.provider.value}"
             f" {_KIND_LABELS.get(source.kind, source.kind.value)} credential"
             f" for the {role}; add one in Settings"
