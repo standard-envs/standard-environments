@@ -1,5 +1,8 @@
 """Every harness GE offers has host coverage for on-demand tasks behind an allowlist."""
 
+import json
+from pathlib import Path
+
 import pytest
 from harbor.agents.factory import AgentFactory
 from harbor.agents.installed.base import BaseInstalledAgent
@@ -45,3 +48,19 @@ def test_installed_agents_are_all_covered():
     ]
     assert installed
     assert all(harness_hosts(name) is not None for name in installed)
+
+
+SNAPSHOT = Path(__file__).parent / "fixtures" / "harness_hosts.json"
+
+
+def test_derived_hosts_match_the_reviewed_snapshot():
+    """A Harbor bump that widens any harness's egress shows up as a snapshot diff."""
+    derived = {
+        name: {"setup": list(hosts.setup), "inference": list(hosts.inference)}
+        for name in OFFERED
+        if (hosts := harness_hosts(name)) is not None
+    }
+    expected = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.exists() else None
+    assert derived == expected, (
+        f"derived hosts changed; review the diff, then rewrite {SNAPSHOT.name}"
+    )

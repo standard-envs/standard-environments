@@ -79,11 +79,19 @@ def _source_hosts(source: str) -> list[str]:
 
 def provider_hosts(providers: frozenset[str]) -> list[str]:
     """Harbor's own endpoint host for each provider it knows one for."""
-    from harbor.agents.model_connection import _PROVIDER_ALIASES, PROVIDERS
+    from harbor.agents.model_connection import (
+        PROVIDERS,
+        ModelConnectionSpec,
+        resolve_model_connection,
+    )
 
     hosts: list[str] = []
     for provider in sorted(providers):
-        spec = PROVIDERS.get(_PROVIDER_ALIASES.get(provider, provider))
+        # Harbor's public resolver applies its own aliases (gemini -> google).
+        canonical = resolve_model_connection(
+            None, ModelConnectionSpec(default_provider=provider), lambda *_: None
+        ).provider
+        spec = PROVIDERS.get(canonical or provider)
         host = urlparse(spec.base_url).hostname if spec and spec.base_url else None
         if host:
             hosts.append(host)
