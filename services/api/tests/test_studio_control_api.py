@@ -1285,6 +1285,81 @@ async def test_unload_clears_the_job_registry_entry(
     assert progress.json()["state"] != "loaded"
 
 
+async def test_unload_keeps_another_aliases_queued_load(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, status_after_load),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    job = api_app.state.studio_loads[endpoint_uuid]
+    await job.task
+    assert job.state == "loaded"
+    # A load still waiting for running trials (PR 766, Codex): unload must cancel
+    # it, or it sends /v1/load once they drain and the model is resident again.
+    waiting = asyncio.create_task(asyncio.sleep(3600))
+    job.task = waiting
+    # Gitar (PR 766): the tracked load is another alias's, queued behind trials.
+    job.gateway_alias = "sh-another-alias"
+
+    fake.routes[("POST", "/v1/unload")] = (
+        200,
+        {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
+    )
+    fake.routes[("GET", "/v1/status")] = (200, UNSLOTH_STUDIO_STATUS_IDLE)
+    fake.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {"phase": None, "bytes_loaded": 0, "bytes_total": 0, "fraction": 0.0},
+    )
+    unloaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/unload", headers=headers
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    assert api_app.state.studio_loads[endpoint_uuid] is job
+    await asyncio.sleep(0)
+    assert not waiting.cancelled()
+    waiting.cancel()
+
+
 async def test_unload_translates_a_studio_error_to_502(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

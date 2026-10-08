@@ -607,9 +607,11 @@ async def unload(
     model = _model_row(endpoint, gateway_alias)
     target = await _target(session, store, settings, resolver, endpoint)
     await unload_model(_load_transport(transport), target, model.model_id)
-    # Studio accepted the unload; forget the job regardless of whether the
-    # post-unload refresh below succeeds, cancelling a load still waiting to send.
-    evict_job(jobs, endpoint.endpoint_id)
+    # Studio accepted the unload; forget this alias's job, cancelling a load still
+    # waiting to send. Another alias's queued load is not this unload's to cancel.
+    tracked = jobs.get(endpoint.endpoint_id)
+    if tracked is None or tracked.gateway_alias == gateway_alias:
+        evict_job(jobs, endpoint.endpoint_id)
     refreshed, _ = await refresh_endpoint(
         session,
         store,
