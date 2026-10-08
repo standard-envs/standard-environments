@@ -120,7 +120,9 @@ export async function forwardAuthenticatedRequest(
   if (!accessToken) {
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
-  return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher);
+  return withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
+    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher,
+  ));
 }
 
 /**
@@ -135,9 +137,36 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** `POST /bundles` uploads one key may have in flight here; more get a 429 to retry. */
-const MAX_UPLOADS_PER_KEY = 2;
+/** `POST /bundles` uploads one identity may have in flight here; more get a 429 to retry. */
+const MAX_UPLOADS_PER_IDENTITY = 2;
+/** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
+const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
+let uploadsTotal = 0;
+
+/** Runs *forward* holding an upload slot when the request is a bundle upload, else directly. */
+async function withUploadSlot(
+  request: Request, path: string[], identity: string, forward: () => Promise<Response>,
+): Promise<Response> {
+  // Only bundle ingest holds one of the API's few upload readers; other mutations pass.
+  if (!(request.method === "POST" && path.length === 1 && path[0] === "bundles")) return forward();
+  const active = uploadsInFlight.get(identity) ?? 0;
+  if (active >= MAX_UPLOADS_PER_IDENTITY || uploadsTotal >= MAX_UPLOADS_TOTAL) {
+    return Response.json({ detail: "Too many uploads in flight; retry shortly" }, {
+      status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "30" },
+    });
+  }
+  uploadsInFlight.set(identity, active + 1);
+  uploadsTotal += 1;
+  try {
+    return await forward();
+  } finally {
+    uploadsTotal -= 1;
+    const left = (uploadsInFlight.get(identity) ?? 1) - 1;
+    if (left > 0) uploadsInFlight.set(identity, left);
+    else uploadsInFlight.delete(identity);
+  }
+}
 
 /** API-key bridge (TM-01): forwards the CLI's own key unchanged; the API verifies it. */
 export async function forwardApiKeyRequest(
@@ -146,26 +175,9 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  // Only bundle ingest holds one of the API's few upload readers; other mutations pass.
-  const uploading = request.method === "POST" && path.length === 1 && path[0] === "bundles";
-  const active = uploadsInFlight.get(apiKey) ?? 0;
-  if (uploading && active >= MAX_UPLOADS_PER_KEY) {
-    return Response.json({ detail: "Too many uploads in flight for this key" }, {
-      status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "30" },
-    });
-  }
-  if (uploading) uploadsInFlight.set(apiKey, active + 1);
-  try {
-    return await forwardIdentifiedRequest(
-      request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false,
-    );
-  } finally {
-    if (uploading) {
-      const left = (uploadsInFlight.get(apiKey) ?? 1) - 1;
-      if (left > 0) uploadsInFlight.set(apiKey, left);
-      else uploadsInFlight.delete(apiKey);
-    }
-  }
+  return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
+    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false,
+  ));
 }
 
 /**
@@ -183,5 +195,7 @@ export async function forwardDevHeaderRequest(
       status: 400, headers: { "Cache-Control": "no-store" },
     });
   }
-  return forwardIdentifiedRequest(request, path, configuration, ["X-Dev-User", devUserId], fetcher);
+  return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
+    request, path, configuration, ["X-Dev-User", devUserId], fetcher,
+  ));
 }

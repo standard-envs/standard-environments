@@ -265,6 +265,28 @@ describe("API-key bridge (TM-01)", () => {
     expect((await after).status).toBe(201);
   });
 
+  it("caps uploads for every sign-in lane, per identity and across all of them", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response("{}", { status: 201 });
+    });
+    const sessionUpload = (token: string) => forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/bundles", {
+        method: "POST", headers: { origin: "https://ge.test" }, body: "x",
+      }),
+      ["bundles"], configuration, token, fetcher,
+    );
+    const pending = [sessionUpload("session-a"), sessionUpload("session-a")];
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+    expect((await sessionUpload("session-a")).status).toBe(429);
+    for (const token of ["session-b", "session-b", "session-c", "session-c"]) pending.push(sessionUpload(token));
+    await vi.waitFor(() => expect(holds).toHaveLength(6));
+    expect((await sessionUpload("session-d")).status).toBe(429);
+    holds.forEach((release) => release());
+    await Promise.all(pending);
+  });
+
   it("leaves other API-key mutations alone while uploads are in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
