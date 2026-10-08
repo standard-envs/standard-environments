@@ -55,7 +55,8 @@ tokens. This does not isolate the signer from root or Cloud SQL proxy compromise
 6. Put the reviewed seed checkout at `/srv/ge-runner-seed` and run
    `sudo RELEASE=/srv/ge-runner-seed bash infra/runner-builder/provision.sh` there.
    The provisioner installs the frozen Python environment and pinned registry
-   clients, using the reviewed checkout's `.python-version`, then switches the
+   clients, using the reviewed checkout's `.python-version`, and compiles their
+   bytecode, since the signer cannot write it into the release; then it switches the
    release link and restarts the signer. Systemd waits
    for its Temporal worker to start, with a 120-second deadline. Startup failure
    restores the prior release link and service unit, then attempts to restart it.
