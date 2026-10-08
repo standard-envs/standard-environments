@@ -1183,6 +1183,16 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
     assert "runs in CI" not in output
 
 
+def test_pre_push_vendored_code_review_tool_gets_lint_not_the_full_gate(
+    tmp_path: Path,
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path, ".code-review/src/review_core/cli.py", capture_all=True
+    )
+    assert calls == ["make <contracts> <lint>"]
+    assert "running the full gate" not in output
+
+
 def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
     calls, _output = _hook_make_calls_for_change(
         tmp_path,
