@@ -630,3 +630,68 @@ def test_dotenv_templates_still_ship(tmp_path, name):
     task = make_task(tmp_path / "t")
     (task / "environment" / name).write_text("DATABASE_PASSWORD=\n")
     assert _push.unsafe_reasons(task) == []
+
+
+def _tar_bytes(members: dict[str, bytes], mode: str = "w:gz") -> bytes:
+    """A tar archive holding *members*."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode=mode) as archive:
+        for name, body in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    """A deflated zip archive holding *members*."""
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in members.items():
+            archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+TOKEN = b"\nsk-ant-" + b"x1" * 12 + b"\n"
+
+
+def test_nested_archives_are_opened_at_every_level(tmp_path):
+    """A credential inside a tar inside a tar, or inside a zip, is refused."""
+    task = make_task(tmp_path / "t")
+    inner = _tar_bytes({"repo/.env": b"A=1\n", "repo/notes.txt": TOKEN})
+    (task / "environment" / "outer.tar").write_bytes(
+        _tar_bytes({"inner.tar.gz": inner}, mode="w")
+    )
+    (task / "environment" / "source.zip").write_bytes(
+        _zip_bytes({"repo/.env": b"A=1\n", "repo/key.txt": TOKEN})
+    )
+    assert _push.unsafe_reasons(task) == [
+        "environment/outer.tar!inner.tar.gz!repo/.env: credential file name",
+        "environment/outer.tar!inner.tar.gz!repo/notes.txt: looks like a credential",
+        "environment/source.zip!repo/.env: credential file name",
+        "environment/source.zip!repo/key.txt: looks like a credential",
+    ]
+
+
+def test_archives_nested_past_the_depth_limit_are_refused(tmp_path):
+    """An archive too deep to inspect is refused rather than shipped unread."""
+    task = make_task(tmp_path / "t")
+    body = _tar_bytes({"leaf.txt": b"ok"})
+    for level in range(4):
+        body = _tar_bytes({f"level{level}.tar.gz": body})
+    (task / "environment" / "deep.tar.gz").write_bytes(body)
+    reasons = _push.unsafe_reasons(task)
+    assert len(reasons) == 1 and "nested too deep" in reasons[0]
+
+
+def test_the_deployments_own_key_prefix_is_refused(tmp_path):
+    """A key under a custom prefix is caught when the scan is told the prefix."""
+    task = make_task(tmp_path / "t")
+    key = "acme-sk-0123456789ab." + "s" * 32
+    (task / "environment" / "notes.txt").write_text(f"\n{key}\n")
+    assert _push.unsafe_reasons(task, key_prefix="acme-sk-") == [
+        "environment/notes.txt: looks like a credential"
+    ]
+    assert _push.key_prefix(key) == "acme-sk-"

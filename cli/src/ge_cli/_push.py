@@ -13,6 +13,7 @@ import json
 import os
 import re
 import tarfile
+import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +53,6 @@ def _secret_name(path: str) -> bool:
 _EXTRA_SHAPES = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
     re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
-    re.compile(r"\bge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 #: Package-manager configs: committed for settings, refused only when they carry auth.
@@ -64,12 +64,34 @@ _CONFIG_AUTH = re.compile(
 )
 
 
-def _leaks(name: str, data: bytes) -> bool:
+#: The platform's own key prefix when no stored key says otherwise.
+DEFAULT_KEY_PREFIX = "ge-sk-"
+#: Archive formats opened and scanned member by member, to `_MAX_DEPTH` levels.
+_ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
+_MAX_DEPTH = 3
+_MAX_INSPECT_BYTES = 512 * 1024 * 1024
+
+
+def key_prefix(key: str) -> str:
+    """The prefix a platform key was issued under: `<prefix><12 hex>.<secret>`."""
+    match = re.match(r"(.+?)[0-9a-f]{12}\.", key)
+    return match.group(1) if match else DEFAULT_KEY_PREFIX
+
+
+def _platform_key(prefix: str) -> re.Pattern[str]:
+    """This deployment's own API key shape, under its configured prefix."""
+    return re.compile(
+        rf"(?<![A-Za-z0-9_-]){re.escape(prefix)}[0-9a-f]{{12}}\.[A-Za-z0-9_-]{{20,}}"
+    )
+
+
+def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
         any(pattern.search(text) for _, pattern in SHAPES)
         or any(pattern.search(text) for pattern in _EXTRA_SHAPES)
+        or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
     )
 
@@ -79,11 +101,11 @@ _SCAN_BYTES = 4 * 1024 * 1024
 _OVERLAP = 64 * 1024
 
 
-def _stream_leaks(name: str, handle: Any) -> bool:
+def _stream_leaks(name: str, handle: Any, platform: re.Pattern[str]) -> bool:
     """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
     tail = b""
     while chunk := handle.read(_SCAN_BYTES):
-        if _leaks(name, tail + chunk):
+        if _leaks(name, tail + chunk, platform):
             return True
         tail = (tail + chunk)[-_OVERLAP:]
     return False
@@ -164,23 +186,51 @@ def task_dirs(paths: list[Path]) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
-def _archive_reasons(handle: Any, rel: str) -> list[str]:
-    """Credential files in a tar archive read from *handle*: by name, then content."""
+def _scan_file(
+    handle: Any, where: str, size: int, depth: int, platform: re.Pattern[str]
+) -> list[str]:
+    """One file at *where*: its name, its whole content, its members if an archive."""
+    if _secret_name(where.rpartition("!")[2]):
+        return [f"{where}: credential file name"]
+    reasons = []
+    if _stream_leaks(where, handle, platform):
+        reasons.append(f"{where}: looks like a credential")
+    if where.endswith(_ARCHIVE_SUFFIXES):
+        if size > _MAX_INSPECT_BYTES:
+            return [*reasons, f"{where}: archive too large to inspect"]
+        handle.seek(0)
+        reasons += _scan_archive(io.BytesIO(handle.read()), where, depth + 1, platform)
+    return reasons
+
+
+def _scan_archive(
+    handle: Any, rel: str, depth: int, platform: re.Pattern[str]
+) -> list[str]:
+    """Every member of the tar or zip at *rel*; one we cannot read through is refused,
+    keeping what it already showed."""
+    if depth > _MAX_DEPTH:
+        return [f"{rel}: archive nested too deep to inspect"]
     reasons: list[str] = []
     try:
-        with tarfile.open(fileobj=handle) as archive:
-            for member in archive:
-                if not member.isfile():
-                    continue
-                where = f"{rel}!{member.name}"
-                if _secret_name(member.name):
-                    reasons.append(f"{where}: credential file name")
-                    continue
-                inner = archive.extractfile(member)
-                if inner and _stream_leaks(member.name, inner):
-                    reasons.append(f"{where}: looks like a credential")
-    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
-        # An archive we cannot read through is refused, keeping what it already showed.
+        if rel.endswith(".zip"):
+            with zipfile.ZipFile(handle) as archive:
+                for info in archive.infolist():
+                    if not info.is_dir():
+                        with archive.open(info) as inner:
+                            where = f"{rel}!{info.filename}"
+                            reasons += _scan_file(
+                                inner, where, info.file_size, depth, platform
+                            )
+        else:
+            with tarfile.open(fileobj=handle) as archive:
+                for member in archive:
+                    entry = archive.extractfile(member) if member.isfile() else None
+                    if entry is not None:
+                        where = f"{rel}!{member.name}"
+                        reasons += _scan_file(
+                            entry, where, member.size, depth, platform
+                        )
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, zlib.error) as exc:
         reasons.append(f"{rel}: unreadable archive ({exc})")
     return reasons
 
@@ -201,7 +251,9 @@ def check_url(url: str) -> None:
         raise PushRefused(f"{url}: use an https:// URL (plain http only for localhost)")
 
 
-def unsafe_reasons(task_dir: Path, bundle: bytes | None = None) -> list[str]:
+def unsafe_reasons(
+    task_dir: Path, bundle: bytes | None = None, key_prefix: str = DEFAULT_KEY_PREFIX
+) -> list[str]:
     """Symlinks in *task_dir*, then credentials in *bundle* (its packed bytes by
     default): the scan reads exactly what uploads."""
     reasons: list[str] = []
@@ -212,24 +264,13 @@ def unsafe_reasons(task_dir: Path, bundle: bytes | None = None) -> list[str]:
                 reasons.append(f"{path.relative_to(task_dir).as_posix()}: symlink")
     if reasons:
         return reasons
-    with tarfile.open(
-        fileobj=io.BytesIO(pack(task_dir) if bundle is None else bundle)
-    ) as archive:
+    platform = _platform_key(key_prefix)
+    data = pack(task_dir) if bundle is None else bundle
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
-            if not member.isfile():
-                continue
-            rel = member.name
-            if _secret_name(rel):
-                reasons.append(f"{rel}: credential file name")
-                continue
-            handle = archive.extractfile(member)
-            if handle is None:
-                continue
-            if _stream_leaks(rel, handle):
-                reasons.append(f"{rel}: looks like a credential")
-            if rel.endswith((".tar", ".tar.gz", ".tgz")):
-                handle.seek(0)
-                reasons += _archive_reasons(handle, rel)
+            handle = archive.extractfile(member) if member.isfile() else None
+            if handle is not None:
+                reasons += _scan_file(handle, member.name, member.size, 0, platform)
     return reasons
 
 

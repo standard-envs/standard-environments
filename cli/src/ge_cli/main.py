@@ -629,7 +629,7 @@ def _push_one(
     """Check, upload and optionally trust one task, printing its link and state."""
     typer.echo(f"{task_dir}")
     bundle = _push.pack(task_dir)
-    reasons = _push.unsafe_reasons(task_dir, bundle)
+    reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key))
     allowed = [r for r in reasons if _push.allowed(r, allow)]
     if refused := [r for r in reasons if r not in allowed]:
         raise _push.PushRefused("; ".join(refused[:10]))
