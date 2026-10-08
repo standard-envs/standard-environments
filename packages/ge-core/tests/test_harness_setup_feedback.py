@@ -47,20 +47,59 @@ def test_source_builder_allows_installer_hosts_only_during_setup(
     )
 
 
-@pytest.mark.parametrize("harness", ["antigravity-cli", "aider"])
-def test_source_builder_refuses_missing_installer_metadata_before_build_state(
-    tmp_path, harness
+@pytest.mark.parametrize(
+    ("harness", "setup_host", "model_host"),
+    [
+        (
+            "antigravity-cli",
+            "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+            "cloudcode-pa.googleapis.com",
+        ),
+        ("aider", "pypi.org", "api.anthropic.com"),
+        ("opencode", "registry.npmjs.org", "api.openai.com"),
+    ],
+)
+def test_source_builder_admits_harnesses_without_a_release_row(
+    tmp_path, harness, setup_host, model_host
 ):
-    """A known harness without a reviewed download policy cannot start a build."""
+    """Any offered harness builds on demand from derived hosts, not reviewed rows."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
     spec = JobSpec(
         job_id=uuid4(),
         harbor_job_config={"agents": [{"name": harness}]},
         environment_kwargs={"source_build_images": {}},
     )
-    with pytest.raises(UnsafeModelRoute, match="setup host metadata"):
+    rendered = runner._render_config(spec)
+    assert setup_host in rendered["environment"]["extra_allowed_hosts"]
+    assert model_host in rendered["agents"][0]["extra_allowed_hosts"]
+
+
+def test_source_builder_refuses_a_harness_ge_does_not_offer(tmp_path):
+    """An agent with no provider-support row has no derivable hosts and cannot build."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "not-an-offered-harness"}]},
+        environment_kwargs={"source_build_images": {}},
+    )
+    with pytest.raises(UnsafeModelRoute, match="no host coverage"):
         runner._render_config(spec)
     assert not (tmp_path / ".image-builds").exists()
+
+
+def test_the_gateway_host_reaches_the_agent_phase(tmp_path):
+    """A gateway-routed run reaches the platform gateway from an allowlisted task."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "opencode"}]},
+        environment_kwargs={"source_build_images": {}},
+        gateway_runtime=GatewayRuntime(key="k", base_url="https://gw.example.net/v1"),
+    )
+    rendered = runner._render_config(spec)
+    assert "gw.example.net" in rendered["agents"][0]["extra_allowed_hosts"]
 
 
 @pytest.mark.parametrize(

@@ -246,6 +246,20 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 },
             ),
             digests_kwarg="version_digests",
+            # Its installer reads a manifest from this updater, then the release bucket.
+            setup_hosts=(
+                "antigravity.google",
+                "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+                "storage.googleapis.com",
+            ),
+            # Sign-in fetches the account picture before any model call (2026-10-08).
+            inference_hosts=(
+                "cloudcode-pa.googleapis.com",
+                "daily-cloudcode-pa.googleapis.com",
+                "oauth2.googleapis.com",
+                "accounts.google.com",
+                "lh3.googleusercontent.com",
+            ),
         ),
         HarnessRelease(
             harness="gemini-cli",

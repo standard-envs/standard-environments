@@ -47,6 +47,7 @@ from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import yaml
@@ -67,6 +68,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.harness_hosts import harness_hosts
 from ge_core.harbor.harness_releases import (
     admits_release_digests,
     harness_release,
@@ -611,21 +613,27 @@ class LocalHarborRunner:
         )
         if source_image_builds:
             setup_hosts = list(environment.get("extra_allowed_hosts") or [])
+            # Harbor applies these to allowlist and no-network tasks, not public ones.
+            gateway = (
+                urlparse(spec.gateway_runtime.base_url).hostname
+                if spec.gateway_runtime is not None
+                else None
+            )
             for agent in agents:
                 if agent["name"] in {"oracle", "nop"}:
                     continue
-                release = harness_release(agent["name"])
-                if release is None or not release.setup_hosts:
+                hosts = harness_hosts(agent["name"])
+                if hosts is None:
                     raise UnsafeModelRoute(
-                        "Source builds require reviewed setup host metadata for "
-                        f"{agent['name']}"
+                        f"Source builds have no host coverage for {agent['name']}"
                     )
-                setup_hosts.extend(release.setup_hosts)
+                setup_hosts.extend(hosts.setup)
                 agent["extra_allowed_hosts"] = list(
                     dict.fromkeys(
                         [
                             *(agent.get("extra_allowed_hosts") or []),
-                            *release.inference_hosts,
+                            *hosts.inference,
+                            *([gateway] if gateway else []),
                         ]
                     )
                 )
