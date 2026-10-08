@@ -23,7 +23,7 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_api.services.harness_releases import is_cataloged, newest_release
-from ge_api.services.user_cli_models import read_listing, request_listing
+from ge_api.services.user_cli_models import last_attempt, read_listing, request_listing
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.cli_listing import listing_row, model_from_json
@@ -211,8 +211,9 @@ async def user_listed_catalog(
             else CatalogUnavailableReason(entry["reason"])
         )
     listed_at = datetime.fromisoformat(entry["listed_at"])
-    if not queued and listed_at + RELIST_AFTER < await database_now(session):
-        # Only age asks: the sweep lists its baked CLI whatever release a card picked.
+    newest = max(last_attempt(listed) for listed in entries.values())
+    if not queued and newest + RELIST_AFTER < await database_now(session):
+        # The sign-in's newest attempt decides: the sweep lists its baked CLI only.
         await _request_listing_now(
             session,
             user_id=credential.user_id,

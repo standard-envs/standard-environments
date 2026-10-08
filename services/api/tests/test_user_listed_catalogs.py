@@ -330,6 +330,56 @@ async def test_a_new_release_relists_an_aged_older_list(
     assert [r["version"] for r in requested] == ["0.161.0"]
 
 
+async def test_an_aged_pick_with_a_newer_list_asks_nothing(
+    session, secret_store, users
+) -> None:
+    """Review (2026-10-07): the relist lands under the baked release, so a past pick's
+    own aged list is fresh enough once any newer list for the sign-in exists."""
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=15)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.161.0", slugs=["gpt-6.1-sol"]
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    assert catalog.listed_release == "0.159.3"
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def test_a_failed_relist_waits_out_the_age_again(
+    session, secret_store, users
+) -> None:
+    """Review (2026-10-07): a failed relist keeps the last good list; its attempt time,
+    not the old list's, decides when to ask again."""
+    credential = await _codex_key(session, secret_store, users)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+    await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.159.3",
+        models=[],
+        reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
+        reported_version=None,
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
 async def test_no_version_reads_the_newest_live_release(
     session, secret_store, users
 ) -> None:
