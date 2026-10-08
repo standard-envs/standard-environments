@@ -101,6 +101,7 @@ place "${rendered}" /etc/temporal/config/production.yaml 0644
 printf 'INSTANCE_CONNECTION_NAME=%s\n' "${INSTANCE_CONNECTION_NAME}" >"${rendered}"
 place "${rendered}" /etc/temporal/instance.env 0644
 rm -f "${rendered}"
+place "${here}/dynamicconfig.yaml" /etc/temporal/config/dynamicconfig.yaml 0644
 place "${here}/ui.yaml" /etc/temporal-ui/config/production.yaml 0644
 for unit in cloud-sql-proxy temporal-server temporal-ui; do
   place "${here}/${unit}.service" "/etc/systemd/system/${unit}.service" 0644

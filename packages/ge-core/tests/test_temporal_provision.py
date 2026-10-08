@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 PROVISION = Path(__file__).resolve().parents[3] / "infra" / "temporal" / "provision.sh"
 
@@ -82,3 +83,26 @@ def test_temporal_requires_the_metadata_firewall_before_starting(name: str) -> N
     assert script.index("systemctl restart tailnet-firewall") < script.index(
         "systemctl enable --now cloud-sql-proxy"
     )
+
+
+def test_temporal_holds_little_in_memory() -> None:
+    """2026-10-07: 1.31.2's default caches (128,000 workflows for an hour, 512 KB of
+    events per shard) and an unbounded Go heap filled the 2 GB VM until it starved."""
+    config = yaml.safe_load((PROVISION.parent / "config.yaml").read_text())
+    client = config["dynamicConfigClient"]
+    assert client["filepath"] == "/etc/temporal/config/dynamicconfig.yaml"
+    script = PROVISION.read_text()
+    assert (
+        'place "${here}/dynamicconfig.yaml" /etc/temporal/config/dynamicconfig.yaml'
+        in script
+    )
+
+    limits = yaml.safe_load((PROVISION.parent / "dynamicconfig.yaml").read_text())
+    value = {key: rows[0]["value"] for key, rows in limits.items()}
+    assert value["history.hostLevelCacheMaxSize"] <= 1024
+    assert value["history.cacheTTL"] == "5m"
+    assert value["history.cacheBackgroundEvict"]["Enabled"] is True
+    assert value["history.enableHostLevelEventsCache"] is True
+    assert value["history.eventsHostLevelCacheMaxSizeBytes"] <= 32 * 1024 * 1024
+    assert value["history.eventsCacheTTL"] == "5m"
+    assert _service("temporal-server")["Environment"] == "GOMEMLIMIT=1200MiB"
