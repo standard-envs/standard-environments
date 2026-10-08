@@ -188,3 +188,18 @@ async def test_an_upload_past_the_entry_cap_is_refused_as_it_streams(tmp_path) -
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
         )
+
+
+async def test_repeated_member_names_count_toward_the_entry_cap(tmp_path) -> None:
+    """Review (Codex, PR 783): one path repeated thirty times is thirty members to
+    store, so it is refused at the cap rather than overwriting one slot each time."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml written thirty times over."""
+        for _ in range(30):
+            _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="10 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )

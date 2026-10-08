@@ -10,6 +10,7 @@ import { RoundAnalysisView } from "./round-analysis-view";
 
 const ANALYSIS_ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
 
+/** A manifest file entry at *path*. */
 function file(path: string) {
   return { path, directory: false, sizeBytes: 10, digest: `sha256:${"a".repeat(64)}`, mode: "0644" };
 }
@@ -49,6 +50,7 @@ const CONTENT: Record<string, string> = {
   "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.\n\n![tracker](https://example.invalid/pixel.png)",
 };
 
+/** Render the page over the fixture report, with the analysis client mocked. */
 function renderView() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (

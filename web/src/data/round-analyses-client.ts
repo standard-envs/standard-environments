@@ -55,6 +55,7 @@ const roundAnalysisDetailWireSchema = roundAnalysisWireSchema.extend({
   files: z.array(manifestEntryWireSchema),
 });
 
+/** One analysis's wire form, mapped to the client's names. */
 function roundAnalysisFromWire(wire: z.infer<typeof roundAnalysisWireSchema>): RoundAnalysis {
   return {
     analysisId: wire.analysis_id,

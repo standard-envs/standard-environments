@@ -24154,7 +24154,7 @@
     },
     "/rounds/{round_id}/analyses": {
       "get": {
-        "description": "Every signed-in member reads every analysis, as they read the leaderboard.",
+        "description": "The newest *limit* analyses; every signed-in member reads every analysis, as\nthey read the leaderboard.",
         "operationId": "listAnalyses",
         "parameters": [
           {
@@ -24165,6 +24165,18 @@
               "format": "uuid",
               "title": "Round Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],

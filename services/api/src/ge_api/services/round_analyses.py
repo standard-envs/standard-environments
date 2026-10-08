@@ -8,8 +8,9 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CompletedRound, RoundAnalysis
-from ge_api.services.bundle_stream import store_streamed_bundle
+from ge_api.db.tables import CompletedRound, RoundAnalysis, User
+from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.task_tree import (
     TaskFile,
     TaskTreeEntry,
@@ -61,6 +62,11 @@ async def store_round_analysis(
         max_entries=MAX_ANALYSIS_ENTRIES,
         entry_file=ENTRY_FILE,
     )
+    too_large = next(
+        (e.path for e in streamed.entries if (e.size or 0) > MAX_FILE_BYTES), None
+    )
+    if too_large is not None:
+        raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
     round_row = await session.get(CompletedRound, round_id)
     if round_row is None:
         raise AnalysisRefused(f"round {round_id} is gone")
@@ -85,16 +91,17 @@ async def store_round_analysis(
 
 
 async def list_round_analyses(
-    session: AsyncSession, round_id: UUID
-) -> list[RoundAnalysis]:
-    """Every analysis of the round, newest first."""
-    return list(
-        await session.scalars(
-            sa.select(RoundAnalysis)
-            .where(RoundAnalysis.round_id == round_id)
-            .order_by(RoundAnalysis.created_at.desc(), RoundAnalysis.analysis_id.desc())
-        )
+    session: AsyncSession, round_id: UUID, *, limit: int
+) -> list[tuple[RoundAnalysis, str | None]]:
+    """The round's newest *limit* analyses, each with its publisher's display name."""
+    rows = await session.execute(
+        sa.select(RoundAnalysis, User.display_name)
+        .outerjoin(User, User.user_id == RoundAnalysis.submitted_by)
+        .where(RoundAnalysis.round_id == round_id)
+        .order_by(RoundAnalysis.created_at.desc(), RoundAnalysis.analysis_id.desc())
+        .limit(limit)
     )
+    return [(row, name) for row, name in rows.all()]
 
 
 async def read_analysis_tree(

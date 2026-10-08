@@ -59,17 +59,19 @@ async def _round(session: DbSession, round_id: UUID) -> CompletedRound:
     return found
 
 
-async def _analysis_read(
-    session: DbSession, row: RoundAnalysis, round_row: CompletedRound
+async def _author(session: DbSession, row: RoundAnalysis) -> str | None:
+    """The publisher's display name, or None when unset or the user is gone."""
+    if row.submitted_by is None:
+        return None
+    return await session.scalar(
+        sa.select(User.display_name).where(User.user_id == row.submitted_by)
+    )
+
+
+def _analysis_read(
+    row: RoundAnalysis, round_row: CompletedRound, name: str | None
 ) -> RoundAnalysisRead:
     """The wire form of one analysis, naming its author by `contributor_label`."""
-    name = (
-        await session.scalar(
-            sa.select(User.display_name).where(User.user_id == row.submitted_by)
-        )
-        if row.submitted_by
-        else None
-    )
     return RoundAnalysisRead(
         analysis_id=row.analysis_id,
         round_id=row.round_id,
@@ -170,7 +172,9 @@ async def publish_round_analysis(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     await session.commit()
-    return await _analysis_read(session, row, await _round(session, round_id))
+    return _analysis_read(
+        row, await _round(session, round_id), await _author(session, row)
+    )
 
 
 @router.get(
@@ -179,13 +183,17 @@ async def publish_round_analysis(
     summary="A completed round's published analyses, newest first",
 )
 async def list_analyses(
-    principal: CurrentUser, session: DbSession, round_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    round_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[RoundAnalysisRead]:
-    """Every signed-in member reads every analysis, as they read the leaderboard."""
+    """The newest *limit* analyses; every signed-in member reads every analysis, as
+    they read the leaderboard."""
     found = await _round(session, round_id)
     return [
-        await _analysis_read(session, row, found)
-        for row in await list_round_analyses(session, round_id)
+        _analysis_read(row, found, name)
+        for row, name in await list_round_analyses(session, round_id, limit=limit)
     ]
 
 
@@ -218,7 +226,7 @@ async def read_round_analysis(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    read = await _analysis_read(session, row, found)
+    read = _analysis_read(row, found, await _author(session, row))
     return RoundAnalysisDetailRead(
         **read.model_dump(),
         dataset_id=found.dataset_id,

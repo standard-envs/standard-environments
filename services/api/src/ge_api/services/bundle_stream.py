@@ -56,6 +56,8 @@ class _Collected:
     """The entries stored so far and the bytes they unpacked to."""
 
     entries: dict[str, LayerEntry] = field(default_factory=dict)
+    #: Every member read, a repeated path included: each one costs a storage write.
+    members: int = 0
     unpacked: int = 0
 
 
@@ -154,8 +156,9 @@ def _consume(
                 path = _member_path(member.name)
                 if path is None:
                     continue
-                if len(collected.entries) >= max_entries:
+                if collected.members >= max_entries:
                     raise UploadRefused(f"bundle has more than {max_entries} entries")
+                collected.members += 1
                 if member.isdir():
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue

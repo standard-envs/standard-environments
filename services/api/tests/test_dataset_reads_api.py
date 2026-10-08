@@ -2024,6 +2024,51 @@ async def test_an_oversized_or_unreadable_upload_records_nothing(
     assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
 
 
+async def test_a_report_file_too_large_to_read_is_refused_at_publish(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): a file past the 2 MiB read cap would publish and then
+    never open, so the upload naming it is refused and nothing is recorded."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    root = tmp_path / "big"
+    (root / "results.csv").parent.mkdir(parents=True)
+    body_rows = _RESULTS_HEADER + ("x" * 200 + "\n") * 12_000
+    (root / "results.csv").write_text(body_rows)
+    from ge_api.services.bundles import archive_dir
+
+    (root / "SUMMARY.md").write_text("# Run analysis: master summary\n")
+    response = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=archive_dir(root),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert "results.csv" in response.json()["detail"]
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_a_round_lists_a_bounded_page_of_analyses(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): the list is a page, newest first, not every row."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    for index in range(3):
+        await client.post(
+            f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+            content=_report(tmp_path / f"r{index}"),
+            headers=headers,
+        )
+
+    page = await client.get(
+        f"/rounds/{stored.round_id}/analyses?limit=2", headers=as_user(READER)
+    )
+
+    assert page.status_code == 200, page.text
+    assert len(page.json()) == 2
+
+
 async def test_a_round_analysis_manifest_is_a_live_store_root(
     client, session, two_publications, tmp_path: Path
 ) -> None:
