@@ -342,15 +342,30 @@ async def conversion_fixture(session, users, bundle_dir, bundle_storage):
     return job, generation, request, result, evidence
 
 
+@pytest.mark.parametrize("legacy_options", [False, True])
 async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio(
-    session, users, bundle_dir, bundle_storage
+    session, users, bundle_dir, bundle_storage, legacy_options
 ):
     """Trusted evidence imports one private authored task with provenance."""
     from ge_api.services.skill2env import complete_generation
 
-    job, _, _, result, _ = await conversion_fixture(
+    job, generation, _, result, _ = await conversion_fixture(
         session, users, bundle_dir, bundle_storage
     )
+    if legacy_options:
+        generation.options = {
+            key: value
+            for key, value in generation.options.items()
+            if key not in {"project", "assignment"}
+        }
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "skill2env": {
+                **job.harbor_job_config["skill2env"],
+                "options": generation.options,
+            },
+        }
+        await session.flush()
     imported = await complete_generation(session, bundle_storage, job, result)
     repeated = await complete_generation(session, bundle_storage, job, result)
     assert imported.candidates[0].task_id == repeated.candidates[0].task_id
@@ -1123,3 +1138,213 @@ async def test_skill2env_owner_responses_have_private_cache_boundary(
             for value in response.headers.get("vary", "").split(",")
         }
         assert "x-dev-user" in vary
+
+
+@pytest.mark.parametrize("revalidated", [False, True])
+async def test_original_project_survives_referenced_sync_after_generation_purge(
+    session, users, bundle_dir, bundle_storage, tmp_path, revalidated
+):
+    """Portfolio provenance keeps the original Git snapshot after phase removal."""
+    import json
+    import subprocess
+    from datetime import UTC, datetime
+
+    from ge_api.services.content_store_sweep import sweep_content_store
+    from ge_api.services.skill2env import complete_generation
+    from ge_api.services.storage_sync import sync_storage
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.plugins.skill2env.project import snapshot_digest
+
+    snapshot = tmp_path / "original-project"
+    snapshot.mkdir()
+    (snapshot / "source.py").write_text("original = True\n")
+    for args in [
+        ("init", "--template="),
+        ("add", "."),
+        (
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "commit",
+            "-m",
+            "Selected",
+        ),
+    ]:
+        subprocess.run(
+            ["git", "-C", str(snapshot), *args], check=True, capture_output=True
+        )
+    commit = subprocess.check_output(
+        ["git", "-C", str(snapshot), "rev-parse", "HEAD"], text=True
+    ).strip()
+    original = await bundle_storage.put_dir_layered(snapshot)
+    job, generation, request, result, evidence = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    from ge_core.plugins.skill2env.contracts import GenerationOptions
+
+    request = request.model_copy(
+        update={
+            "options": GenerationOptions(
+                project={
+                    "repository_url": "https://github.com/example/project",
+                    "commit": commit,
+                },
+                assignment="Review the selected project.",
+            )
+        }
+    )
+    job.harbor_job_config = {"skill2env": request.model_dump(mode="json")}
+    generation.options = request.options.model_dump(mode="json")
+    evidence["project_input"] = {
+        "project": {
+            "repository_url": "https://github.com/example/project",
+            "commit": commit,
+            "comparison_commit": None,
+        },
+        "assignment": "Review the selected project.",
+        "checkout_representation": "git-core-symlinks-false",
+        "snapshot_digest": original.digest,
+    }
+    result.candidates[0].evidence_digest = (
+        await bundle_storage.put_bytes(json.dumps(evidence).encode())
+    ).digest
+    await complete_generation(session, bundle_storage, job, result)
+    origin = await session.scalar(
+        sa.select(Skill2EnvTaskOrigin).where(
+            Skill2EnvTaskOrigin.generation_id == generation.generation_id
+        )
+    )
+    if revalidated:
+        later = {
+            key: value for key, value in evidence.items() if key != "project_input"
+        }
+        origin.evidence_digest = (
+            await bundle_storage.put_bytes(json.dumps(later).encode())
+        ).digest
+    import shutil
+
+    from ge_api.db.tables import JobProviderPhase
+
+    phase = tmp_path / "generation-phase"
+    shutil.copytree(snapshot, phase / "candidates/project-input")
+    phase_tree = await bundle_storage.put_dir_layered(phase)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="generation",
+            provider="skill2env_local",
+            external_job_name=str(job.job_id),
+            output_digest=phase_tree.digest,
+        )
+    )
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    target = LocalFileStorage(tmp_path / "destination-cas")
+    report = await sync_storage(session, bundle_storage, target, referenced_only=True)
+    assert original.digest in report.copied
+    restored = tmp_path / "restored-original"
+    await target.materialise_dir(original.digest, restored)
+    assert snapshot_digest(restored) == original.digest
+    await sweep_content_store(session, bundle_storage, delete=True)
+    assert await bundle_storage.exists(original.digest)
+    after_purge = tmp_path / "after-purge"
+    await bundle_storage.materialise_dir(original.digest, after_purge)
+    assert snapshot_digest(after_purge) == original.digest
+
+
+@pytest.mark.parametrize("world_section", ["project_world", "world_identity"])
+async def test_every_revalidation_receipt_survives_referenced_sync(
+    session, users, bundle_dir, bundle_storage, tmp_path, world_section
+):
+    """Repeated production completions keep intermediate receipts and build journals."""
+    import json
+    from datetime import UTC, datetime
+
+    from ge_api.services.content_store_sweep import live_root_digests
+    from ge_api.services.skill2env import complete_generation
+    from ge_api.services.storage_sync import sync_storage
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    job, generation, request, result, original = await conversion_fixture(
+        session, users, bundle_dir, bundle_storage
+    )
+    imported = await complete_generation(session, bundle_storage, job, result)
+    task = await session.get(Task, imported.candidates[0].task_id)
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    receipts = [origin.evidence_digest]
+    journals = []
+    for attempt in range(2):
+        job_id = uuid4()
+        validation = request.model_copy(
+            update={
+                "job_id": job_id,
+                "revalidate_task_id": task.task_id,
+                "revalidate_task_digest": task.digest,
+                "revalidate_archive_digest": task.archive_digest,
+            }
+        )
+        next_job = JobSubmission(
+            job_id=job_id,
+            submitted_by=task.contributor_id,
+            kind="skill2env_generate",
+            status=RunStatus.SUCCEEDED,
+            harbor_job_config={
+                "skill2env": validation.model_dump(mode="json"),
+                "skill2env_revalidate": {
+                    "task_id": str(task.task_id),
+                    "digest": task.digest,
+                    "archive_digest": task.archive_digest,
+                    "owner_id": task.contributor_id,
+                    "variant": 0,
+                },
+            },
+        )
+        session.add(next_job)
+        await session.flush()
+        next_generation = Skill2EnvGeneration(
+            job_id=job_id,
+            source_id=generation.source_id,
+            owner_id=task.contributor_id,
+            idempotency_key=str(uuid4()),
+            options=validation.options.model_dump(mode="json"),
+        )
+        session.add(next_generation)
+        await session.flush()
+        journal = await bundle_storage.put_bytes(
+            (
+                json.dumps(
+                    {"role": "environment", "status": "built", "attempt": attempt}
+                )
+                + "\n"
+            ).encode()
+        )
+        journals.append(journal.digest)
+        evidence = {
+            **original,
+            "job_id": str(job_id),
+            world_section: {
+                "agent_user": "1000",
+                "build_evidence_digest": journal.digest,
+            },
+        }
+        receipt = await bundle_storage.put_bytes(json.dumps(evidence).encode())
+        candidate = result.candidates[0].model_copy(
+            update={"evidence_digest": receipt.digest}
+        )
+        next_result = result.model_copy(
+            update={"job_id": job_id, "candidates": [candidate]}
+        )
+        await complete_generation(session, bundle_storage, next_job, next_result)
+        assert next_generation.candidates[0]["evidence_digest"] == receipt.digest
+        assert origin.evidence_digest == receipt.digest
+        assert origin.generation_id == generation.generation_id
+        receipts.append(receipt.digest)
+        next_job.purged_at = datetime.now(UTC)
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    assert set(receipts) <= await live_root_digests(session, exclude_purged=True)
+    target = LocalFileStorage(tmp_path / "history-copy")
+    copied = await sync_storage(session, bundle_storage, target, referenced_only=True)
+    assert set(receipts + journals) <= set(copied.copied)
+    assert all([await target.exists(digest) for digest in receipts + journals])

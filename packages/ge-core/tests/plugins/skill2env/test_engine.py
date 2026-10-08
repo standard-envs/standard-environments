@@ -16,6 +16,22 @@ from ge_core.plugins.skill2env._upstream.task_config import (
 from ge_core.plugins.skill2env.contracts import GenerationInput, SkillSource
 
 
+@pytest.fixture(autouse=True)
+def world_identity_adapter(monkeypatch):
+    """Keep adapter-unit tests independent of live image builds."""
+
+    async def observed_user(task, commit, audit, **kwargs):
+        """Return the root defaults of these controlled Dockerfile fixtures."""
+        from harbor.models.task.config import TaskConfig
+
+        return str(
+            TaskConfig.model_validate_toml((task / "task.toml").read_text()).agent.user
+            or "0"
+        )
+
+    monkeypatch.setattr(engine, "verify_project_world", observed_user)
+
+
 def handoff(tmp_path, *, path="task", variants=None):
     """Construct the production inventory and an upstream-authored task config."""
     source = tmp_path / "source"
@@ -1379,3 +1395,65 @@ async def test_variants_share_image_resolution_cache(tmp_path, monkeypatch):
         config = (candidates / f"task{variant}" / "task.toml").read_text()
         assert "sha256:" + "b" * 64 in config
         assert "sha256:" + "c" * 64 not in config
+
+
+@pytest.mark.parametrize("declared", [None, "1000:2000", "missing-user"])
+async def test_no_project_creation_keeps_verified_execution_user(
+    tmp_path, monkeypatch, declared
+):
+    """Native ownership follows the built world, and invalid overrides are not saved."""
+    from harbor.models.task.config import TaskConfig
+
+    request, candidates, root = handoff(tmp_path)
+    write_authoritative_task_toml(
+        root,
+        task_name="sample",
+        bundle=load_skill_bundle(tmp_path / "source"),
+        creator_result=CreatorResult(
+            "created",
+            None,
+            None,
+            "sample",
+            [],
+            [],
+            "no-network",
+            [],
+            agent_user=declared,
+        ),
+    )
+    monkeypatch.setattr(
+        engine.BuildAuditor,
+        "_resolve_bases",
+        lambda self, refs: dict.fromkeys(refs, "sha256:" + "b" * 64),
+    )
+    observed = []
+
+    async def world(task, commit, audit, **kwargs):
+        """Return the ordinary builder's effective user without project Git checks."""
+        assert commit is None and kwargs.get("comparison_commit") is None
+        observed.append(
+            TaskConfig.model_validate_toml((task / "task.toml").read_text()).agent.user
+        )
+        if declared == "missing-user":
+            raise ValueError("image has no requested user")
+        return declared or "1000:2000"
+
+    monkeypatch.setattr(engine, "verify_project_world", world)
+    result = await engine.validate_candidates(
+        request,
+        tmp_path,
+        candidates,
+        LocalFileStorage(tmp_path / "store"),
+        auditor=Auditor(),
+        run_trials=False,
+    )
+    candidate = result.candidates[0]
+    if declared == "missing-user":
+        assert candidate.status != "retained" and candidate.evidence_digest is None
+    else:
+        assert candidate.status == "retained"
+        assert (
+            TaskConfig.model_validate_toml((root / "task.toml").read_text()).agent.user
+            == "1000:2000"
+        )
+    assert observed == [declared]

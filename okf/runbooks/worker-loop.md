@@ -849,3 +849,5 @@ Missing live context fields preserve previously observed values. The 15-minute
 load backstop runs before the loaded-model wait branch, so a hung verification
 cannot keep a reached candidate queued indefinitely. Entry and judge context
 snapshots are both compared with the refreshed facts before admission.
+
+A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.

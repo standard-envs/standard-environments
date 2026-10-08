@@ -49,12 +49,19 @@ from ge_core.plugins.skill2env.contracts import (
     CREATION_SUMMARY,
     MAX_CANDIDATE_BYTES,
     MAX_CANDIDATE_FILES,
+    MAX_SOURCE_BYTES,
+    MAX_SOURCE_FILES,
     MAX_VARIANTS,
     PASSING_VALIDATION_SUMMARY,
     CandidateResult,
     GenerationInput,
     GenerationResult,
     validate_regular_tree,
+)
+from ge_core.plugins.skill2env.project import (
+    snapshot_digest,
+    verify_project_world,
+    verify_task_project,
 )
 from ge_core.plugins.skill2env.sources import safe_path
 from ge_core.ports.storage import ObjectStorage
@@ -107,6 +114,19 @@ def generate_candidates(
     )
     try:
         runner.prepare()
+        project_evidence = None
+        runner.generation_options = request.options
+        if request.options.project is not None:
+            runner.project_snapshot = runner.acquire_project(
+                request.options, work_dir / "project-acquisition"
+            )
+            shutil.copytree(runner.project_snapshot, output / "project-input")
+            project_evidence = {
+                "project": request.options.project.model_dump(mode="json"),
+                "assignment": request.options.assignment,
+                "checkout_representation": "git-core-symlinks-false",
+                "snapshot_digest": snapshot_digest(output / "project-input"),
+            }
         limit = request.options.max_tasks_per_skill or MAX_VARIANTS
         try:
             workflows = list(
@@ -137,6 +157,11 @@ def generate_candidates(
                     attempt.update(status="skipped", reason_code="creator_skipped")
                     return attempt
                 validate_regular_tree(run.task_dir)
+                if request.options.project is not None:
+                    verify_task_project(output / "project-input", run.task_dir)
+                    (run.task_dir / "project-input.json").write_text(
+                        json.dumps(project_evidence, sort_keys=True)
+                    )
                 effective_axes = _effective_axes(axes, run.result)
                 write_authoritative_task_toml(
                     run.task_dir,
@@ -144,6 +169,7 @@ def generate_candidates(
                     bundle=bundle,
                     creator_result=run.result,
                     axes=effective_axes,
+                    project_input=request.options.project is not None,
                 )
                 checked = TaskPostChecker().check(
                     run.task_dir,
@@ -194,6 +220,7 @@ def generate_candidates(
                     "owner_id": request.owner_id,
                     "source_bundle_digest": request.source.bundle_digest,
                     "attempts": attempts,
+                    **({"project_input": project_evidence} if project_evidence else {}),
                 }
             )
         )
@@ -289,11 +316,18 @@ async def validate_candidates(
         raise ValueError("explicit revalidation requires Harbor trials")
     if run_trials and auditor is None:
         raise ValueError("a secured Harbor auditor is required")
+    has_project = (
+        request.options.project is not None and request.revalidate_task_id is None
+    )
     await asyncio.to_thread(
         validate_regular_tree,
         candidate_root,
-        max_files=MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1) + 1,
-        max_bytes=MAX_VARIANTS * MAX_CANDIDATE_BYTES + MAX_INVENTORY_BYTES,
+        max_files=MAX_VARIANTS * (MAX_CANDIDATE_FILES + 1)
+        + 1
+        + ((MAX_SOURCE_FILES + 1) if has_project else 0),
+        max_bytes=MAX_VARIANTS * MAX_CANDIDATE_BYTES
+        + MAX_INVENTORY_BYTES
+        + (MAX_SOURCE_BYTES if has_project else 0),
     )
     inventory_path = candidate_root / "inventory.json"
     if inventory_path.stat().st_size > MAX_INVENTORY_BYTES:
@@ -308,6 +342,22 @@ async def validate_candidates(
         }.items()
     ):
         raise ValueError("candidate inventory is not bound to the admitted request")
+    project_evidence = None
+    if request.options.project is not None and request.revalidate_task_id is None:
+        project_evidence = inventory.get("project_input")
+        if not isinstance(project_evidence, dict) or (
+            project_evidence.get("project")
+            != request.options.project.model_dump(mode="json")
+            or project_evidence.get("assignment") != request.options.assignment
+            or project_evidence.get("snapshot_digest")
+            != await asyncio.to_thread(
+                snapshot_digest, candidate_root / "project-input"
+            )
+        ):
+            raise ValueError("project inventory differs from the admitted request")
+        original = await storage.put_dir_layered(candidate_root / "project-input")
+        if original.digest != project_evidence["snapshot_digest"]:
+            raise ValueError("stored project differs from the acquired snapshot")
     limit = (
         1
         if request.revalidate_task_id
@@ -426,6 +476,24 @@ async def validate_candidates(
             )
             if not checked.ok:
                 raise ValueError("candidate failed deterministic quality checks")
+            project = project_evidence["project"] if project_evidence else {}
+            agent_user = await verify_project_world(
+                root,
+                project.get("commit"),
+                work_dir / "audit" / str(variant),
+                comparison_commit=project.get("comparison_commit"),
+            )
+            config = TaskConfig.model_validate_toml((root / "task.toml").read_text())
+            config.agent.user = agent_user
+            _write_config(root, config)
+            world_probe: dict[str, str | None] = {"agent_user": agent_user}
+            if project_evidence is not None:
+                world_probe.update(
+                    {
+                        "commit": project["commit"],
+                        "comparison_commit": project.get("comparison_commit"),
+                    }
+                )
             report = None
             if run_trials:
                 assert auditor is not None
@@ -457,6 +525,10 @@ async def validate_candidates(
                 ):
                     raise ValueError("auditor mutated the pinned revalidation archive")
             await asyncio.to_thread(validate_regular_tree, root)
+            if project_evidence is not None:
+                await asyncio.to_thread(
+                    verify_task_project, candidate_root / "project-input", root
+                )
             digest = await asyncio.to_thread(task_digest, root)
             try:
                 stored = await storage.put_dir_layered(root)
@@ -483,9 +555,24 @@ async def validate_candidates(
                     else CREATION_SUMMARY
                 ),
             }
+            world_key = "project_world" if project_evidence else "world_identity"
+            evidence[world_key] = world_probe
+            if project_evidence is not None:
+                evidence["project_input"] = project_evidence
             if report is not None:
                 evidence["harbor"] = report.to_dict()
             try:
+                journal = (
+                    work_dir / "audit" / str(variant) / "image-build-environment.jsonl"
+                )
+                if journal.exists():
+                    with journal.open("rb") as file:
+                        journal_digest = (
+                            "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
+                        )
+                    evidence[world_key]["build_evidence_digest"] = (
+                        await storage.put_file(journal, expected_digest=journal_digest)
+                    ).digest
                 receipt = await storage.put_bytes(
                     json.dumps(evidence, sort_keys=True).encode()
                 )

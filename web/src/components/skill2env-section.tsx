@@ -230,6 +230,10 @@ function Skill2EnvWorkflow({
     (source) => source.source_id === sourceId,
   );
   const [cap, setCap] = useState("");
+  const [projectUrl, setProjectUrl] = useState("");
+  const [projectCommit, setProjectCommit] = useState("");
+  const [comparisonCommit, setComparisonCommit] = useState("");
+  const [assignment, setAssignment] = useState("");
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
@@ -294,6 +298,14 @@ function Skill2EnvWorkflow({
       reasoning_effort: effort,
       max_tasks_per_skill: cap ? Number(cap) : null,
       idempotency_key: crypto.randomUUID(),
+      ...(projectUrl.trim() ? {
+        project: {
+          repository_url: projectUrl.trim(),
+          commit: projectCommit.trim(),
+          comparison_commit: comparisonCommit.trim() || null,
+        },
+        assignment: assignment.trim(),
+      } : {}),
     };
     submitLock.current = true;
     setSubmitting(true);
@@ -556,6 +568,39 @@ function Skill2EnvWorkflow({
                   ) : null}
                 </div>
               ) : null}
+              <details className="rounded-lg border border-border-soft p-3">
+                <summary className="cursor-pointer text-[12px]">Use a project at a commit (optional)</summary>
+                <div className="mt-3 grid gap-3">
+                  <p className="text-[12px] text-muted">Supply a public GitHub repository and an exact revision. The creator will use this checkout as the task&apos;s starting environment.</p>
+                  <label className="grid gap-1 text-[12px]">
+                    Project repository URL
+                    <input className="input" type="url" value={projectUrl} disabled={locked}
+                      maxLength={512} required={!!(projectCommit.trim() || comparisonCommit.trim() || assignment.trim())}
+                      placeholder="https://github.com/theskumar/python-dotenv"
+                      onChange={(event) => setProjectUrl(event.target.value)} />
+                  </label>
+                  <label className="grid gap-1 text-[12px]">
+                    Target commit SHA
+                    <input className="input font-mono" value={projectCommit} disabled={locked}
+                      required={!!projectUrl.trim()} pattern="[0-9a-f]{40}" maxLength={40}
+                      title="Full 40-character lowercase commit SHA"
+                      onChange={(event) => setProjectCommit(event.target.value)} />
+                  </label>
+                  <label className="grid gap-1 text-[12px]">
+                    Comparison commit SHA (optional)
+                    <input className="input font-mono" value={comparisonCommit} disabled={locked}
+                      pattern="[0-9a-f]{40}" maxLength={40} title="Full 40-character lowercase commit SHA"
+                      onChange={(event) => setComparisonCommit(event.target.value)} />
+                  </label>
+                  <label className="grid gap-1 text-[12px]">
+                    Assignment
+                    <textarea className="input" value={assignment} disabled={locked}
+                      required={!!projectUrl.trim()} maxLength={8000} rows={3}
+                      placeholder="Review the diff between the comparison and target commits; report actionable defects with evidence."
+                      onChange={(event) => setAssignment(event.target.value)} />
+                  </label>
+                </div>
+              </details>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1 text-[12px]">
                   Saved Codex credential
@@ -814,6 +859,16 @@ function GenerationCard({
         {generation.options.model} · {generation.options.reasoning_effort} ·{" "}
         {new Date(generation.created_at).toLocaleString()}
       </p>
+      {generation.options.project ? (
+        <div className="break-all text-[11px] text-faint">
+          <a className="underline" href={generation.options.project.repository_url} target="_blank" rel="noreferrer">
+            {generation.options.project.repository_url}
+          </a>
+          <p className="font-mono">Target: {generation.options.project.commit}</p>
+          {generation.options.project.comparison_commit ? <p className="font-mono">Compare: {generation.options.project.comparison_commit}</p> : null}
+          <p>{generation.options.assignment}</p>
+        </div>
+      ) : null}
       {!TERMINAL_JOB_STATUSES.has(generation.status) && canWrite ? (
         <button
           className="button-secondary justify-self-start"

@@ -7620,6 +7620,19 @@
         "additionalProperties": false,
         "description": "Upstream generation defaults, with bounded optional user choices.",
         "properties": {
+          "assignment": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment"
+          },
           "max_tasks_per_skill": {
             "anyOf": [
               {
@@ -7639,6 +7652,16 @@
             "minLength": 1,
             "title": "Model",
             "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reasoning_effort": {
             "default": "xhigh",
@@ -7660,6 +7683,19 @@
         "additionalProperties": false,
         "description": "An owned source and saved credential with retry-safe generation intent.",
         "properties": {
+          "assignment": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment"
+          },
           "credential_id": {
             "format": "uuid",
             "title": "Credential Id",
@@ -7690,6 +7726,16 @@
             "minLength": 1,
             "title": "Model",
             "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reasoning_effort": {
             "default": "xhigh",
@@ -10648,6 +10694,40 @@
           }
         },
         "title": "ProfileWrite",
+        "type": "object"
+      },
+      "ProjectInput": {
+        "additionalProperties": false,
+        "description": "A public project pinned to the Git objects the user wants evaluated.",
+        "properties": {
+          "commit": {
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Commit",
+            "type": "string"
+          },
+          "comparison_commit": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Commit"
+          },
+          "repository_url": {
+            "maxLength": 512,
+            "title": "Repository Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository_url",
+          "commit"
+        ],
+        "title": "ProjectInput",
         "type": "object"
       },
       "ProjectedTranscriptAgent": {

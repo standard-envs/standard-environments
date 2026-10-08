@@ -342,3 +342,5 @@ The worker admission pass holds new jobs on that endpoint until the reservation
 clears or expires. The shared admission transaction lock serializes reservation
 creation with count-and-claim. Endpoint lock acquisition is nonblocking under this
 lock; DNS, secret lookup and model loading run in the background task.
+
+Supplied Skill2Env projects add no workflow or queue. The frozen generation request carries the public repository, target and optional comparison commit, and assignment. The existing phase engine acquires the checkout and retains its original tree in shared CAS; Temporal still carries job identities rather than repository contents.

@@ -6,8 +6,8 @@ Harbor then runs an agent against that task and grades its output.
 
 The [OKF walkthrough](../../../../../../okf/architectures/skill2env.md#what-the-tool-does)
 explains the inputs, Dockerfile authoring, validation and saved portfolio task.
-The app currently accepts the skill but has no target-project-and-commit input;
-the standalone local plugin can snapshot a supplied checkout at a commit.
+The app accepts a public GitHub project at an exact commit. The standalone local
+plugin accepts a local checkout at a commit, including projects unavailable publicly.
 
 The converter is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
 pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. NVIDIA's Apache-2.0 license
@@ -57,14 +57,19 @@ Readiness refuses a missing or mutable reference and invalid hostname allowlists
    or search the GitHub-backed SkillHub index.
 2. Preview and select the skill. A skill can be one `SKILL.md` or a directory
    containing references, scripts, and assets. Preserve the files it references.
-3. Choose a saved native Codex credential, an available model, and a task limit.
+3. To use your own project, expand **Use a project at a commit** and enter its
+   public GitHub repository URL, full 40-character target SHA, and assignment.
+   For a code review, also enter the full comparison SHA. Both commits must
+   exist in that repository. Leaving this section empty lets the planner choose
+   starting material as before.
+4. Choose a saved native Codex credential, an available model, and a task limit.
    The default conversion model is `gpt-5.6-sol`, with `xhigh` reasoning.
    The picker intersects the credential's live model choices with the converter's
    accepted reasoning levels.
-4. Start conversion and inspect its progress. The planner identifies workflows;
+5. Start conversion and inspect its progress. The planner identifies workflows;
    creators define both task Dockerfiles; a separate packaging phase checks
    structure and freezes dependencies without launching Oracle/NOP trials.
-5. Inspect the retained private draft in the portfolio. Choose a trial against
+6. Inspect the retained private draft in the portfolio. Choose a trial against
    that version or append it to an owned private benchmark. Explicit revalidation
    requests Oracle/NOP; saving does not claim their scores.
 
@@ -75,8 +80,210 @@ Conversion is disabled by default. Hosted generation uses the configured Batch
 runner image and runner account. The execution host builds the bundled authoring
 Dockerfile on demand; separate creator images and phase accounts are optional
 overrides. Existing run isolation remains enforced. The local results
-below do not prove the hosted worker or browser workflow works. See the
+below do not prove the hosted worker works. Browser conversion and portfolio
+import have been exercised separately. See the
 [architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
+
+### Use a real project
+
+For a review task, supply:
+
+```text
+Project repository URL: https://github.com/theskumar/python-dotenv
+Target commit SHA: 2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6
+Comparison commit SHA: 751f8c148222e58aa173c83c4e5e6cfccb2cc124
+Assignment: Review the actual diff for actionable regressions in set_key value
+escaping and round-trip behavior. Cite file/line evidence and a reproduction
+for each finding. Write /workspace/output/review.json and leave the checkout unchanged.
+```
+
+The selected skill provides review methods; the project and assignment determine
+what the solver reviews. A saved generation records both original SHAs and the
+assignment. Retrying an uncertain submission preserves all three inputs and the
+same request key; changing a commit requires a new request. A partial project
+section requires a repository URL instead of silently dropping the other fields.
+Conversions admitted before these fields existed remain importable after deployment.
+
+The execution host fetches only the requested commit objects using the trusted
+creator image, the generation network allowlist, and no mounted model login.
+It runs no project setup during acquisition. The original snapshot is kept
+outside creator workspaces; planning, retries and parallel variants receive
+separate copies. A supplied repository that cannot be acquired fails conversion
+rather than causing the creator to substitute a fixture.
+
+The creator defines `environment/Dockerfile` for the agent/world and
+`tests/Dockerfile` for the separate grader. The world copies `environment/project`
+to `/workspace/project`; private answers and verifier code belong in the grader.
+The owner can inspect these recipes before choosing a normal trial. The ordinary
+GE source builder builds both role images on demand from their Dockerfiles.
+This project input does not introduce another platform or creator-image setting.
+
+GE's CAS stores regular files. Git link blobs therefore travel as regular files
+with `core.symlinks=false`, while the original Git tree keeps their symlink modes.
+The world Dockerfile persists link support with
+`git config --local core.symlinks true && git reset --hard HEAD` inside the container. Source bytes, executable modes, Git objects and original
+refs, Git configuration, hooks and attributes are checked before retaining a candidate.
+Only `.git/index`, `.git/logs/**`, `ORIG_HEAD` and `FETCH_HEAD` may change during inspection. The task includes `project-input.json`, and its private
+creation receipt references the original snapshot in shared CAS. No project
+snapshot or runner wheel is written to the Batch bucket's `sha256/` prefix.
+
+For supplied projects, the host task writer adds a fixed Harbor `verifier.collect`
+hook that captures the actual post-solver checkout as `/workspace/output/project.tar`.
+The archive contains a top-level `project/` directory. The task retains regular
+output artifacts instead of a live project directory or an ancestor such as
+`/workspace` that recursively includes its Git symlinks.
+The separate grader extracts with Python `tarfile` and `filter="data"` inside its
+container. It checks the actual captured source without resetting it, and Git
+commands trust only that checkout through `-c safe.directory=<exact path>`. The
+execution host retains the archive as bytes and never extracts it. The creator
+can request an execution user through optional `agent_user`, including an override
+of the image default. Before retaining any authored task, the validation phase
+builds its world with GE's ordinary source builder and runs a credential-free,
+offline identity probe through `/bin/sh` without host mounts; Bash is not required.
+For supplied projects, Git enumeration must succeed before link checks. The probe checks the selected HEAD and unchanged
+tracked files/modes and an index matching the target, allowing untracked installation
+outputs. Reachable objects from the target and supplied comparison must remain available,
+respecting the acquired shallow-history boundary. Connectivity checks verify object
+presence, not blob integrity. Link-bearing targets must retain symlink support for
+later solver checkouts; an unset true default is allowed.
+Host snapshot binding includes Git configuration, hooks and attributes; an authored
+Dockerfile can change those inside the image. The probe uses image-owned tools,
+which can forge their output; it establishes runtime compatibility, not hostile-image attestation or sharing approval. It reports the actual
+execution UID. The host preserves an explicit user override or the built image's
+safe user/group setting as Harbor's `agent.user` for native-login ownership.
+Unusual image names use numeric IDs only after a second offline probe confirms
+identical UID, primary GID and supplementary groups. Probe and image-inspect results
+use framed output so Docker and container warnings remain diagnostics rather than
+invalidating the user identity. This covers inherited,
+multi-stage and ARG-selected image users without reading Dockerfile USER lines. The separate
+grader is built later by the ordinary trial. The creation receipt references the
+world build journal; storage sync and purge traversal retain that journal and the
+original snapshot. Every generation retains its receipt and build journal, including
+intermediate revalidations after the current receipt changes. Non-project tasks
+record identity and build evidence under `world_identity`; project tasks retain
+`project_world` and the additional Git checks.
+
+Project intake currently supports public GitHub repositories and full lowercase
+40-character SHAs. Fetch and temporary checkouts use a container tmpfs bounded to
+128 MiB and 20,000 inodes. Acquisition copies only the admitted target to host output.
+Project acquisition accepts at most 64 MiB and 5,000 entries,
+including Git objects and directories, before calling the planner. This leaves
+half the 128 MiB/10,000-entry whole-task limit for authored Dockerfiles, tests,
+solution and metadata. Creator output can still exceed that whole-task limit
+and fail conversion. Both target and comparison revisions reject submodules and
+LFS pointers. Git links stay regular blobs during transport; absolute links and
+links escaping the grader archive root fail acquisition. Compatible relative links
+remain supported. Oversized fetches or temporary checkouts fail before planning.
+Private repositories and app
+uploads of project archives need separate intake support. The local plugin can
+prepare an existing checkout, but that is a different input path.
+
+A retained supplied-project creation proves structural checks, a built world and
+its preserved tracked checkout. It does not prove a grader build, solver success
+or a sound rubric. No-project creation retains its existing structural checks.
+Run a real solver to exercise the assignment, and inspect the graded results.
+Oracle/NOP runs check the reference and no-op controls when revalidation is
+requested. Neither type of trial approves public sharing.
+
+
+### Supplied-project world probe, 2026-10-07 UTC
+
+The creation-time probe rebuilt the retained python-dotenv checkout at
+`2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6` through GE's source builder.
+Inherited/multi-stage/ARG-selected UID 1000 and an explicit root override passed.
+Recipes omitting the checkout or modifying tracked Python source were refused,
+although their on-disk `environment/project` copies still matched the snapshot.
+Separate live cases preserved `1000:2000`, a named user's supplementary group,
+and an explicit named primary group through numeric fallback. A fake login file
+owned by `501:20` with mode 600 was unreadable by `1000:2000`; ordinary root
+`chown 1000:2000` made it readable while retaining mode 600. No real login was used.
+All seven owned builders cleaned their images, networks, containers and state;
+local journals and receipts are in `~/.cache/skill2env/project-input-20261007/`.
+These probes validate world packaging and execution identity, not model quality,
+grader behavior or hosted image compatibility. The earlier solver evidence follows.
+
+### Supplied-project evidence, 2026-10-07 UTC
+
+A fresh local conversion used the installed Sentry `code-review` skill and the
+python-dotenv revisions in the example above. Creation job
+`023c0de9-b61e-402e-bc85-a88dd556191b` retained one automatically authored task,
+`sha256:b8a9d5fe4aafe50116634999f697b5cb7fc889ee11acea9ff3c1df9363d5a8cc`.
+Its original checkout and both Dockerfiles were retained without manual repair.
+The first acquisition attempt had refused the repository's four Git symlinks;
+that failure led to the link-blob transport described above.
+
+A real Codex/Harbor solver trial, job `391cc0b8-d9b6-452c-83cc-55a86d19bf2e`,
+built the world and separate grader from that saved task and completed with a
+reward. Schema and finding traceability scored 1; controls scored 0.666667;
+reproduction and source preservation scored 0. This exposed two rubric defects:
+Git refused the transferred checkout's ownership, and valid backslash-only and
+intentional unquoted examples were excluded by undeclared checks.
+
+A separately labelled manual grader revision trusted only the declared checkout
+for Git operations and removed those extra restrictions while retaining independent
+reproduction and control checks. Regrading the unchanged solver output in an offline
+container scored 1 on all five fields. This was a manual rubric correction and
+output replay, not an automatic full-score conversion or another solver trial.
+The original task, trial and scores remain intact. A retained creation alone is
+therefore insufficient evidence of rubric quality.
+
+A separate browser acceptance at `localhost:3037` previewed the public Sentry
+skill at `d18b7aa8ba878354e5c348310230e652f7690f9c`, submitted those project
+commits through the form, and completed creation job
+`7533a068-2558-4a24-8c9c-31359759632e`. It retained private task
+`9dadf4b5-776a-40e3-9111-aea9cba89d28` and appended it through the UI to owned
+benchmark `96825339-7234-487c-9465-d3efdb0c787f`. This is a second automatic
+conversion using the public skill revision, separate from the installed-skill
+conversion and manual grader correction above.
+
+The first browser standalone trial, job `37ec5932-76d2-465e-acee-1feaefdfa0c8`,
+failed authentication under Codex 0.160.1 despite receiving the saved native login.
+Its live project artifact also caused CAS upload to refuse Git symlinks. This failed
+trial remains retained as a failed attempt; it is not successful acceptance. A Codex 0.160.0 comparison failed the same way, ruling out a version-only cause.
+The generated Dockerfile used `USER solver` without a corresponding Harbor
+`agent.user`, so the login upload was owned by a different UID and unreadable by
+the solver. The host task settings now carry that user and install the project
+collection hook.
+The follow-up browser trial below exercises these host settings.
+
+
+The subsequent browser conversion, job `9689046d-3c5d-44a8-b3d7-efeb1d8a57ef`,
+retained private task `51da6d82-06c6-4a91-8d73-5397e67afa8c` with the host collection
+hook. Its unchanged task digest is
+`sha256:e0fa0a7da7d9e53cc9a4188af261a3af7e922b74f8733c93760ed60050e84fd1`.
+A normal standalone Codex 0.160.1 trial first hit `ApiOverloadedError`; job
+`b0eaf029-b40c-4067-ad6d-319b9d2d228d` and its failed result remain retained.
+
+The same task then completed under GPT-6.1-Sol/high, job
+`8a148b98-4bff-4bc2-af8f-333f14d17721`, trial
+`157818b2-9e04-4755-9000-350947014163`, with no Harbor exception. Both role images
+built, the solver wrote `review.json`, and the separate grader produced four zero
+rewards because the report contained no findings while the draft rubric required
+at least one. The solver reported that its cross-binding failures also occurred
+on the comparison commit. That disagreement requires rubric review; these scores
+do not establish benchmark quality or an automatic full-score conversion.
+
+Postgres retains the trial, and CAS retains the review, both image-build journals,
+and the actual checkout archive. The job manifest is
+`sha256:7fc7276809ce6dd25c96f5406e96d1a4916c58178cdd206e961d6395d9451440`;
+its 337,920-byte project archive preserves the target HEAD and four Git symlinks.
+Both jobs' credential copies were cleaned. The browser appended the exact saved
+task to the same private benchmark, which now contains two tasks. No candidate
+or solver output was edited for this acceptance.
+
+The existing evidence policy marks these Local Docker trials
+`verifier_isolation_unproven`; they are not authoritative publication evidence.
+Scrubbed run-folder downloads omit the compressed project archive, while the
+owned CAS retains it. This test used local CAS and isolated test Postgres;
+GCS, disposable hosted VM execution and hosted cleanup remain untested here.
+The gate passed 11,397 Python tests and 2,361 UI tests. The retained-browser receipt
+and portfolio screenshot are under `~/.cache/skill2env/project-input-20261007/`.
+
+Receipts, image-build journals, original output, diagnostics and manual changes
+are under `~/.cache/skill2env/project-input-20261007/real-project-conversion-v2/`
+in this development checkout. Hosted acceptance is still pending: the configured
+ordinary runner publication does not match this checkout's runner contract.
+No cloud job or infrastructure change was made for these local results.
 
 ### Local conversion
 

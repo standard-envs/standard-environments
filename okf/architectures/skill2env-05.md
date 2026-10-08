@@ -84,3 +84,7 @@ Codex submitted its review and the separate grader produced six mixed rewards;
 coverage scored zero, so this is execution evidence without a full-score claim.
 The original failed task is intact. Owned builders and login copies were cleaned,
 and the native login was unchanged. The README records exact digests and scores.
+
+## Supplied project input (2026-10-07)
+
+Local generation uses the same project acquisition, prompt inputs and per-attempt copies as GCP. A requested project failure stops before planning. The original source and Git objects survive regular-file CAS transport; Git link blobs are restored only inside the world image. Local creation still grants no runtime score.
