@@ -3008,12 +3008,29 @@ class DatasetLeaderboardProgressRead(BaseModel):
     missing_tasks: list[DatasetLeaderboardMissingTaskRead]
 
 
+class RoundRegradeRead(BaseModel):
+    """A missing task whose agent finished in the round's configuration: post the
+    chosen judge to `POST /trials/{trial_id}/retry-grading` to grade it again."""
+
+    task_id: UUID
+    trial_id: UUID
+
+
 class RoundCompletionRead(BaseModel):
-    """An incomplete round and the run-group requests that run its missing tasks
-    with its exact configuration; post each to `POST /run-groups` unchanged."""
+    """An incomplete round, the run-group requests that re-run its missing tasks
+    with its exact model configuration (post each to `POST /run-groups`
+    unchanged), and the tasks that only need grading again."""
 
     progress: DatasetLeaderboardProgressRead
-    requests: list[RunGroupSubmitRequest] = Field(min_length=1)
+    requests: list[RunGroupSubmitRequest] = Field(default_factory=list)
+    regrades: list[RoundRegradeRead] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def plans_some_work(self) -> RoundCompletionRead:
+        """A completion re-runs or regrades at least one task."""
+        if not self.requests and not self.regrades:
+            raise ValueError("a round completion plans at least one task")
+        return self
 
 
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):

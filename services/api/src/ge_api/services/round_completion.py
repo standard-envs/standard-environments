@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import JobSubmission, Trial, UserCredential
+from ge_api.db.tables import JobSubmission, Trial, TrialReward, UserCredential
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -48,6 +48,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -66,11 +67,31 @@ class RoundCompletionRefused(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class JudgeOverride:
+    """A judge chosen to finish a round: its reviewed selectors and credential.
+    The judge is not part of a round's identity, so any judge fills the round."""
+
+    env: dict[str, str]
+    credential_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class RoundRegrade:
+    """A missing task whose agent finished in this configuration: grade its
+    retained output again (`POST /trials/{trial_id}/retry-grading`)."""
+
+    task_id: UUID
+    trial_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class RoundCompletion:
-    """The incomplete round and the run-group requests that complete it."""
+    """The incomplete round, the run-group requests that re-run its missing tasks,
+    and the tasks whose agent output only needs grading again."""
 
     progress: DatasetLeaderboardProgressRead
     requests: list[RunGroupSubmitRequest]
+    regrades: list[RoundRegrade]
 
 
 async def round_completion(
@@ -82,9 +103,10 @@ async def round_completion(
     incomplete_offset: int,
     page_size: int,
     harness_versions_enabled: bool,
+    judge: JudgeOverride | None = None,
 ) -> RoundCompletion:
-    """Requests that run every missing task with the round's own configuration;
-    anything that cannot be matched exactly is refused with why, never guessed."""
+    """Requests that run every missing task with the round's own model configuration
+    (and `judge` when given); anything not matched exactly is refused with why."""
     progress, missing = await _round_gap(
         session, principal, dataset_id, incomplete_offset, page_size
     )
@@ -103,6 +125,18 @@ async def round_completion(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
+    if judge is not None and judge.credential_id is not None:
+        await _caller_credential(session, principal, judge.credential_id)
+    regrades = await _regradable(
+        session, principal, progress.configuration.stored_digest, remaining
+    )
+    remaining = [task for task in remaining if task not in regrades]
+    if not remaining:
+        return RoundCompletion(
+            progress,
+            [],
+            [RoundRegrade(task, trial) for task, trial in regrades.items()],
+        )
     job = await _source_job(session, progress.configuration.stored_digest)
     run = await _replayed_launch(
         session,
@@ -110,6 +144,7 @@ async def round_completion(
         job,
         progress,
         max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
+        judge=judge,
     )
     try:
         await freeze_launch_versions(
@@ -138,7 +173,57 @@ async def round_completion(
                 run=run,
             )
         )
-    return RoundCompletion(progress, requests)
+    return RoundCompletion(
+        progress,
+        requests,
+        [RoundRegrade(task, trial) for task, trial in regrades.items()],
+    )
+
+
+async def _regradable(
+    session: AsyncSession, principal: Principal, config_digest: str, tasks: list[UUID]
+) -> dict[UUID, UUID]:
+    """Each task whose agent finished in this configuration under the caller's own
+    run but went ungraded, mapped to that trial; `retry-grading` makes the final
+    call on its retained evidence."""
+    if not tasks:
+        return {}
+    scored = sa.exists().where(
+        TrialReward.trial_id == Trial.trial_id,
+        TrialReward.status == RewardStatus.SCORED,
+    )
+    rows = await session.execute(
+        sa.select(Trial.task_id, Trial.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            Trial.evaluation_config_digest == config_digest,
+            Trial.task_id.in_(tasks),
+            Trial.submitted_by == principal.user_id,
+            Trial.harbor_payload["agent_result"].is_not(None),
+            sa.func.jsonb_typeof(Trial.harbor_payload["agent_result"]) != "null",
+            JobSubmission.purged_at.is_(None),
+            JobSubmission.retry_of_trial_id.is_(None),
+            ~scored,
+        )
+        .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
+        .distinct(Trial.task_id)
+    )
+    return {task: trial for task, trial in rows}
+
+
+async def _caller_credential(
+    session: AsyncSession, principal: Principal, credential_id: UUID
+) -> None:
+    """Refuse a chosen judge credential that is not the caller's own, live one."""
+    credential = await session.get(UserCredential, credential_id)
+    if (
+        credential is None
+        or credential.user_id != principal.user_id
+        or credential.revoked_at is not None
+    ):
+        raise RoundCompletionRefused(
+            "the chosen judge credential is not one of your live credentials"
+        )
 
 
 async def _round_gap(
@@ -250,9 +335,11 @@ async def _replayed_launch(
     progress: DatasetLeaderboardProgressRead,
     *,
     max_spend_per_run_usd: float | None = None,
+    judge: JudgeOverride | None = None,
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's own target (a job may fan out
-    several models) and pinned to the round's observed CLI version."""
+    several models) and pinned to the round's observed CLI version; `judge`
+    replaces the source's judge, which is not part of the round's identity."""
     configuration = progress.configuration
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)
@@ -314,11 +401,17 @@ async def _replayed_launch(
         credential_id=await _own_credential(
             session, principal, credentials.get(CredentialRole.AGENT), "agent"
         ),
-        judge_credential_id=await _own_credential(
-            session, principal, credentials.get(CredentialRole.JUDGE), "judge"
+        judge_credential_id=(
+            judge.credential_id
+            if judge is not None
+            else await _own_credential(
+                session, principal, credentials.get(CredentialRole.JUDGE), "judge"
+            )
         ),
         env=JobEnvSelectors.from_mapping(
-            {
+            dict(judge.env)
+            if judge is not None
+            else {
                 name: value
                 for name, value in snapshot.env
                 if name in JOB_ENV_SELECTOR_NAMES

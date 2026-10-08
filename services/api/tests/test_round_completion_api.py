@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import pytest
@@ -1076,3 +1077,128 @@ def test_a_run_off_the_gateway_names_no_gateway_target() -> None:
     job = JobSubmission(harbor_job_config={"agents": [{"name": "codex"}]})
 
     assert _gateway_targets(job, "codex", "gpt-5.4-mini") is None
+
+
+_LARGER_JUDGE = [
+    ("judge", "REWARDKIT_JUDGE=claude-code"),
+    ("judge", "REWARDKIT_MODEL=claude-haiku-4-5-20251001"),
+]
+
+
+async def test_a_chosen_judge_replaces_the_rounds_judge_and_keys_a_new_plan(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-10-08: the judge is not the round's identity, so completion takes the
+    judge the caller chose; the model stays the round's and the key is new."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    url = _completion_url(dataset_id)
+
+    own = (await client.get(url, headers=as_user(OTHER))).json()
+    chosen = await client.get(
+        f"{url}&{urlencode(_LARGER_JUDGE)}", headers=as_user(OTHER)
+    )
+
+    assert chosen.status_code == 200, chosen.text
+    [request] = chosen.json()["requests"]
+    [plain] = own["requests"]
+    assert request["run"]["env"] == {
+        "REWARDKIT_JUDGE": "claude-code",
+        "REWARDKIT_MODEL": "claude-haiku-4-5-20251001",
+    }
+    assert request["run"]["harness_versions"] == plain["run"]["harness_versions"]
+    assert request["run"]["models"] == plain["run"]["models"]
+    assert request["selection"] == plain["selection"]
+    assert request["idempotency_key"] != plain["idempotency_key"]
+
+
+async def test_completion_refuses_a_judge_that_is_not_reviewed(
+    client, session, users, fake_catalogs
+) -> None:
+    """A judge selector outside the reviewed registry is refused, never launched."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+
+    response = await client.get(
+        f"{_completion_url(dataset_id)}&{urlencode([('judge', 'REWARDKIT_JUDGE=x')])}",
+        headers=as_user(OTHER),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "not a reviewed judge" in response.json()["detail"]
+
+
+async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(
+    client, session, users, fake_catalogs
+) -> None:
+    """A chosen judge credential must be the caller's own live one."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    foreign = _oauth_credential(label="someone else's")
+    session.add(foreign)
+    await session.flush()
+
+    query = urlencode(
+        [*_LARGER_JUDGE, ("judge_credential_id", str(foreign.credential_id))]
+    )
+    response = await client.get(
+        f"{_completion_url(dataset_id)}&{query}", headers=as_user(OTHER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "your live credentials" in response.json()["detail"]
+
+
+async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-10-08 (codebase-navigation): the agent finished and only grading
+    failed, so the caller's own trial is regraded rather than run again."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    ungraded.status = RunStatus.FAILED
+    session.add(
+        Job(
+            job_id=ungraded.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+    finished = datetime(2026, 10, 8, tzinfo=UTC)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=ungraded.job_id,
+        trial_name=f"trial-{ungraded.job_id}",
+        finished_at=finished,
+        started_at=finished - timedelta(minutes=4),
+        task_id=ungraded.task_id,
+        task_name="task-1",
+        task_digest=await _task_digest(session, ungraded.task_id),
+        agent_name="codex",
+        model_name="gpt-5.4-mini",
+        model_provider="openai",
+        exception_type="RewardFileNotFoundError",
+        evaluation_config={"judge": {"backend": "claude-code"}},
+        evaluation_config_digest=ROUND_DIGEST,
+        submitted_by=ungraded.submitted_by,
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload={
+            "_ge_evidence_authority": "batch_attested",
+            "agent_result": {"n_input_tokens": 1200},
+        },
+    )
+    session.add(trial)
+    await session.commit()
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["requests"] == []
+    assert body["regrades"] == [
+        {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
+    ]
