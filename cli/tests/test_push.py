@@ -762,3 +762,59 @@ def test_archive_inspection_has_a_member_budget(tmp_path, monkeypatch):
     assert reasons == [
         "environment/many.tar.gz: archive has too many members to inspect"
     ]
+
+
+@pytest.mark.parametrize("name", ["source.ZIP", "backup.TAR.GZ", "repo.Tgz"])
+def test_archive_suffixes_match_in_any_case(tmp_path, name):
+    """An upper-case archive name is opened like any other."""
+    task = make_task(tmp_path / "t")
+    data = (
+        _zip_bytes({"repo/.env": b"A=1\n"})
+        if name.lower().endswith(".zip")
+        else _tar_bytes({"repo/.env": b"A=1\n"}, mode="w:gz")
+    )
+    (task / "environment" / name).write_bytes(data)
+    assert _push.unsafe_reasons(task) == [
+        f"environment/{name}!repo/.env: credential file name"
+    ]
+
+
+def test_an_encrypted_zip_entry_is_an_unreadable_archive(tmp_path, monkeypatch):
+    """A zip member that cannot be opened is refused by name, not a traceback."""
+    import zipfile
+
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "locked.zip").write_bytes(_zip_bytes({"a.txt": b"x"}))
+
+    def locked(self, *args, **kwargs):
+        """Raise the way zipfile does for an encrypted entry with no password."""
+        raise RuntimeError("File 'a.txt' is encrypted, password required")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", locked)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons[0].startswith("environment/locked.zip: unreadable archive")
+
+
+def test_a_symlink_does_not_skip_the_bundle_scan(tmp_path):
+    """Symlinks are reported, and the bundle is still scanned for credentials."""
+    task = make_task(tmp_path / "t")
+    (task / ".venv").mkdir()
+    (task / ".venv" / "python").symlink_to("/usr/bin/python3")
+    (task / "environment" / "notes.txt").write_text("\nghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    reasons = _push.unsafe_reasons(task, _push.pack(task))
+    assert ".venv/python: symlink" in reasons
+    assert "environment/notes.txt: looks like a credential" in reasons
+
+
+def test_task_toml_refuses_literal_values_under_sensitive_keys(tmp_path):
+    """task.toml may name a secret by placeholder, never by literal value."""
+    task = make_task(tmp_path / "t")
+    with (task / "task.toml").open("a") as toml:
+        toml.write(
+            '[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY:-}"\n'
+            'REWARDKIT_MODEL = "gemini-3.6-flash"\n'
+            'UNLISTED_VENDOR_API_KEY = "correct-horse-battery-staple"\n'
+        )
+    assert _push.unsafe_reasons(task) == [
+        "task.toml: verifier.env.UNLISTED_VENDOR_API_KEY holds a literal secret"
+    ]

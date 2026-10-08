@@ -13,6 +13,7 @@ import json
 import os
 import re
 import tarfile
+import tomllib
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ge_core.scrubber import SHAPES
+from ge_core.scrubber import SHAPES, is_sensitive_key
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
@@ -233,7 +234,7 @@ def _scan_file(
     reasons = []
     if _stream_leaks(where, handle, platform, budget):
         reasons.append(f"{where}: looks like a credential")
-    if where.endswith(_ARCHIVE_SUFFIXES):
+    if where.lower().endswith(_ARCHIVE_SUFFIXES):
         if size > _MAX_INSPECT_BYTES:
             return [*reasons, f"{where}: archive too large to inspect"]
         handle.seek(0)
@@ -260,7 +261,7 @@ def _scan_archive(
         return [f"{rel}: archive nested too deep to inspect"]
     reasons: list[str] = []
     try:
-        if rel.endswith(".zip"):
+        if rel.lower().endswith(".zip"):
             with zipfile.ZipFile(handle) as archive:
                 for info in archive.infolist():
                     if not info.is_dir():
@@ -280,7 +281,15 @@ def _scan_archive(
                         reasons += _scan_file(
                             entry, where, member.size, depth, platform, budget
                         )
-    except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, zlib.error) as exc:
+    except (
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        OSError,
+        EOFError,
+        zlib.error,
+        RuntimeError,  # an encrypted zip entry
+        NotImplementedError,  # a zip compression method Python cannot read
+    ) as exc:
         reasons.append(f"{rel}: unreadable archive ({exc})")
     return reasons
 
@@ -312,8 +321,6 @@ def unsafe_reasons(
             path = Path(root) / name
             if path.is_symlink():
                 reasons.append(f"{path.relative_to(task_dir).as_posix()}: symlink")
-    if reasons:
-        return reasons
     platform = _platform_key(key_prefix)
     data = pack(task_dir) if bundle is None else bundle
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -321,6 +328,39 @@ def unsafe_reasons(
             handle = archive.extractfile(member) if member.isfile() else None
             if handle is not None:
                 reasons += _scan_file(handle, member.name, member.size, 0, platform)
+                if member.name == "task.toml":
+                    handle.seek(0)
+                    reasons += _toml_secrets(handle.read())
+    return reasons
+
+
+#: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.
+_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
+
+
+def _toml_secrets(data: bytes) -> list[str]:
+    """Literal values under the platform's sensitive key names in a task.toml."""
+    try:
+        document = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []  # the structure check refuses a task.toml it cannot parse
+    reasons: list[str] = []
+
+    def walk(node: Any, path: str) -> None:
+        """Visit every string value, naming it by its dotted key path."""
+        if isinstance(node, dict):
+            for key, value in node.items():
+                where = f"{path}.{key}" if path else str(key)
+                if isinstance(value, str) and is_sensitive_key(str(key)):
+                    if value and not _PLACEHOLDER.fullmatch(value):
+                        reasons.append(f"task.toml: {where} holds a literal secret")
+                else:
+                    walk(value, where)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, path)
+
+    walk(document, "")
     return reasons
 
 
