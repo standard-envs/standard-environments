@@ -93,10 +93,8 @@ def timeout_grade_evidence(authority: object, reason: object) -> bool:
     )
 
 
-def completed_graded_run(
-    *, status: RunStatus = RunStatus.SUCCEEDED
-) -> sa.ColumnElement[bool]:
-    """Jobs with the selected status whose authoritative trials have complete grades."""
+def complete_grade() -> sa.ColumnElement[bool]:
+    """A trial whose primary `reward` scored and none of whose dimensions errored."""
     primary_score = (
         sa.exists()
         .where(
@@ -114,6 +112,13 @@ def completed_graded_run(
         )
         .correlate(Trial)
     )
+    return sa.and_(primary_score, ~errored_grade)
+
+
+def completed_graded_run(
+    *, status: RunStatus = RunStatus.SUCCEEDED
+) -> sa.ColumnElement[bool]:
+    """Jobs with the selected status whose authoritative trials have complete grades."""
     imported_task_grade = (
         sa.exists()
         .where(
@@ -137,8 +142,7 @@ def completed_graded_run(
         ),
         Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
-        primary_score,
-        ~errored_grade,
+        complete_grade(),
     )
     persisted_count = (
         sa.select(sa.func.count(Trial.trial_id))

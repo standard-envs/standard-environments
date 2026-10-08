@@ -5,12 +5,16 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
+import type { Credential } from "@/contracts";
+import * as clientApi from "@/data/client";
+import type { JudgeSourceCatalog } from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
+import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
 
 import { publishedLine } from "./benchmarks-index";
@@ -225,14 +229,15 @@ describe("BenchmarksPage", () => {
           reasoningEffort: "xhigh",
           agentOptions: { reasoning_effort: "xhigh" },
           credentialSource: "byo_oauth",
-          judge: {
+          judges: [{
             backend: "claude-code",
             model: "claude-haiku-4-5-20251001",
             effort: "provider_default",
             modelQuantization: null,
             credentialSource: "byo_api_key",
             credentialProvider: "anthropic",
-          },
+            trialCount: 479,
+          }],
         },
         contributors: [
           { name: "Ada", taskCount: 300 },
@@ -265,12 +270,13 @@ describe("BenchmarksPage", () => {
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
           agentOptions: { max_turns: 12 },
-          judge: {
+          judges: [{
             backend: "codex",
             model: "gpt-5.2",
             effort: "high",
             modelQuantization: null,
-          },
+            trialCount: 480,
+          }],
         },
         contributors: [{ name: "Ada", taskCount: 480 }],
         roundNumber: 1,
@@ -318,7 +324,7 @@ describe("BenchmarksPage", () => {
         /anthropic\/claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("codex/gpt-5.2 · high")).toBeInTheDocument();
+    expect(screen.getByText("codex/gpt-5.2 · high (480)")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();
     expect(screen.getByText("Showing the top 1 of 1,001 completed rounds inline.")).toBeInTheDocument();
@@ -331,7 +337,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("479/480 tasks complete · 1 remaining");
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
-      'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default · Options: reasoning_effort="xhigh"',
+      'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default (479) · Options: reasoning_effort="xhigh"',
     );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
@@ -374,14 +380,15 @@ describe("BenchmarksPage", () => {
       reasoningEffort: "xhigh",
       agentOptions: {},
       credentialSource: "byo_oauth" as const,
-      judge: {
+      judges: [{
         backend: "claude-code",
         model: "claude-haiku-4-5-20251001",
         effort: "provider_default",
         modelQuantization: null,
         credentialSource: "byo_oauth" as const,
         credentialProvider: "anthropic",
-      },
+        trialCount: 1,
+      }],
     };
     const progress: datasetApi.DatasetLeaderboardProgress = {
       configuration,
@@ -442,14 +449,15 @@ describe("BenchmarksPage", () => {
         reasoningEffort: "high",
         agentOptions: { reasoning_effort: "high" },
         credentialSource: "byo_oauth" as const,
-        judge: {
+        judges: [{
           backend: "claude-code",
           model: "claude-haiku-4-5-20251001",
           effort: "provider_default",
           modelQuantization: null,
           credentialSource: "byo_oauth" as const,
           credentialProvider: "anthropic",
-        },
+          trialCount: 1,
+        }],
       },
       contributors: [{ name: "Ada", taskCount: 236 }],
       roundNumber: 1,
@@ -461,12 +469,15 @@ describe("BenchmarksPage", () => {
       missingTaskOffset: 0,
       missingTasks: [],
     });
-    const showRound = async (user: ReturnType<typeof userEvent.setup>) => {
+    const showRound = async (
+      user: ReturnType<typeof userEvent.setup>,
+      progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
+    ) => {
       vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
       vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
         total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
         incompleteRoundTotal: 1, incompleteRoundOffset: 0,
-        nearestIncompleteRound: completionProgress(),
+        nearestIncompleteRound: progress,
       });
       renderPage();
       await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
@@ -487,7 +498,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:cap", run: { max_concurrency: 2 } };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request],
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
@@ -508,7 +519,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:uncapped", run: { max_concurrency: 2 } };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request],
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
@@ -530,7 +541,7 @@ describe("BenchmarksPage", () => {
         run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: 25 },
       };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request],
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
@@ -558,7 +569,7 @@ describe("BenchmarksPage", () => {
         run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: null },
       };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request],
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
@@ -578,6 +589,7 @@ describe("BenchmarksPage", () => {
         kind: "ready",
         missingTaskCount: 4,
         requests: [{ run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: null } }],
+        regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
       await showRound(user);
@@ -595,7 +607,7 @@ describe("BenchmarksPage", () => {
     it("offers no spend limit on a round that does not go through the gateway", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: 2 } }],
+        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: 2 } }], regrades: [],
       });
       await showRound(user);
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
@@ -607,7 +619,7 @@ describe("BenchmarksPage", () => {
     it("refuses a cap that is not a positive whole number", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: null } }],
+        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: null } }], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
       await showRound(user);
@@ -624,7 +636,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:abc", run: { harness_versions: { codex: "0.159.2" } } };
       const preview = vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request],
+        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
         { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
@@ -633,9 +645,9 @@ describe("BenchmarksPage", () => {
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
-      expect(preview).toHaveBeenCalledWith(APEX_AGENTS.id, `sha256:${"c".repeat(64)}`, 0);
+      expect(preview).toHaveBeenCalledWith(APEX_AGENTS.id, `sha256:${"c".repeat(64)}`, 0, null);
       expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
-        "Launches the 4 tasks this round is missing with its exact configuration (codex 0.159.2, high) on your own credential.",
+        "Launches the 4 tasks this round is missing with its model locked (codex 0.159.2, high) on your own credential.",
       );
       expect(submit).not.toHaveBeenCalled();
 
@@ -653,7 +665,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       const requests = [{ idempotency_key: "complete-round:a:0" }, { idempotency_key: "complete-round:b:0" }];
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests,
+        kind: "ready", missingTaskCount: 4, requests, regrades: [],
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody")
         .mockResolvedValueOnce({ groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup)
@@ -672,8 +684,8 @@ describe("BenchmarksPage", () => {
     it("re-plans before launching and asks again when the round changed meanwhile", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion")
-        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 4, requests: [{ idempotency_key: "k:4" }] })
-        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 3, requests: [{ idempotency_key: "k:3" }] });
+        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 4, requests: [{ idempotency_key: "k:4" }], regrades: [] })
+        .mockResolvedValueOnce({ kind: "ready", missingTaskCount: 3, requests: [{ idempotency_key: "k:3" }], regrades: [] });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
       await showRound(user);
 
@@ -687,11 +699,173 @@ describe("BenchmarksPage", () => {
       expect(screen.getByRole("button", { name: "Launch 3 tasks" })).toBeInTheDocument();
     });
 
+    const FINISHED = "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f";
+    const UNSTARTED = "7e8f9a0b-1c2d-4e3f-8a5b-6c7d8e9f0a1b";
+    const FINISHED_TRIAL = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+    const JUDGE_CREDENTIAL_ID = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    const twoMissing = (): datasetApi.DatasetLeaderboardProgress => ({
+      ...completionProgress(),
+      missingTaskTotal: 2,
+      coveredTaskCount: 238,
+      missingTasks: [
+        { taskId: FINISHED, name: "codebase-navigation" },
+        { taskId: UNSTARTED, name: "gh-issue-triage" },
+      ],
+    });
+
+    it("re-runs or regrades each missing task, the model locked, under the round's judge", async () => {
+      // 2026-10-08: codebase-navigation's agent finished; only its grading failed.
+      const user = userEvent.setup();
+      const request = { idempotency_key: "complete-round:mixed", run: {} };
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready",
+        missingTaskCount: 2,
+        requests: [request],
+        regrades: [{ taskId: FINISHED, trialId: FINISHED_TRIAL }],
+      });
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      const regrade = vi.spyOn(trialStreamApi, "retryTrialGrading").mockResolvedValue("job");
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+      const tasks = await screen.findByRole("list", { name: "Tasks to complete" });
+      const items = within(tasks).getAllByRole("listitem");
+      expect(items.map((item) => item.textContent)).toEqual([
+        "regradecodebase-navigation",
+        "re-rungh-issue-triage",
+      ]);
+      expect(screen.getByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
+        "model · lockedopenai/gpt-6.1-sol · codex 0.159.2 · high · byo_oauth",
+      );
+      await user.click(screen.getByRole("button", { name: "Launch 2 tasks" }));
+
+      expect(submit).toHaveBeenCalledWith(request);
+      expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {});
+      expect(await screen.findByRole("status")).toHaveTextContent("Launched 2 tasks for this round.");
+    });
+
+    /** The launcher's judge picker offering one codex judge on the caller's key. */
+    const stubJudgePicker = () => {
+      const judgeSources: readonly JudgeSourceCatalog[] = [{
+        id: "codex",
+        state: "live",
+        models: [{ slug: "gpt-5.6-sol", efforts: ["low"], defaultEffort: "low" }],
+        label: "codex — Codex CLI",
+        credentialProvider: "openai",
+        judgeSelector: "cli_name",
+        credentialRequired: true,
+      }];
+      const credential: Credential = {
+        id: JUDGE_CREDENTIAL_ID,
+        provider: "openai",
+        kind: "oauth_subscription",
+        label: "judge",
+        fingerprint: `sha256:${JUDGE_CREDENTIAL_ID}`,
+        hint: "auth.json",
+        credentialSource: "byo_oauth",
+        health: "valid",
+        usable: true,
+        isDefault: true,
+        createdAt: "2026-08-31T12:00:00Z",
+        defaultMaxConcurrency: 2,
+      };
+      vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue(judgeSources);
+      vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([credential]);
+      vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
+    };
+
+    it("offers another judge when only the round's judge route refuses", async () => {
+      // Browser check 2026-10-08: the plan was refused before a judge could be picked.
+      const user = userEvent.setup();
+      stubJudgePicker();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+        async (_dataset, _digest, _offset, judge) => judge
+          ? { kind: "ready", missingTaskCount: 2, requests: [{ idempotency_key: "with-judge" }], regrades: [] }
+          : {
+              kind: "refused",
+              reason: "completing this round needs your own anthropic subscription credential for the judge; add one in Settings",
+              judgeReplaceable: true,
+            },
+      );
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+      const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+      expect(
+        within(confirm).getByText(/for the judge; add one in Settings, or choose another judge\.$/),
+      ).toHaveAttribute("role", "alert");
+      expect(within(confirm).getByRole("radio", { name: "Choose another judge" })).toBeChecked();
+      expect(within(confirm).getByRole("button", { name: "Launch 2 tasks" })).toBeDisabled();
+      await user.selectOptions(await screen.findByRole("combobox", { name: "judge" }), "codex");
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: /^judge model/ }),
+        "gpt-5.6-sol",
+      );
+      const launch = screen.getByRole("button", { name: "Launch 2 tasks" });
+      await waitFor(() => expect(launch).toBeEnabled());
+      await user.click(launch);
+
+      expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
+    });
+
+    it("re-plans under a chosen judge and regrades with the same judge", async () => {
+      const user = userEvent.setup();
+      stubJudgePicker();
+      const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
+        async (_dataset, _digest, _offset, judge) => ({
+          kind: "ready",
+          missingTaskCount: 2,
+          requests: [{ idempotency_key: judge ? "with-judge" : "round-judge" }],
+          regrades: [{ taskId: FINISHED, trialId: FINISHED_TRIAL }],
+        }),
+      );
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+      );
+      const regrade = vi.spyOn(trialStreamApi, "retryTrialGrading").mockResolvedValue("job");
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+      await user.click(await screen.findByRole("radio", { name: "Choose another judge" }));
+      await user.selectOptions(await screen.findByRole("combobox", { name: "judge" }), "codex");
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: /^judge model/ }),
+        "gpt-5.6-sol",
+      );
+      const chosen = {
+        env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" },
+        credentialId: JUDGE_CREDENTIAL_ID,
+      };
+      await waitFor(() => {
+        expect(plan).toHaveBeenLastCalledWith(
+          APEX_AGENTS.id,
+          `sha256:${"c".repeat(64)}`,
+          0,
+          expect.objectContaining({ credentialId: JUDGE_CREDENTIAL_ID }),
+        );
+      });
+      const judge = plan.mock.lastCall?.[3];
+      expect(judge?.env).toMatchObject(chosen.env);
+      await user.click(await screen.findByRole("button", { name: "Launch 2 tasks" }));
+
+      expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
+      expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {
+        env: judge?.env,
+        judgeCredentialId: JUDGE_CREDENTIAL_ID,
+      });
+    });
+
     it("shows why a round cannot be completed exactly and launches nothing", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "refused",
         reason: "completing this round needs your own openai subscription credential for the agent; add one in Settings",
+        judgeReplaceable: false,
       });
       const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
       await showRound(user);
@@ -718,14 +892,15 @@ describe("BenchmarksPage", () => {
       reasoningEffort: "xhigh",
       agentOptions: {},
       credentialSource: "byo_oauth" as const,
-      judge: {
+      judges: [{
         backend: "claude-code",
         model: "claude-haiku-4-5-20251001",
         effort: "provider_default",
         modelQuantization: null,
         credentialSource: "byo_oauth" as const,
         credentialProvider: "anthropic",
-      },
+        trialCount: 1,
+      }],
     };
     const missingTask = {
       taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",
@@ -788,14 +963,15 @@ describe("BenchmarksPage", () => {
       reasoningEffort: "xhigh",
       agentOptions: {},
       credentialSource: "byo_oauth" as const,
-      judge: {
+      judges: [{
         backend: "claude-code",
         model: "claude-haiku-4-5-20251001",
         effort: "provider_default",
         modelQuantization: null,
         credentialSource: "byo_oauth" as const,
         credentialProvider: "anthropic",
-      },
+        trialCount: 1,
+      }],
     };
     const missingTask = {
       taskId: "d0be0102-a79e-4db0-aea4-c4017e65d3c7",

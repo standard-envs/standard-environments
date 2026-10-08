@@ -3932,8 +3932,12 @@
             "title": "Harness Version",
             "type": "string"
           },
-          "judge": {
-            "$ref": "#/components/schemas/DatasetLeaderboardJudgeConfigurationRead"
+          "judges": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardRoundJudgeRead"
+            },
+            "title": "Judges",
+            "type": "array"
           },
           "model_load_settings": {
             "anyOf": [
@@ -4011,7 +4015,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
-          "judge"
+          "judges"
         ],
         "title": "DatasetLeaderboardConfigurationRead",
         "type": "object"
@@ -4034,42 +4038,6 @@
           "task_count"
         ],
         "title": "DatasetLeaderboardContributorRead",
-        "type": "object"
-      },
-      "DatasetLeaderboardJudgeConfigurationRead": {
-        "additionalProperties": false,
-        "description": "Public judge identity for one comparable leaderboard configuration.",
-        "properties": {
-          "backend": {
-            "title": "Backend",
-            "type": "string"
-          },
-          "effort": {
-            "title": "Effort",
-            "type": "string"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "model_quantization": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Quantization"
-          }
-        },
-        "required": [
-          "backend",
-          "model",
-          "effort"
-        ],
-        "title": "DatasetLeaderboardJudgeConfigurationRead",
         "type": "object"
       },
       "DatasetLeaderboardMissingTaskRead": {
@@ -4182,8 +4150,12 @@
             "title": "Harness Version",
             "type": "string"
           },
-          "judge": {
-            "$ref": "#/components/schemas/DatasetLeaderboardProgressJudgeConfigurationRead"
+          "judges": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardProgressJudgeConfigurationRead"
+            },
+            "title": "Judges",
+            "type": "array"
           },
           "model_load_settings": {
             "anyOf": [
@@ -4261,7 +4233,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
-          "judge",
+          "judges",
           "credential_source"
         ],
         "title": "DatasetLeaderboardProgressConfigurationRead",
@@ -4313,12 +4285,18 @@
               }
             ],
             "title": "Model Quantization"
+          },
+          "trial_count": {
+            "minimum": 1.0,
+            "title": "Trial Count",
+            "type": "integer"
           }
         },
         "required": [
           "backend",
           "model",
-          "effort"
+          "effort",
+          "trial_count"
         ],
         "title": "DatasetLeaderboardProgressJudgeConfigurationRead",
         "type": "object"
@@ -4392,6 +4370,48 @@
           "missing_tasks"
         ],
         "title": "DatasetLeaderboardProgressRead",
+        "type": "object"
+      },
+      "DatasetLeaderboardRoundJudgeRead": {
+        "additionalProperties": false,
+        "description": "One judge of a round and how many of its tasks it graded.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "trial_count": {
+            "minimum": 1.0,
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backend",
+          "model",
+          "effort",
+          "trial_count"
+        ],
+        "title": "DatasetLeaderboardRoundJudgeRead",
         "type": "object"
       },
       "DatasetLeaderboardRow": {
@@ -11418,25 +11438,51 @@
         "type": "object"
       },
       "RoundCompletionRead": {
-        "description": "An incomplete round and the run-group requests that run its missing tasks\nwith its exact configuration; post each to `POST /run-groups` unchanged.",
+        "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
           "progress": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
+          },
+          "regrades": {
+            "items": {
+              "$ref": "#/components/schemas/RoundRegradeRead"
+            },
+            "title": "Regrades",
+            "type": "array"
           },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/RunGroupSubmitRequest-Output"
             },
-            "minItems": 1,
             "title": "Requests",
             "type": "array"
           }
         },
         "required": [
-          "progress",
-          "requests"
+          "progress"
         ],
         "title": "RoundCompletionRead",
+        "type": "object"
+      },
+      "RoundRegradeRead": {
+        "description": "A missing task whose agent finished in the round's configuration: post the\nchosen judge to `POST /trials/{trial_id}/retry-grading` to grade it again.",
+        "properties": {
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "trial_id"
+        ],
+        "title": "RoundRegradeRead",
         "type": "object"
       },
       "RunContinuationRead": {
@@ -21127,7 +21173,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/completion": {
       "get": {
-        "description": "The round at this panel position, replayed from a run that produced it,\non the caller's own credentials; 409 says why it cannot be matched exactly.",
+        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge when `judge` is given; 409 says why it cannot match.",
         "operationId": "getRoundCompletion",
         "parameters": [
           {
@@ -21160,6 +21206,43 @@
               "minimum": 0,
               "title": "Incomplete Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge"
+            }
+          },
+          {
+            "in": "query",
+            "name": "judge_credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Judge Credential Id"
             }
           }
         ],
