@@ -2596,6 +2596,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
     external_consumers = {
         "cli_job_imports",
         "completed_rounds",
+        "round_analyses",
         "dataset_pipeline_runs",
         "run_groups",
         "run_group_attempt_current_executions",

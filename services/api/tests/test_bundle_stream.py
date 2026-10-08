@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_api.services import bundle_stream
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -187,4 +188,148 @@ async def test_an_upload_past_the_entry_cap_is_refused_as_it_streams(tmp_path) -
     with pytest.raises(UploadRefused, match="10 entries"):
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )
+
+
+async def test_repeated_member_names_count_toward_the_entry_cap(tmp_path) -> None:
+    """Review (Codex, PR 783): one path repeated thirty times is thirty members to
+    store, so it is refused at the cap rather than overwriting one slot each time."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml written thirty times over."""
+        for _ in range(30):
+            _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="10 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )
+
+
+async def test_root_members_count_toward_the_entry_cap(tmp_path) -> None:
+    """Review (Codex, PR 783): a member named `.` is still one to parse, so thirty
+    of them reach the cap instead of passing it uncounted."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Thirty archive-root directories, then a task.toml."""
+        for _ in range(30):
+            info = tarfile.TarInfo(".")
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="10 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )
+
+
+async def test_an_oversized_tar_header_is_refused_before_it_is_read(tmp_path) -> None:
+    """Security review (Codex, PR 783): tarfile reads a PAX header whole into memory,
+    so one declaring more than the header cap is refused by its size."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml carrying a 2 MiB PAX comment."""
+        info = tarfile.TarInfo("task.toml")
+        info.pax_headers = {"comment": "x" * (2 * MIB)}
+        tar.addfile(info, io.BytesIO(b""))
+
+    with pytest.raises(UploadRefused, match="header"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+async def test_a_tree_past_the_reader_entry_limit_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): parent directories are filled in, so a tree can list
+    more entries than it has members; one the reader cannot list is refused."""
+    monkeypatch.setattr(bundle_stream, "MAX_TREE_ENTRIES", 5)
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Two files whose parents bring the tree to six entries."""
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, "a/b/c/d/e.txt", b"")
+
+    with pytest.raises(UploadRefused, match="5 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+def _pax_record(key: str, value: str) -> bytes:
+    """One PAX record, whose length prefix counts itself."""
+    body = f" {key}={value}\n".encode()
+    length = len(body) + 1
+    while len(str(length).encode()) + len(body) != length:
+        length += 1
+    return str(length).encode() + body
+
+
+async def test_extended_headers_are_capped_together(tmp_path) -> None:
+    """Security review (2026-10-08): tarfile keeps global PAX headers for the whole
+    stream, so three 600 KiB ones are refused together, not passed one by one."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Three global headers with distinct keys, then a task.toml."""
+        for at in range(3):
+            data = _pax_record(f"comment.{at}", "x" * (600 * 1024))
+            info = tarfile.TarInfo(f"pax_global_header_{at}")
+            info.type = tarfile.XGLTYPE
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="header"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> None:
+    """Review (Gitar, PR 783): parents of a very long path cost memory with the square
+    of its length, so a path past the cap is refused before any parent is built."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, then a file 2,500 folders deep."""
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, "a/" * 2500 + "f.txt", b"")
+
+    with pytest.raises(UploadRefused, match="too long"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+async def test_a_member_name_that_is_not_utf8_is_refused(tmp_path) -> None:
+    """Review (Gitar, PR 783): tarfile decodes a bad byte to a lone surrogate, which
+    must be refused as an upload fault, not raise while the path is measured."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, b"caf\xe9.txt".decode("utf-8", "surrogateescape"), b"x")
+
+    with pytest.raises(UploadRefused, match="UTF-8"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(raw.getvalue())
+        )
+
+
+async def test_a_root_member_with_a_payload_is_refused(tmp_path) -> None:
+    """Review (Codex, PR 783): a regular file named `.` was skipped before its size
+    was charged, so its payload decompressed outside the unpacked cap."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A regular `.` carrying 2 MiB, then a task.toml."""
+        info = tarfile.TarInfo(".")
+        info.size = 2 * MIB
+        tar.addfile(info, io.BytesIO(b"\0" * (2 * MIB)))
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="archive root"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"),
+            _chunks(_archive(build)),
+            max_unpacked=MIB,
         )
