@@ -19,10 +19,10 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:53:58Z"
-  details: "OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
-  method: "OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
+  by: "claude/owner-trusted-private-tasks"
+  at: "2026-10-08T19:20:00Z"
+  details: "Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
+  method: "Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -130,7 +130,10 @@ forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
-benchmark" form; a create refetches that list, and a failed load shows a Retry. On the task workbench the owner's current private version (the
+benchmark" form; a create refetches that list, and a failed load shows a Retry. Tasks
+uploaded with `ge push` land here as the caller's contributed versions; `POST
+/tasks/{task_id}/trust` (author only, `ge push --trust`) lets a private version build its
+images on demand. The page shows no trust control yet. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run
 precondition, and save the task's next private version. Until the base task has
