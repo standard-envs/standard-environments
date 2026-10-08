@@ -13,6 +13,7 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
   - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "services/api/src/ge_api/services/owner_trust.py"
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
@@ -43,7 +44,11 @@ task with a trusted creation or runtime-validation receipt for that exact task
 ID and digest. Creation evidence binds the stored archive and originating job,
 and grants no runtime-validation status. Missing or invalid evidence requires
 revalidation before external work; edits and forks invalidate the receipt. This execution exception does not approve
-publication or sharing. An admin benchmark import both publishes and accepts: `benchmark_reference`
+publication or sharing. A contributed private, shared or collaborative version is admitted the same
+way once its author trusts it (`POST /tasks/{task_id}/trust`, `ge push --trust`): the receipt binds
+the exact digest, needs the server schema check and a local gate document with nop 0.0 and oracle
+1.0, and stops admitting if the version leaves those three visibilities. Anyone the version is
+visible to may then run it through the isolated builder. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
 An environment-image catalog row cannot approve or replace a dependency.
 

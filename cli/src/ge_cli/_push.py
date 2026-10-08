@@ -1,0 +1,211 @@
+"""Platform I/O for `ge auth` and `ge push`: one stored API key, task uploads, trust.
+
+The key is the platform's own CLI credential (`ge-sk-...`, SPEC 402), sent as a bearer
+token; it is stored once, mode 0600, and never printed back.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import stat
+import tarfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+#: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
+CONFIG_NAME = "auth.json"
+#: The web bridge path; a URL ending in it maps back to the site for task links.
+BRIDGE_PATH = "/api/ge"
+#: Matches the API's `MAX_BUNDLE_BYTES` (routers/bundles.py).
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+_TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
+
+#: File names that only ever hold credentials.
+_SECRET_NAMES = re.compile(
+    r"(^|/)(\.env|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\.json)?|"
+    r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
+)
+#: Token shapes of the vendors this platform talks to, plus private key blocks.
+_SECRET_TEXT = re.compile(
+    rb"(sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj|or-v1)-[A-Za-z0-9_-]{20,}|"
+    rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|"
+    rb"AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|"
+    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+_SCAN_BYTES = 4 * 1024 * 1024
+
+
+class PushRefused(ValueError):
+    """A directory that must not leave this machine, or a platform refusal."""
+
+
+@dataclass(frozen=True)
+class Login:
+    """The stored API location and key."""
+
+    url: str
+    key: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """The bearer header every call sends."""
+        return {"Authorization": f"Bearer {self.key}"}
+
+    def task_link(self, task_id: str) -> str:
+        """The task's page on the site, or its API path off the bridge."""
+        if self.url.endswith(BRIDGE_PATH):
+            return f"{self.url[: -len(BRIDGE_PATH)]}/tasks/{task_id}"
+        return f"{self.url}/tasks/{task_id}"
+
+
+def config_path() -> Path:
+    """The stored login's file."""
+    home = os.environ.get("GE_CONFIG_HOME") or Path.home() / ".config" / "ge"
+    return Path(home) / CONFIG_NAME
+
+
+def save_login(login: Login) -> Path:
+    """Write the login readable by its owner only."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        json.dump({"url": login.url, "key": login.key}, handle)
+    os.chmod(path, 0o600)
+    return path
+
+
+def load_login() -> Login:
+    """The stored login, or `PushRefused` telling the user to run `ge auth`."""
+    path = config_path()
+    try:
+        raw = json.loads(path.read_text())
+        return Login(url=raw["url"], key=raw["key"])
+    except (OSError, ValueError, KeyError) as exc:
+        raise PushRefused(f"no login at {path}; run `ge auth` first") from exc
+
+
+def whoami(login: Login, client: httpx.Client) -> str:
+    """The user id the key authenticates as; a refusal names the status."""
+    response = client.get(f"{login.url}/identity/current", headers=login.headers)
+    if response.status_code != 200:
+        raise PushRefused(f"the platform refused the key ({response.status_code})")
+    return str(response.json().get("user_id"))
+
+
+def task_dirs(paths: list[Path]) -> list[Path]:
+    """Each task dir in *paths*: one with task.toml, or every one below it."""
+    found: list[Path] = []
+    for path in paths:
+        path = path.resolve()
+        if (path / "task.toml").is_file():
+            found.append(path)
+            continue
+        below = sorted(p.parent for p in path.rglob("task.toml") if p.is_file())
+        # A task inside another task's tree is that task's data, not a second task.
+        found += [d for d in below if not any(o in d.parents for o in below)]
+    if not found:
+        raise PushRefused("no task.toml under " + ", ".join(map(str, paths)))
+    return list(dict.fromkeys(found))
+
+
+def _archive_members(path: Path) -> list[str]:
+    """Member names of a tar archive, or none when it is not one."""
+    try:
+        with tarfile.open(path) as archive:
+            return archive.getnames()
+    except (tarfile.TarError, OSError):
+        return []
+
+
+def unsafe_reasons(task_dir: Path) -> list[str]:
+    """Symlinks and anything that looks like a credential, by relative path."""
+    reasons: list[str] = []
+    for root, dirs, files in os.walk(task_dir, followlinks=False):
+        for name in sorted([*dirs, *files]):
+            path = Path(root) / name
+            rel = path.relative_to(task_dir).as_posix()
+            if path.is_symlink():
+                reasons.append(f"{rel}: symlink")
+            elif not stat.S_ISDIR(path.lstat().st_mode) and _SECRET_NAMES.search(rel):
+                reasons.append(f"{rel}: credential file name")
+            elif path.is_file():
+                with path.open("rb") as handle:
+                    if _SECRET_TEXT.search(handle.read(_SCAN_BYTES)):
+                        reasons.append(f"{rel}: looks like a credential")
+                if name.endswith((".tar", ".tar.gz", ".tgz")):
+                    reasons += [
+                        f"{rel}!{member}: credential file name"
+                        for member in _archive_members(path)
+                        if _SECRET_NAMES.search(member)
+                    ]
+    return reasons
+
+
+def pack(task_dir: Path) -> bytes:
+    """The task as a deterministic .tar.gz (sorted, owner and times zeroed)."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=6) as archive:
+        for path in sorted(task_dir.rglob("*")):
+            info = archive.gettarinfo(path, path.relative_to(task_dir).as_posix())
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mtime = 0
+            if info.isfile():
+                with path.open("rb") as handle:
+                    archive.addfile(info, handle)
+            else:
+                archive.addfile(info)
+    data = buffer.getvalue()
+    if len(data) > MAX_BUNDLE_BYTES:
+        raise PushRefused(
+            f"{task_dir.name}: {len(data)} bytes is over the upload limit"
+        )
+    return data
+
+
+def upload(login: Login, client: httpx.Client, task_dir: Path) -> dict[str, Any]:
+    """POST the packed task to `/bundles`; returns the ingest response."""
+    response = client.post(
+        f"{login.url}/bundles",
+        headers=login.headers,
+        files={
+            "bundle": (f"{task_dir.name}.tar.gz", pack(task_dir), "application/gzip")
+        },
+    )
+    if response.status_code not in (200, 201):
+        raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")
+    return response.json()
+
+
+def trust(
+    login: Login, client: httpx.Client, task_id: str, evidence: dict[str, Any]
+) -> dict[str, Any]:
+    """POST the local gate document as the evidence for trusting *task_id*."""
+    response = client.post(
+        f"{login.url}/tasks/{task_id}/trust",
+        headers=login.headers,
+        json={"evidence": evidence},
+    )
+    if response.status_code != 200:
+        raise PushRefused(f"trust refused: {_detail(response)}")
+    return response.json()
+
+
+def _detail(response: httpx.Response) -> str:
+    """The API's `detail`, or the status line when the body has none."""
+    try:
+        return str(response.json()["detail"])
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {response.status_code}"
+
+
+def client() -> httpx.Client:
+    """An HTTP client with upload-sized timeouts."""
+    return httpx.Client(timeout=_TIMEOUT, follow_redirects=False)

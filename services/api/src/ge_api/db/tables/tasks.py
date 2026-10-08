@@ -23,7 +23,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -375,6 +375,33 @@ class TaskShare(Base):
         nullable=False,
     )
     granted_at: Mapped[datetime] = created_at()
+
+
+class TaskOwnerTrust(Base):
+    """An author's trust in one private version, admitting its on-demand builds.
+
+    Exact-digest, like Skill2Env receipts; `evidence` is the local gate it rests on.
+    """
+
+    __tablename__ = "task_owner_trusts"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            ondelete="CASCADE",
+        ),
+        digest_check("digest"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    trusted_by: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    trusted_at: Mapped[datetime] = created_at()
 
 
 class ValidityGateResult(Base):

@@ -1,0 +1,165 @@
+"""Author trust admits one private version's on-demand builds, nothing wider."""
+
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.services.bundles import archive_dir
+from ge_api.testing import as_user, write_bundle
+
+PINNED = "docker.io/library/python@sha256:" + "b" * 64
+HELPER = "us-central1-docker.pkg.dev/test-project/ge/egress@sha256:" + "e" * 64
+GATE = {"nop_reward": 0.0, "oracle_reward": 1.0}
+
+
+def on_demand_bundle(root, *, on_demand=True, canary=False):
+    """The shared corpus task, building its environment from an approved base."""
+    write_bundle(root, name="acme/reviewed-change", canary=canary)
+    if on_demand:
+        with (root / "task.toml").open("a") as toml:
+            toml.write(
+                '\n[metadata.ge]\nimage_policy = "on_demand"\n'
+                '[metadata.ge.build_network]\nmode = "none"\n'
+                f'[metadata.ge.source_images]\n"python:3.12-slim" = "{PINNED}"\n'
+            )
+    return root
+
+
+async def upload(client, root, *, visibility="private"):
+    """Upload *root* as dev-contributor, move it to *visibility*, return its id."""
+    response = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 201, response.text
+    task_id = response.json()["task"]["task_id"]
+    if visibility is not None:
+        moved = await client.patch(
+            f"/tasks/{task_id}/visibility",
+            json={"visibility": visibility},
+            headers=as_user("dev-contributor"),
+        )
+        assert moved.status_code == 200, moved.text
+    return task_id
+
+
+async def trust(client, task_id, evidence=GATE, user="dev-contributor"):
+    """POST the trust route as *user*."""
+    return await client.post(
+        f"/tasks/{task_id}/trust",
+        json={"evidence": evidence},
+        headers=as_user(user),
+    )
+
+
+async def docker_admission(session, bundle_storage, monkeypatch, task):
+    """Resolve the Docker lane for *task* with a pinned egress helper configured."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_sandbox
+    from ge_core.config import Settings
+
+    settings = Settings(_env_file=None)
+    settings.gcpbatch.egress_sidecar_image = HELPER
+    return await resolve_sandbox(
+        SandboxSelection(provider="docker"),
+        settings=settings,
+        storage=bundle_storage,
+        task=task,
+        session=session,
+    )
+
+
+async def test_trusted_private_version_builds_through_the_isolated_builder(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """Refused before trust; after it the version builds like Skill2Env."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    task = await session.get(Task, UUID(task_id))
+    with pytest.raises(JobSubmissionRefused, match="accepted task version"):
+        await docker_admission(session, bundle_storage, monkeypatch, task)
+
+    response = await trust(client, task_id)
+    assert response.status_code == 200, response.text
+    assert response.json()["digest"] == task.digest
+    environment, kwargs = await docker_admission(
+        session, bundle_storage, monkeypatch, task
+    )
+    assert environment == "docker"
+    assert kwargs["source_build_images"] == {"python:3.12-slim": PINNED}
+
+
+async def test_trust_binds_the_exact_digest(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """A receipt never admits other bytes under the same task id."""
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    assert (await trust(client, task_id)).status_code == 200
+    task = await session.get(Task, UUID(task_id))
+    other = SimpleNamespace(
+        task_id=task.task_id,
+        digest="sha256:" + "c" * 64,
+        archive_digest=task.archive_digest,
+        org=task.org,
+        state=task.state,
+    )
+    with pytest.raises(JobSubmissionRefused, match="accepted task version"):
+        await docker_admission(session, bundle_storage, monkeypatch, other)
+
+
+@pytest.mark.parametrize(
+    ("case", "detail"),
+    [
+        ("nop-scored", "nop did not score 0.0"),
+        ("no-oracle", "oracle did not score 1.0"),
+        ("not-on-demand", "declares no [metadata.ge]"),
+        ("schema", "server's schema check"),
+        ("benchmark", "runs only after review"),
+    ],
+)
+async def test_trust_refusals_name_the_failed_condition(
+    client, session, users, tmp_path, case, detail
+):
+    """Each precondition refuses with a 409 that says which one failed."""
+    evidence = dict(GATE)
+    if case == "nop-scored":
+        evidence["nop_reward"] = 1.0
+    elif case == "no-oracle":
+        evidence["oracle_reward"] = None
+    root = on_demand_bundle(tmp_path / "b", on_demand=case != "not-on-demand")
+    task_id = await upload(client, root, visibility=None)
+    task = await session.get(Task, UUID(task_id))
+    if case != "benchmark":
+        task.visibility = type(task.visibility).PRIVATE
+    else:
+        task.visibility = type(task.visibility).BENCHMARK
+    if case == "schema":
+        gate = await session.get(ValidityGateResult, task.task_id)
+        gate.schema_valid = False
+    await session.flush()
+    response = await trust(client, task_id, evidence)
+    assert response.status_code == 409, response.text
+    assert detail in response.json()["detail"]
+
+
+async def test_only_the_author_may_trust(client, session, users, tmp_path):
+    """A collaborator who can see the version still cannot vouch for its bytes."""
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"), visibility=None)
+    task = await session.get(Task, UUID(task_id))
+    task.visibility = type(task.visibility).SHARED
+    await session.flush()
+    granted = await client.post(
+        f"/tasks/{task_id}/shares",
+        json={"user_id": "dev-dev"},
+        headers=as_user("dev-contributor"),
+    )
+    assert granted.status_code == 201, granted.text
+    response = await trust(client, task_id, user="dev-dev")
+    assert response.status_code == 409
+    assert "author" in response.json()["detail"]

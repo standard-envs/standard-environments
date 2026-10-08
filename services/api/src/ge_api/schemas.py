@@ -1331,6 +1331,19 @@ class ShareRead(ORMModel):
     granted_at: datetime
 
 
+class TrustCreate(BaseModel):
+    """The local validity gate document (`ge task validate --json`) it rests on."""
+
+    evidence: dict[str, Any]
+
+
+class TrustRead(ORMModel):
+    task_id: UUID
+    digest: str
+    trusted_by: str
+    trusted_at: datetime
+
+
 class BundleIngestResponse(BaseModel):
     task: TaskRead
     #: Harbor's content digest for the bundle.

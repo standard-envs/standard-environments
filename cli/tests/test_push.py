@@ -1,0 +1,241 @@
+"""`ge auth` and `ge push`: stored key, discovery, refusals, upload flow."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import tarfile
+from pathlib import Path
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _push
+from ge_cli.main import app
+
+runner = CliRunner()
+URL = "https://ge.test/api/ge"
+KEY = "ge-sk-0123456789ab." + "s" * 32
+
+
+def make_task(root: Path, name: str = "acme/widget") -> Path:
+    """A minimal task directory that passes the structure checks."""
+    for sub in ("environment", "solution", "tests"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    (root / "task.toml").write_text(
+        f'schema_version = "1.4"\n[task]\nname = "{name}"\n'
+    )
+    (root / "instruction.md").write_text("Do the thing.\n")
+    (root / "environment" / "Dockerfile").write_text("FROM python:3.13-slim\n")
+    (root / "solution" / "solve.sh").write_text("#!/bin/bash\ntrue\n")
+    (root / "tests" / "test.sh").write_text("#!/bin/bash\ntrue\n")
+    return root
+
+
+@pytest.fixture
+def login(tmp_path, monkeypatch) -> _push.Login:
+    """A stored login in a private config home."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    login = _push.Login(url=URL, key=KEY)
+    _push.save_login(login)
+    return login
+
+
+def mock_platform(monkeypatch, handler) -> list[httpx.Request]:
+    """Route `_push.client()` to *handler*; returns the requests it saw."""
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(record))
+    )
+    return seen
+
+
+def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
+    """The key is checked against the platform, then written 0600 and never echoed."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+    )
+    result = runner.invoke(app, ["auth", "--url", URL + "/", "--key-stdin"], input=KEY)
+    assert result.exit_code == 0, result.output
+    assert KEY not in result.output and "dev-contributor" in result.output
+    assert seen[0].url == URL + "/identity/current"
+    assert seen[0].headers["authorization"] == f"Bearer {KEY}"
+    path = _push.config_path()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert json.loads(path.read_text()) == {"url": URL, "key": KEY}
+
+
+def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
+    """A key the platform refuses leaves no login behind."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    mock_platform(monkeypatch, lambda request: httpx.Response(401))
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+    assert result.exit_code == 1
+    assert not _push.config_path().exists()
+
+
+def test_task_dirs_finds_every_task_once(tmp_path):
+    """A parent folder yields its tasks; a task's own subfolders are not tasks."""
+    a = make_task(tmp_path / "set" / "a")
+    b = make_task(tmp_path / "set" / "nested" / "b")
+    make_task(a / "tests" / "fixture")
+    assert _push.task_dirs([tmp_path / "set", a]) == [a, b]
+    with pytest.raises(_push.PushRefused, match="no task.toml"):
+        _push.task_dirs([tmp_path / "set" / "a" / "environment"])
+
+
+@pytest.mark.parametrize(
+    ("plant", "reason"),
+    [
+        (lambda t: (t / "link").symlink_to("/etc/passwd"), "link: symlink"),
+        (lambda t: (t / "environment" / ".env").write_text("A=1\n"), "credential file"),
+        (
+            lambda t: (t / "tests" / "conf.py").write_text("K = 'sk-ant-" + "a" * 30),
+            "looks like a credential",
+        ),
+    ],
+    ids=["symlink", "env-file", "token-text"],
+)
+def test_unsafe_reasons_refuse_links_and_credentials(tmp_path, plant, reason):
+    """Each kind of leak is named by its path."""
+    task = make_task(tmp_path / "t")
+    assert _push.unsafe_reasons(task) == []
+    plant(task)
+    assert any(reason in r for r in _push.unsafe_reasons(task))
+
+
+def test_unsafe_reasons_look_inside_tarballs(tmp_path):
+    """A credential file inside a shipped archive is refused by member name."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("repo/.env")
+        archive.addfile(info, io.BytesIO(b""))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/.env: credential file name"
+    ]
+
+
+def test_pack_is_deterministic(tmp_path):
+    """Equal trees pack to equal bytes whatever their timestamps."""
+    first = make_task(tmp_path / "a")
+    second = make_task(tmp_path / "b")
+    os.utime(second / "task.toml", (1, 1))
+    assert _push.pack(first) == _push.pack(second)
+
+
+def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login):
+    """Two tasks upload once each; the output names the state and the site link."""
+    make_task(tmp_path / "set" / "a", "acme/a")
+    make_task(tmp_path / "set" / "b", "acme/b")
+
+    names = iter("ab")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        name = next(names)
+        task = {
+            "task_id": f"id-{name}",
+            "org": "acme",
+            "name": name,
+            "version": 1,
+            "state": "draft",
+            "visibility": "private",
+        }
+        return httpx.Response(201, json={"task": task, "created": True})
+
+    seen = mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    assert result.exit_code == 0, result.output
+    assert [r.url.path for r in seen] == ["/api/ge/bundles", "/api/ge/bundles"]
+    assert "acme/a v1: uploaded, state draft, visibility private" in result.output
+    assert "https://ge.test/tasks/id-b" in result.output
+
+
+def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
+    tmp_path, monkeypatch, login
+):
+    """A refused task exits 1 without stopping the others."""
+    make_task(tmp_path / "set" / "a", "acme/a")
+    bad = make_task(tmp_path / "set" / "b", "acme/b")
+    (bad / "auth.json").write_text("{}")
+    task = {"task_id": "id-a", "org": "acme", "name": "a", "version": 1}
+    task |= {"state": "draft", "visibility": "private"}
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task, "created": True}),
+    )
+    result = runner.invoke(app, ["push", str(tmp_path / "set")])
+    assert result.exit_code == 1
+    assert len(seen) == 1
+    assert "auth.json: credential file name" in result.output
+
+
+def test_push_trust_needs_a_clean_local_gate(tmp_path, monkeypatch, login):
+    """--trust uploads nothing when the local oracle does not score 1.0."""
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=0.5, exceptions=0),
+            None,
+        ),
+    )
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert seen == []
+    assert "local gate did not pass" in result.output
+
+
+def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
+    """A clean gate uploads, then trusts the new version with the gate as evidence."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        ),
+    )
+    task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task |= {"state": "draft", "visibility": "private"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/trust"):
+            return httpx.Response(
+                200, json={"digest": "sha256:" + "a" * 64, "trusted_at": "now"}
+            )
+        return httpx.Response(201, json={"task": task, "created": True})
+
+    seen = mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 0, result.output
+    assert seen[1].url.path == "/api/ge/tasks/id-t/trust"
+    evidence = json.loads(seen[1].read())["evidence"]
+    assert (evidence["nop_reward"], evidence["oracle_reward"]) == (0.0, 1.0)
+    assert "trusted sha256:" in result.output

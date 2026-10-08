@@ -16,9 +16,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import httpx
 import typer
 
-from ge_cli import _gate, _harbor, _profile
+from ge_cli import _gate, _harbor, _profile, _push
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._gateway_smoke import run_gateway_smoke
 from ge_cli._profile import Finding
@@ -512,6 +513,140 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
                 "harbor check", False, f"failed criteria: {', '.join(failed)}"
             )
         return Finding("harbor check", True, "quality rubric passed")
+
+
+# --- ge auth / ge push -------------------------------------------------------
+
+
+@app.command("auth")
+def auth(
+    url: str = typer.Option(
+        ...,
+        "--url",
+        help="Platform API base, e.g. https://<site>/api/ge (the site's API bridge).",
+    ),
+    key_stdin: bool = typer.Option(
+        False, "--key-stdin", help="Read the API key from stdin instead of a prompt."
+    ),
+) -> None:
+    """Store a platform API key (`ge-sk-...`, issued by an admin) for `ge push`."""
+    key = (
+        typer.get_text_stream("stdin").read().strip()
+        if key_stdin
+        else typer.prompt("API key", hide_input=True).strip()
+    )
+    login = _push.Login(url=url.rstrip("/"), key=key)
+    try:
+        with _push.client() as http:
+            user = _push.whoami(login, http)
+    except (_push.PushRefused, httpx.HTTPError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    path = _push.save_login(login)
+    typer.echo(f"Signed in as {user}; saved to {path}")
+
+
+@app.command("push")
+def push(
+    paths: list[Path] = typer.Argument(
+        ..., help="Task directories, or folders holding several tasks."
+    ),
+    trust: bool = typer.Option(
+        False,
+        "--trust",
+        help=(
+            "After upload, trust each private version so it builds its images on "
+            "demand. Runs the local nop and oracle gate first; both must pass."
+        ),
+    ),
+    judge: str | None = typer.Option(
+        None, "--judge", help="RewardKit judge for the oracle rung (with --trust)."
+    ),
+    judge_model: str | None = typer.Option(
+        None, "--judge-model", help="RewardKit judge model (with --trust)."
+    ),
+    judge_env_file: Path | None = typer.Option(
+        None,
+        "--judge-env-file",
+        help="Mode-0600 RoleCredentialChannel JSON for verifier credentials.",
+    ),
+) -> None:
+    """Validate, then upload task directories to your private My tasks."""
+    try:
+        login = _push.load_login()
+        tasks = _push.task_dirs(paths)
+    except _push.PushRefused as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    refused = 0
+    with _push.client() as http:
+        for task_dir in tasks:
+            try:
+                _push_one(
+                    login, http, task_dir, trust, judge, judge_model, judge_env_file
+                )
+            except (_push.PushRefused, httpx.HTTPError, ValueError) as exc:
+                refused += 1
+                typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
+    if refused:
+        typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+
+
+def _push_one(
+    login: _push.Login,
+    http: httpx.Client,
+    task_dir: Path,
+    trust: bool,
+    judge: str | None,
+    judge_model: str | None,
+    judge_env_file: Path | None,
+) -> None:
+    """Check, upload and optionally trust one task, printing its link and state."""
+    typer.echo(f"{task_dir}")
+    if reasons := _push.unsafe_reasons(task_dir):
+        raise _push.PushRefused("; ".join(reasons[:10]))
+    structure = _profile.check_structure(task_dir)
+    if not all(finding.ok for finding in structure):
+        raise _push.PushRefused(
+            "; ".join(f.detail for f in structure if not f.ok) or "invalid structure"
+        )
+    profile = _profile.check_profile(task_dir)
+    canary = _profile.check_canary(task_dir)
+    for finding in (*profile, canary):
+        if not finding.ok:
+            typer.secho(
+                f"  note: {finding.name}: {finding.detail}", fg=typer.colors.YELLOW
+            )
+    evidence = None
+    if trust:
+        nop, oracle, checked_at = _gate.run_ladder(
+            task_dir, judge=judge, model=judge_model, judge_env_file=judge_env_file
+        )
+        for rung in (nop, oracle):
+            typer.echo(f"  {_rung_line(rung)}")
+        if not (nop.clean and oracle.clean):
+            raise _push.PushRefused("the local gate did not pass; nothing uploaded")
+        gate = LocalGate(
+            nop=nop,
+            oracle=oracle,
+            canary_present=canary.ok,
+            schema_valid=all(f.ok for f in (*structure, *profile)),
+            checked_at=checked_at,
+            skipped=frozenset({"quality"}),
+        )
+        evidence = gate.document()
+    body = _push.upload(login, http, task_dir)
+    task = body["task"]
+    typer.echo(
+        f"  {task['org']}/{task['name']} v{task['version']}: "
+        f"{'uploaded' if body['created'] else 'already uploaded'}, "
+        f"state {task['state']}, visibility {task['visibility']}"
+    )
+    typer.echo(f"  {login.task_link(task['task_id'])}")
+    if evidence is not None:
+        receipt = _push.trust(login, http, task["task_id"], evidence)
+        typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
 
 
 # --- ge run ------------------------------------------------------------------
