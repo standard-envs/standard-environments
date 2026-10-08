@@ -37,6 +37,14 @@ def workos_provider(settings: IdentitySettings) -> str:
     return f"oidc:{issuer}:{client_id}"
 
 
+def _email_claim(claims: Mapping[str, object]) -> str | None:
+    """The `email` the WorkOS JWT template adds, or None when absent or unusable."""
+    email = claims.get("email")
+    if isinstance(email, str) and 0 < len(email) <= 320:
+        return email
+    return None
+
+
 class OidcIdentity:
     def __init__(
         self,
@@ -167,7 +175,9 @@ class OidcIdentity:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
-        return await self._repository.resolve(self._provider, subject)
+        return await self._repository.resolve(
+            self._provider, subject, email=_email_claim(claims)
+        )
 
     async def principal_for(self, user_id: str) -> Principal | None:
         return await self._repository.principal_for(user_id)

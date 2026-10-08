@@ -47,7 +47,6 @@ from ge_api.services.job_logs import (
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.services.workos_invitations import WorkOSInvitations
-from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
@@ -450,14 +449,4 @@ def get_workos_invitations(request: Request) -> WorkOSInvitations:
 Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
 
 
-def get_workos_users(request: Request) -> WorkOSUsers | None:
-    """The WorkOS user lookup, built from `WORKOS_API_KEY`; None when it is unset."""
-    injected = getattr(request.app.state, "workos_users", None)
-    if injected is not None:
-        return cast(WorkOSUsers, injected)
-    key = _workos_api_key(request)
-    return WorkOSUsers(key) if key else None
-
-
-UserLookup = Annotated[WorkOSUsers | None, Depends(get_workos_users)]
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

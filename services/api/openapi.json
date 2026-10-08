@@ -25832,31 +25832,6 @@
         ]
       }
     },
-    "/settings/profile/email-sync": {
-      "post": {
-        "description": "One WorkOS lookup for an account with no email; a failure leaves it empty.",
-        "operationId": "syncOwnProfileEmail",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProfileRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "The caller has no account row"
-          }
-        },
-        "summary": "Fill your sign-in email from WorkOS when it is not stored yet",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
     "/settings/spend-limit": {
       "get": {
         "operationId": "readSpendLimit",

@@ -74,7 +74,7 @@ async def test_valid_token_uses_client_scoped_keys_and_ge_permissions(signing_ke
     )
     assert principal.role is Role.CONTRIBUTOR
     repository.resolve.assert_awaited_once_with(
-        "oidc:https://api.workos.com/:client_test", "user_alice"
+        "oidc:https://api.workos.com/:client_test", "user_alice", email=None
     )
     assert str(requests[0].url) == "https://api.workos.com/sso/jwks/client_test"
 
@@ -312,3 +312,27 @@ async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
 
     serve_keys = True
     assert await identity.authenticate(bearer) is not None
+
+
+async def test_the_signed_email_claim_reaches_the_account_resolver(signing_key):
+    """The token's `email` claim, set by the WorkOS JWT template, goes to resolve()."""
+    identity, repository, _ = setup_identity(signing_key)
+    bearer = token(signing_key, email="alice@example.com")
+    assert await identity.authenticate({"Authorization": f"Bearer {bearer}"})
+    repository.resolve.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test",
+        "user_alice",
+        email="alice@example.com",
+    )
+
+
+@pytest.mark.parametrize("email", [None, "", 7, ["a@b.test"], "x" * 321])
+async def test_a_missing_or_unusable_email_claim_still_signs_in(signing_key, email):
+    """A token without a usable email signs in as before and stores no email."""
+    identity, repository, _ = setup_identity(signing_key)
+    claims = {} if email is None else {"email": email}
+    bearer = token(signing_key, **claims)
+    assert await identity.authenticate({"Authorization": f"Bearer {bearer}"})
+    repository.resolve.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test", "user_alice", email=None
+    )

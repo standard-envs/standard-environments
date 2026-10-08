@@ -5,10 +5,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.identity import Identity, User
+from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import PersonNameRead, ProfileWrite
-from ge_core.adapters.oidc_identity import workos_provider
-from ge_core.config import IdentitySettings
 
 
 async def read_profile(session: AsyncSession, user_id: str) -> User | None:
@@ -38,33 +36,6 @@ async def save_profile(
         .values(**profile.model_dump(), display_name=name)
     )
     return await read_profile(session, user_id)
-
-
-async def workos_subject(
-    session: AsyncSession, identity: IdentitySettings, user_id: str
-) -> str | None:
-    """The account's subject under the configured WorkOS application, if any."""
-    if not identity.workos_client_id:
-        return None
-    subject: str | None = await session.scalar(
-        sa.select(Identity.subject)
-        .where(
-            Identity.user_id == user_id,
-            Identity.provider == workos_provider(identity),
-        )
-        .order_by(Identity.subject)
-        .limit(1)
-    )
-    return subject
-
-
-async def store_email(session: AsyncSession, user_id: str, email: str) -> None:
-    """Fill the account's email once; a stored email is never overwritten."""
-    await session.execute(
-        sa.update(User)
-        .where(User.user_id == user_id, User.email.is_(None))
-        .values(email=email)
-    )
 
 
 async def person_names(

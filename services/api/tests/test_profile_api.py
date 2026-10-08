@@ -2,24 +2,16 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables.identity import Identity, User
+from ge_api.db.tables.identity import User
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.workos_users import WorkOSUsers, WorkOSUsersUnavailable
 from ge_api.testing import as_user
-from ge_core.adapters.oidc_identity import workos_provider
 
-_FIXTURES = Path(__file__).parent / "fixtures" / "workos_users"
-_KEY = "sk_test_synthetic-key-never-shown"
-_SUBJECT = "user_01TESTUSER00000000000000"
 _PROFILE = {
     "first_name": "Ada",
     "last_name": "Lovelace",
@@ -39,38 +31,6 @@ async def _user(session, user_id: str) -> User:
     )
     assert row is not None
     return row
-
-
-async def _signed_in(api_app, session, user_id: str) -> None:
-    """Configure a WorkOS application and bind `user_id` to a WorkOS subject."""
-    services = api_app.state.services
-    identity = services.settings.identity.model_copy(
-        update={
-            "workos_client_id": "client_01TEST",
-            "oidc_issuer": "https://api.workos.com/",
-        }
-    )
-    settings = services.settings.model_copy(update={"identity": identity})
-    api_app.state.services = replace(services, settings=settings)
-    session.add(
-        Identity(provider=workos_provider(identity), subject=_SUBJECT, user_id=user_id)
-    )
-    await session.flush()
-
-
-def _workos(api_app, name: str = "get") -> list[httpx.Request]:
-    """Answer every WorkOS user lookup with the Staging response recorded as `name`."""
-    record = json.loads((_FIXTURES / f"{name}.json").read_text())
-    seen: list[httpx.Request] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(record["status"], json=record["body"])
-
-    api_app.state.workos_users = WorkOSUsers(
-        _KEY, transport=httpx.MockTransport(handle)
-    )
-    return seen
 
 
 async def test_a_new_profile_reads_empty_with_its_role(client, users) -> None:
@@ -220,71 +180,8 @@ async def test_an_account_with_no_row_is_404(client) -> None:
     saved = await client.put(
         "/settings/profile", json=_PROFILE, headers=as_user("dev-admin")
     )
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-admin")
-    )
 
-    assert (read.status_code, saved.status_code, synced.status_code) == (404, 404, 404)
-
-
-async def test_email_sync_stores_the_workos_email(
-    api_app, client, session, users
-) -> None:
-    await _signed_in(api_app, session, "dev-contributor")
-    seen = _workos(api_app)
-
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-contributor")
-    )
-
-    assert synced.status_code == 200
-    assert synced.json()["email"] == "friend@example.com"
-    assert (await _user(session, "dev-contributor")).email == "friend@example.com"
-    assert [request.url.path for request in seen] == [
-        f"/user_management/users/{_SUBJECT}"
-    ]
-
-
-async def test_email_sync_leaves_a_stored_email_alone(
-    api_app, client, session, users
-) -> None:
-    await _signed_in(api_app, session, "dev-contributor")
-    (await _user(session, "dev-contributor")).email = "kept@example.com"
-    await session.flush()
-    seen = _workos(api_app)
-
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-contributor")
-    )
-
-    assert synced.json()["email"] == "kept@example.com"
-    assert seen == []
-
-
-async def test_reading_a_profile_never_calls_workos(
-    api_app, client, session, users
-) -> None:
-    await _signed_in(api_app, session, "dev-contributor")
-    seen = _workos(api_app)
-
-    read = await client.get("/settings/profile", headers=as_user("dev-contributor"))
-
-    assert read.json()["email"] is None
-    assert seen == []
-
-
-async def test_email_sync_without_a_workos_identity_calls_nothing(
-    api_app, client, users
-) -> None:
-    seen = _workos(api_app)
-
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-contributor")
-    )
-
-    assert synced.status_code == 200
-    assert synced.json()["email"] is None
-    assert seen == []
+    assert (read.status_code, saved.status_code) == (404, 404)
 
 
 @pytest.mark.parametrize("name", ["Jos\u00e9", "\u674e\u96f7", "Sa\u200cra", "O'Brien"])
@@ -322,64 +219,6 @@ async def test_a_name_with_a_line_break_or_control_character_is_refused(
     )
 
     assert refused.status_code == 422
-
-
-class _SavesThenFails:
-    """A lookup during which the user saves a name, and which then fails."""
-
-    def __init__(self, session) -> None:
-        """Hold the session the concurrent save is written through."""
-        self._session = session
-
-    async def email(self, subject: str) -> str | None:
-        """Write the name a concurrent save would, then fail as WorkOS does."""
-        await self._session.execute(
-            sa.update(User)
-            .where(User.user_id == "dev-contributor")
-            .values(first_name="Augusta", display_name="Augusta")
-        )
-        raise WorkOSUsersUnavailable("WorkOS did not answer")
-
-
-async def test_a_failed_lookup_returns_the_profile_as_it_stands_after_the_call(
-    api_app, client, session, users
-) -> None:
-    """Code review, 2026-10-07: the failure path returned the pre-call profile, which
-    replaced a name saved during the lookup in the web's cache."""
-    await _signed_in(api_app, session, "dev-contributor")
-    api_app.state.workos_users = _SavesThenFails(session)
-
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-contributor")
-    )
-
-    assert synced.status_code == 200
-    assert synced.json()["first_name"] == "Augusta"
-    assert synced.json()["email"] is None
-
-
-@pytest.mark.parametrize("recorded", ["get_unknown", None])
-async def test_a_failed_lookup_leaves_the_email_empty(
-    api_app, client, session, users, recorded
-) -> None:
-    await _signed_in(api_app, session, "dev-contributor")
-    if recorded is None:
-        api_app.state.workos_users = WorkOSUsers(
-            _KEY,
-            transport=httpx.MockTransport(
-                lambda request: httpx.Response(500, json={"message": "boom"})
-            ),
-        )
-    else:
-        _workos(api_app, recorded)
-
-    synced = await client.post(
-        "/settings/profile/email-sync", headers=as_user("dev-contributor")
-    )
-
-    assert synced.status_code == 200
-    assert synced.json()["email"] is None
-    assert (await _user(session, "dev-contributor")).email is None
 
 
 async def test_people_lists_each_accounts_email_and_links(

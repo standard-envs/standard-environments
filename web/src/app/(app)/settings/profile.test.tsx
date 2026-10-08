@@ -162,39 +162,29 @@ describe("Profile", () => {
     expect(screen.getByLabelText("First name")).toHaveValue("Ada");
   });
 
-  it("asks for the email once when the profile has none, and shows it", async () => {
+  it("shows the email the profile read returns and makes no other request", async () => {
     const calls = stubApi({
-      "GET /settings/profile": () => response(EMPTY),
-      "POST /settings/profile/email-sync": () =>
-        response({ ...EMPTY, email: "friend@example.com" }),
+      "GET /settings/profile": () => response({ ...EMPTY, email: "friend@example.com" }),
     });
     mount();
 
     expect(await screen.findByText("friend@example.com")).toBeInTheDocument();
-    expect(calls.map((call) => call.key)).toEqual([
-      "GET /settings/profile",
-      "POST /settings/profile/email-sync",
-    ]);
+    expect(calls.map((call) => call.key)).toEqual(["GET /settings/profile"]);
   });
 
-  it("says no email is available when the sync fails, and keeps the form usable", async () => {
-    stubApi({
-      "GET /settings/profile": () => response(EMPTY),
-      "POST /settings/profile/email-sync": () => response({ detail: "unavailable" }, 503),
-    });
+  it("says no email is available when none is stored, and keeps the form usable", async () => {
+    const calls = stubApi({ "GET /settings/profile": () => response(EMPTY) });
     const user = userEvent.setup();
     mount();
 
     expect(await screen.findByText("No email is available for this account.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("First name"), "Ada");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(calls.filter((call) => call.key.startsWith("POST"))).toHaveLength(0);
   });
 
-  it("starts over for another account: no carried edits, and its own email sync", async () => {
-    const calls = stubApi({
-      "GET /settings/profile": () => response(EMPTY),
-      "POST /settings/profile/email-sync": () => response(EMPTY),
-    });
+  it("starts over for another account: no carried edits, and its own profile read", async () => {
+    const calls = stubApi({ "GET /settings/profile": () => response(EMPTY) });
     const user = userEvent.setup();
     mount();
 
@@ -204,7 +194,7 @@ describe("Profile", () => {
 
     await waitFor(() => expect(screen.getByLabelText("First name")).toHaveValue(""));
     await waitFor(() =>
-      expect(calls.filter((call) => call.key.startsWith("POST"))).toHaveLength(2),
+      expect(calls.filter((call) => call.key === "GET /settings/profile")).toHaveLength(2),
     );
   });
 
@@ -226,16 +216,5 @@ describe("Profile", () => {
 
     await waitFor(() => expect(queryClient.getQueryState(names)?.isInvalidated).toBe(true));
     expect(queryClient.getQueryState(leaderboard)?.isInvalidated).toBe(true);
-  });
-
-  it("says no email is available when the sync finds none", async () => {
-    const calls = stubApi({
-      "GET /settings/profile": () => response(EMPTY),
-      "POST /settings/profile/email-sync": () => response(EMPTY),
-    });
-    mount();
-
-    expect(await screen.findByText("No email is available for this account.")).toBeInTheDocument();
-    expect(calls.filter((call) => call.key.startsWith("POST"))).toHaveLength(1);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -9,7 +9,7 @@ import {
   type ProfileDraft,
   type ProfileFieldKey,
 } from "@/data/profile-client";
-import { useProfile, useSyncProfileEmail, useWriteProfile } from "@/data/profile-hooks";
+import { useProfile, useWriteProfile } from "@/data/profile-hooks";
 import { useIdentity } from "@/lib/identity";
 
 const NAME_FIELDS: readonly ProfileFieldKey[] = ["firstName", "lastName"];
@@ -21,23 +21,12 @@ export function Profile() {
   return <ProfileForm key={identity.userId} userId={identity.userId} />;
 }
 
-/** The form for one account; its typed fields and its one email sync belong to that account. */
+/** The form for one account; its typed fields belong to that account. */
 function ProfileForm({ userId }: { userId: string }) {
   const profile = useProfile(userId);
   const write = useWriteProfile(userId);
-  const sync = useSyncProfileEmail(userId);
   // Only the fields the user has typed in; the rest show the saved profile.
   const [edited, setEdited] = useState<Partial<ProfileDraft>>({});
-
-  // One WorkOS lookup per visit, and only for an account with no stored email.
-  const syncAsked = useRef(false);
-  const syncEmail = sync.mutate;
-  const emailMissing = profile.data?.email === null;
-  useEffect(() => {
-    if (!emailMissing || syncAsked.current) return;
-    syncAsked.current = true;
-    syncEmail();
-  }, [emailMissing, syncEmail]);
 
   const saved = profile.data;
   const draft = Object.fromEntries(
@@ -110,7 +99,7 @@ function ProfileForm({ userId }: { userId: string }) {
       <section className="surface-card space-y-1 p-4 text-[12px]">
         <h2 className="text-[12.5px] font-medium">Sign-in email</h2>
         <p className={saved?.email ? "font-mono text-[11.5px]" : "text-[11.5px] text-faint"}>
-          {saved === undefined || (emailMissing && !sync.isSuccess && !sync.isError)
+          {saved === undefined
             ? "Loading…"
             : (saved.email ?? "No email is available for this account.")}
         </p>

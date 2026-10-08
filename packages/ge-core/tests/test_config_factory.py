@@ -274,7 +274,7 @@ def test_oidc_requires_a_durable_repository(tmp_path: Path) -> None:
 
 
 class _FakeRepository:
-    async def resolve(self, provider, subject):
+    async def resolve(self, provider, subject, *, email=None):
         return None
 
     async def principal_for(self, user_id):

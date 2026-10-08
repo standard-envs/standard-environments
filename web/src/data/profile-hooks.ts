@@ -4,7 +4,6 @@ import { peopleKeys } from "./people-hooks";
 import { personNamesKeys } from "./person-names-hooks";
 import {
   fetchProfile,
-  syncProfileEmail,
   writeProfile,
   type Profile,
   type ProfileDraft,
@@ -34,16 +33,6 @@ export function useWriteProfile(userId: string) {
       void queryClient.invalidateQueries({
         predicate: (query) => query.queryKey.includes("leaderboard"),
       });
-    },
-  });
-}
-
-export function useSyncProfileEmail(userId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: () => syncProfileEmail(),
-    onSuccess: (profile: Profile) => {
-      queryClient.setQueryData(profileKeys.own(userId), profile);
     },
   });
 }
