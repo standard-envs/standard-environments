@@ -2643,6 +2643,125 @@
         "title": "CodexModelJobEnvSelectors",
         "type": "object"
       },
+      "CompletedRoundMemberRead": {
+        "description": "One trial counted in a completed round, with the job and run group it ran in.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Group Id"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "task_id",
+          "job_id"
+        ],
+        "title": "CompletedRoundMemberRead",
+        "type": "object"
+      },
+      "CompletedRoundRead": {
+        "description": "A completed round by its stored id: its position, revision and member trials.",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "incomplete_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incomplete Since"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CompletedRoundMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "membership_digest": {
+            "title": "Membership Digest",
+            "type": "string"
+          },
+          "registered_at": {
+            "format": "date-time",
+            "title": "Registered At",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "round_id": {
+            "format": "uuid",
+            "title": "Round Id",
+            "type": "string"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "round_pool": {
+            "title": "Round Pool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "round_id",
+          "dataset_id",
+          "config_digest",
+          "round_pool",
+          "round_number",
+          "revision",
+          "membership_digest",
+          "completed_at",
+          "registered_at",
+          "members"
+        ],
+        "title": "CompletedRoundRead",
+        "type": "object"
+      },
       "ComponentCreate": {
         "properties": {
           "app_id": {
@@ -4318,6 +4437,19 @@
             "minimum": 0.0,
             "title": "Imported Task Count",
             "type": "integer"
+          },
+          "round_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The round's stored id; null until the round registry records it.",
+            "title": "Round Id"
           },
           "round_number": {
             "minimum": 1.0,
@@ -23653,6 +23785,50 @@
         "summary": "Pinned Submission Tree",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/rounds/{round_id}": {
+      "get": {
+        "description": "Signed-in callers only, and only the members whose job the caller may see: the\nmembers name jobs and run groups, which the public leaderboard does not show.",
+        "operationId": "readCompletedRound",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletedRoundRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A completed round's position, revision and member trials",
+        "tags": [
+          "datasets"
         ]
       }
     },

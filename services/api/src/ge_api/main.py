@@ -53,6 +53,7 @@ from ge_api.routers import (
     owned_run_deletion,
     people,
     review,
+    rounds,
     run_groups,
     run_purge,
     runs,
@@ -386,6 +387,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/runs/")
         or path == "/trials"
         or path.startswith("/trials/")
+        # A completed round's members are filtered by `job_visible_to` (PR 782).
+        or path.startswith("/rounds/")
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
         # get different bodies from one URL -- exactly R0's shared-cache
         # hazard. The publication routes carry no principal-scoped body, but
@@ -534,6 +537,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
+    app.include_router(rounds.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(owned_run_deletion.router)

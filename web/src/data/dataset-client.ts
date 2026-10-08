@@ -198,6 +198,8 @@ export interface DatasetLeaderboardRow {
   readonly runtimeCoveredTasks: number;
   readonly attemptCount: number;
   readonly importedTaskCount: number;
+  /** The round's stored id; null until the server's round registry records it. */
+  readonly roundId: string | null;
 }
 
 export interface DatasetLeaderboardMissingTask {
@@ -320,6 +322,7 @@ const datasetLeaderboardWireSchema = z.object({
     runtime_covered_tasks: z.number().int().nonnegative(),
     attempt_count: z.number().int().positive(),
     imported_task_count: z.number().int().nonnegative(),
+    round_id: z.string().uuid().nullable().optional(),
   })),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
@@ -683,6 +686,7 @@ export async function fetchDatasetLeaderboard(
       runtimeCoveredTasks: row.runtime_covered_tasks,
       attemptCount: row.attempt_count,
       importedTaskCount: row.imported_task_count,
+      roundId: row.round_id ?? null,
     })),
   };
 }

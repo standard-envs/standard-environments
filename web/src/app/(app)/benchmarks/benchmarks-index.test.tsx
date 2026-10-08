@@ -283,6 +283,7 @@ describe("BenchmarksPage", () => {
         runtimeCoveredTasks: 480,
         attemptCount: 482,
         importedTaskCount: 0,
+        roundId: null,
       }],
     };
     const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(

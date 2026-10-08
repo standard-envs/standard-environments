@@ -44,6 +44,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
         Sweep("credential-refresh", reconcile, "refresh_credentials"),
         Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
+        Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
         ),

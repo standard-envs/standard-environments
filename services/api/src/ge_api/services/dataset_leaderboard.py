@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     CLI_TASK_RUN,
     CanonicalDatasetTask,
     CliJobImport,
+    CompletedRound,
     JobSubmission,
     Task,
     Trial,
@@ -158,29 +159,9 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
     )
 
 
-async def dataset_leaderboard(
-    session: AsyncSession,
-    principal: Principal | None,
-    dataset_id: UUID,
-    *,
-    limit: int,
-    offset: int,
-    incomplete_offset: int,
-    missing_limit: int,
-    missing_offset: int,
-) -> DatasetLeaderboard:
-    """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
-    task_count = int(
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(CanonicalDatasetTask)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
-        )
-        or 0
-    )
-    if task_count == 0:
-        return DatasetLeaderboard([], 0, 0, None)
-
+def eligible_round_trials(dataset_id: UUID) -> sa.CTE:
+    """Every trial counting toward a community round of `dataset_id`, numbered into its
+    round; the leaderboard and the round registry both read rounds from this."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = (
         sa.select(
@@ -400,6 +381,7 @@ async def dataset_leaderboard(
     )
     eligible = (
         sa.select(
+            numbered.c.trial_id,
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.round_pool,
@@ -429,6 +411,33 @@ async def dataset_leaderboard(
         )
         .cte("eligible_community_trials")
     )
+    return eligible
+
+
+async def dataset_leaderboard(
+    session: AsyncSession,
+    principal: Principal | None,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+    incomplete_offset: int,
+    missing_limit: int,
+    missing_offset: int,
+) -> DatasetLeaderboard:
+    """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
+    task_count = int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        )
+        or 0
+    )
+    if task_count == 0:
+        return DatasetLeaderboard([], 0, 0, None)
+
+    eligible = eligible_round_trials(dataset_id)
     round_scores = (
         sa.select(
             eligible.c.config_digest,
@@ -654,6 +663,7 @@ async def dataset_leaderboard(
         sa.select(
             round_total.c.total,
             *page.c,
+            CompletedRound.round_id,
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
             nearest.c.round_number.label("progress_round_number"),
@@ -665,6 +675,15 @@ async def dataset_leaderboard(
         )
         .select_from(round_total)
         .outerjoin(page, sa.true())
+        .outerjoin(
+            CompletedRound,
+            sa.and_(
+                CompletedRound.dataset_id == dataset_id,
+                CompletedRound.config_digest == page.c.config_digest,
+                CompletedRound.round_pool == page.c.round_pool,
+                CompletedRound.round_number == page.c.round_number,
+            ),
+        )
         .outerjoin(nearest, sa.true())
         .order_by(
             page.c.score.desc(),
@@ -703,6 +722,7 @@ async def dataset_leaderboard(
                 runtime_covered_tasks=row["runtime_covered_tasks"],
                 attempt_count=row["attempt_count"],
                 imported_task_count=row["imported_task_count"],
+                round_id=row["round_id"],
             )
         )
     nearest_incomplete_round = None
