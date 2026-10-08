@@ -8,8 +8,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
 verified:
   - by: "codex/skill2env"
-    at: "2026-10-04T07:30:01Z"
-    method: "Earlier baseline: reviewed local admission, harness phase policies, artifact expansion and partial grades against code; 579 canonical Python tests and 24 UI tests passed. Docker/browser evidence is separate; hosted acceptance remains deferred."
+    at: "2026-10-08T22:00:00Z"
+    method: "On-demand agent hosts (2026-10-08): read the changed sentence against local_runner._render_config, harness_hosts.py and test_harness_setup_feedback.py / test_harness_host_coverage.py. The rest of the note was not re-read. Earlier: Earlier baseline: reviewed local admission, harness phase policies, artifact expansion and partial grades against code; 579 canonical Python tests and 24 UI tests passed. Docker/browser evidence is separate; hosted acceptance remains deferred."
     status: pass
   - by: "codex/skill2env"
     at: "2026-10-06T15:00:33Z"
@@ -78,7 +78,7 @@ covers:
   - "web/src/modules/verifier-panel/module.tsx"
 ---
 
-An exact trusted creation or runtime receipt admits an owned private generated source task to Docker and GCP Batch; a creation receipt permits the first trial without claiming validation. Direct and grouped submissions retain the same pinned-base and build-network checks; a missing or invalidated receipt requires revalidation. The task remains private and draft, without sharing approval. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Source builds refuse harnesses without reviewed setup metadata, including uncatalogued installers and Antigravity CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
+An exact trusted creation or runtime receipt admits an owned private generated source task to Docker and GCP Batch; a creation receipt permits the first trial without claiming validation. Direct and grouped submissions retain the same pinned-base and build-network checks; a missing or invalidated receipt requires revalidation. The task remains private and draft, without sharing approval. Base-image pins persist in the job configuration across recovery. Codex, Claude Code and Gemini CLI have separate setup and inference hosts; an explicitly offline verifier remains offline. Since 2026-10-08 every offered harness builds on demand: `harness_hosts` derives its setup hosts (shared installer hosts, hostnames its pinned source names, any release row's setup hosts) and its inference hosts (its accepted providers' Harbor endpoints, any release row's inference hosts, and the platform gateway's host on a gateway route). Only a harness with no provider-support row is refused. Before that, source builds refused every harness but Codex, Claude Code and Gemini CLI. Oracle and NOP do not need CLI downloads. Batch applies source-build setup admission only when its inspected task bundles contain source images, so ordinary prebuilt Antigravity tasks retain their existing launch path.
 
 The receipt service owns the exact task-and-digest validation predicate for both single checks and batched admission. A group reads generated origins once; ordinary tasks retain their existing admission rules. The Docker lane registry declares source pins as task-scoped, alongside its image and resource mappings.
 
