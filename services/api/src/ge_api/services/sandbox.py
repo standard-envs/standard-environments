@@ -315,9 +315,9 @@ async def _require_generated_validation(
         raise JobSubmissionRefused(
             "generated task version requires revalidation before it can run"
         )
-    return {task_id for task_id, _ in receipts} | await owner_trusted_tasks(
-        session, versions
-    )
+    generated = {task_id for task_id, _ in receipts}
+    others = [version for version in versions if version[0] not in generated]
+    return generated | await owner_trusted_tasks(session, others)
 
 
 async def resolve_sandbox(
