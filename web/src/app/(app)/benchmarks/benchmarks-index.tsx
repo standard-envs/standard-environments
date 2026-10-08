@@ -323,7 +323,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="text-faint">
               <tr>
-                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed"].map((heading) => (
+                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"].map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -362,6 +362,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
+                    <td className="whitespace-nowrap px-2 py-2">
+                      {row.latestAnalysisId ? (
+                        <Link className="text-accent underline-offset-2 hover:underline" href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
+                          View analysis
+                        </Link>
+                      ) : "—"}
+                    </td>
                   </tr>
                 );
               })}

@@ -389,6 +389,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/trials/")
         # A completed round's members are filtered by `job_visible_to` (PR 782).
         or path.startswith("/rounds/")
+        or path.startswith("/round-analyses/")
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
         # get different bodies from one URL -- exactly R0's shared-cache
         # hazard. The publication routes carry no principal-scoped body, but
@@ -538,6 +539,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(judges.router)
     app.include_router(run_groups.router)
     app.include_router(rounds.router)
+    app.include_router(rounds.analyses_router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(owned_run_deletion.router)

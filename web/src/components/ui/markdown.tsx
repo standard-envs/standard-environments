@@ -70,17 +70,26 @@ const COMPONENTS: Components = {
   ),
 };
 
-/** Render readable task and agent prose without enabling raw HTML. */
+/** An image shown as its alt text: nothing is fetched from where the text points. */
+const NO_IMAGES: Components = {
+  ...COMPONENTS,
+  img: ({ alt }) => <span className="text-faint">[image: {alt || "untitled"}]</span>,
+};
+
+/** Render readable task and agent prose without enabling raw HTML; with `images`
+ * false, text another user published cannot make the reader's browser fetch a URL. */
 export function Markdown({
   children,
   className,
+  images = true,
 }: {
   children: string;
   className?: string;
+  images?: boolean;
 }) {
   return (
     <div className={cn("text-sm leading-[1.7] break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={images ? COMPONENTS : NO_IMAGES}>
         {children}
       </ReactMarkdown>
     </div>
