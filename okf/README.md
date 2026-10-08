@@ -148,6 +148,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Local WorkOS Setup](runbooks/local-workos-setup.md)
 - [Runbook: WorkOS Identity Lifecycle Preparation](runbooks/workos-identity-lifecycle.md)
 - [Hosted Temporal Server](runbooks/temporal-server.md)
+- [Temporal host outage, 2026-10-07](runbooks/temporal-host-outage-2026-10-07.md)
 - [Worker rollback regression fixture](runbooks/worker-poll-order-test.md)
 
 ### 4. [Datasets](datasets/)

@@ -22,6 +22,7 @@ verified:
   status: pass
 stale_after: "2027-03-25"
 related:
+  - "okf/runbooks/temporal-host-outage-2026-10-07.md"
   - "okf/architectures/temporal-orchestration.md"
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/worker-loop.md"
