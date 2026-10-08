@@ -1,0 +1,138 @@
+"""Fake-login startup failures preserve bounded diagnostics without admitting work."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ge_core.plugins.skill2env._upstream import generator
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "workspace_written", "diagnostic"),
+    [
+        (1, False, "sandbox startup refused"),
+        (3, True, ""),
+        (0, False, ""),
+        (1, False, "x" * 4096 + "sandbox startup refused"),
+    ],
+)
+def test_sandbox_failure_reports_probe_outcome(
+    tmp_path, monkeypatch, exit_code, workspace_written, diagnostic
+):
+    """Distinguish setup failure, readable login and missing workspace writes."""
+    auth = tmp_path / "auth.json"
+    auth.write_text('{"canary":"PRIVATE_LOGIN_NOT_FOR_PROBE"}')
+    runner = generator.ContainerizedCodexRunner(auth_json=auth)
+
+    def command(args, **kwargs):
+        """Inspect the fake-only mounts and simulate a native subprocess result."""
+        mounts = [args[index + 1] for index, arg in enumerate(args) if arg == "--mount"]
+        home = next(mount for mount in mounts if "dst=/skill2env-codex-home" in mount)
+        workspace = next(mount for mount in mounts if "dst=/workspace" in mount)
+        assert str(auth) not in " ".join(args)
+        assert Path(
+            home.split("src=", 1)[1].split(",", 1)[0], "auth.json"
+        ).read_text() == ('{"canary":"NOT_A_CREDENTIAL"}')
+        if workspace_written:
+            Path(workspace.split("src=", 1)[1].split(",", 1)[0], "allowed").touch()
+        return subprocess.CompletedProcess(args, exit_code, "", diagnostic)
+
+    monkeypatch.setattr(generator, "_host_command", command)
+    try:
+        with pytest.raises(generator.GeneratorError) as failure:
+            runner._check_command_sandbox()
+        assert failure.value.code == "command_sandbox_unavailable"
+        assert f"exit={exit_code}" in str(failure.value)
+        assert f"workspace_write={workspace_written}" in str(failure.value)
+        assert diagnostic[-2048:] in str(failure.value)
+        assert len(str(failure.value)) < 2300
+        assert "PRIVATE_LOGIN_NOT_FOR_PROBE" not in str(failure.value)
+        assert not runner._prepared
+    finally:
+        runner.close()
+
+
+@pytest.mark.parametrize(
+    ("uid", "gid", "expected"), [(0, 0, "65532:65532"), (501, 20, "501:20")]
+)
+def test_creator_identity_avoids_root_without_changing_local_owner(
+    monkeypatch, uid, gid, expected
+):
+    """Root phase hosts must not launch the capability-free sandbox as root."""
+    monkeypatch.setattr(generator.os, "getuid", lambda: uid)
+    monkeypatch.setattr(generator.os, "getgid", lambda: gid)
+    assert generator._docker_user_args() == ["--user", expected]
+
+
+def test_root_mount_ownership_preserves_private_modes_and_external_links(
+    tmp_path, monkeypatch
+):
+    """The creator can use private mounts without changing linked external files."""
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    auth = home / "auth.json"
+    auth.write_text('{"canary":"NOT_A_CREDENTIAL"}')
+    auth.chmod(0o600)
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "untouched").touch()
+    (home / "link").symlink_to(external, target_is_directory=True)
+    changed = []
+    monkeypatch.setattr(generator.os, "getuid", lambda: 0)
+    monkeypatch.setattr(
+        generator.os,
+        "chown",
+        lambda path, uid, gid, **kwargs: changed.append((Path(path), uid, gid, kwargs)),
+    )
+    generator._prepare_container_mounts(home)
+    assert {item[0] for item in changed} == {home, auth, home / "link"}
+    assert all(
+        item[1:] == (65532, 65532, {"follow_symlinks": False}) for item in changed
+    )
+    assert home.stat().st_mode & 0o777 == 0o700
+    assert auth.stat().st_mode & 0o777 == 0o600
+
+
+def test_nonroot_mount_ownership_remains_unchanged(tmp_path, monkeypatch):
+    """Local non-root launchers retain ownership of all input files."""
+    monkeypatch.setattr(generator.os, "getuid", lambda: 501)
+
+    def forbidden(*args, **kwargs):
+        """Fail if the ordinary local launcher attempts an ownership change."""
+        pytest.fail("non-root mount must not be chowned")
+
+    monkeypatch.setattr(generator.os, "chown", forbidden)
+    generator._prepare_container_mounts(tmp_path)
+
+
+def test_root_probe_prepares_mounts_before_native_sandbox(tmp_path, monkeypatch):
+    """Probe execution uses writable non-root mounts and preserves refusal checks."""
+    auth = tmp_path / "auth.json"
+    auth.write_text('{"canary":"PRIVATE_LOGIN_NOT_FOR_PROBE"}')
+    runner = generator.ContainerizedCodexRunner(auth_json=auth)
+    changed = set()
+    monkeypatch.setattr(generator.os, "getuid", lambda: 0)
+    monkeypatch.setattr(generator.os, "getgid", lambda: 0)
+    monkeypatch.setattr(
+        generator.os, "chown", lambda path, *args, **kwargs: changed.add(Path(path))
+    )
+
+    def command(args, **kwargs):
+        """Simulate the production root startup failure and non-root success."""
+        if args[args.index("--user") + 1] == "0:0":
+            return subprocess.CompletedProcess(
+                args, 1, "", "bwrap: setting up uid map: Operation not permitted"
+            )
+        mounts = [args[index + 1] for index, arg in enumerate(args) if arg == "--mount"]
+        sources = [Path(mount.split("src=", 1)[1].split(",", 1)[0]) for mount in mounts]
+        assert all(source in changed for source in sources)
+        assert auth not in changed
+        Path(sources[0], "allowed").touch()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(generator, "_host_command", command)
+    try:
+        runner._check_command_sandbox()
+    finally:
+        runner.close()

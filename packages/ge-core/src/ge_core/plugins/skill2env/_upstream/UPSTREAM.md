@@ -26,3 +26,10 @@ GE modifications to the pinned snapshot:
 The default builder supports the locked Codex version; another version requires a trusted operator-provided image. Local image-ID binding prevents tag changes between inspection and credential use, but does not establish signed publisher provenance. Hosted image signing and shared publication review remain deferred. Local arm64 image build, CLI version and sandbox denial were verified with fake login bytes; no cloud resources were used.
 
 The planner workflow and axis sampler remain upstream. The NOP ceiling remains configurable. Oracle acceptance requires exact full credit; terminal reward errors and invalid dimensions fail acceptance.
+
+GE root-host compatibility (2026-10-08): creator containers use UID/GID 65532
+when their trusted phase host is root. Private mount ownership follows that
+identity without changing modes or following links. The fake-login probe retains
+its refusal checks and reports bounded subprocess diagnostics. Local Docker
+checks reproduce UID 0 uid-map failure and UID 65532 success with pinned Codex
+0.146.0; hosted conversion and solver validation remain pending.

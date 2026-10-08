@@ -65,6 +65,7 @@ DEFAULT_RETRY_BASE_DELAY_SEC = 15.0
 RETRY_MAX_DELAY_SEC = 300.0
 GENERATOR_IMAGE_REVISION = "assets2"
 MAX_CONTROL_BYTES = 64 * 1024
+ROOT_HOST_CREATOR_UID = 65532
 DEFAULT_CREATOR_RESOURCE_LIMITS = (
     ("--cpus", str(ENVIRONMENT_CPUS)),
     ("--memory", f"{ENVIRONMENT_MEMORY_MB}m"),
@@ -386,6 +387,7 @@ class ContainerizedCodexRunner:
             workspace.mkdir()
             home.mkdir()
             (home / "auth.json").write_text('{"canary":"NOT_A_CREDENTIAL"}')
+            _prepare_container_mounts(workspace, home)
             probe = _host_command(
                 [
                     "docker",
@@ -418,10 +420,13 @@ class ContainerizedCodexRunner:
                 ],
                 timeout=60,
             )
-            if probe.returncode != 0 or not (workspace / "allowed").is_file():
+            workspace_written = (workspace / "allowed").is_file()
+            if probe.returncode != 0 or not workspace_written:
                 raise GeneratorError(
                     "command_sandbox_unavailable",
-                    "command sandbox cannot enforce native credential isolation",
+                    "command sandbox cannot enforce native credential isolation: "
+                    f"exit={probe.returncode}, workspace_write={workspace_written}; "
+                    + _bounded_output(probe, 2048),
                 )
 
     def _ensure_shared_codex_home(self) -> Path:
@@ -433,6 +438,7 @@ class ContainerizedCodexRunner:
                         prefix="skill2env-codex-home-", dir=self.auth_json.parent
                     )
                 )
+                _prepare_container_mounts(self._shared_codex_home)
             return self._shared_codex_home
 
     async def _network_command(self, *args: str, timeout: float = 120) -> str:
@@ -533,6 +539,7 @@ class ContainerizedCodexRunner:
         if project is None:
             raise ValueError("project acquisition requires a supplied project")
         destination.mkdir(parents=True)
+        _prepare_container_mounts(destination)
         container = "skill2env-project-" + uuid4().hex
         try:
             result = _host_command(
@@ -882,6 +889,7 @@ class ContainerizedCodexRunner:
         home_dir = workspace / ".codex-home"
         home_dir.mkdir(parents=True, exist_ok=True)
         shared_codex_home = self._ensure_shared_codex_home()
+        _prepare_container_mounts(workspace, self.auth_json)
         command = [
             "docker",
             "run",
@@ -1342,12 +1350,34 @@ def _new_workspace(state_dir: Path, prefix: str) -> Path:
 
 
 def _docker_user_args() -> list[str]:
-    """Keep mounted tasks writable by the host user."""
+    """Keep local ownership and avoid root's capability-free uid-map failure."""
     getuid = getattr(os, "getuid", None)
     getgid = getattr(os, "getgid", None)
     if getuid is None or getgid is None:
         return []
+    if getuid() == 0:
+        return ["--user", f"{ROOT_HOST_CREATOR_UID}:{ROOT_HOST_CREATOR_UID}"]
     return ["--user", f"{getuid()}:{getgid()}"]
+
+
+def _prepare_container_mounts(*roots: Path) -> None:
+    """Give a root host's private mounts to the creator without following links."""
+    if getattr(os, "getuid", lambda: -1)() != 0:
+        return
+    for root in roots:
+        os.chown(
+            root, ROOT_HOST_CREATOR_UID, ROOT_HOST_CREATOR_UID, follow_symlinks=False
+        )
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            for name in dirs + files:
+                os.chown(
+                    Path(directory) / name,
+                    ROOT_HOST_CREATOR_UID,
+                    ROOT_HOST_CREATOR_UID,
+                    follow_symlinks=False,
+                )
 
 
 def _safe_name(value: str) -> str:
