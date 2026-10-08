@@ -72,6 +72,22 @@ def _checked(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {**entry, "checked_at": now.isoformat()}
 
 
+def _kept_list(
+    versions: dict[str, Any], version: str, credential_id: str
+) -> tuple[str, dict[str, Any]] | None:
+    """The list a failure at `version` would keep: its own, else the sign-in's newest
+    good list at another release, since a relist may be asked under a new release."""
+    own = versions.get(version, {}).get(credential_id)
+    if own is not None and own["models"]:
+        return version, own
+    good = [
+        (listed, sign_ins[credential_id])
+        for listed, sign_ins in versions.items()
+        if credential_id in sign_ins and sign_ins[credential_id]["models"]
+    ]
+    return max(good, key=lambda item: item[1]["listed_at"]) if good else None
+
+
 def _keeps_last_list(previous: dict[str, Any] | None, reason: str | None) -> bool:
     """True when a failed result leaves the last good list in place; a dead sign-in
     replaces it, since the user has to act on that."""
@@ -173,13 +189,13 @@ async def record_listing(
     entry = _entry(
         models=models, reason=reason, reported_version=reported_version, listed_at=now
     )
-    previous = row.versions.get(version, {}).get(str(credential_id))
-    if not _keeps_last_list(previous, reason):
-        row.versions = _with_entry(row.versions, version, str(credential_id), entry)
-    else:
+    kept = _kept_list(row.versions, version, str(credential_id))
+    if kept is not None and _keeps_last_list(kept[1], reason):
         row.versions = _with_entry(
-            row.versions, version, str(credential_id), _checked(previous, now)
+            row.versions, kept[0], str(credential_id), _checked(kept[1], now)
         )
+    else:
+        row.versions = _with_entry(row.versions, version, str(credential_id), entry)
     row.requested = [r for r in row.requested if not _serves(r, credential_id)]
     row.updated_at = now
     await session.flush()
@@ -237,15 +253,10 @@ async def claim_listings(
                 )
         versions = dict(row.versions)
         for request in failed:
-            previous = versions.get(request["version"], {}).get(
-                request["credential_id"]
-            )
-            if _keeps_last_list(previous, LISTING_TIMED_OUT):
+            last = _kept_list(versions, request["version"], request["credential_id"])
+            if last is not None and _keeps_last_list(last[1], LISTING_TIMED_OUT):
                 versions = _with_entry(
-                    versions,
-                    request["version"],
-                    request["credential_id"],
-                    _checked(previous, now),
+                    versions, last[0], request["credential_id"], _checked(last[1], now)
                 )
                 continue
             timed_out = _entry(
