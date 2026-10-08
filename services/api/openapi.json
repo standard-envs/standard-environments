@@ -18468,6 +18468,52 @@
         "title": "TrialScoreRead",
         "type": "object"
       },
+      "TrustCreate": {
+        "description": "The local validity gate document (`ge task validate --json`) it rests on.",
+        "properties": {
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          }
+        },
+        "required": [
+          "evidence"
+        ],
+        "title": "TrustCreate",
+        "type": "object"
+      },
+      "TrustRead": {
+        "description": "The receipt for one trusted version: its exact digest, by whom and when.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "trusted_at": {
+            "format": "date-time",
+            "title": "Trusted At",
+            "type": "string"
+          },
+          "trusted_by": {
+            "title": "Trusted By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest",
+          "trusted_by",
+          "trusted_at"
+        ],
+        "title": "TrustRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -28480,6 +28526,60 @@
           }
         },
         "summary": "Browse a published task's file tree",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/trust": {
+      "post": {
+        "description": "Admit on-demand image builds for this exact version, for anyone who can see it.\n\nAuthor-only, and only for a private, shared or collaborative version whose server\nand local gates passed (`services.owner_trust`); a refusal is a 409 naming why.",
+        "operationId": "createTrust",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trust a private version so it may build its images on demand",
         "tags": [
           "tasks"
         ]

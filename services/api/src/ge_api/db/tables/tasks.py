@@ -377,6 +377,35 @@ class TaskShare(Base):
     granted_at: Mapped[datetime] = created_at()
 
 
+class TaskOwnerTrust(Base):
+    """An author's trust in one private version, admitting its on-demand builds.
+
+    Exact-digest, like Skill2Env receipts; the rewards are the local gate it rests on.
+    """
+
+    __tablename__ = "task_owner_trusts"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            ondelete="CASCADE",
+        ),
+        digest_check("digest"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    trusted_by: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    nop_reward: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    oracle_reward: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    gate_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    trusted_at: Mapped[datetime] = created_at()
+
+
 class ValidityGateResult(Base):
     """The SPEC 3.4 gate, recorded per task version.
 

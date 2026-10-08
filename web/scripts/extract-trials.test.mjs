@@ -1521,7 +1521,8 @@ describe("trial extraction credential boundary", () => {
     const victim = join(root, "victim");
     const destination = join(parent, "copy");
     mkdirSync(staging);
-    mkdirSync(parent);
+    // 0o755 whatever the umask: a group-writable parent is refused before the swap check.
+    mkdirSync(parent, { mode: 0o755 });
     mkdirSync(victim);
     writeFileSync(join(staging, "trial.json"), "{}\n");
 

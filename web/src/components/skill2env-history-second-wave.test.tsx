@@ -154,6 +154,7 @@ it("stops automatic history polling after a read failure", async () => {
   expect(history).toHaveBeenCalledTimes(2);
 });
 
+// 201 rows: about 1.3 s alone, past the 5 s default under the full parallel suite.
 it("caps deletion at 200 while allowing deselection and a replacement run", async () => {
   vi.mocked(api.fetchSkillTaskHistory).mockResolvedValue({ ...HISTORY, runs: Array.from({ length: 201 }, (_, index) => ({ ...HISTORY.runs[0], job_id: `run-${index}` })) });
   const preview = vi.spyOn(api, "previewOwnerRunDeletion").mockResolvedValue(PREVIEW);
@@ -169,4 +170,4 @@ it("caps deletion at 200 while allowing deselection and a replacement run", asyn
   fireEvent.click(boxes[200]);
   fireEvent.click(screen.getByRole("button", { name: "Preview selected run deletion", hidden: true }));
   await waitFor(() => expect(preview).toHaveBeenCalledWith(Array.from({ length: 200 }, (_, index) => `run-${index + 1}`)));
-});
+}, 30000);

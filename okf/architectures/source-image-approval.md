@@ -13,13 +13,14 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
   - "packages/ge-core/src/ge_core/harbor/source_client.py"
+  - "services/api/src/ge_api/services/owner_trust.py"
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
-  by: "codex/skill2env-ordinary-runner"
-  at: "2026-10-07T00:54:08Z"
-  method: "Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped private-source admission update: read the changed opening paragraph against sandbox._approved_sources and runtime_validated_tasks; direct/group receipt regressions failed before and pass after. Source pin and network approval remain required. No live GCP acceptance is claimed. Earlier evidence: Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
-  details: "Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
+  by: "claude/owner-trusted-private-tasks"
+  at: "2026-10-08T19:20:00Z"
+  method: "Owner trust (2026-10-08): read the opening paragraph against owner_trust.trust_task and owner_trusted_tasks and the sandbox union; test_owner_trust.py covers before/after trust, exact digest and each refusal. The rest of the note was not re-read. Earlier: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped private-source admission update: read the changed opening paragraph against sandbox._approved_sources and runtime_validated_tasks; direct/group receipt regressions failed before and pass after. Source pin and network approval remain required. No live GCP acceptance is claimed. Earlier evidence: Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
+  details: "Owner trust (2026-10-08): the opening paragraph gains the author's trust receipt for contributed private versions, and says its gate document is an unverified attestation. Earlier: Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -43,7 +44,12 @@ task with a trusted creation or runtime-validation receipt for that exact task
 ID and digest. Creation evidence binds the stored archive and originating job,
 and grants no runtime-validation status. Missing or invalid evidence requires
 revalidation before external work; edits and forks invalidate the receipt. This execution exception does not approve
-publication or sharing. An admin benchmark import both publishes and accepts: `benchmark_reference`
+publication or sharing. A contributed private, shared or collaborative version is admitted the same
+way once its author trusts it (`POST /tasks/{task_id}/trust`, `ge push --trust`): the receipt binds
+the exact digest, needs the server schema check and a local gate document with nop 0.0 and oracle
+1.0 (the author's attestation, not re-run by the server; the source approval and the isolated
+builder carry the safety), and stops admitting while the version holds any wider visibility. Anyone the version is
+visible to may then run it through the isolated builder. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
 An environment-image catalog row cannot approve or replace a dependency.
 

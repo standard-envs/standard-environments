@@ -10,13 +10,15 @@ vi.mock("next/headers", () => ({
   })),
 }));
 
-vi.mock("@/lib/api-transport", () => ({
+vi.mock("@/lib/api-transport", async (original) => ({
+  presentedApiKey: (await original<typeof import("@/lib/api-transport")>()).presentedApiKey,
+  forwardApiKeyRequest: vi.fn(async () => new Response("key-ok")),
   forwardAuthenticatedRequest: vi.fn(async () => new Response("oidc-ok")),
   forwardDevHeaderRequest: vi.fn(async () => new Response("dev-ok")),
 }));
 
 import { withAuth } from "@workos-inc/authkit-nextjs";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
+import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { GET } from "./route";
 
 afterEach(() => {
@@ -25,8 +27,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function request(path: string, origin = "http://localhost:3000") {
-  return { request: new Request(`${origin}/api/ge/${path}`), context: { params: Promise.resolve({ path: path.split("/") }) } };
+function request(path: string, origin = "http://localhost:3000", authorization?: string) {
+  const headers = authorization ? { authorization } : undefined;
+  return { request: new Request(`${origin}/api/ge/${path}`, { headers }), context: { params: Promise.resolve({ path: path.split("/") }) } };
 }
 
 it("forwards through the OIDC bridge with the session's bearer token", async () => {
@@ -126,4 +129,49 @@ it("fails closed rather than serving the dev bridge outside local", async () => 
 
   await expect(GET(req, context)).rejects.toThrow("local-only");
   expect(forwardDevHeaderRequest).not.toHaveBeenCalled();
+});
+
+it("forwards a CLI's ge-sk key when there is no WorkOS session (TM-01)", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+  const { request: req, context } = request("bundles", undefined, "Bearer ge-sk-0123456789ab.secret");
+
+  const response = await GET(req, context);
+
+  expect(await response.text()).toBe("key-ok");
+  expect(forwardApiKeyRequest).toHaveBeenCalledWith(req, ["bundles"], expect.anything(), "ge-sk-0123456789ab.secret");
+  expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
+});
+
+it("answers 401 to a non-key bearer with no session", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+  const { request: req, context } = request("tasks", undefined, "Bearer eyJhbGciOi.jwt.token");
+
+  const response = await GET(req, context);
+
+  expect(response.status).toBe(401);
+  expect(forwardApiKeyRequest).not.toHaveBeenCalled();
+});
+
+it("keeps the session's identity when a browser also sends a key", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "verified-token" } as never);
+  const { request: req, context } = request("tasks", undefined, "Bearer ge-sk-0123456789ab.secret");
+
+  await GET(req, context);
+
+  expect(forwardAuthenticatedRequest).toHaveBeenCalledWith(req, ["tasks"], expect.anything(), "verified-token");
+  expect(forwardApiKeyRequest).not.toHaveBeenCalled();
+});
+
+it("never forwards a key on the dev bridge", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  const { request: req, context } = request("tasks", undefined, "Bearer ge-sk-0123456789ab.secret");
+
+  await GET(req, context);
+
+  expect(forwardApiKeyRequest).not.toHaveBeenCalled();
+  expect(forwardDevHeaderRequest).toHaveBeenCalled();
 });
