@@ -373,6 +373,17 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     checkout = job["steps"][0]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
     assert checkout["with"]["persist-credentials"] is False
+    # PyYAML reads the bare `on:` key as True.
+    triggers = workflow[True]["pull_request"]["types"]
+    assert set(triggers) == {"opened", "synchronize", "reopened", "ready_for_review"}
+    review = job["steps"][1]
+    assert review["uses"] == "./.code-review"
+    assert review["with"] == {
+        "auth": "${{ vars.CODE_REVIEW_AUTH || 'subscription' }}",
+        "codex-auth-json-b64": "${{ secrets.CODEX_AUTH_JSON_B64 }}",
+        "openai-api-key": "${{ secrets.OPENAI_API_KEY }}",
+        "github-token": "${{ github.token }}",
+    }
 
 
 def test_no_file_is_tracked_under_docs() -> None:
