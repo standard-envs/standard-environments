@@ -695,3 +695,70 @@ def test_the_deployments_own_key_prefix_is_refused(tmp_path):
         "environment/notes.txt: looks like a credential"
     ]
     assert _push.key_prefix(key) == "acme-sk-"
+
+
+def test_trust_refuses_when_the_stored_archive_differs(tmp_path, monkeypatch, login):
+    """Same content digest, different stored bytes (modes): the gate never saw those."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    make_task(tmp_path / "t")
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda *a, **k: (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        ),
+    )
+    task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task |= {"state": "draft", "visibility": "private"}
+    task |= {
+        "contributor_id": "dev-contributor",
+        "archive_digest": "sha256:" + "a" * 64,
+    }
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "task": task,
+                "created": False,
+                "archive_digest": "sha256:" + "b" * 64,
+            },
+        ),
+    )
+    result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert "stored archive differs" in result.output
+    assert not any(r.url.path.endswith("/trust") for r in seen)
+
+
+def test_archive_inspection_has_a_decompressed_budget(tmp_path, monkeypatch):
+    """A small archive that expands past the budget is refused, not read to the end."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "bomb.tar.gz").write_bytes(
+        _tar_bytes({"zeros.bin": b"\0" * (4 * 1024 * 1024)})
+    )
+    monkeypatch.setattr(_push, "_MAX_INSPECT_BYTES", 1024 * 1024)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons == [
+        "environment/bomb.tar.gz: archive expands past the inspection limit"
+    ]
+
+
+def test_archive_inspection_has_a_member_budget(tmp_path, monkeypatch):
+    """An archive with more members than the budget is refused."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "many.tar.gz").write_bytes(
+        _tar_bytes({f"f{i}.txt": b"x" for i in range(20)})
+    )
+    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    reasons = _push.unsafe_reasons(task)
+    assert reasons == [
+        "environment/many.tar.gz: archive has too many members to inspect"
+    ]

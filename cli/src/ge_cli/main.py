@@ -683,6 +683,12 @@ def _push_one(
     )
     typer.echo(f"  {login.task_link(task['task_id'])}")
     if evidence is not None:
+        if task.get("archive_digest") != body.get("archive_digest"):
+            # Same content digest, other stored bytes (modes): not what the gate ran.
+            raise _push.PushRefused(
+                "the stored archive differs from this upload (file modes?); "
+                "not trusting a version the local gate did not run"
+            )
         receipt = _push.trust(login, http, task["task_id"], evidence)
         typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
 

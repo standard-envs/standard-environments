@@ -69,7 +69,9 @@ DEFAULT_KEY_PREFIX = "ge-sk-"
 #: Archive formats opened and scanned member by member, to `_MAX_DEPTH` levels.
 _ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
 _MAX_DEPTH = 3
+#: Per shipped archive, everything inside it together; past either, it is refused.
 _MAX_INSPECT_BYTES = 512 * 1024 * 1024
+_MAX_INSPECT_MEMBERS = 100_000
 
 
 def key_prefix(key: str) -> str:
@@ -101,10 +103,41 @@ _SCAN_BYTES = 4 * 1024 * 1024
 _OVERLAP = 64 * 1024
 
 
-def _stream_leaks(name: str, handle: Any, platform: re.Pattern[str]) -> bool:
+class _OverBudget(Exception):
+    """An archive's contents passed the inspection budget; the reason names which."""
+
+
+@dataclass
+class _Budget:
+    """Decompressed bytes and members one shipped archive may spend being inspected."""
+
+    bytes_left: int
+    members_left: int
+
+    def spend(self, size: int = 0, members: int = 0) -> None:
+        """Charge *size* bytes and *members* members, or raise `_OverBudget`."""
+        self.bytes_left -= size
+        self.members_left -= members
+        if self.bytes_left < 0:
+            raise _OverBudget("archive expands past the inspection limit")
+        if self.members_left < 0:
+            raise _OverBudget("archive has too many members to inspect")
+
+
+def _chunks(handle: Any, budget: _Budget | None) -> Any:
+    """*handle*'s bytes in `_SCAN_BYTES` chunks, each charged to *budget* if any."""
+    while chunk := handle.read(_SCAN_BYTES):
+        if budget is not None:
+            budget.spend(size=len(chunk))
+        yield chunk
+
+
+def _stream_leaks(
+    name: str, handle: Any, platform: re.Pattern[str], budget: _Budget | None = None
+) -> bool:
     """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
     tail = b""
-    while chunk := handle.read(_SCAN_BYTES):
+    for chunk in _chunks(handle, budget):
         if _leaks(name, tail + chunk, platform):
             return True
         tail = (tail + chunk)[-_OVERLAP:]
@@ -187,24 +220,39 @@ def task_dirs(paths: list[Path]) -> list[Path]:
 
 
 def _scan_file(
-    handle: Any, where: str, size: int, depth: int, platform: re.Pattern[str]
+    handle: Any,
+    where: str,
+    size: int,
+    depth: int,
+    platform: re.Pattern[str],
+    budget: _Budget | None = None,
 ) -> list[str]:
     """One file at *where*: its name, its whole content, its members if an archive."""
     if _secret_name(where.rpartition("!")[2]):
         return [f"{where}: credential file name"]
     reasons = []
-    if _stream_leaks(where, handle, platform):
+    if _stream_leaks(where, handle, platform, budget):
         reasons.append(f"{where}: looks like a credential")
     if where.endswith(_ARCHIVE_SUFFIXES):
         if size > _MAX_INSPECT_BYTES:
             return [*reasons, f"{where}: archive too large to inspect"]
         handle.seek(0)
-        reasons += _scan_archive(io.BytesIO(handle.read()), where, depth + 1, platform)
+        if budget is None:
+            # Each shipped archive gets its own budget, shared by everything inside it.
+            budget = _Budget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
+            try:
+                inner = io.BytesIO(b"".join(_chunks(handle, None)))
+                reasons += _scan_archive(inner, where, depth + 1, platform, budget)
+            except _OverBudget as exc:
+                reasons.append(f"{where}: {exc}")
+        else:
+            inner = io.BytesIO(b"".join(_chunks(handle, budget)))
+            reasons += _scan_archive(inner, where, depth + 1, platform, budget)
     return reasons
 
 
 def _scan_archive(
-    handle: Any, rel: str, depth: int, platform: re.Pattern[str]
+    handle: Any, rel: str, depth: int, platform: re.Pattern[str], budget: _Budget
 ) -> list[str]:
     """Every member of the tar or zip at *rel*; one we cannot read through is refused,
     keeping what it already showed."""
@@ -216,19 +264,21 @@ def _scan_archive(
             with zipfile.ZipFile(handle) as archive:
                 for info in archive.infolist():
                     if not info.is_dir():
+                        budget.spend(members=1)
                         with archive.open(info) as inner:
                             where = f"{rel}!{info.filename}"
                             reasons += _scan_file(
-                                inner, where, info.file_size, depth, platform
+                                inner, where, info.file_size, depth, platform, budget
                             )
         else:
             with tarfile.open(fileobj=handle) as archive:
                 for member in archive:
+                    budget.spend(members=1)
                     entry = archive.extractfile(member) if member.isfile() else None
                     if entry is not None:
                         where = f"{rel}!{member.name}"
                         reasons += _scan_file(
-                            entry, where, member.size, depth, platform
+                            entry, where, member.size, depth, platform, budget
                         )
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, zlib.error) as exc:
         reasons.append(f"{rel}: unreadable archive ({exc})")
