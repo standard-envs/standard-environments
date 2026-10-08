@@ -84,7 +84,11 @@ class Principal(BaseModel):
 class PrincipalRepository(Protocol):
     """Resolve verified external identities and durable GE permissions."""
 
-    async def resolve(self, provider: str, subject: str) -> Principal | None: ...
+    async def resolve(
+        self, provider: str, subject: str, *, email: str | None = None
+    ) -> Principal | None:
+        """The account for a verified identity; a signed `email` is stored on it."""
+        ...
 
     async def principal_for(self, user_id: str) -> Principal | None: ...
 

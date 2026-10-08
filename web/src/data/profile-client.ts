@@ -108,8 +108,3 @@ export function writeProfile(draft: ProfileDraft): Promise<Profile> {
     body: JSON.stringify(body),
   });
 }
-
-/** Asks the API to fill the email from WorkOS; a no-op when it is stored or unavailable. */
-export function syncProfileEmail(): Promise<Profile> {
-  return profileJson("/email-sync", { method: "POST" });
-}

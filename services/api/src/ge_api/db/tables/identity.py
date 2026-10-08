@@ -53,7 +53,8 @@ class User(Base):
     #: The one displayed name: the profile save writes it as first and last name;
     #: fixture and import accounts carry a label here instead.
     display_name: Mapped[str | None] = mapped_column(sa.Text)
-    #: Fetched from WorkOS, never typed and never a key: two accounts may share one.
+    #: The signed access token's `email` claim, written by resolve(); never typed and
+    #: never a key: two accounts may share one.
     email: Mapped[str | None] = mapped_column(sa.Text)
     first_name: Mapped[str | None] = mapped_column(sa.Text)
     last_name: Mapped[str | None] = mapped_column(sa.Text)

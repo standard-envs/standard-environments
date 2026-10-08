@@ -23,7 +23,10 @@ class DatabasePrincipalRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
 
-    async def resolve(self, provider: str, subject: str) -> Principal | None:
+    async def resolve(
+        self, provider: str, subject: str, *, email: str | None = None
+    ) -> Principal | None:
+        """Map the identity to its account, creating one on first sign-in."""
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
@@ -52,6 +55,13 @@ class DatabasePrincipalRepository:
                 )
                 await session.flush()
             user_id = identity.user_id
+            if email is not None:
+                # WorkOS signs the token's email: it is the account's email of record.
+                await session.execute(
+                    sa.update(User)
+                    .where(User.user_id == user_id, User.email.is_distinct_from(email))
+                    .values(email=email)
+                )
         return await self.principal_for(user_id)
 
     async def principal_for(self, user_id: str) -> Principal | None:

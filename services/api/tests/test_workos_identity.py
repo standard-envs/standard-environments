@@ -78,6 +78,36 @@ async def test_existing_identity_does_not_create_or_reset_contributor_standing(
             assert profile.accepted_task_count == 3
 
 
+async def test_sign_in_stores_the_token_email_on_the_account(isolated_engine):
+    """The email a token carries is stored, kept current, and never cleared."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    first = await repository.resolve("workos-test", "alice", email="a@one.test")
+    await repository.resolve("workos-test", "alice", email="a@two.test")
+    await repository.resolve("workos-test", "alice")
+    async with sessions() as session:
+        user = await session.get(User, first.user_id)
+        assert user.email == "a@two.test"
+
+
+async def test_an_existing_account_gets_its_email_on_its_next_request(isolated_engine):
+    """An account made before the claim existed fills on its next signed request."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="existing", role=Role.ADMIN, is_active=True))
+        await session.flush()
+        session.add(
+            Identity(provider="workos-test", subject="existing", user_id="existing")
+        )
+    principal = await repository.resolve(
+        "workos-test", "existing", email="owner@example.com"
+    )
+    assert principal.role is Role.ADMIN
+    async with sessions() as session:
+        assert (await session.get(User, "existing")).email == "owner@example.com"
+
+
 async def test_identities_do_not_share_users_and_suspension_is_durable(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     repository = DatabasePrincipalRepository(sessions)
