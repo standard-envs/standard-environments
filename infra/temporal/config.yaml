@@ -104,5 +104,10 @@ clusterMetadata:
       rpcName: "frontend"
       rpcAddress: "127.0.0.1:7233"
 
+# Cache limits (dynamicconfig.yaml); the file is read at start and polled after.
+dynamicConfigClient:
+  filepath: /etc/temporal/config/dynamicconfig.yaml
+  pollInterval: 60s
+
 dcRedirectionPolicy:
   policy: "noop"
