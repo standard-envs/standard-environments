@@ -2908,11 +2908,18 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     harness_version: str
     reasoning_effort: str
     agent_options: dict[str, Any] = Field(default_factory=dict)
-    judge: DatasetLeaderboardJudgeConfigurationRead
+    #: Each judge that graded the round's tasks, most tasks first; not identity.
+    judges: list[DatasetLeaderboardRoundJudgeRead]
+
+
+class DatasetLeaderboardRoundJudgeRead(DatasetLeaderboardJudgeConfigurationRead):
+    """One judge of a round and how many of its tasks it graded."""
+
+    trial_count: int = Field(ge=1)
 
 
 class DatasetLeaderboardProgressJudgeConfigurationRead(
-    DatasetLeaderboardJudgeConfigurationRead
+    DatasetLeaderboardRoundJudgeRead
 ):
     """Judge identity a contributor needs to add runs to this round."""
 
@@ -2936,7 +2943,7 @@ class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfiguratio
     # 2026-09-30: route categories are not secret on an open platform, so every
     # viewer gets them; a credential id or secret is never part of this identity.
     credential_source: CredentialSource
-    judge: DatasetLeaderboardProgressJudgeConfigurationRead
+    judges: list[DatasetLeaderboardProgressJudgeConfigurationRead]  # type: ignore[assignment]
 
 
 class DatasetLeaderboardContributorRead(BaseModel):
@@ -3014,12 +3021,28 @@ class DatasetLeaderboardProgressRead(BaseModel):
     missing_tasks: list[DatasetLeaderboardMissingTaskRead]
 
 
+class RoundRegradeRead(BaseModel):
+    """A missing task whose agent finished in the round's configuration: post the
+    chosen judge to `POST /trials/{trial_id}/retry-grading` to grade it again."""
+
+    task_id: UUID
+    trial_id: UUID
+
+
 class RoundCompletionRead(BaseModel):
-    """An incomplete round and the run-group requests that run its missing tasks
-    with its exact configuration; post each to `POST /run-groups` unchanged."""
+    """An incomplete round, the run-group requests that re-run its missing tasks
+    (post each unchanged), and the tasks that only need grading again."""
 
     progress: DatasetLeaderboardProgressRead
-    requests: list[RunGroupSubmitRequest] = Field(min_length=1)
+    requests: list[RunGroupSubmitRequest] = Field(default_factory=list)
+    regrades: list[RoundRegradeRead] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def plans_some_work(self) -> RoundCompletionRead:
+        """A completion re-runs or regrades at least one task."""
+        if not self.requests and not self.regrades:
+            raise ValueError("a round completion plans at least one task")
+        return self
 
 
 class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
