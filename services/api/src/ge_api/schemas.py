@@ -3018,8 +3018,7 @@ class RoundRegradeRead(BaseModel):
 
 class RoundCompletionRead(BaseModel):
     """An incomplete round, the run-group requests that re-run its missing tasks
-    with its exact model configuration (post each to `POST /run-groups`
-    unchanged), and the tasks that only need grading again."""
+    (post each unchanged), and the tasks that only need grading again."""
 
     progress: DatasetLeaderboardProgressRead
     requests: list[RunGroupSubmitRequest] = Field(default_factory=list)

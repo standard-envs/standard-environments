@@ -1149,14 +1149,13 @@ async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(
     assert "your live credentials" in response.json()["detail"]
 
 
-async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
-    client, session, users, fake_catalogs
-) -> None:
-    """2026-10-08 (codebase-navigation): the agent finished and only grading
-    failed, so the caller's own trial is regraded rather than run again."""
-    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
-    ungraded = children[1]
+async def _ungraded_trial(
+    session, ungraded: JobSubmission, *, task_digest: str
+) -> Trial:
+    """The caller's trial whose agent finished but whose grading failed."""
     ungraded.status = RunStatus.FAILED
+    # A docker run's tree stays on the worker; ingest records its digest on the trial.
+    ungraded.output_dir = f"/data/runs/docker/{ungraded.job_id}/jobs/{ungraded.job_id}"
     session.add(
         Job(
             job_id=ungraded.job_id,
@@ -1175,11 +1174,12 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
         started_at=finished - timedelta(minutes=4),
         task_id=ungraded.task_id,
         task_name="task-1",
-        task_digest=await _task_digest(session, ungraded.task_id),
+        task_digest=task_digest,
         agent_name="codex",
         model_name="gpt-5.4-mini",
         model_provider="openai",
         exception_type="RewardFileNotFoundError",
+        artifacts_digest="sha256:" + "b" * 64,
         evaluation_config={"judge": {"backend": "claude-code"}},
         evaluation_config_digest=ROUND_DIGEST,
         submitted_by=ungraded.submitted_by,
@@ -1191,6 +1191,19 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     )
     session.add(trial)
     await session.commit()
+    return trial
+
+
+async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
+    client, session, users, fake_catalogs
+) -> None:
+    """2026-10-08 (codebase-navigation): the agent finished and only grading
+    failed, so the caller's own trial is regraded rather than run again."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+    )
 
     response = await client.get(
         _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
@@ -1202,3 +1215,23 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     assert body["regrades"] == [
         {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
     ]
+
+
+async def test_a_trial_of_an_older_task_revision_is_re_run_not_regraded(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review 2026-10-08: retry-grading refuses evidence for another task digest,
+    so planning that trial as a regrade left its task unfinishable."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(session, ungraded, task_digest="sha256:" + "7" * 64)
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["regrades"] == []
+    [request] = body["requests"]
+    assert request["selection"]["task_ids"] == [str(ungraded.task_id)]

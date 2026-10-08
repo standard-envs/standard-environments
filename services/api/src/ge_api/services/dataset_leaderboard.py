@@ -891,6 +891,22 @@ def _public_judge(judge: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _public_judges(judges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The round's judges as anyone may see them: shares that differ only in their
+    hidden route are one judge, counts summed, most trials first."""
+    counts: dict[tuple[Any, ...], int] = {}
+    seen: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for share in judges:
+        judge = _public_judge(share["judge"])
+        key = tuple(judge.values())
+        seen.setdefault(key, judge)
+        counts[key] = counts.get(key, 0) + share["trial_count"]
+    return sorted(
+        ({**seen[key], "trial_count": count} for key, count in counts.items()),
+        key=lambda judge: -judge["trial_count"],
+    )
+
+
 def _judge_route(judge: dict[str, Any]) -> dict[str, Any]:
     """The judge's funding route, which a contributor needs to replay it."""
     return {
@@ -925,9 +941,6 @@ def _public_configuration(
         {
             "digest": public_evaluation_configuration_digest(public_document),
             **public_document,
-            "judges": [
-                {**_public_judge(share["judge"]), "trial_count": share["trial_count"]}
-                for share in judges
-            ],
+            "judges": _public_judges(judges),
         }
     )

@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import JobSubmission, Trial, TrialReward, UserCredential
+from ge_api.db.tables import JobSubmission, Task, Trial, TrialReward, UserCredential
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -33,6 +33,7 @@ from ge_api.schemas import (
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.jobs import grading_evidence_refusal
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_core.config import LIVE_LANES
@@ -183,9 +184,8 @@ async def round_completion(
 async def _regradable(
     session: AsyncSession, principal: Principal, config_digest: str, tasks: list[UUID]
 ) -> dict[UUID, UUID]:
-    """Each task whose agent finished in this configuration under the caller's own
-    run but went ungraded, mapped to that trial; `retry-grading` makes the final
-    call on its retained evidence."""
+    """Each task whose agent finished in this configuration under the caller's own run
+    but went ungraded, mapped to the newest trial `retry-grading` would take."""
     if not tasks:
         return {}
     scored = sa.exists().where(
@@ -193,9 +193,11 @@ async def _regradable(
         TrialReward.status == RewardStatus.SCORED,
     )
     rows = await session.execute(
-        sa.select(Trial.task_id, Trial.trial_id)
+        sa.select(Trial, JobSubmission)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .join(Task, Task.task_id == Trial.task_id)
         .where(
+            Trial.task_digest == Task.digest,
             Trial.evaluation_config_digest == config_digest,
             Trial.task_id.in_(tasks),
             Trial.submitted_by == principal.user_id,
@@ -206,9 +208,14 @@ async def _regradable(
             ~scored,
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
-        .distinct(Trial.task_id)
     )
-    return {task: trial for task, trial in rows}
+    regrades: dict[UUID, UUID] = {}
+    for trial, source in rows.tuples():
+        if trial.task_id is None or trial.task_id in regrades:
+            continue
+        if grading_evidence_refusal(source, trial) is None:
+            regrades[trial.task_id] = trial.trial_id
+    return regrades
 
 
 async def _caller_credential(
@@ -337,9 +344,8 @@ async def _replayed_launch(
     max_spend_per_run_usd: float | None = None,
     judge: JudgeOverride | None = None,
 ) -> RunGroupLaunchRequest:
-    """The source job's launch narrowed to the round's own target (a job may fan out
-    several models) and pinned to the round's observed CLI version; `judge`
-    replaces the source's judge, which is not part of the round's identity."""
+    """The source job's launch narrowed to the round's target, pinned to its observed
+    CLI version, and under `judge` instead of the source's judge when given."""
     configuration = progress.configuration
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)

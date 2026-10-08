@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -22,10 +22,14 @@ from ge_api.db.tables import (
 from ge_api.db.tables.run_groups import RunGroupJob
 from ge_api.schemas import CompletedRoundMemberRead
 from ge_api.services.dataset_leaderboard import eligible_round_trials
+from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
+
+# Covers an old worker that ingests between a digest-rule migration and the deploy.
+REKEY_LOOKBACK = timedelta(days=1)
 
 __all__ = ["membership_digest", "register_completed_rounds", "round_members"]
 
@@ -39,6 +43,7 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
 async def register_completed_rounds(session: AsyncSession) -> int:
     """Record every complete community round, each dataset committed on its own, then
     raise if any failed; returns how many rows changed."""
+    await _rekey_recent_trials(session)
     task_counts = await session.execute(
         sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
         .group_by(CanonicalDatasetTask.dataset_id)
@@ -58,6 +63,26 @@ async def register_completed_rounds(session: AsyncSession) -> int:
     if failed:
         raise RuntimeError(f"round registry failed for {len(failed)} dataset(s)")
     return changed
+
+
+async def _rekey_recent_trials(session: AsyncSession) -> None:
+    """Move trials finished in the last day to the key their stored document gives
+    now, so one ingested under an older digest rule still joins its round."""
+    since = await database_now(session) - REKEY_LOOKBACK
+    rows = await session.execute(
+        sa.select(
+            Trial.trial_id, Trial.evaluation_config, Trial.evaluation_config_digest
+        ).where(Trial.evaluation_config.is_not(None), Trial.finished_at >= since)
+    )
+    for trial_id, document, digest in rows.tuples():
+        current = round_identity_digest(document)
+        if current is not None and current != digest:
+            await session.execute(
+                sa.update(Trial)
+                .where(Trial.trial_id == trial_id)
+                .values(evaluation_config_digest=current)
+            )
+    await session.commit()
 
 
 async def _register_dataset(

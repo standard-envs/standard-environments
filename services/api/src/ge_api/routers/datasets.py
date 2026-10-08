@@ -438,9 +438,8 @@ async def get_round_completion(
     judge: Annotated[list[str] | None, Query(max_length=8)] = None,
     judge_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
-    """The round at this panel position, replayed from a run that produced it,
-    on the caller's own credentials; `judge` (`NAME=value` selectors) and
-    `judge_credential_id` choose another judge. 409 says why it cannot match."""
+    """The round at this panel position replayed on the caller's credentials,
+    under another judge when `judge` is given; 409 says why it cannot match."""
     override = _judge_override(judge, judge_credential_id)
     principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)

@@ -59,7 +59,10 @@ from ge_api.services.completed_rounds import (
     register_completed_rounds,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    round_identity_digest,
+)
 from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
@@ -274,6 +277,7 @@ async def _score(
     cost_usd: float | None = None,
     include_runtime: bool = False,
     judge_model: str = "task_default",
+    judge_source: CredentialSource = CredentialSource.PLATFORM,
 ) -> Trial:
     session.add(
         Job(
@@ -298,7 +302,7 @@ async def _score(
                 "backend": "task_default",
                 "model": judge_model,
                 "effort": "provider_default",
-                "credential_source": CredentialSource.PLATFORM.value,
+                "credential_source": judge_source.value,
                 "credential_provider": "openai",
             },
         }
@@ -1547,6 +1551,47 @@ async def test_a_round_graded_by_two_judges_is_one_complete_round(
     ] == [("task_default", 2), ("larger-judge", 1)]
 
 
+async def test_one_judge_on_two_credential_routes_is_listed_once(
+    client, session, two_publications
+) -> None:
+    """Review 2026-10-08: the public row drops judge routes, so one judge graded on
+    a platform key and a user's own key was listed twice with its count split."""
+    dataset = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    for index, member in enumerate(memberships):
+        task = await session.get(Task, member.task_id)
+        assert task is not None
+        await _score(
+            session,
+            await _run(session, task, status=RunStatus.SUCCEEDED),
+            task,
+            seed=f"two-routes-{index}",
+            config_version="1.0.0",
+            judge_source=(
+                CredentialSource.BYO_API_KEY
+                if index == 0
+                else CredentialSource.PLATFORM
+            ),
+        )
+
+    response = await client.get(
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    [row] = response.json()["items"]
+    assert [
+        (judge["model"], judge["trial_count"])
+        for judge in row["configuration"]["judges"]
+    ] == [("task_default", len(memberships))]
+
+
 async def test_a_complete_round_gets_a_stored_id_once(
     client, session, two_publications
 ) -> None:
@@ -1569,6 +1614,40 @@ async def test_a_complete_round_gets_a_stored_id_once(
     after = (await client.get(url, headers=as_user(READER))).json()
     assert before["items"][0]["round_id"] is None
     assert after["items"][0]["round_id"] == str(stored.round_id)
+
+
+async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
+    session, two_publications
+) -> None:
+    """Review 2026-10-08: the old worker keeps ingesting between migrate and deploy,
+    writing judge-included digests; the next sweep moves them to the round's key."""
+    dataset = two_publications["alpha"]
+    member = (
+        await session.scalars(
+            sa.select(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == dataset
+            )
+        )
+    ).first()
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="window",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    expected = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest != expected
+
+    await register_completed_rounds(session)
+
+    await session.refresh(trial)
+    assert trial.evaluation_config_digest == expected
 
 
 async def test_a_round_whose_members_change_keeps_its_id(
