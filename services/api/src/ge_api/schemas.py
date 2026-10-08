@@ -1313,6 +1313,31 @@ class VisibilityUpdate(BaseModel):
     visibility: TaskVisibility
 
 
+class ApiKeyCreate(BaseModel):
+    """A key the caller makes for themselves; the name is how they tell keys apart."""
+
+    label: str = Field(min_length=1, max_length=100)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ApiKeyRead(ORMModel):
+    """One key as Settings lists it: never its secret or hash."""
+
+    prefix: str
+    label: str | None
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    revoked_at: datetime | None
+
+
+class ApiKeyCreated(BaseModel):
+    """The new key, shown this once; only `api_key.prefix` can be seen again."""
+
+    key: str
+    api_key: ApiKeyRead
+
+
 class ShareCreate(BaseModel):
     """Grant one user access to one task version."""
 

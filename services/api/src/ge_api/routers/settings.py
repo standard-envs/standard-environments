@@ -42,10 +42,14 @@ from ge_api.deps import (
     CurrentUser,
     DbSession,
     ModelCatalogs,
+    SessionUser,
 )
 from ge_api.profile_schemas import ProfileRead, ProfileWrite
 from ge_api.schemas import (
     AgentCatalogModelRead,
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyRead,
     CatalogRefreshRead,
     CliListingRead,
     CredentialModelsRead,
@@ -55,6 +59,13 @@ from ge_api.schemas import (
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialUpdate,
+)
+from ge_api.services.api_keys import (
+    ApiKeyLimited,
+    ApiKeyRefused,
+    issue_own_key,
+    list_own_keys,
+    revoke_own_key,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -727,6 +738,71 @@ async def write_spend_limit(
         .values(max_spend_per_run_usd=body.max_spend_per_run_usd)
     )
     return body
+
+
+@router.get(
+    "/api-keys",
+    response_model=list[ApiKeyRead],
+    summary="Your own API keys, newest first",
+)
+async def read_api_keys(principal: SessionUser, session: DbSession) -> list[ApiKeyRead]:
+    """Prefixes, names and dates only; a secret is shown once, at creation."""
+    return [
+        ApiKeyRead.model_validate(row)
+        for row in await list_own_keys(session, principal.user_id)
+    ]
+
+
+@router.post(
+    "/api-keys",
+    response_model=ApiKeyCreated,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an API key for the CLI",
+)
+async def create_api_key(
+    principal: SessionUser,
+    session: DbSession,
+    services: CoreServices,
+    body: ApiKeyCreate,
+) -> ApiKeyCreated:
+    """Browser session only (TM-01); capped per user, rate-limited, and audited."""
+    try:
+        row, key = await issue_own_key(
+            session,
+            principal.user_id,
+            key_prefix=services.settings.identity.api_key_prefix,
+            label=body.label,
+            expires_in_days=body.expires_in_days,
+        )
+    except ApiKeyLimited as exc:
+        raise HTTPException(
+            status_code=(
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if exc.rate
+                else status.HTTP_409_CONFLICT
+            ),
+            detail=str(exc),
+        ) from exc
+    except ApiKeyRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    return ApiKeyCreated(key=key, api_key=ApiKeyRead.model_validate(row))
+
+
+@router.delete(
+    "/api-keys/{prefix}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke one of your API keys",
+)
+async def delete_api_key(
+    principal: SessionUser, session: DbSession, prefix: str
+) -> None:
+    """404 for a key that is not the caller's or is already revoked."""
+    if not await revoke_own_key(session, principal.user_id, prefix):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
+        )
 
 
 def _own_profile(row: User | None) -> ProfileRead:

@@ -353,3 +353,26 @@ def test_generated_prefixes_are_hex_so_the_cli_can_always_name_them() -> None:
     samples = {_generate_prefix() for _ in range(2000)}
     assert all(re.fullmatch(r"[0-9a-f]{12}", p) for p in samples), sorted(samples)[:3]
     assert len(samples) > 1990
+
+
+async def test_operator_issue_and_revoke_are_audited(isolated_engine):
+    """The operator CLI's create and revoke each leave an `operator` audit row."""
+    from ge_api.db.tables.identity import ApiKeyEvent
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
+    assert await repo.revoke(prefix) is True
+    async with sessions() as session:
+        rows = (
+            await session.execute(
+                sa.select(ApiKeyEvent.action, ApiKeyEvent.actor, ApiKeyEvent.user_id)
+                .where(ApiKeyEvent.prefix == prefix)
+                .order_by(ApiKeyEvent.event_id)
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        ("created", "operator", "alice"),
+        ("revoked", "operator", "alice"),
+    ]

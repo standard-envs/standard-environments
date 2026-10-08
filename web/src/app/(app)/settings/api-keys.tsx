@@ -1,0 +1,109 @@
+"use client";
+
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
+import { useIdentity } from "@/lib/identity";
+import { formatViewerDate } from "@/lib/utils";
+
+/** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
+export function ApiKeys() {
+  const { identity } = useIdentity();
+  const keys = useApiKeys(identity.userId);
+  const create = useCreateApiKey(identity.userId);
+  const revoke = useRevokeApiKey(identity.userId);
+  const [label, setLabel] = useState("");
+  const [days, setDays] = useState("");
+  const parsedDays = days.trim() === "" ? null : Number(days);
+  const validDays = parsedDays === null || (Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
+  const live = (keys.data ?? []).filter((key) => key.revokedAt === null);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
+      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
+        Keys for the <code>ge</code> command line: <code>ge auth --url {"<site>"}/api/ge</code>, then{" "}
+        <code>ge push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
+        keys; do that here.
+      </p>
+
+      <section className="surface-card space-y-3 p-4">
+        <h2 className="text-[12.5px] font-medium">Create a key</h2>
+        <div className="flex flex-wrap items-end gap-4 text-[12px]">
+          <label className="grid gap-1">
+            <span className="text-[10.5px] text-faint">Name</span>
+            <input
+              value={label}
+              maxLength={100}
+              placeholder="laptop"
+              onChange={(event) => { create.reset(); setLabel(event.target.value); }}
+              className="input w-48"
+            />
+          </label>
+          <label className="grid gap-1">
+            <span className="text-[10.5px] text-faint">Expires after (days)</span>
+            <input
+              type="number"
+              min="1"
+              max="3650"
+              placeholder="never"
+              value={days}
+              onChange={(event) => setDays(event.target.value)}
+              className="input w-32"
+            />
+          </label>
+          <Button
+            variant="primary"
+            disabled={!label.trim() || !validDays || create.isPending}
+            onClick={() => create.mutate(
+              { label: label.trim(), expiresInDays: parsedDays },
+              { onSuccess: () => { setLabel(""); setDays(""); } },
+            )}
+          >
+            {create.isPending ? "Creating…" : "Create key"}
+          </Button>
+        </div>
+        {create.data ? (
+          <div role="status" className="space-y-1 text-[12px]">
+            <p>Copy this key now. It is not shown again.</p>
+            <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{create.data.key}</code>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="surface-card space-y-2 p-4">
+        <h2 className="text-[12.5px] font-medium">Your keys</h2>
+        {keys.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
+        {keys.data && live.length === 0 ? <p className="text-[11.5px] text-faint">No active keys.</p> : null}
+        <ul className="divide-y divide-border text-[12px]">
+          {live.map((key) => (
+            <li key={key.prefix} className="flex flex-wrap items-center gap-4 py-2">
+              <span className="font-medium">{key.label ?? "unnamed"}</span>
+              <code className="font-mono text-[11.5px] text-muted">ge-sk-{key.prefix}…</code>
+              <span className="text-faint">created {formatViewerDate(key.createdAt)}</span>
+              <span className="text-faint">
+                {key.lastUsedAt ? `last used ${formatViewerDate(key.lastUsedAt)}` : "never used"}
+              </span>
+              {key.expiresAt ? <span className="text-faint">expires {formatViewerDate(key.expiresAt)}</span> : null}
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate(key.prefix)}
+                aria-label={`Revoke ${key.label ?? key.prefix}`}
+              >
+                Revoke
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {keys.error || create.error || revoke.error ? (
+        <p role="alert" className="font-mono text-[11px] text-err">
+          {(create.error ?? revoke.error ?? keys.error)?.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}

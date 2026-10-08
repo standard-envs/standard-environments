@@ -229,3 +229,29 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class ApiKeyEvent(Base):
+    """One create or revoke of an API key, by its owner (Settings) or an operator (CLI).
+
+    Kept when the key row goes; `prefix` is the key's public half, never its secret."""
+
+    __tablename__ = "api_key_events"
+    __table_args__ = (
+        sa.CheckConstraint("action IN ('created', 'revoked')", name="action"),
+        sa.CheckConstraint("actor IN ('owner', 'operator')", name="actor"),
+    )
+
+    event_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(), primary_key=True
+    )
+    prefix: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    actor: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    at: Mapped[datetime] = created_at()
