@@ -1620,6 +1620,39 @@ async def test_one_datasets_failure_does_not_stop_the_others(
     assert [row.dataset_id for row in stored] == [second]
 
 
+async def test_a_dataset_is_locked_before_its_rounds_are_read(
+    session, two_publications
+) -> None:
+    """Review (Gitar, PR 782): sweeps from several workers overlap; each dataset's
+    lock is taken before its rounds are computed, so a stale read never writes."""
+    await _complete_round(
+        session,
+        two_publications["alpha"],
+        seed="lock",
+        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
+    )
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture_sql(
+        _connection, _cursor, statement, _parameters, _context, _executemany
+    ) -> None:
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture_sql)
+    try:
+        await register_completed_rounds(session)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture_sql)
+
+    locks = [i for i, sql in enumerate(statements) if "pg_advisory_xact_lock" in sql]
+    reads = [
+        i for i, sql in enumerate(statements) if "eligible_community_trials" in sql
+    ]
+    assert len(locks) == len(reads) == 2
+    assert all(lock < read for lock, read in zip(locks, reads, strict=True))
+
+
 async def test_a_round_whole_again_clears_incomplete_since(
     session, two_publications
 ) -> None:
@@ -1729,6 +1762,9 @@ async def test_a_round_reads_its_members_by_id(
     assert {m["job_id"] for m in body["members"]} == {str(t.job_id) for t in trials}
     assert visitor.status_code == 401
     assert missing.status_code == 404
+    # Review (Gitar, PR 782): the body depends on the caller, so no shared cache.
+    assert "no-store" in signed_in.headers["cache-control"]
+    assert "private" in signed_in.headers["cache-control"]
 
 
 async def test_leaderboard_credits_unattributed_jobs_as_imported(

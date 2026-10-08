@@ -64,6 +64,12 @@ async def _register_dataset(
     session: AsyncSession, dataset_id: UUID, task_count: int
 ) -> int:
     """Upsert one dataset's complete rounds and mark the ones that lost coverage."""
+    # Every deployment's worker sweeps one database; holding the dataset's lock
+    # before reading its rounds keeps a stale read from writing old members back.
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"round-registry:{dataset_id}"},
+    )
     eligible = eligible_round_trials(dataset_id)
     complete = await session.execute(
         sa.select(
@@ -84,9 +90,7 @@ async def _register_dataset(
     stored = {
         (row.config_digest, row.round_pool, row.round_number): row
         for row in await session.scalars(
-            sa.select(CompletedRound)
-            .where(CompletedRound.dataset_id == dataset_id)
-            .with_for_update()
+            sa.select(CompletedRound).where(CompletedRound.dataset_id == dataset_id)
         )
     }
     now = await database_now(session)
