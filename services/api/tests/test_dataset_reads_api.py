@@ -59,7 +59,10 @@ from ge_api.services.completed_rounds import (
     register_completed_rounds,
 )
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    round_identity_digest,
+)
 from ge_api.testing import as_user
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
@@ -273,6 +276,8 @@ async def _score(
     finished_at: datetime = datetime(2026, 9, 7, tzinfo=UTC),
     cost_usd: float | None = None,
     include_runtime: bool = False,
+    judge_model: str = "task_default",
+    judge_source: CredentialSource = CredentialSource.PLATFORM,
 ) -> Trial:
     session.add(
         Job(
@@ -295,9 +300,9 @@ async def _score(
             "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "task_default",
-                "model": "task_default",
+                "model": judge_model,
                 "effort": "provider_default",
-                "credential_source": CredentialSource.PLATFORM.value,
+                "credential_source": judge_source.value,
                 "credential_provider": "openai",
             },
         }
@@ -537,8 +542,10 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert progress["configuration"]["harness_version"] == "1.0.0"
     assert progress["configuration"]["digest"] == _digest("evaluation-1.0.0")
     assert progress["configuration"]["credential_source"] == "platform"
-    assert progress["configuration"]["judge"]["credential_source"] == "platform"
-    assert progress["configuration"]["judge"]["credential_provider"] == "openai"
+    [judge] = progress["configuration"]["judges"]
+    assert judge["credential_source"] == "platform"
+    assert judge["credential_provider"] == "openai"
+    assert judge["trial_count"] == 2
     assert (
         progress["missing_task_total"],
         progress["missing_task_limit"],
@@ -649,8 +656,9 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert first["configuration"]["digest"] != _digest("evaluation-1.0.0")
     assert "credential_source" not in first["configuration"]
     assert "environment" not in first["configuration"]
-    assert "credential_source" not in first["configuration"]["judge"]
-    assert "credential_provider" not in first["configuration"]["judge"]
+    [judge] = first["configuration"]["judges"]
+    assert "credential_source" not in judge
+    assert "credential_provider" not in judge
     assert (first["cost_usd"], first["cost_covered_tasks"]) == (4.0, 2)
     assert (first["runtime_seconds"], first["runtime_covered_tasks"]) == (
         120.0,
@@ -1502,6 +1510,88 @@ async def _complete_round(
     return trials
 
 
+async def test_a_round_graded_by_two_judges_is_one_complete_round(
+    client, session, two_publications
+) -> None:
+    """2026-10-08: a round is the model's; a task graded by a larger judge (the
+    round's own could not take its prompt) completes it, and both judges are listed."""
+    dataset = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    for index, member in enumerate(memberships):
+        task = await session.get(Task, member.task_id)
+        assert task is not None
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"two-judges-{index}",
+            config_version="1.0.0",
+            judge_model="larger-judge" if index == 0 else "task_default",
+        )
+
+    response = await client.get(
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    [row] = body["items"]
+    assert body["nearest_incomplete_round"] is None
+    assert row["round_number"] == 1
+    assert [
+        (judge["model"], judge["trial_count"])
+        for judge in row["configuration"]["judges"]
+    ] == [("task_default", 2), ("larger-judge", 1)]
+
+
+async def test_one_judge_on_two_credential_routes_is_listed_once(
+    client, session, two_publications
+) -> None:
+    """Review 2026-10-08: the public row drops judge routes, so one judge graded on
+    a platform key and a user's own key was listed twice with its count split."""
+    dataset = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    for index, member in enumerate(memberships):
+        task = await session.get(Task, member.task_id)
+        assert task is not None
+        await _score(
+            session,
+            await _run(session, task, status=RunStatus.SUCCEEDED),
+            task,
+            seed=f"two-routes-{index}",
+            config_version="1.0.0",
+            judge_source=(
+                CredentialSource.BYO_API_KEY
+                if index == 0
+                else CredentialSource.PLATFORM
+            ),
+        )
+
+    response = await client.get(
+        f"/datasets/{dataset}/leaderboard", headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    [row] = response.json()["items"]
+    assert [
+        (judge["model"], judge["trial_count"])
+        for judge in row["configuration"]["judges"]
+    ] == [("task_default", len(memberships))]
+
+
 async def test_a_complete_round_gets_a_stored_id_once(
     client, session, two_publications
 ) -> None:
@@ -1524,6 +1614,40 @@ async def test_a_complete_round_gets_a_stored_id_once(
     after = (await client.get(url, headers=as_user(READER))).json()
     assert before["items"][0]["round_id"] is None
     assert after["items"][0]["round_id"] == str(stored.round_id)
+
+
+async def test_the_sweep_rekeys_a_trial_ingested_under_the_judge_digest(
+    session, two_publications
+) -> None:
+    """Review 2026-10-08: the old worker keeps ingesting between migrate and deploy,
+    writing judge-included digests; the next sweep moves them to the round's key."""
+    dataset = two_publications["alpha"]
+    member = (
+        await session.scalars(
+            sa.select(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == dataset
+            )
+        )
+    ).first()
+    assert member is not None
+    task = await session.get(Task, member.task_id)
+    assert task is not None
+    trial = await _score(
+        session,
+        await _run(session, task, status=RunStatus.SUCCEEDED),
+        task,
+        seed="window",
+        config_version="1.0.0",
+        finished_at=datetime.now(UTC),
+    )
+    assert trial.evaluation_config is not None
+    expected = round_identity_digest(trial.evaluation_config)
+    assert trial.evaluation_config_digest != expected
+
+    await register_completed_rounds(session)
+
+    await session.refresh(trial)
+    assert trial.evaluation_config_digest == expected
 
 
 async def test_a_round_whose_members_change_keeps_its_id(
@@ -1943,7 +2067,7 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     without_key = {
         key: value
         for key, value in plain[0]["configuration"].items()
-        if key not in ("digest", "model_parameters", "model_load_settings")
+        if key not in ("digest", "model_parameters", "model_load_settings", "judges")
     }
     assert plain[0]["configuration"]["digest"] == (
         public_evaluation_configuration_digest(without_key)
@@ -1979,8 +2103,13 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     assert incomplete["configuration"]["digest"] != listed[0]["configuration"]["digest"]
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
-    # Its digest is over the fields the response publishes and the run's environment.
-    shown = {k: v for k, v in incomplete["configuration"].items() if k != "digest"}
+    # Its digest is over the model fields the response publishes and the run's
+    # environment; the judges are listed but are not the round's identity.
+    shown = {
+        k: v
+        for k, v in incomplete["configuration"].items()
+        if k not in ("digest", "judges")
+    }
     shown["environment"] = trials[0].evaluation_config["environment"]
     assert incomplete["configuration"]["digest"] == (
         public_evaluation_configuration_digest(shown)
@@ -2002,15 +2131,24 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
         "agent_options": {},
         "credential_source": "byo_api_key",
         "environment": {"type": "docker", "source_build": False},
-        "judge": {"backend": "task_default", "model": "task_default", "effort": "high"},
     }
+    judges = [
+        {
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "high",
+            },
+            "trial_count": 1,
+        }
+    ]
     other_lane = {
         **document,
         "environment": {"type": "gcpbatch", "source_build": False},
     }
 
-    first = _progress_configuration(document, "sha256:" + "1" * 64)
-    second = _progress_configuration(other_lane, "sha256:" + "2" * 64)
+    first = _progress_configuration(document, "sha256:" + "1" * 64, judges)
+    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges)
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()
