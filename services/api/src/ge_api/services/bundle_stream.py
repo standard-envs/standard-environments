@@ -187,10 +187,10 @@ def _consume(
     return collected
 
 
-def _bundle_prefix(entries: dict[str, LayerEntry]) -> str:
-    """`_uploaded_bundle_root`'s rule over entries: `task.toml` at the top, else
+def _bundle_prefix(entries: dict[str, LayerEntry], entry_file: str) -> str:
+    """`_uploaded_bundle_root`'s rule over entries: *entry_file* at the top, else
     exactly one non-hidden top-level directory."""
-    top = entries.get("task.toml")
+    top = entries.get(entry_file)
     if top is not None and not top.directory:
         return ""
     visible = sorted(
@@ -201,13 +201,13 @@ def _bundle_prefix(entries: dict[str, LayerEntry]) -> str:
         named = entries.get(visible[0])
         if named is None or named.directory:
             return f"{visible[0]}/"
-    raise UploadRefused("bundle has no task.toml at its root")
+    raise UploadRefused(f"bundle has no {entry_file} at its root")
 
 
-def _rooted(entries: dict[str, LayerEntry]) -> tuple[LayerEntry, ...]:
+def _rooted(entries: dict[str, LayerEntry], entry_file: str) -> tuple[LayerEntry, ...]:
     """Entries under the bundle root, re-rooted, with every parent directory
     present, as the written tree would list them."""
-    prefix = _bundle_prefix(entries)
+    prefix = _bundle_prefix(entries, entry_file)
     rooted: dict[str, LayerEntry] = {}
     for path, entry in entries.items():
         if not path.startswith(prefix) or path == prefix.rstrip("/"):
@@ -220,9 +220,9 @@ def _rooted(entries: dict[str, LayerEntry]) -> tuple[LayerEntry, ...]:
             rooted.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    task = rooted.get("task.toml")
-    if task is None or task.directory:
-        raise UploadRefused("bundle has no task.toml at its root")
+    top = rooted.get(entry_file)
+    if top is None or top.directory:
+        raise UploadRefused(f"bundle has no {entry_file} at its root")
     return tuple(sorted(rooted.values(), key=lambda entry: entry.path))
 
 
@@ -232,8 +232,10 @@ async def store_streamed_bundle(
     *,
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
+    entry_file: str = "task.toml",
 ) -> StreamedBundle:
-    """Store a `.tar.gz` arriving as *body* chunks; return its layer manifest."""
+    """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits;
+    return its layer manifest."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
@@ -269,7 +271,7 @@ async def store_streamed_bundle(
     await put(_END)
     collected = await consumer
     try:
-        entries = _rooted(collected.entries)
+        entries = _rooted(collected.entries, entry_file)
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )

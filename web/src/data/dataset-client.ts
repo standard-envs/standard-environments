@@ -200,6 +200,8 @@ export interface DatasetLeaderboardRow {
   readonly importedTaskCount: number;
   /** The round's stored id; null until the server's round registry records it. */
   readonly roundId: string | null;
+  /** The round's newest published analysis, if it has one. */
+  readonly latestAnalysisId: string | null;
 }
 
 export interface DatasetLeaderboardMissingTask {
@@ -323,6 +325,7 @@ const datasetLeaderboardWireSchema = z.object({
     attempt_count: z.number().int().positive(),
     imported_task_count: z.number().int().nonnegative(),
     round_id: z.string().uuid().nullable().optional(),
+    latest_analysis_id: z.string().uuid().nullable().optional(),
   })),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
@@ -687,6 +690,7 @@ export async function fetchDatasetLeaderboard(
       attemptCount: row.attempt_count,
       importedTaskCount: row.imported_task_count,
       roundId: row.round_id ?? null,
+      latestAnalysisId: row.latest_analysis_id ?? null,
     })),
   };
 }
@@ -1236,14 +1240,18 @@ const manifestWireSchema = z.object({
 
 const TASK_MANIFEST_PAGE_SIZE = 500;
 
-function manifestEntriesFromWire(page: z.infer<typeof manifestWireSchema>): ManifestEntry[] {
-  return page.entries.map((entry) => ({
+function manifestEntryFromWire(entry: z.infer<typeof manifestEntryWireSchema>): ManifestEntry {
+  return {
     path: entry.path,
     directory: entry.directory,
     sizeBytes: entry.size_bytes,
     digest: entry.digest,
     mode: entry.mode,
-  }));
+  };
+}
+
+function manifestEntriesFromWire(page: z.infer<typeof manifestWireSchema>): ManifestEntry[] {
+  return page.entries.map(manifestEntryFromWire);
 }
 
 /**
@@ -1579,4 +1587,113 @@ export async function fetchTaskRuns(
   return page
     ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
     : { items };
+}
+
+/* ── published analyses of completed rounds ──────────────────────────── */
+
+export interface RoundAnalysis {
+  readonly analysisId: string;
+  readonly roundId: string;
+  readonly roundRevision: number;
+  readonly currentRevision: number;
+  /** True once the round's members changed after the revision this read. */
+  readonly stale: boolean;
+  readonly fileCount: number;
+  readonly producer: string;
+  readonly model: string | null;
+  readonly author: string;
+  readonly createdAt: string;
+}
+
+export interface RoundAnalysisDetail extends RoundAnalysis {
+  readonly datasetId: string;
+  readonly configDigest: string;
+  readonly roundNumber: number;
+  /** The file the analysis opens on, at the root of its tree. */
+  readonly entryFile: string;
+  readonly files: readonly ManifestEntry[];
+}
+
+const roundAnalysisWireSchema = z.object({
+  analysis_id: z.string().uuid(),
+  round_id: z.string().uuid(),
+  round_revision: z.number().int().positive(),
+  current_revision: z.number().int().positive(),
+  stale: z.boolean(),
+  file_count: z.number().int().positive(),
+  producer: z.string().min(1),
+  model: z.string().nullable(),
+  author: z.string(),
+  created_at: z.string().datetime({ offset: true }),
+});
+
+const roundAnalysisDetailWireSchema = roundAnalysisWireSchema.extend({
+  dataset_id: z.string().uuid(),
+  config_digest: z.string(),
+  round_number: z.number().int().positive(),
+  entry_file: z.string().min(1),
+  files: z.array(manifestEntryWireSchema),
+});
+
+function roundAnalysisFromWire(wire: z.infer<typeof roundAnalysisWireSchema>): RoundAnalysis {
+  return {
+    analysisId: wire.analysis_id,
+    roundId: wire.round_id,
+    roundRevision: wire.round_revision,
+    currentRevision: wire.current_revision,
+    stale: wire.stale,
+    fileCount: wire.file_count,
+    producer: wire.producer,
+    model: wire.model,
+    author: wire.author,
+    createdAt: wire.created_at,
+  };
+}
+
+/** One published analysis of a round, with every file it holds. */
+export async function fetchRoundAnalysis(
+  analysisId: string,
+  signal?: AbortSignal,
+): Promise<RoundAnalysisDetail> {
+  const wire = roundAnalysisDetailWireSchema.parse(
+    await datasetJson(`/round-analyses/${encodeURIComponent(analysisId)}`, signal),
+  );
+  return {
+    ...roundAnalysisFromWire(wire),
+    datasetId: wire.dataset_id,
+    configDigest: wire.config_digest,
+    roundNumber: wire.round_number,
+    entryFile: wire.entry_file,
+    files: wire.files.map(manifestEntryFromWire),
+  };
+}
+
+/** Every analysis of a round, newest first. */
+export async function fetchRoundAnalyses(
+  roundId: string,
+  signal?: AbortSignal,
+): Promise<RoundAnalysis[]> {
+  const wire = z.array(roundAnalysisWireSchema).parse(
+    await datasetJson(`/rounds/${encodeURIComponent(roundId)}/analyses`, signal),
+  );
+  return wire.map(roundAnalysisFromWire);
+}
+
+/** One bounded UTF-8 file of a published analysis. */
+export async function fetchRoundAnalysisFile(
+  analysisId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<TaskFile> {
+  const query = new URLSearchParams({ path });
+  const file = taskFileWireSchema.parse(
+    await datasetJson(`/round-analyses/${encodeURIComponent(analysisId)}/files/content?${query}`, signal),
+  );
+  return {
+    path: file.path,
+    content: file.content,
+    digest: file.digest,
+    sizeBytes: file.size_bytes,
+    mode: file.mode,
+  };
 }

@@ -105,7 +105,7 @@ class TaskFile:
     mode: str
 
 
-def _project(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
+def project_entries(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
     return tuple(
         TaskTreeEntry(
             path=entry.path,
@@ -121,24 +121,42 @@ def _project(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
     )
 
 
-def _decode_entries(raw: bytes, archive_digest: str) -> tuple[LayerEntry, ...]:
+def _decode_entries(
+    raw: bytes, archive_digest: str, subject: str
+) -> tuple[LayerEntry, ...]:
     """Validate one content-addressed layer manifest off the event loop."""
     if len(raw) > MAX_MANIFEST_BYTES:
-        raise TaskTreeUnavailable("task manifest exceeds 16 MiB")
+        raise TaskTreeUnavailable(f"{subject} manifest exceeds 16 MiB")
     if digest_bytes(raw) != archive_digest:
-        raise TaskTreeUnavailable("task manifest does not match its content address")
+        raise TaskTreeUnavailable(
+            f"{subject} manifest does not match its content address"
+        )
     try:
         entries = decode_layer_manifest(raw)
     except LayerManifestError as exc:
         # The tarball case lands here: `put_dir` stored gzip under this digest
         # and the JSON parse is how that announces itself.
         raise TaskTreeUnavailable(
-            "task bundle is not stored as a layer manifest, so it has no "
+            f"{subject} bundle is not stored as a layer manifest, so it has no "
             f"browsable tree ({exc})"
         ) from exc
     if len(entries) > MAX_TREE_ENTRIES:
-        raise TaskTreeUnavailable("task tree has too many entries")
+        raise TaskTreeUnavailable(f"{subject} tree has too many entries")
     return entries
+
+
+async def read_manifest(
+    storage: ObjectStorage, digest: str, *, subject: str = "task"
+) -> tuple[LayerEntry, ...]:
+    """The verified entries of the layer manifest at *digest*; *subject* names
+    the tree in errors."""
+    try:
+        # One byte past the cap, so an oversized object is refused without
+        # transferring it whole (a legacy tarball digest included).
+        raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
+    except (FileNotFoundError, OSError) as exc:
+        raise TaskTreeUnavailable(f"{subject} bundle is unavailable") from exc
+    return await asyncio.to_thread(_decode_entries, raw, digest, subject)
 
 
 async def _read_visible_manifest(
@@ -155,17 +173,7 @@ async def _read_visible_manifest(
         raise TaskTreeNotFound(f"no task {task_id}")
     if task.archive_digest is None:
         raise TaskTreeUnavailable("task bundle is indexed but absent from storage")
-    try:
-        # One byte past the cap, so an oversized object is refused without
-        # transferring it whole (a legacy tarball digest included).
-        raw = await storage.get_prefix(task.archive_digest, MAX_MANIFEST_BYTES + 1)
-    except (FileNotFoundError, OSError) as exc:
-        raise TaskTreeUnavailable("task bundle is unavailable") from exc
-    return await asyncio.to_thread(
-        _decode_entries,
-        raw,
-        task.archive_digest,
-    )
+    return await read_manifest(storage, task.archive_digest)
 
 
 async def read_task_tree(
@@ -175,10 +183,13 @@ async def read_task_tree(
     task_id: UUID,
 ) -> tuple[TaskTreeEntry, ...]:
     """Every manifest entry for one visible task, sorted by path."""
-    return _project(await _read_visible_manifest(session, storage, principal, task_id))
+    return project_entries(
+        await _read_visible_manifest(session, storage, principal, task_id)
+    )
 
 
-def _requested_path(raw: str) -> str:
+def _requested_path(raw: str, subject: str) -> str:
+    """*raw* as a clean relative path, refused otherwise."""
     path = PurePosixPath(raw)
     if (
         not raw
@@ -188,7 +199,7 @@ def _requested_path(raw: str) -> str:
         or raw != path.as_posix()
         or any(part in {"", ".", ".."} for part in path.parts)
     ):
-        raise TaskFileNotFound("task has no file at that path")
+        raise TaskFileNotFound(f"{subject} has no file at that path")
     return raw
 
 
@@ -200,30 +211,42 @@ async def read_task_file(
     raw_path: str,
 ) -> TaskFile:
     """Read one bounded text blob after authorizing through its task manifest."""
-    path = _requested_path(raw_path)
+    path = _requested_path(raw_path, "task")
     entries = await _read_visible_manifest(session, storage, principal, task_id)
+    return await read_manifest_file(storage, entries, path)
+
+
+async def read_manifest_file(
+    storage: ObjectStorage,
+    entries: tuple[LayerEntry, ...],
+    raw_path: str,
+    *,
+    subject: str = "task",
+) -> TaskFile:
+    """One bounded, verified UTF-8 file of an already authorized manifest."""
+    path = _requested_path(raw_path, subject)
     entry = next((item for item in entries if item.path == path), None)
     if entry is None:
-        raise TaskFileNotFound(f"task has no file {path}")
+        raise TaskFileNotFound(f"{subject} has no file {path}")
     if entry.directory:
         raise TaskFileUnsupported(f"{path} is a directory, not a text file")
     assert (
         entry.digest is not None and entry.size is not None and entry.mode is not None
     )
     if entry.size > MAX_FILE_BYTES:
-        raise TaskFileTooLarge(f"task file {path} exceeds 2 MiB")
+        raise TaskFileTooLarge(f"{subject} file {path} exceeds 2 MiB")
     try:
         raw = await storage.get_prefix(entry.digest, entry.size + 1)
     except (FileNotFoundError, OSError, ValueError) as exc:
-        raise TaskTreeUnavailable(f"task file {path} is unavailable") from exc
+        raise TaskTreeUnavailable(f"{subject} file {path} is unavailable") from exc
     if len(raw) != entry.size or digest_bytes(raw) != entry.digest:
         raise TaskTreeUnavailable(
-            f"task file {path} does not match its content address"
+            f"{subject} file {path} does not match its content address"
         )
     try:
         content = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise TaskFileUnsupported(f"task file {path} is not UTF-8 text") from exc
+        raise TaskFileUnsupported(f"{subject} file {path} is not UTF-8 text") from exc
     return TaskFile(
         path=path,
         content=content,

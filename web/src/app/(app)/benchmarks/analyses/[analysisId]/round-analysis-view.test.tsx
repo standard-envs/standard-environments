@@ -1,0 +1,109 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import * as datasetApi from "@/data/dataset-client";
+
+import { RoundAnalysisView } from "./round-analysis-view";
+
+const ANALYSIS_ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
+
+function file(path: string) {
+  return { path, directory: false, sizeBytes: 10, digest: `sha256:${"a".repeat(64)}`, mode: "0644" };
+}
+
+/** A report laid out as run-analysis writes one (its 2026-10-07 pinchbench run). */
+const DETAIL: datasetApi.RoundAnalysisDetail = {
+  analysisId: ANALYSIS_ID,
+  roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
+  roundRevision: 1,
+  currentRevision: 2,
+  stale: true,
+  fileCount: 6,
+  producer: "run-analysis@0.2.0",
+  model: "claude-sonnet-5-5",
+  author: "Ada",
+  createdAt: "2026-10-08T18:00:00Z",
+  datasetId: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+  configDigest: `sha256:${"c".repeat(64)}`,
+  roundNumber: 1,
+  entryFile: "SUMMARY.md",
+  files: [
+    file("SUMMARY.md"),
+    file("results.csv"),
+    { path: "sections", directory: true, sizeBytes: null, digest: null, mode: null },
+    file("sections/tool_api_use/analysis.md"),
+    file("sections/tool_api_use/summary.md"),
+    file("sections/tool_api_use/tasks/gws-email-triage.md"),
+  ],
+};
+
+const CONTENT: Record<string, string> = {
+  "SUMMARY.md": "<!-- built-from: 9303d12f9b99e61d -->\n# Run analysis: master summary\n\nOf 147 tasks, 138 passed in the first round.",
+  "results.csv":
+    "task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n" +
+    'pinchbench/blog,Communication & Support,1,scored,1.0,,,"clear, short"\n' +
+    "pinchbench/gws-email-triage,Tool & API Use,1,failed,,infra_error,sandbox lost,\n",
+  "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.",
+};
+
+function renderView() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  vi.spyOn(datasetApi, "fetchRoundAnalysis").mockResolvedValue(DETAIL);
+  vi.spyOn(datasetApi, "fetchRoundAnalyses").mockResolvedValue([
+    DETAIL,
+    { ...DETAIL, analysisId: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", roundRevision: 1, createdAt: "2026-10-07T09:00:00Z" },
+  ]);
+  vi.spyOn(datasetApi, "fetchRoundAnalysisFile").mockImplementation(async (_id, path) => ({
+    path,
+    content: CONTENT[path] ?? "",
+    digest: `sha256:${"a".repeat(64)}`,
+    sizeBytes: 10,
+    mode: "0644",
+  }));
+  return render(<RoundAnalysisView analysisId={ANALYSIS_ID} />, { wrapper: Wrapper });
+}
+
+describe("RoundAnalysisView", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens on the summary, says the round moved on, and lists the sections", async () => {
+    renderView();
+
+    expect(await screen.findByText("Of 147 tasks, 138 passed in the first round.")).toBeInTheDocument();
+    expect(screen.getByText("round now at revision 2")).toBeInTheDocument();
+    expect(screen.queryByText(/built-from/)).not.toBeInTheDocument();
+    const others = await screen.findByRole("navigation", { name: "Other analyses of this round" });
+    expect(within(others).getAllByRole("link")).toHaveLength(1);
+    expect(within(others).getByRole("link")).toHaveAttribute(
+      "href",
+      "/benchmarks/analyses/1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b",
+    );
+    const nav = screen.getByRole("navigation", { name: "Analysis files" });
+    expect(within(nav).getByText("tool api use")).toBeInTheDocument();
+    expect(within(nav).getByText("1 task reports")).toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: "gws-email-triage" })).not.toBeVisible();
+  });
+
+  it("opens a section, and the results table filters by outcome", async () => {
+    const user = userEvent.setup();
+    renderView();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+
+    await user.click(within(nav).getAllByRole("button", { name: "Summary" })[1]);
+    expect(await screen.findByText("One task never passed.")).toBeInTheDocument();
+
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    const table = await screen.findByRole("table", { name: "Analysis results" });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    await user.selectOptions(screen.getByLabelText("outcome"), "failed");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("infra_error")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 executions")).toBeInTheDocument();
+  });
+});

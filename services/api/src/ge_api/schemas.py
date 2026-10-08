@@ -2952,6 +2952,10 @@ class DatasetLeaderboardRow(BaseModel):
         default=None,
         description="The round's stored id; null until the round registry records it.",
     )
+    latest_analysis_id: UUID | None = Field(
+        default=None,
+        description="The round's newest published analysis, if it has one.",
+    )
 
 
 class CompletedRoundMemberRead(BaseModel):
@@ -3313,3 +3317,31 @@ class InvitationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str = Field(min_length=3, max_length=320)
+
+
+class RoundAnalysisRead(BaseModel):
+    """A published analysis of a completed round; `stale` once the round has moved
+    past the revision it read."""
+
+    analysis_id: UUID
+    round_id: UUID
+    round_revision: int = Field(ge=1)
+    current_revision: int = Field(ge=1)
+    stale: bool
+    membership_digest: str
+    file_count: int = Field(ge=1)
+    unpacked_bytes: int = Field(ge=0)
+    producer: str
+    model: str | None = None
+    author: str = Field(description="`contributor_label` of the publisher, never an id")
+    created_at: datetime
+
+
+class RoundAnalysisDetailRead(RoundAnalysisRead):
+    """One analysis with its round's position and every file in its tree."""
+
+    dataset_id: UUID
+    config_digest: str
+    round_number: int = Field(ge=1)
+    entry_file: str
+    files: list[TaskTreeEntryRead]
