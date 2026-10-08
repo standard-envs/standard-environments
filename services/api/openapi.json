@@ -23790,7 +23790,7 @@
     },
     "/rounds/{round_id}": {
       "get": {
-        "description": "Signed-in callers only: the members name jobs and run groups, which the public\nleaderboard does not show.",
+        "description": "Signed-in callers only, and only the members whose job the caller may see: the\nmembers name jobs and run groups, which the public leaderboard does not show.",
         "operationId": "readCompletedRound",
         "parameters": [
           {
