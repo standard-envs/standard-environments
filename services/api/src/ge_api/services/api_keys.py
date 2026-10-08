@@ -60,6 +60,7 @@ class ApiKeyLimited(ApiKeyRefused):
     """Self-service issuance refused by the active-key cap or the hourly rate."""
 
     def __init__(self, message: str, *, rate: bool) -> None:
+        """Carry whether the hourly rate (429) or the active cap (409) refused it."""
         super().__init__(message)
         self.rate = rate
 

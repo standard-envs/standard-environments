@@ -65,6 +65,15 @@ describe("ApiKeys", () => {
     expect(screen.getByText("never used")).toBeInTheDocument();
   });
 
+  it("leaves an expired key out of the active list", async () => {
+    const expired = { ...LAPTOP, prefix: "ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));
+    mount();
+
+    expect(await screen.findByText("ge-sk-0123456789ab…")).toBeInTheDocument();
+    expect(screen.queryByText("ge-sk-ffffffffffff…")).not.toBeInTheDocument();
+  });
+
   it("revokes a key and shows the API's refusal on a capped create", async () => {
     const fetchMock = vi
       .fn()

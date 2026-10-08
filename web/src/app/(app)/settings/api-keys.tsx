@@ -17,7 +17,11 @@ export function ApiKeys() {
   const [days, setDays] = useState("");
   const parsedDays = days.trim() === "" ? null : Number(days);
   const validDays = parsedDays === null || (Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
-  const live = (keys.data ?? []).filter((key) => key.revokedAt === null);
+  const [now] = useState(() => Date.now());
+  // Matches the server's cap: a revoked or expired key no longer counts as live.
+  const live = (keys.data ?? []).filter(
+    (key) => key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
+  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
