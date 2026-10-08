@@ -46,6 +46,7 @@ class _StudioServer:
         #: The GGUF variant every route reports, as the recorded fixtures do.
         self.quant = "UD-IQ1_M"
         self.active_model: str | None = None
+        self.context_length: int | None = None
         self.fail_load = False
         self.fail_message: str | None = None
         #: Set to block `/v1/load` forever, simulating a load that never
@@ -80,6 +81,8 @@ class _StudioServer:
                     500, json.dumps({"error": {"message": message}}).encode()
                 )
             self.active_model = json_body["model_path"]
+            self.context_length = json_body["max_seq_length"]
+            self.parallel_slots = json_body["n_parallel"]
             self.loaded_with = dict(json_body)
             body = {
                 "model": self.active_model,
@@ -95,6 +98,7 @@ class _StudioServer:
                 "active_model": self.active_model,
                 "model_identifier": self.active_model,
                 "loaded": [],
+                "context_length": self.context_length,
                 "is_gguf": self.active_model is not None,
                 "gguf_variant": self.quant if self.active_model else None,
                 "llama_cpp_installed_tag": "b10909",
@@ -217,6 +221,8 @@ async def test_an_unloaded_model_starts_one_load_and_admits_after_the_status_fli
     assert tracked.task is not None
     await tracked.task
     assert tracked.state == "loaded"
+    await session.refresh(_model)
+    assert _model.requested_load_options is None
     assert sum(1 for call in server.calls if call == ("POST", "/v1/load")) == 1
 
     second = await _tick(
@@ -246,7 +252,7 @@ async def test_a_model_unloaded_again_after_loading_gets_a_fresh_load(
         users,
         label="studio-load-f",
         alias=alias,
-        parallel_slots=None,
+        parallel_slots=4,
         loaded=False,
     )
     first_job = _job(status=RunStatus.PENDING, alias=alias)
@@ -1151,7 +1157,11 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
     )
     assert first.blocked_job_ids == [job_id]
     await load_jobs[endpoint.endpoint_id].task
-    assert load_jobs[endpoint.endpoint_id].state == "loaded"
+    assert load_jobs[endpoint.endpoint_id].state == "failed"
+    assert (
+        "requested UD-IQ1_M, actual UD-Q4_K_XL" in load_jobs[endpoint.endpoint_id].error
+    )
+    load_error = load_jobs[endpoint.endpoint_id].error
     # The worker's next tick opens a fresh session; drop the setup's cached rows.
     session.expire_all()
 
@@ -1161,9 +1171,8 @@ async def test_a_load_that_changes_the_quantization_fails_the_job_instead_of_adm
 
     assert job_id not in second.reservations
     assert second.load_failures[job_id] == (
-        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
-        "UD-Q4_K_XL; submit a new run",
-        False,
+        f"loading {alias} on studio-load-q failed: {load_error}",
+        True,
     )
 
 
@@ -1509,6 +1518,48 @@ async def test_a_studio_side_reload_to_another_variant_voids_the_judge_certifica
     assert row.judge_certification_reason == "the served model changed; certify again"
 
 
+async def test_a_studio_side_reload_to_another_context_voids_the_judge_certification(
+    session, users
+) -> None:
+    """PR 766 (Codex P1): a live refresh that records a new context clears the judge
+    certification, as the full refresh does for any changed served fact."""
+    alias = "sh-00000146-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-ctx",
+        alias=alias,
+        parallel_slots=4,
+        loaded=True,
+    )
+    model.quantization = "UD-IQ1_M"
+    model.context_length = 65536
+    model.judge_certified_at = datetime.now(UTC)
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    model_pk = (model.endpoint_id, model.gateway_alias)
+
+    server = _StudioServer(model_id, alias)
+    server.active_model = model_id
+    server.context_length = 131072
+    sessionmaker = await _session_bound_sessionmaker(session)
+    await _tick(session, sessionmaker=sessionmaker, load_jobs={}, transport=server)
+    session.expire_all()
+
+    row = await session.scalar(
+        sa.select(type(model)).where(
+            type(model).endpoint_id == model_pk[0],
+            type(model).gateway_alias == model_pk[1],
+        )
+    )
+    assert row is not None
+    assert row.context_length == 131072
+    assert row.judge_certified_at is None
+    assert row.judge_certification_reason == "the served model changed; certify again"
+
+
 async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshness(
     session, users
 ) -> None:
@@ -1553,3 +1604,241 @@ async def test_a_matching_route_on_an_auto_loaded_alias_admits_past_probe_freshn
 
     assert second.load_failures == {}
     assert second.reservations.get(job_id) == 1
+
+
+def test_automatic_reload_uses_saved_settings_instead_of_observed_fallback() -> None:
+    """A failed first load must not replace the user's explicit 128k request."""
+    from ge_api.db.tables import EndpointModel
+    from ge_worker.studio_admission import _auto_load_options
+
+    model = EndpointModel(
+        context_length=4096,
+        parallel_slots=1,
+        requested_load_options={
+            "context_length": 128000,
+            "lanes": 2,
+            "gguf_variant": "Q4_K_M",
+            "cache_type_kv": "q8_0",
+            "llama_extra_args": ["--flash-attn", "on"],
+        },
+    )
+    options = _auto_load_options(model)
+    assert options.context_length == 128000
+    assert options.lanes == 2
+    assert options.settings["cache_type_kv"] == "q8_0"
+    assert options.settings["llama_extra_args"] == ("--flash-attn", "on")
+    assert options.to_request("muse", "request")["llama_extra_args"] == [
+        "--flash-attn",
+        "on",
+    ]
+
+
+@pytest.mark.parametrize("same_alias", [False, True])
+async def test_loaded_alias_does_not_hide_expired_load(
+    session, users, same_alias
+) -> None:
+    """The load backstop also applies while the probe still reports a loaded model."""
+    alias = "sh-00000230-loaded"
+    endpoint, _ = await _endpoint(
+        session, users, label="studio-expired", alias=alias, parallel_slots=2
+    )
+    endpoint.studio_load_expires_at = datetime.now(UTC) + timedelta(minutes=11)
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    hung = _hung(alias if same_alias else "sh-00000230-other", minutes=16)
+    load_jobs = {endpoint.endpoint_id: hung}
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.active_model = f"unsloth/{alias}"
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    await asyncio.sleep(0)
+    try:
+        assert endpoint.endpoint_id not in load_jobs
+        assert hung.task is not None and hung.task.cancelled()
+        if same_alias:
+            assert "15 minutes" in admission.load_failures[job.job_id][0]
+            assert job.job_id not in admission.reservations
+        else:
+            # Cancellation cleanup still owns the lease until its final DB write.
+            assert job.job_id in admission.blocked_job_ids
+            assert job.job_id not in admission.reservations
+            endpoint.studio_load_expires_at = None
+            await session.flush()
+            after_cleanup = await _tick(
+                session,
+                sessionmaker=await _session_bound_sessionmaker(session),
+                load_jobs=load_jobs,
+                transport=server,
+            )
+            assert job.job_id in after_cleanup.reservations
+    finally:
+        await _settle(hung)
+
+
+@pytest.mark.parametrize("frozen_context", [None, 4096, 128000])
+async def test_worker_refuses_judge_context_drift(
+    session, users, frozen_context
+) -> None:
+    """A hosted agent still freezes the window of its self-hosted judge."""
+    alias = "sh-00000231-judge"
+    _, model = await _endpoint(
+        session, users, label="studio-judge", alias=alias, parallel_slots=2
+    )
+    model.context_length = 4096
+    model.quantization = "UD-IQ1_M"
+    model.judge_certified_at = datetime.now(UTC)
+    job = _job(
+        status=RunStatus.PENDING, alias="openrouter/openai/gpt-5.5", judge_alias=alias
+    )
+    job.gateway_route.judge_model_context_length = frozen_context
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    server.active_model = f"unsloth/{alias}"
+    server.context_length = 4096
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs={},
+        transport=server,
+    )
+    if frozen_context == 128000:
+        assert job.job_id not in admission.reservations
+        assert "judge" in admission.load_failures[job.job_id][0]
+        assert "128000 to 4096" in admission.load_failures[job.job_id][0]
+    else:
+        assert job.job_id in admission.reservations
+        assert admission.load_failures == {}
+
+
+async def test_failed_settings_load_cannot_admit_resident_model_or_next_job(
+    session, users
+) -> None:
+    """A resident model is not verified merely because a failed load left lanes."""
+    alias = "sh-00000240-failed"
+    endpoint, model = await _endpoint(
+        session, users, label="studio-failed", alias=alias, parallel_slots=1
+    )
+    model.context_length = 128000
+    model.requested_load_options = {"context_length": 128000, "lanes": 4}
+    first = _job(status=RunStatus.PENDING, alias=alias)
+    second = _job(status=RunStatus.PENDING, alias=alias)
+    first.submitted_at = datetime.now(UTC)
+    second.submitted_at = first.submitted_at + timedelta(seconds=1)
+    session.add_all([first, second])
+    await session.flush()
+    failure = "Studio lanes: requested 4, actual 1. Settings were not applied."
+    load_jobs = {
+        endpoint.endpoint_id: StudioLoadJob(
+            load_request_id="failed-verification",
+            gateway_alias=alias,
+            started_at=datetime.now(UTC),
+            state="failed",
+            error=failure,
+        )
+    }
+    server = _StudioServer(model.model_id, alias, parallel_slots=1)
+    server.active_model = model.model_id
+    server.context_length = 128000
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+    assert admission.reservations == {}
+    assert failure in admission.load_failures[first.job_id][0]
+    assert failure in admission.load_failures[second.job_id][0]
+    assert all(call != ("POST", "/v1/load") for call in server.calls)
+
+
+@pytest.mark.parametrize("judge", [False, True])
+@pytest.mark.parametrize("drift", ["context", "lanes", "variant", "matching", "legacy"])
+async def test_saved_settings_are_verified_without_a_local_load_job(
+    session, users, judge, drift
+) -> None:
+    """Restarted workers verify explicit intent for entry and judge Studio routes."""
+    alias = "sh-00000241-requested"
+    _, model = await _endpoint(
+        session, users, label="studio-requested", alias=alias, parallel_slots=1
+    )
+    model.context_length = 128000
+    model.quantization = "UD-IQ1_M"
+    model.judge_certified_at = datetime.now(UTC)
+    if drift != "legacy":
+        model.requested_load_options = {
+            "context_length": 256000 if drift == "context" else 128000,
+            "lanes": 4 if drift == "lanes" else 1,
+            "gguf_variant": "Q4_K_M" if drift == "variant" else "UD-IQ1_M",
+        }
+    job = _job(
+        status=RunStatus.PENDING,
+        alias="openrouter/openai/gpt-5.5" if judge else alias,
+        judge_alias=alias if judge else None,
+    )
+    # A launch can freeze today's observed window despite older unapplied intent.
+    if judge:
+        job.gateway_route.judge_model_context_length = 128000
+    else:
+        job.gateway_route.model_context_length = 128000
+    session.add(job)
+    await session.flush()
+    server = _StudioServer(model.model_id, alias, parallel_slots=1)
+    server.active_model = model.model_id
+    server.context_length = 128000
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs={},
+        transport=server,
+    )
+    if drift in {"matching", "legacy"}:
+        assert admission.reservations == {job.job_id: 1}
+        assert admission.load_failures == {}
+    else:
+        assert admission.reservations == {}
+        label = {
+            "context": "context length",
+            "lanes": "lanes",
+            "variant": "GGUF variant",
+        }[drift]
+        assert f"Studio {label}: requested" in admission.load_failures[job.job_id][0]
+        assert "Settings were not applied." in admission.load_failures[job.job_id][0]
+    assert all(call != ("POST", "/v1/load") for call in server.calls)
+
+
+def test_saved_clear_overrides_observed_optional_settings() -> None:
+    """A saved empty request clears optional values instead of reviving observations."""
+    from ge_api.db.tables import EndpointModel
+    from ge_worker.studio_admission import _auto_load_options
+
+    model = EndpointModel(
+        context_length=4096,
+        parallel_slots=1,
+        requested_load_options={"context_length": 128000, "lanes": 2},
+    )
+    model.load_settings = {"cache_type_kv": "q8_0", "llama_extra_args": ("--mlock",)}
+    options = _auto_load_options(model)
+    assert options.context_length == 128000
+    assert options.settings == {}
+    assert options.to_request("muse", "request")["llama_extra_args"] == []
+
+
+def test_auto_load_preserves_observed_settings_without_saved_request() -> None:
+    """Legacy models reload the observed settings until an owner saves a request."""
+    from ge_api.db.tables import EndpointModel
+    from ge_worker.studio_admission import _auto_load_options
+
+    model = EndpointModel(context_length=8192, parallel_slots=2)
+    model.load_settings = {"cache_type_kv": "q8_0", "llama_extra_args": ("--mlock",)}
+    options = _auto_load_options(model)
+    assert options.context_length == 8192
+    assert options.lanes == 2
+    assert options.settings == model.load_settings

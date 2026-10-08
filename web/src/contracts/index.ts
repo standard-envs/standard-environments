@@ -274,6 +274,7 @@ export interface SamplingField {
 /** What the launcher and settings card prefill from; null off a non-Studio
  *  endpoint (SPEC studio-load layer 1). */
 export interface StudioLoadOptions {
+  readonly requested?: StudioLoadRequest | null;
   readonly nativeContextLength: number | null;
   readonly contextLength: number | null;
   readonly parallelSlots: number | null;

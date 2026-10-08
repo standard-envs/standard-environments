@@ -7,7 +7,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -78,6 +78,7 @@ class ModelEndpoint(Base):
         default=EndpointStatus.PENDING,
     )
     created_at: Mapped[datetime] = created_at()
+    studio_load_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)
@@ -222,6 +223,7 @@ class EndpointModel(Base):
     reasoning_style: Mapped[str | None] = mapped_column(sa.Text)
     reasoning_always_on: Mapped[bool | None] = mapped_column(sa.Boolean)
     context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    requested_load_options: Mapped[dict | None] = mapped_column(JSONB)
     loaded: Mapped[bool | None] = mapped_column(sa.Boolean)
     #: Reproducibility facts advertised by the server; paths are never retained.
     model_format: Mapped[str | None] = mapped_column(sa.Text)

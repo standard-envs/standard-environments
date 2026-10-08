@@ -7,7 +7,7 @@ import asyncio
 import logging
 import secrets as _secrets
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -15,8 +15,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import EndpointModel, ModelEndpoint
-from ge_api.schemas import StudioLoadOptionsRead
+from ge_api.db.tables import (
+    EndpointModel,
+    JobGatewayRoute,
+    JobSubmission,
+    ModelEndpoint,
+)
+from ge_api.schemas import StudioLoadOptionsRead, StudioLoadRequest
 from ge_api.services.endpoints import (
     EditSuperseded,
     EndpointNotFound,
@@ -24,7 +29,9 @@ from ge_api.services.endpoints import (
     Resolver,
     _lock,
     _probe_target,
+    base_url_for,
     edit_still_current,
+    probe_target_for_url,
     refresh_endpoint,
     routing_snapshot,
 )
@@ -35,6 +42,7 @@ from ge_core.adapters.studio_control import (
     StudioControlError,
     StudioLoadOptions,
     StudioLoadProgress,
+    StudioStatus,
     load_model,
     unload_model,
 )
@@ -47,6 +55,7 @@ from ge_core.adapters.studio_control import (
 from ge_core.config import Settings
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import has_credential_shape, scrub
 
@@ -72,6 +81,9 @@ _SCRUB_BUDGET = 32 * 2 * 1024 * 1024
 _UNSCRUBBABLE = "the server's error was too long to show with this many arguments"
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
+_SETTINGS_WAIT_SECONDS = 900
+_SETTINGS_POLL_SECONDS = 2
+_SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
 
 
 @dataclass
@@ -84,6 +96,8 @@ class StudioLoadJob:
     state: Literal["loading", "loaded", "failed"] = "loading"
     error: str | None = None
     task: asyncio.Task[None] | None = field(default=None, repr=False)
+    phase: str | None = None
+    model_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +218,9 @@ def load_options_for(
     if endpoint.server_kind is not ServerKind.UNSLOTH_STUDIO:
         return None
     return StudioLoadOptionsRead(
+        requested=StudioLoadRequest.model_validate(model.requested_load_options)
+        if model.requested_load_options
+        else None,
         native_context_length=model.training_context_length,
         context_length=model.context_length,
         parallel_slots=model.parallel_slots,
@@ -214,6 +231,17 @@ def load_options_for(
             name: value if isinstance(value, str) else list(value)
             for name, value in model.load_settings.items()
         },
+    )
+
+
+def saved_load_options(raw: dict) -> StudioLoadOptions:
+    """Validate stored request data and restore the adapter's immutable arguments."""
+    request = StudioLoadRequest.model_validate(raw)
+    return StudioLoadOptions(
+        context_length=request.context_length,
+        lanes=request.lanes,
+        gguf_variant=request.gguf_variant,
+        settings=request.settings(),
     )
 
 
@@ -234,6 +262,75 @@ async def _clear_loaded_flags(
         logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)
 
 
+def verify_loaded_settings(
+    model_id: str, options: StudioLoadOptions, live: StudioStatus
+) -> None:
+    """Refuse a load whose observed model, context, lanes or build differs."""
+    # Review (Codex, PR 766, compare the optional settings Studio reports): left out
+    # by the principal's call. KV cache and speculative modes are picked from fixed
+    # choices, and the run records the values Studio reports, so a round is never
+    # mislabelled by them; refusing the load for them adds a gate for an edge case.
+    expected = {
+        "model": (model_id, live.active_model),
+        "context length": (options.context_length, live.context_length),
+        "lanes": (options.lanes, live.parallel_slots),
+    }
+    if options.gguf_variant is not None:
+        expected["GGUF variant"] = (options.gguf_variant, live.gguf_variant)
+    for label, (requested, actual) in expected.items():
+        if requested != actual:
+            raise StudioControlError(
+                409,
+                f"Studio {label}: requested {requested}, "
+                f"actual {actual if actual is not None else 'unknown'}. "
+                "Settings were not applied.",
+            )
+
+
+async def _endpoint_in_use(session: AsyncSession, endpoint_id: UUID) -> bool:
+    """Whether running trials still use this endpoint as model or judge."""
+    busy = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                JobSubmission.status == RunStatus.RUNNING,
+                JobSubmission.terminal_status.is_(None),
+                JobGatewayRoute.job_id == JobSubmission.job_id,
+                EndpointModel.endpoint_id == endpoint_id,
+                sa.or_(
+                    EndpointModel.gateway_alias == JobGatewayRoute.entry_model,
+                    EndpointModel.gateway_alias == JobGatewayRoute.judge_model,
+                    EndpointModel.legacy_gateway_alias == JobGatewayRoute.entry_model,
+                    EndpointModel.legacy_gateway_alias == JobGatewayRoute.judge_model,
+                ),
+            )
+        )
+    )
+    return bool(busy)
+
+
+async def _wait_for_endpoint(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    job: StudioLoadJob,
+) -> None:
+    """Wait for running trials before changing the model they are using."""
+    deadline = asyncio.get_running_loop().time() + _SETTINGS_WAIT_SECONDS
+    while True:
+        async with sessionmaker() as session:
+            busy = await _endpoint_in_use(session, endpoint_id)
+        if not busy:
+            job.phase = None
+            return
+        if asyncio.get_running_loop().time() >= deadline:
+            raise StudioControlError(
+                409,
+                "Settings were saved but the server is still serving running trials. "
+                "Try again when they finish.",
+            )
+        job.phase = "waiting for running trials before applying settings"
+        await asyncio.sleep(_SETTINGS_POLL_SECONDS)
+
+
 async def begin_load(
     session: AsyncSession,
     store: SecretStore,
@@ -247,9 +344,18 @@ async def begin_load(
     *,
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
+    remember: bool = True,
 ) -> StudioLoadJob:
     """Guard, then fire the load in a background task the process tracks."""
-    await _lock(session, endpoint)
+    # Share the worker admission key, but never wait on endpoint/network work
+    # while holding it: a per-endpoint key would reopen the count-and-claim race.
+    await session.execute(
+        sa.text(
+            "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
+        ),
+        {"lock_key": 0x474521},
+    )
+    await _lock(session, endpoint, wait=False)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
     existing = jobs.get(endpoint.endpoint_id)
@@ -260,7 +366,32 @@ async def begin_load(
         or (existing.task is not None and not existing.task.done())
     ):
         raise EndpointRefused("a load is already in progress for this endpoint")
-    target = await _target(session, store, settings, resolver, endpoint)
+    lease = await session.scalar(
+        sa.select(ModelEndpoint.studio_load_expires_at).where(
+            ModelEndpoint.endpoint_id == endpoint.endpoint_id
+        )
+    )
+    if lease is not None and lease > datetime.now(UTC):
+        raise EndpointRefused("a load is already in progress for this endpoint")
+    endpoint_in_use = await _endpoint_in_use(session, endpoint.endpoint_id)
+    options.to_request(model.model_id, "validate")
+    # Keep explicit intent on failure: reverting to observed defaults would silently
+    # shrink the next load again. Only a user request establishes this preference.
+    if remember:
+        model.requested_load_options = StudioLoadRequest.model_validate(
+            {
+                "context_length": options.context_length,
+                "lanes": options.lanes,
+                "gguf_variant": options.gguf_variant,
+                **options.settings,
+            }
+        ).model_dump()
+    # Review (Codex, PR 766): a restart mid-wait loses this process's task and the
+    # lease stands until it expires; no job state is persisted to resume it, as
+    # the lease's own expiry already bounds the wait. Load again after it lapses.
+    lease_until = datetime.now(UTC) + timedelta(seconds=_SETTINGS_LEASE_SECONDS)
+    endpoint.studio_load_expires_at = lease_until
+    await session.flush()
     routing = routing_snapshot(endpoint)
     resolved_transport = _load_transport(transport)
     load_request_id = f"req-{_secrets.token_hex(8)}"
@@ -268,21 +399,53 @@ async def begin_load(
         load_request_id=load_request_id,
         gateway_alias=gateway_alias,
         started_at=datetime.now(UTC),
+        model_id=model.model_id,
     )
     jobs[endpoint.endpoint_id] = job
     _enforce_registry_cap(jobs)
     endpoint_id = endpoint.endpoint_id
     model_id = model.model_id
-
-    sent_secrets = _sent_secrets(getattr(target, "api_key", None), options)
+    base_url = base_url_for(endpoint, settings)
+    access = endpoint.access
+    secret_ref = endpoint.upstream_key_secret_ref
 
     async def run() -> None:
+        """Resolve the captured destination, then load and verify outside admission."""
         load_sent = False
+        sent_secrets = _sent_secrets(None, options)
         try:
             try:
-                # Validate before marking sent: after the request goes out, any
-                # failure may follow a swap Studio already made (440).
                 options.to_request(model_id, load_request_id)
+                # Review (Codex, PR 766): without a wait, the route is the one this
+                # request just read under the lock; an edit landing in the moments
+                # before dispatch is caught by the post-load routing check below.
+                if endpoint_in_use:
+                    await _wait_for_endpoint(sessionmaker, endpoint_id, job)
+                    async with sessionmaker() as route_session:
+                        current = (
+                            await route_session.execute(
+                                sa.select(
+                                    ModelEndpoint.public_url,
+                                    ModelEndpoint.upstream_key_secret_ref,
+                                    ModelEndpoint.revoked_at,
+                                ).where(ModelEndpoint.endpoint_id == endpoint_id)
+                            )
+                        ).one_or_none()
+                    if (
+                        current is None
+                        or tuple(current[:2]) != routing
+                        or current[2] is not None
+                    ):
+                        raise EndpointRefused("endpoint routing changed before load")
+                target = await probe_target_for_url(
+                    base_url, access, secret_ref, store, resolver or Resolver()
+                )
+                if isinstance(target, CatalogUnavailableReason):
+                    raise EndpointRefused(
+                        f"the endpoint is unreachable ({target.value})"
+                    )
+                sent_secrets = _sent_secrets(target.api_key, options)
+                # A transport failure may follow a swap Studio already made.
                 load_sent = True
                 await load_model(
                     resolved_transport, target, options, model_id, load_request_id
@@ -335,6 +498,11 @@ async def begin_load(
                     )
                     await fresh_session.commit()
                     if probe.ok:
+                        verify_loaded_settings(
+                            model_id,
+                            options,
+                            await fetch_status(resolved_transport, target),
+                        )
                         job.state = "loaded"
                     else:
                         # refresh_endpoint returns normally on a failed probe
@@ -346,6 +514,11 @@ async def begin_load(
                             f"model loaded but the post-load probe failed: {reason}",
                             sent_secrets,
                         )
+                except StudioControlError as exc:
+                    # Studio serving other settings is the load's outcome, already
+                    # committed; it is reported as itself, not as a refresh failure.
+                    job.state = "failed"
+                    job.error = _truncate_error(exc.message, sent_secrets)
                 except EditSuperseded:
                     # Closes the race between the check above and this refresh,
                     # under refresh_endpoint's own lock; same outcome as above.
@@ -357,7 +530,15 @@ async def begin_load(
                     # manual refresh route's `_persist_partial` does.
                     try:
                         await fresh_session.commit()
+                        verify_loaded_settings(
+                            model_id,
+                            options,
+                            await fetch_status(resolved_transport, target),
+                        )
                         job.state = "loaded"
+                    except StudioControlError as exc:
+                        job.state = "failed"
+                        job.error = _truncate_error(exc.message, sent_secrets)
                     except Exception as exc:
                         # A commit failure here is unhandled by the generic
                         # except below (raised inside this except clause), so
@@ -394,6 +575,16 @@ async def begin_load(
             # the state "loading" with the endpoint's flags just as stale (430).
             if load_sent and job.state != "loaded":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
+            async with sessionmaker() as lease_session:
+                await lease_session.execute(
+                    sa.update(ModelEndpoint)
+                    .where(
+                        ModelEndpoint.endpoint_id == endpoint_id,
+                        ModelEndpoint.studio_load_expires_at == lease_until,
+                    )
+                    .values(studio_load_expires_at=None)
+                )
+                await lease_session.commit()
 
     job.task = asyncio.create_task(run())
     return job
@@ -416,9 +607,11 @@ async def unload(
     model = _model_row(endpoint, gateway_alias)
     target = await _target(session, store, settings, resolver, endpoint)
     await unload_model(_load_transport(transport), target, model.model_id)
-    # Studio accepted the unload; forget the job regardless of whether the
-    # post-unload refresh below succeeds.
-    jobs.pop(endpoint.endpoint_id, None)
+    # Studio accepted the unload; forget this alias's job, cancelling a load still
+    # waiting to send. Another alias's queued load is not this unload's to cancel.
+    tracked = jobs.get(endpoint.endpoint_id)
+    if tracked is None or tracked.gateway_alias == gateway_alias:
+        evict_job(jobs, endpoint.endpoint_id)
     refreshed, _ = await refresh_endpoint(
         session,
         store,
@@ -451,25 +644,6 @@ async def _best_effort_progress(
         return None
 
 
-async def _no_longer_resident(
-    session: AsyncSession,
-    store: SecretStore,
-    settings: Settings,
-    resolver: Resolver | None,
-    transport: EndpointTransport | None,
-    endpoint: ModelEndpoint,
-    model_id: str,
-) -> bool:
-    """True only when Studio answers and names a different (or no) active
-    model; an unreachable server keeps the stored state."""
-    try:
-        target = await _target(session, store, settings, resolver, endpoint)
-        live_status = await fetch_status(transport or HttpxEndpointTransport(), target)
-    except Exception:
-        return False
-    return live_status.active_model != model_id
-
-
 async def progress(
     session: AsyncSession,
     store: SecretStore,
@@ -484,24 +658,27 @@ async def progress(
     """The process-local job when it matches this alias, else a state
     derived from Studio's own live status and progress."""
     _guard_studio(endpoint)
-    model = _model_row(endpoint, gateway_alias)
     tracked = jobs.get(endpoint.endpoint_id)
     job = (
         tracked
         if tracked is not None and tracked.gateway_alias == gateway_alias
         else None
     )
-    if job is not None:
+    model = next(
+        (
+            row
+            for row in endpoint.models
+            if job is not None
+            and job.model_id is not None
+            and row.model_id == job.model_id
+            and row.disappeared_at is None
+        ),
+        None,
+    ) or _model_row(endpoint, gateway_alias)
+    if job is not None and job.state != "loaded":
         live = await _best_effort_progress(
             session, store, settings, resolver, transport, endpoint
         )
-        if job.state == "loaded" and await _no_longer_resident(
-            session, store, settings, resolver, transport, endpoint, model.model_id
-        ):
-            # Studio restarted or the owner swapped models behind the API.
-            jobs.pop(endpoint.endpoint_id, None)
-            stale: _State = "loading" if live and live.phase is not None else "idle"
-            return StudioProgressView(state=stale, job=None, progress=live)
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its
@@ -517,9 +694,38 @@ async def progress(
     except Exception as exc:
         raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
+        # Only saved intent is verified: stored facts are an observation, and a
+        # reload from Studio's own UI does not make a model nobody configured fail.
+        options = (
+            saved_load_options(model.requested_load_options)
+            if model.requested_load_options
+            else None
+        )
+        if options is not None:
+            try:
+                verify_loaded_settings(
+                    model.model_id,
+                    options,
+                    live_status,
+                )
+            except StudioControlError as exc:
+                failed = StudioLoadJob(
+                    "untracked",
+                    gateway_alias,
+                    datetime.now(UTC),
+                    state="failed",
+                    error=exc.message,
+                )
+                return StudioProgressView(state="failed", job=failed, progress=live)
         state: _State = "loaded"
     elif live.phase is not None:
+        if job is not None:
+            jobs.pop(endpoint.endpoint_id, None)
         state = "loading"
     else:
+        if job is not None:
+            jobs.pop(endpoint.endpoint_id, None)
         state = "idle"
-    return StudioProgressView(state=state, job=None, progress=live)
+    return StudioProgressView(
+        state=state, job=job if state == "loaded" else None, progress=live
+    )

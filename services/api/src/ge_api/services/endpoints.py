@@ -765,7 +765,24 @@ async def _probe_target(
     settings: Settings,
     resolver: Resolver,
 ) -> ProbeTarget | CatalogUnavailableReason:
-    base_url = base_url_for(endpoint, settings)
+    """Resolve the current endpoint destination and credential."""
+    return await probe_target_for_url(
+        base_url_for(endpoint, settings),
+        endpoint.access,
+        endpoint.upstream_key_secret_ref,
+        store,
+        resolver,
+    )
+
+
+async def probe_target_for_url(
+    base_url: str | None,
+    access: EndpointAccess,
+    secret_ref: str | None,
+    store: SecretStore,
+    resolver: Resolver,
+) -> ProbeTarget | CatalogUnavailableReason:
+    """Resolve a captured endpoint destination without retaining its ORM session."""
     if base_url is None:
         return CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     host = urlsplit(base_url).hostname or ""
@@ -775,16 +792,16 @@ async def _probe_target(
         return CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     if not addresses:
         return CatalogUnavailableReason.PROVIDER_UNAVAILABLE
-    if endpoint.access is EndpointAccess.PUBLIC_URL and not all(
+    if access is EndpointAccess.PUBLIC_URL and not all(
         address_is_public(address) for address in addresses
     ):
         # A public hostname resolving to a private address is the SSRF case
         # the URL policy exists for; refuse rather than fetch (ADR-0006).
         return CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     api_key: str | None = None
-    if endpoint.upstream_key_secret_ref is not None:
+    if secret_ref is not None:
         try:
-            api_key = await store.get(endpoint.upstream_key_secret_ref)
+            api_key = await store.get(secret_ref)
         except SecretNotFound:
             return CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     return ProbeTarget(base_url=base_url, resolved_ip=addresses[0], api_key=api_key)
@@ -1760,6 +1777,7 @@ async def self_hosted_route_refusal(
     model_sampling: SamplingValues | None = None,
     judge_model_sampling: SamplingValues | None = None,
     model_context_length: int | None = None,
+    judge_model_context_length: int | None = None,
     model_load_settings: LoadSettingValues | None = None,
     protocol: str = GatewayProtocol.OPENAI_COMPATIBLE.value,
     require_snapshot_match: bool = False,
@@ -1849,12 +1867,21 @@ async def self_hosted_route_refusal(
                     f"{expected} to {facts[alias].quantization}; submit a new run"
                 )
         # A context window frozen as unknown has nothing to reproduce, as with quant.
-        if "context_length" in drift and model_context_length is not None:
-            return (
-                f"self-hosted model {model} context window changed from "
-                f"{model_context_length} to {facts[model].context_length}; "
-                "submit a new run"
-            )
+        for role, alias, expected_context in (
+            ("model", model, model_context_length),
+            ("judge", judge_model, judge_model_context_length),
+        ):
+            if (
+                alias
+                and is_self_hosted_alias(alias)
+                and expected_context is not None
+                and facts[alias].context_length != expected_context
+            ):
+                return (
+                    f"self-hosted {role} {alias} context window changed from "
+                    f"{expected_context} to {facts[alias].context_length}; "
+                    "submit a new run"
+                )
         # The deployment sends the model's sampling as it stands now, so a run
         # that froze other values (or none) would record what it did not use.
         if any(row.name in drift for row in SAMPLING_FIELDS):

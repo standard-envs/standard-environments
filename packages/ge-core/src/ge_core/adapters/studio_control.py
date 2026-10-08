@@ -11,7 +11,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ge_core.adapters.self_hosted_probe import EndpointTransport, ProbeTarget
+from ge_core.adapters.self_hosted_probe import (
+    _PG_INTEGER_MAX,
+    EndpointTransport,
+    ProbeTarget,
+)
 from ge_core.models.load_settings import (
     LoadSettingValues,
     load_request_fields,
@@ -131,6 +135,12 @@ def _positive_int(value: object) -> int | None:
     return None
 
 
+def _stored_int(value: object) -> int | None:
+    """A reported fact the database keeps as a 32-bit integer; larger is unknown."""
+    number = _positive_int(value)
+    return number if number is not None and number <= _PG_INTEGER_MAX else None
+
+
 def _clean_str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -187,9 +197,9 @@ async def load_model(
     return StudioLoadResult(
         active_model=active,
         display_name=_clean_str(payload.get("display_name")),
-        context_length=_positive_int(payload.get("context_length")),
-        native_context_length=_positive_int(payload.get("native_context_length")),
-        parallel_slots=_positive_int(payload.get("parallel_slots")),
+        context_length=_stored_int(payload.get("context_length")),
+        native_context_length=_stored_int(payload.get("native_context_length")),
+        parallel_slots=_stored_int(payload.get("parallel_slots")),
         gguf_variant=_clean_str(payload.get("gguf_variant")),
     )
 
@@ -232,9 +242,9 @@ async def status(transport: EndpointTransport, target: ProbeTarget) -> StudioSta
     )
     return StudioStatus(
         active_model=active,
-        context_length=_positive_int(payload.get("context_length")),
-        native_context_length=_positive_int(payload.get("native_context_length")),
-        parallel_slots=_positive_int(payload.get("parallel_slots")),
+        context_length=_stored_int(payload.get("context_length")),
+        native_context_length=_stored_int(payload.get("native_context_length")),
+        parallel_slots=_stored_int(payload.get("parallel_slots")),
         gguf_variant=_clean_str(payload.get("gguf_variant")),
         load_settings=reported_load_settings(payload) if active else None,
     )

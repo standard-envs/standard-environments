@@ -31,10 +31,20 @@ from ge_api.services.endpoints import (
     owned_alias_facts,
     self_hosted_route_refusal,
 )
-from ge_api.services.studio_control import StudioLoadJob, begin_load, evict_job
+from ge_api.services.studio_control import (
+    StudioLoadJob,
+    begin_load,
+    evict_job,
+    saved_load_options,
+    verify_loaded_settings,
+)
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
-from ge_core.adapters.studio_control import StudioLoadOptions
+from ge_core.adapters.studio_control import (
+    StudioControlError,
+    StudioLoadOptions,
+    StudioStatus,
+)
 from ge_core.adapters.studio_control import status as fetch_status
 from ge_core.config import Settings
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
@@ -243,7 +253,12 @@ async def _refresh_lane_facts(
         for model in endpoint.models:
             model.loaded = model.model_id == live.active_model
             if model.loaded:
+                served_before = _served_facts(model)
                 model.parallel_slots = live.parallel_slots
+                if live.context_length is not None:
+                    model.context_length = live.context_length
+                if live.native_context_length is not None:
+                    model.training_context_length = live.native_context_length
                 # Review (admitting on settings an unusable report left stale): a
                 # report is unusable only with a control character in an argument or
                 # over 32,768 characters of them, which takes a hand-built command line.
@@ -253,20 +268,33 @@ async def _refresh_lane_facts(
                 # The active build too, so a reload from Studio's own UI to
                 # another variant is visible to the frozen-route check (PR 479).
                 if live.gguf_variant and live.gguf_variant != model.quantization:
-                    changed_build = live.gguf_variant != model.effective_quantization
                     model.quantization = live.gguf_variant
-                    # The full refresh's invariant: a changed build voids the cert.
-                    if changed_build and model.judge_certified_at is not None:
-                        model.judge_certified_at = None
-                        model.judge_certification_reason = (
-                            "the served model changed; certify again"
-                        )
+                # As the full refresh does: a changed context or build voids the cert.
+                if (
+                    model.judge_certified_at is not None
+                    and _served_facts(model) != served_before
+                ):
+                    model.judge_certified_at = None
+                    model.judge_certification_reason = (
+                        "the served model changed; certify again"
+                    )
     await session.flush()
 
 
+def _served_facts(model: EndpointModel) -> tuple[object, ...]:
+    """The live-refreshed facts whose change voids a judge certification; lanes are
+    left out, since more or fewer slots do not change how the judge grades."""
+    return (
+        model.context_length,
+        model.training_context_length,
+        model.effective_quantization,
+    )
+
+
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
-    """The manual Load form's default prefill (`load_options_for`) as a
-    load request; admission has no user to ask for anything else."""
+    """Use the saved request, otherwise the observed form prefill."""
+    if model.requested_load_options:
+        return saved_load_options(model.requested_load_options)
     context_length = model.context_length or model.training_context_length or 4096
     return StudioLoadOptions(
         context_length=context_length,
@@ -274,6 +302,30 @@ def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
         gguf_variant=model.effective_quantization,
         settings=model.load_settings,
     )
+
+
+def _saved_settings_refusal(model: EndpointModel) -> str | None:
+    """A loaded Studio model must serve the owner's saved configuration."""
+    # Review (Codex, PR 766, verify saved settings against live status): the stored
+    # facts the throttled refresh keeps current are enough by the principal's call; a
+    # change made in Studio's own screen inside the refresh window is an accepted edge.
+    if model.requested_load_options is None:
+        return None
+    try:
+        verify_loaded_settings(
+            model.model_id,
+            saved_load_options(model.requested_load_options),
+            StudioStatus(
+                active_model=model.model_id,
+                context_length=model.context_length,
+                native_context_length=model.training_context_length,
+                parallel_slots=model.parallel_slots,
+                gguf_variant=model.effective_quantization,
+            ),
+        )
+    except StudioControlError as exc:
+        return str(exc)
+    return None
 
 
 async def _load_endpoint_for_load(
@@ -325,6 +377,7 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
                 JobGatewayRoute.judge_model_quantization,
                 JobGatewayRoute.protocol,
                 JobGatewayRoute.model_context_length,
+                JobGatewayRoute.judge_model_context_length,
                 *load_setting_columns(JobGatewayRoute, "model_load_"),
                 *sampling_columns(JobGatewayRoute, "model_sampling_"),
                 *sampling_columns(JobGatewayRoute, "judge_model_sampling_"),
@@ -339,9 +392,9 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         :6
     ]
     context_length = row[6]
-    load_settings = row[7 : 7 + len(LOAD_SETTINGS)]
+    load_settings = row[8 : 8 + len(LOAD_SETTINGS)]
     # The model's sampling columns, then the judge's, each in registry order.
-    sampling = row[7 + len(LOAD_SETTINGS) :]
+    sampling = row[8 + len(LOAD_SETTINGS) :]
     return await self_hosted_route_refusal(
         session,
         user_id=submitted_by or "",
@@ -352,10 +405,19 @@ async def _frozen_route_refusal(session: AsyncSession, job_id: UUID) -> str | No
         model_sampling=sampling_from(sampling[: len(sampling) // 2]),
         judge_model_sampling=sampling_from(sampling[len(sampling) // 2 :]),
         model_context_length=context_length,
+        judge_model_context_length=row[7],
         model_load_settings=load_settings_from(load_settings),
         protocol=protocol,
         require_snapshot_match=True,
         require_live=False,
+    )
+
+
+def _load_timeout(model_name: str, label: str) -> _LoadOutcome:
+    """The retryable failure shared by loaded and unloaded load owners."""
+    return _LoadOutcome(
+        f"loading {model_name} on {label} did not finish within 15 minutes",
+        failed=True,
     )
 
 
@@ -412,10 +474,7 @@ async def _studio_load_outcome(
         # The backstop applies whichever alias waits on the hung load.
         evict_job(jobs, endpoint_id)
         if job.gateway_alias == gateway_alias:
-            return _LoadOutcome(
-                f"loading {model_name} on {label} did not finish within 15 minutes",
-                failed=True,
-            )
+            return _load_timeout(model_name, label)
         job = None
     if job is not None and job.gateway_alias == gateway_alias:
         if job.state == "loading":
@@ -463,6 +522,7 @@ async def _studio_load_outcome(
             endpoint,
             gateway_alias,
             _auto_load_options(model),
+            remember=False,
             jobs=jobs,
             sessionmaker=sessionmaker,
         )
@@ -534,6 +594,13 @@ async def studio_admission_for_tick(
         assert load_sessionmaker is not None
         assert load_jobs_map is not None
     runner_cap = settings.runner.n_concurrent_trials if settings is not None else None
+    applying = set(
+        await session.scalars(
+            sa.select(ModelEndpoint.endpoint_id).where(
+                ModelEndpoint.studio_load_expires_at > datetime.now(UTC)
+            )
+        )
+    )
     used = await _used_lanes_by_endpoint(session)
     candidate_rows = (
         await session.execute(
@@ -548,6 +615,7 @@ async def studio_admission_for_tick(
                 EndpointModel.display_name,
                 ModelEndpoint.label,
                 ModelEndpoint.server_kind,
+                EndpointModel,
             )
             .select_from(JobSubmission)
             .join(JobGatewayRoute, JobGatewayRoute.job_id == JobSubmission.job_id)
@@ -598,7 +666,16 @@ async def studio_admission_for_tick(
             claim_kinds is None or job_kinds[job_id] in claim_kinds
         )
         studio_aliases: dict[UUID, set[str]] = defaultdict(set)
-        for endpoint_id, _slots, _loaded, alias, _name, _label, kind in endpoints:
+        for (
+            endpoint_id,
+            _slots,
+            _loaded,
+            alias,
+            _name,
+            _label,
+            kind,
+            _model,
+        ) in endpoints:
             if kind is ServerKind.UNSLOTH_STUDIO:
                 studio_aliases[endpoint_id].add(alias)
                 if job_loads:
@@ -623,19 +700,52 @@ async def studio_admission_for_tick(
             display_name,
             label,
             server_kind,
+            model,
         ) in endpoints:
             in_flight = load_jobs.get(endpoint_id) if load_jobs is not None else None
+            if job_loads and in_flight is not None and _load_expired(in_flight):
+                assert load_jobs is not None
+                evict_job(load_jobs, endpoint_id)
+                if in_flight.gateway_alias == gateway_alias:
+                    outcome = _load_timeout(display_name, label)
+                    load_failure = (outcome.reason, outcome.retryable)
+                    break
+                in_flight = None
+            if endpoint_id in applying and (
+                in_flight is None or in_flight.state != "loading"
+            ):
+                wait_reason = f"waiting for the load on {label} to finish"
+                remaining = None
+                break
             if (
                 loaded
                 and parallel_slots
                 and in_flight is not None
                 and in_flight.state == "loading"
-                and in_flight.gateway_alias != gateway_alias
             ):
-                # A load of another model will evict this one: never admit onto it.
+                # Any unfinished load may change context or lanes before verification.
                 wait_reason = f"waiting for the load on {label} to finish"
                 remaining = None
                 break
+            if (
+                job_loads
+                and in_flight is not None
+                and in_flight.gateway_alias == gateway_alias
+                and in_flight.state == "failed"
+            ):
+                assert load_jobs is not None
+                load_jobs.pop(endpoint_id)
+                load_failure = (
+                    f"loading {display_name} on {label} failed: "
+                    f"{in_flight.error or 'the load failed'}",
+                    True,
+                )
+                break
+            if loaded and server_kind is ServerKind.UNSLOTH_STUDIO:
+                refusal = _saved_settings_refusal(model)
+                if refusal is not None:
+                    load_failure = (refusal, False)
+                    break
             if not (loaded and parallel_slots):
                 if job_loads and server_kind is ServerKind.UNSLOTH_STUDIO:
                     endpoint_in_use = (

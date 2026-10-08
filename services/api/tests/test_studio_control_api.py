@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -285,6 +286,7 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
     (model,) = body["models"]
     alias = model["gateway_alias"]
     assert model["load_options"] == {
+        "requested": None,
         "native_context_length": None,
         "context_length": None,
         "parallel_slots": None,
@@ -299,6 +301,8 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -379,6 +383,8 @@ async def test_progress_reports_loading_until_the_post_load_refresh_commits(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     blocking = BlockingRefreshServer(
@@ -504,6 +510,8 @@ async def test_a_failed_refresh_clears_the_previously_loaded_alias(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -548,6 +556,59 @@ async def test_a_failed_refresh_clears_the_previously_loaded_alias(
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert listed.status_code == 200, listed.text
     assert all(row["loaded"] is not True for row in listed.json()["models"])
+
+
+@pytest.mark.parametrize("refusal", [False, True], ids=["refreshed", "partial-refusal"])
+async def test_a_settings_mismatch_after_load_names_the_mismatch_not_a_refresh(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, monkeypatch, refusal
+) -> None:
+    """Studio reporting other settings than requested is the load's outcome, not a
+    refresh or commit failure, on both refresh paths."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            # Studio still reports no active model after the load.
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+
+    async def _refreshed(session, *args, **kwargs):
+        if refusal:
+            raise EndpointRefused("partial gateway refusal")
+        return None, SimpleNamespace(ok=True, reason=None)
+
+    monkeypatch.setattr("ge_api.services.studio_control.refresh_endpoint", _refreshed)
+
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await job.task
+
+    assert job.state == "failed"
+    assert job.error.startswith("Studio model: requested ")
+    assert "Settings were not applied." in job.error
+    assert "refresh" not in job.error
 
 
 async def test_a_partial_refresh_commit_failure_fails_the_job(
@@ -1104,6 +1165,47 @@ async def test_load_progress_with_no_job_derives_loading_from_the_live_phase(
     assert progress.json()["state"] == "loading"
 
 
+async def test_progress_never_fails_a_model_nobody_saved_settings_for(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Reloaded from Studio's own UI at another context, with no saved request: the
+    stored facts are an observation, not a request, so the model reads loaded."""
+    headers = as_user(users["contributor"])
+    loaded = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, loaded),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, {**loaded, "context_length": 131072}),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+        }
+    )
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load-progress",
+        headers=headers,
+    )
+
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "loaded"
+
+
 async def test_unload_clears_the_job_registry_entry(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
@@ -1126,6 +1228,8 @@ async def test_unload_clears_the_job_registry_entry(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1151,6 +1255,10 @@ async def test_unload_clears_the_job_registry_entry(
     job = api_app.state.studio_loads[endpoint_uuid]
     await job.task
     assert job.state == "loaded"
+    # A load still waiting for running trials (PR 766, Codex): unload must cancel
+    # it, or it sends /v1/load once they drain and the model is resident again.
+    waiting = asyncio.create_task(asyncio.sleep(3600))
+    job.task = waiting
 
     fake.routes[("POST", "/v1/unload")] = (
         200,
@@ -1166,6 +1274,8 @@ async def test_unload_clears_the_job_registry_entry(
     )
     assert unloaded.status_code == 200, unloaded.text
     assert endpoint_uuid not in api_app.state.studio_loads
+    await asyncio.sleep(0)
+    assert waiting.cancelled()
 
     progress = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
@@ -1173,6 +1283,81 @@ async def test_unload_clears_the_job_registry_entry(
     )
     assert progress.status_code == 200, progress.text
     assert progress.json()["state"] != "loaded"
+
+
+async def test_unload_keeps_another_aliases_queued_load(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    (model,) = body["models"]
+    alias = model["gateway_alias"]
+
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, status_after_load),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
+    job = api_app.state.studio_loads[endpoint_uuid]
+    await job.task
+    assert job.state == "loaded"
+    # A load still waiting for running trials (PR 766, Codex): unload must cancel
+    # it, or it sends /v1/load once they drain and the model is resident again.
+    waiting = asyncio.create_task(asyncio.sleep(3600))
+    job.task = waiting
+    # Gitar (PR 766): the tracked load is another alias's, queued behind trials.
+    job.gateway_alias = "sh-another-alias"
+
+    fake.routes[("POST", "/v1/unload")] = (
+        200,
+        {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
+    )
+    fake.routes[("GET", "/v1/status")] = (200, UNSLOTH_STUDIO_STATUS_IDLE)
+    fake.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {"phase": None, "bytes_loaded": 0, "bytes_total": 0, "fraction": 0.0},
+    )
+    unloaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/unload", headers=headers
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    assert api_app.state.studio_loads[endpoint_uuid] is job
+    await asyncio.sleep(0)
+    assert not waiting.cancelled()
+    waiting.cancel()
 
 
 async def test_unload_translates_a_studio_error_to_502(
@@ -1234,6 +1419,8 @@ async def test_load_progress_for_a_different_alias_is_not_reported_as_the_tracke
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1313,6 +1500,8 @@ async def test_a_partial_gateway_refusal_after_load_still_persists_first_row(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     fake = FakeServer(
@@ -1755,6 +1944,8 @@ async def test_a_cancelled_load_clears_the_loaded_alias_too(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1822,6 +2013,8 @@ async def test_a_dropped_connection_after_the_load_was_sent_clears_the_loaded_al
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1906,6 +2099,8 @@ async def test_a_failed_load_stays_exclusive_until_its_flag_clear_lands(
         "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
         "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
         "gguf_variant": "UD-IQ1_M",
     }
     routes = {
@@ -1964,3 +2159,234 @@ async def test_a_failed_load_stays_exclusive_until_its_flag_clear_lands(
     accepted = await client.post(url, json=payload, headers=headers)
     assert accepted.status_code == 202, accepted.text
     await api_app.state.studio_loads[_uuid.UUID(endpoint_id)].task
+
+
+async def test_load_refuses_silent_context_reduction_and_retains_requested_settings(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """The MUSE failure must surface at Save settings, before a trial starts."""
+    from uuid import UUID
+
+    headers = as_user(users["contributor"])
+    routes = {
+        ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+        ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+        ("POST", "/v1/messages"): (400, {}),
+    }
+    api_app.state.endpoint_transport = FakeServer(routes)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    body = await _refresh(client, headers, endpoint_id)
+    alias = body["models"][0]["gateway_alias"]
+    routes[("POST", "/v1/load")] = (
+        200,
+        {"model": "unsloth/Qwen3.8-Flash-Next-GGUF", "context_length": 4096},
+    )
+    routes[("GET", "/v1/status")] = (
+        200,
+        {
+            **UNSLOTH_STUDIO_STATUS_IDLE,
+            "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "is_gguf": True,
+            "gguf_variant": "UD-IQ1_M",
+            "context_length": 4096,
+            "parallel_slots": 1,
+        },
+    )
+    api_app.state.endpoint_transport = FakeServer(routes)
+    response = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        json={"context_length": 128000, "lanes": 1, "cache_type_kv": "q8_0"},
+        headers=headers,
+    )
+    assert response.status_code == 202
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    assert job.state == "failed"
+    assert "requested 128000, actual 4096" in job.error
+    listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    model = listed.json()["models"][0]
+    assert model["loaded"] is False
+    assert model["load_options"]["requested"]["context_length"] == 128000
+    assert model["load_options"]["requested"]["cache_type_kv"] == "q8_0"
+    assert model["context_length"] == 4096
+
+    api_app.state.studio_loads.clear()
+    api_app.state.endpoint_transport.routes[("GET", "/v1/load-progress")] = (
+        200,
+        {"phase": None},
+    )
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200
+    assert progress.json()["state"] == "failed"
+    assert "requested 128000, actual 4096" in progress.json()["error"]
+    status = routes[("GET", "/v1/status")][1]
+    status["context_length"] = 128000
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200
+    assert progress.json()["state"] == "loaded"
+
+
+@pytest.mark.parametrize("changed_variant", [False, True])
+async def test_terminal_load_progress_verifies_live_settings_after_alias_change(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, changed_variant: bool
+) -> None:
+    """Saved settings stay verifiable after a build rename and detect later drift."""
+    from uuid import UUID
+
+    headers = as_user(users["contributor"])
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    before = await _refresh(client, headers, endpoint_id)
+    alias = before["models"][0]["gateway_alias"]
+    variant = "Q4_K_M" if changed_variant else "UD-IQ1_M"
+    live = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "gguf_variant": variant,
+        "context_length": 128000,
+        "parallel_slots": 1,
+    }
+    fake.routes.update(
+        {
+            ("GET", "/v1/status"): (200, live),
+            ("GET", "/v1/models"): (
+                200,
+                {
+                    "data": [
+                        {
+                            **UNSLOTH_STUDIO_MODELS["data"][0],
+                            "quant": variant,
+                            "loaded": True,
+                        }
+                    ]
+                },
+            ),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+            ("POST", "/v1/load"): (200, {"model": live["active_model"]}),
+        }
+    )
+    loaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        headers=headers,
+        json={"context_length": 128000, "lanes": 1, "gguf_variant": variant},
+    )
+    assert loaded.status_code == 202, loaded.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    assert job.state == "loaded", job.error
+    url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
+    verified = await client.get(url, headers=headers)
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["state"] == "loaded"
+    live["context_length"] = 4096
+    drifted = await client.get(url, headers=headers)
+    assert drifted.status_code == 200, drifted.text
+    assert drifted.json()["state"] == "failed"
+    assert "requested 128000, actual 4096" in drifted.json()["error"]
+
+
+@pytest.mark.parametrize(
+    "changed", ["public_url", "upstream_key_secret_ref", "revoked_at", "unchanged"]
+)
+async def test_load_rechecks_routing_after_running_trials_drain(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session,
+    monkeypatch,
+    changed: str,
+) -> None:
+    """An edit or remote revoke while draining prevents a stale-server load."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+    from uuid import UUID
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    fake = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (200, {}),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    before = await _refresh(client, headers, endpoint_id)
+    alias = before["models"][0]["gateway_alias"]
+    fake.routes[("GET", "/v1/status")] = (
+        200,
+        {
+            **UNSLOTH_STUDIO_STATUS_IDLE,
+            "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "is_gguf": True,
+            "gguf_variant": "UD-IQ1_M",
+            "context_length": 128000,
+            "parallel_slots": 1,
+        },
+    )
+    draining, release = asyncio.Event(), asyncio.Event()
+
+    async def held_drain(*args) -> None:
+        """Let the owner change routing while trials retain the old load."""
+        draining.set()
+        await release.wait()
+
+    monkeypatch.setattr(
+        studio_control, "_endpoint_in_use", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(studio_control, "_wait_for_endpoint", held_drain)
+    accepted = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+        headers=headers,
+        json={"context_length": 128000, "lanes": 1},
+    )
+    assert accepted.status_code == 202
+    await asyncio.wait_for(draining.wait(), timeout=2)
+    if changed != "unchanged":
+        value = {
+            "public_url": "https://replacement.example.com",
+            "upstream_key_secret_ref": "replaced-credential",
+            "revoked_at": datetime.now(UTC),
+        }[changed]
+        updates = {changed: value}
+        if changed == "revoked_at":
+            updates["status"] = "revoked"
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+            .values(updates)
+        )
+        await session.commit()
+    release.set()
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await job.task
+    sent = any(call[0] == "POST" and call[2] == "/v1/load" for call in fake.calls)
+    assert sent is (changed == "unchanged")
+    if changed == "unchanged":
+        assert job.state == "loaded", job.error
+    else:
+        assert job.state == "failed"
+        assert "endpoint routing changed before load" in job.error

@@ -3852,6 +3852,20 @@ describe("Studio load form (studio-load layer 2)", () => {
     ]);
   });
 
+  it("shares one settings editor across duplicate Studio targets", () => {
+    const register = vi.fn();
+    const endpoint = studioEndpoint({nativeContextLength: 262144, contextLength: 40553,
+      parallelSlots: 4, ggufVariant: "UD-IQ1_M", speculativeDecoding: null, serverBuild: null});
+    render(<AgentSelector {...selectorRoster([studioAgent()])}
+      targets={[{harness: "goose", providerModelId: ALIAS, gateway: "litellm"},
+        {harness: "goose", providerModelId: ALIAS, gateway: "litellm"}]}
+      onTargetsChange={vi.fn()} endpoints={[endpoint]} onSetModelSampling={vi.fn()}
+      onLoadStudioModel={vi.fn()} onUnloadStudioModel={vi.fn()}
+      onLoadStudioProgress={vi.fn()} onStudioLoadSettled={vi.fn()} onModelSettingsReady={register} />);
+    expect(screen.getAllByLabelText("Context length")).toHaveLength(1);
+    expect(register).toHaveBeenCalledWith({endpointId: endpoint.id, gatewayAlias: ALIAS}, expect.any(Function));
+  });
+
   it("renders the load form for a Studio model", () => {
     render(
       <AgentSelector
