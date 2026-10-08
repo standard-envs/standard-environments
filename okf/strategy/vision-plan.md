@@ -45,6 +45,12 @@ The plan has three parts. The first is a community where people learn agent eval
 
 The same task format later extends from text and code to robotics, video and audio.
 
+## Public teaser iteration — 8 October 2026
+
+The local landing implementation now presents community participation and bespoke services as two paths into a shared evaluation, analysis and improvement loop. It retains Coming soon status and developer sign-in; it adds no signup, sales form or application controls. Community copy includes forking tasks or entire benchmarks and creating custom benchmarks. The service copy welcomes individuals, teams and businesses, with custom workflows and harnesses, expert evaluation design, and ongoing testing with review of proposed case updates.
+
+These service descriptions are the owner's offering direction, not evidence that automated triggers, case-update review or autonomous improvement have shipped in the application. The teaser does not establish application feature availability; production delivery follows the landing deployment workflow.
+
 ## The gap
 
 - **Evaluation tooling is written for researchers.** Of eighteen open and community platforms checked, none lets a non-researcher author an agentic task in a browser. Harbor's registry announcement says "We don't anticipate that task development itself happens in the registry". Prime Intellect's site describes "One CLI loop: init, develop, eval, push".

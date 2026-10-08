@@ -10,7 +10,7 @@ web
 
 The repository's stated audience is people building and comparing agent evaluations, including engineers and domain experts learning task authoring. They inspect published tasks, fork or build benchmarks, run agents, and examine the evidence behind results.
 
-Enterprise workflow owners are a later audience in the product plan. Prioritization among community builders, evaluation researchers, and enterprise users remains open for future surface briefs.
+The initial commercial audience is businesses that need a specific agent workflow built, an evaluation pipeline that stays current as the workflow changes, or both. Engineering and workflow owners need evidence that changes preserve required behavior. Community builders and evaluation researchers remain users of the open tools and examples.
 
 ## Product Purpose
 
@@ -18,7 +18,11 @@ General Environments makes agent tasks inspectable, editable, runnable, and comp
 
 ## Positioning
 
-The product combines browser-based task authoring, a benchmark library, model credentials, hosted execution, and evaluation diagnostics around standard Harbor tasks. Harbor owns execution and grading; General Environments owns the library, authoring experience, calibration, catalog, and marketplace direction.
+Businesses can engage the team to build a bespoke agent workflow, bring existing tasks, or work with an expert to design evaluations. The intended service connects these evaluations to a pipeline that reruns when the workflow changes or at a chosen cadence, and proposes evaluation-case updates for human review before adoption. Results feed into GE for comparison across supported harnesses and models. Automated triggers and case-update review are service direction, not established here as shipped self-service capabilities.
+
+The public landing should explain these connected capabilities while retaining the community effort as a central part of GE: discover open benchmarks, inspect how tasks are built, contribute improvements, and compare results. Bespoke services and community participation are two entry points into the same evaluation platform. The current priority is a Coming soon teaser that intuitively explains the offering while it is being built. Planned services serve individuals, teams and businesses, including smaller and mid-market businesses, and include bespoke workflows, custom harness development and expert evaluation design. The service heading is Built for your workflow, with business services explicit in the supporting copy. Show evaluation followed by analysis and reviewed improvement, then re-evaluation; do not imply autonomous self-improvement. Community participants can fork tasks or whole benchmarks and create custom benchmarks.
+
+The existing product combines browser-based task authoring, a benchmark library, model credentials, hosted execution, and evaluation diagnostics around standard Harbor tasks. Harbor owns execution and grading; General Environments owns the library, authoring experience, calibration, catalog, and marketplace direction.
 
 ## Operating Context
 
@@ -61,6 +65,12 @@ The product name is General Environments; the repository and CLI use `ge`. Addit
 Desktop evaluation workflows take priority; mobile refinement is deferred. Launch configuration stays inline, with required variables visible together and grouped for scanning. Public run evidence must not be labeled restricted merely because another user submitted it; private evidence retains its access boundaries.
 
 PinchBench's upstream task metadata declares `grading_type` as `automated`, `llm_judge`, or `hybrid`. On 7 October 2026 the owner reported 25 automated tasks, 21 LLM-judged tasks, and 101 hybrid tasks; these counts are a dated snapshot. Missing criterion details do not establish that grading failed or is incomplete.
+
+## Reference Workflow
+
+The code-review project at `/Users/djb/Projects/agentic-tooling/code-review` is the owner's concrete example of workflow development paired with evaluations. Its task brief proposes a review pipeline and comparisons of context approaches using precision, recall, and F1. Its notebook guide describes reviewing changes, comparing context arms, and scoring stored development runs; those local experiments are distinct from published benchmark results.
+
+The owner intends to open-source the pipeline with examples showing how to add evaluations. Publication, customer adoption, and production change-triggered evaluation are not verified by this document. The example should make the workflow and its evaluation method understandable without exposing private answer keys or development credentials.
 
 ## Open Decisions
 
