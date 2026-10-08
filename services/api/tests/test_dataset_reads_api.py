@@ -2069,6 +2069,65 @@ async def test_a_round_lists_a_bounded_page_of_analyses(
     assert len(page.json()) == 2
 
 
+async def test_a_report_the_page_cannot_open_is_refused_at_publish(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): a `SUMMARY.md` that is not UTF-8, or a manifest past the
+    reader's cap, would publish and never open, so either upload is refused."""
+    import ge_api.services.round_analyses as analyses_service
+    from ge_api.services.bundles import archive_dir
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis"
+    root = tmp_path / "latin1"
+    root.mkdir()
+    (root / "SUMMARY.md").write_bytes("# R\u00e9sum\u00e9\n".encode("latin-1"))
+    not_utf8 = await client.post(url, content=archive_dir(root), headers=headers)
+    monkeypatch.setattr(analyses_service, "MAX_MANIFEST_BYTES", 64)
+    too_many_paths = await client.post(
+        url, content=_report(tmp_path / "a"), headers=headers
+    )
+
+    assert not_utf8.status_code == 422, not_utf8.text
+    assert "UTF-8" in not_utf8.json()["detail"]
+    assert too_many_paths.status_code == 422, too_many_paths.text
+    assert "manifest" in too_many_paths.json()["detail"]
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_a_default_revision_is_the_one_before_the_upload_streamed(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): the round moving on while the body streams leaves the
+    analysis on the revision it started against, so it reads as stale."""
+    import ge_api.services.round_analyses as analyses_service
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    original = analyses_service.store_streamed_bundle
+
+    async def bump_then_store(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Store the body after the registry moved the round to revision 2."""
+        await session.execute(
+            sa.update(CompletedRound)
+            .where(CompletedRound.round_id == stored.round_id)
+            .values(revision=2, membership_digest="sha256:" + "b" * 64)
+        )
+        await session.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(analyses_service, "store_streamed_bundle", bump_then_store)
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert published.status_code == 201, published.text
+    assert (published.json()["round_revision"], published.json()["stale"]) == (1, True)
+    assert published.json()["membership_digest"] is None
+
+
 async def test_a_round_analysis_manifest_is_a_live_store_root(
     client, session, two_publications, tmp_path: Path
 ) -> None:

@@ -9,10 +9,11 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CompletedRound, RoundAnalysis, User
-from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.authoring import MAX_FILE_BYTES, MAX_MANIFEST_BYTES
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.task_tree import (
     TaskFile,
+    TaskFileUnsupported,
     TaskTreeEntry,
     project_entries,
     read_manifest,
@@ -67,6 +68,16 @@ async def store_round_analysis(
     )
     if too_large is not None:
         raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
+    if streamed.manifest.size_bytes > MAX_MANIFEST_BYTES:
+        raise UploadRefused(
+            "the report's manifest is past the 16 MiB a reader can open"
+        )
+    try:
+        await read_manifest_file(
+            storage, streamed.entries, ENTRY_FILE, subject="analysis"
+        )
+    except TaskFileUnsupported as exc:
+        raise UploadRefused(str(exc)) from exc
     round_row = await session.get(CompletedRound, round_id)
     if round_row is None:
         raise AnalysisRefused(f"round {round_id} is gone")

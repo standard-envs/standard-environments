@@ -140,14 +140,16 @@ async def publish_round_analysis(
 ) -> RoundAnalysisRead:
     """The body is the report packed as `.tar.gz` with `SUMMARY.md` at its root;
     it is stored file by file in CAS as it arrives."""
-    if revision is not None and revision > (await _round(session, round_id)).revision:
+    found = await _round(session, round_id)
+    if revision is not None and revision > found.revision:
         # Refused before the body is read; the service checks again after it lands.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"round {round_id} has no revision {revision}",
         )
-    if revision is None:
-        await _round(session, round_id)
+    # The default is the revision the upload started against, not one the registry
+    # reaches while a minutes-long body streams.
+    revision = found.revision if revision is None else revision
     try:
         row = await store_round_analysis(
             session,

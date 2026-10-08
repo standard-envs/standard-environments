@@ -41,12 +41,14 @@ const DETAIL: analysesApi.RoundAnalysisDetail = {
   ],
 };
 
+const RESULTS_CSV =
+  "task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n" +
+  'pinchbench/blog,Communication & Support,1,scored,1.0,,,"clear, short"\n' +
+  "pinchbench/gws-email-triage,Tool & API Use,1,failed,,infra_error,sandbox lost,\n";
+
 const CONTENT: Record<string, string> = {
   "SUMMARY.md": "<!-- built-from: 9303d12f9b99e61d -->\n# Run analysis: master summary\n\nOf 147 tasks, 138 passed in the first round.",
-  "results.csv":
-    "task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n" +
-    'pinchbench/blog,Communication & Support,1,scored,1.0,,,"clear, short"\n' +
-    "pinchbench/gws-email-triage,Tool & API Use,1,failed,,infra_error,sandbox lost,\n",
+  "results.csv": RESULTS_CSV,
   "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.\n\n![tracker](https://example.invalid/pixel.png)",
 };
 
@@ -72,7 +74,25 @@ function renderView() {
 }
 
 describe("RoundAnalysisView", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    CONTENT["results.csv"] = RESULTS_CSV;
+  });
+
+  it("mounts a published results table a page at a time", async () => {
+    // Review (Codex, PR 783): a report's CSV is untrusted and may hold huge row counts.
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 1200 }, (_, at) => `pinchbench/t${at},Tool & API Use,1,scored,1.0,,,`);
+    CONTENT["results.csv"] = `task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n${rows.join("\n")}\n`;
+    renderView();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    const table = await screen.findByRole("table", { name: "Analysis results" });
+    expect(within(table).getAllByRole("row")).toHaveLength(501);
+    await user.click(screen.getByRole("button", { name: "Show 500 more of 1200" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(1001);
+  });
 
   it("opens on the summary, says the round moved on, and lists the sections", async () => {
     renderView();

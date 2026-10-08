@@ -19,6 +19,8 @@ import { formatViewerDate } from "@/lib/utils";
 
 /** The results.csv columns worth a glance; the rest stay in the file. */
 const RESULT_COLUMNS = ["task_name", "capability_label", "round", "outcome", "reward", "error_type", "failure_mode"] as const;
+/** Rows mounted at a time: a published CSV is untrusted and may hold huge row counts. */
+const RESULT_PAGE = 500;
 /** Columns a reader narrows the results by. */
 const RESULT_FILTERS = ["outcome", "error_type", "capability_label"] as const;
 
@@ -76,7 +78,9 @@ function navGroups(files: readonly ManifestEntry[], entryFile: string): NavGroup
 function ResultsTable({ text }: { text: string }) {
   const records = useMemo(() => csvRecords(text), [text]);
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [limit, setLimit] = useState(RESULT_PAGE);
   const shown = records.filter((record) => RESULT_FILTERS.every((name) => !filters[name] || record[name] === filters[name]));
+  const mounted = shown.slice(0, limit);
   return (
     <div>
       <div className="mb-2 flex flex-wrap gap-3 font-mono text-[11px] text-faint">
@@ -88,7 +92,10 @@ function ResultsTable({ text }: { text: string }) {
               <select
                 className="input"
                 value={filters[name] ?? ""}
-                onChange={(event) => setFilters({ ...filters, [name]: event.target.value })}
+                onChange={(event) => {
+                  setFilters({ ...filters, [name]: event.target.value });
+                  setLimit(RESULT_PAGE);
+                }}
               >
                 <option value="">all</option>
                 {values.map((value) => <option key={value} value={value}>{value}</option>)}
@@ -104,7 +111,7 @@ function ResultsTable({ text }: { text: string }) {
             <tr>{RESULT_COLUMNS.map((name) => <th key={name} className="px-2 py-1 font-normal">{name.replaceAll("_", " ")}</th>)}</tr>
           </thead>
           <tbody>
-            {shown.map((record, index) => (
+            {mounted.map((record, index) => (
               <tr key={`${record.trial_id ?? ""}-${record.job_id ?? ""}-${index}`} className="border-t border-border-soft">
                 {RESULT_COLUMNS.map((name) => <td key={name} className="px-2 py-1.5 align-top">{record[name] || "—"}</td>)}
               </tr>
@@ -112,6 +119,15 @@ function ResultsTable({ text }: { text: string }) {
           </tbody>
         </table>
       </div>
+      {shown.length > mounted.length ? (
+        <button
+          type="button"
+          className="mt-2 font-mono text-[11px] text-muted hover:text-text"
+          onClick={() => setLimit(limit + RESULT_PAGE)}
+        >
+          {`Show ${Math.min(RESULT_PAGE, shown.length - mounted.length)} more of ${shown.length}`}
+        </button>
+      ) : null}
     </div>
   );
 }
