@@ -72,7 +72,8 @@ async def _rows(
             TrialReward.kind,
         )
         .where(TrialReward.trial_id == trial_id)
-        .order_by(TrialReward.dimension)
+        # Byte order, so the expected lists sorted in Python match on any server collation.
+        .order_by(TrialReward.dimension.collate("C"))
     )
     return [tuple(row) for row in rows]
 

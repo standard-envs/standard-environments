@@ -2,7 +2,6 @@
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "7d3a9e51c2b8"
 down_revision = "c4e1d8a2f6b9"
@@ -22,7 +21,9 @@ def upgrade() -> None:
             sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
             nullable=False,
         ),
-        sa.Column("evidence", JSONB(), nullable=False),
+        sa.Column("nop_reward", sa.Float(), nullable=False),
+        sa.Column("oracle_reward", sa.Float(), nullable=False),
+        sa.Column("gate_checked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "trusted_at",
             sa.DateTime(timezone=True),

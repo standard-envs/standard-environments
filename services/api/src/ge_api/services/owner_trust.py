@@ -8,6 +8,7 @@ for whoever may already see it, through the same isolated build as Skill2Env.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +49,14 @@ def _gate_evidence(evidence: Mapping[str, Any]) -> list[str]:
             and reward == target
         )
     ]
+
+
+def _checked_at(value: Any) -> datetime | None:
+    """The gate document's `checked_at`, or None when it is absent or unreadable."""
+    try:
+        return datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
 
 
 async def trust_task(
@@ -94,7 +103,9 @@ async def trust_task(
             task_id=task.task_id,
             digest=task.digest,
             trusted_by=principal.user_id,
-            evidence=dict(evidence),
+            nop_reward=evidence["nop_reward"],
+            oracle_reward=evidence["oracle_reward"],
+            gate_checked_at=_checked_at(evidence.get("checked_at")),
         )
         .on_conflict_do_nothing(index_elements=[TaskOwnerTrust.task_id])
     )
@@ -107,16 +118,17 @@ async def owner_trusted_tasks(
     session: AsyncSession, tasks: Sequence[tuple[UUID, str | None]]
 ) -> set[UUID]:
     """The ids whose exact version holds a trust receipt and is still author-scoped."""
-    if not tasks:
+    versions = [(task_id, digest) for task_id, digest in tasks if digest is not None]
+    if not versions:
         return set()
-    rows = await session.execute(
-        sa.select(TaskOwnerTrust.task_id, TaskOwnerTrust.digest)
-        .join(Task, Task.task_id == TaskOwnerTrust.task_id)
-        .where(
-            TaskOwnerTrust.task_id.in_({task_id for task_id, _ in tasks}),
-            Task.digest == TaskOwnerTrust.digest,
-            Task.visibility.in_(TRUSTABLE_VISIBILITY),
+    return set(
+        await session.scalars(
+            sa.select(TaskOwnerTrust.task_id)
+            .join(Task, Task.task_id == TaskOwnerTrust.task_id)
+            .where(
+                sa.tuple_(TaskOwnerTrust.task_id, TaskOwnerTrust.digest).in_(versions),
+                Task.digest == TaskOwnerTrust.digest,
+                Task.visibility.in_(TRUSTABLE_VISIBILITY),
+            )
         )
     )
-    trusted = {(task_id, digest) for task_id, digest in rows}
-    return {task_id for task_id, digest in tasks if (task_id, digest) in trusted}

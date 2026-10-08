@@ -23,7 +23,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -380,7 +380,7 @@ class TaskShare(Base):
 class TaskOwnerTrust(Base):
     """An author's trust in one private version, admitting its on-demand builds.
 
-    Exact-digest, like Skill2Env receipts; `evidence` is the local gate it rests on.
+    Exact-digest, like Skill2Env receipts; the rewards are the local gate it rests on.
     """
 
     __tablename__ = "task_owner_trusts"
@@ -400,7 +400,9 @@ class TaskOwnerTrust(Base):
         sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
         nullable=False,
     )
-    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    nop_reward: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    oracle_reward: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    gate_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     trusted_at: Mapped[datetime] = created_at()
 
 
