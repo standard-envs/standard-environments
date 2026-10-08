@@ -142,6 +142,7 @@ export function BenchmarkRunLauncher({
   );
 }
 
+/** Configure the selected benchmark tasks and submit one retained launch intent. */
 function BenchmarkRunLauncherIntent({
   source,
   devUserId,
@@ -748,249 +749,258 @@ function BenchmarkRunLauncherIntent({
       <div
         role="group"
         aria-label="Benchmark launch steps"
-        className="mb-3 grid max-w-3xl gap-3"
+        className="mb-3 grid max-w-5xl gap-6"
       >
-        <AgentSelector
-          agents={agents.verdicts}
-          rows={pickerRows}
-          rowErrors={agents.rowErrors}
-          unreadable={agents.unreadable}
-          targets={targets}
-          onTargetsChange={(next) => changeIntent(() => setTargets(next))}
-          isLoading={agents.isPending || isSubmitting}
-          devUserId={devUserId}
-          credentials={credentialSnapshot}
-          endpoints={endpoints}
-          onLoadStudioModel={vault.actions["endpoints.load"]}
-          onUnloadStudioModel={vault.actions["endpoints.unload"]}
-          onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
-          onStudioLoadSettled={refreshStudioSettings}
-          onSetModelSampling={vault.actions["endpoints.setSampling"]}
-          onModelSamplingPending={onModelSamplingPending}
-          onModelSettingsReady={modelSettings.register}
-          onStudioLoadActive={onStudioLoadActive}
-          onCredentialListingsChange={setCredentialListings}
-          pickHarnessVersions
-          onLoadAgentModels={agents.loadAgentModels}
-          onRelist={agents.relist}
-        />
-        <div data-launch-step="judge" className="grid gap-1">
-          <JudgeControls
-            judgeCredentialId={judge.judgeCredentialId}
-            onPickJudgeCredential={(id) =>
-              changeIntent(() => judge.setJudgeCredentialId(id))
-            }
-            judgeBackend={judge.judgeBackend}
-            onPickJudgeBackend={(backend) =>
-              changeIntent(() => judge.pickJudgeBackend(backend))
-            }
-            judgeModel={judge.judgeModel}
-            onPickJudgeModel={(model) =>
-              changeIntent(() => judge.pickJudgeModel(model))
-            }
-            judgeEffort={judge.judgeEffort}
-            onPickJudgeEffort={(effort) =>
-              changeIntent(() => judge.setJudgeEffort(effort))
-            }
-            judgeChoices={judge.judgeChoices}
-            judgeSources={judge.judgeSources}
-            judgeCatalogLoading={judge.judgeCatalogLoading}
-            judgeCatalogError={judge.judgeCatalogError}
-            onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
-            judgeCredentialsLoading={judge.judgeCredentialsLoading}
-            judgeCredentialsError={judge.judgeCredentialsError}
-            onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
-            disabled={isSubmitting}
-          />
-
-          {(() => {
-            const onSave = vault.actions["endpoints.setSampling"];
-            const onLoad = vault.actions["endpoints.load"];
-            const onUnload = vault.actions["endpoints.unload"];
-            const onLoadProgress = vault.actions["endpoints.loadProgress"];
-            if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
-            const found = findStudioLoadModel(endpoints, judge.judgeModel);
-            if (!judge.judgeBackend || !found || targets.some((target) =>
-              target.providerModelId === found.model.gatewayAlias)) return null;
-            return <ModelSettingsForm
-              key={`${found.endpointId}:${found.model.gatewayAlias}`}
-              endpointId={found.endpointId} model={found.model}
-              onSave={onSave}
-              onSaveReady={(save) => modelSettings.register({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
-              onLoad={onLoad}
-              onUnload={onUnload}
-              onLoadProgress={onLoadProgress}
-              onLoaded={() => refreshStudioSettings(found.endpointId)}
-              onActiveChange={(active) => onStudioLoadActive(found.model.gatewayAlias, active)}
-            />;
-          })()}
-        </div>
-        <div data-launch-step="rounds" className="grid justify-items-start gap-1">
-          <label className="grid gap-1 font-mono text-[11px] text-faint">
-            Rounds
-            <select
-              aria-label="Rounds"
-              className="input w-20"
-              disabled={isSubmitting}
-              value={rounds}
-              onChange={(event) =>
-                changeIntent(() => setRounds(Number(event.target.value)))
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <fieldset className="min-w-0 grid gap-3">
+            <legend className="mb-3 text-sm font-semibold text-text">Agent</legend>
+            <AgentSelector
+              agents={agents.verdicts}
+              rows={pickerRows}
+              rowErrors={agents.rowErrors}
+              unreadable={agents.unreadable}
+              targets={targets}
+              onTargetsChange={(next) => changeIntent(() => setTargets(next))}
+              isLoading={agents.isPending || isSubmitting}
+              devUserId={devUserId}
+              credentials={credentialSnapshot}
+              endpoints={endpoints}
+              onLoadStudioModel={vault.actions["endpoints.load"]}
+              onUnloadStudioModel={vault.actions["endpoints.unload"]}
+              onLoadStudioProgress={vault.actions["endpoints.loadProgress"]}
+              onStudioLoadSettled={refreshStudioSettings}
+              onSetModelSampling={vault.actions["endpoints.setSampling"]}
+              onModelSamplingPending={onModelSamplingPending}
+              onModelSettingsReady={modelSettings.register}
+              onStudioLoadActive={onStudioLoadActive}
+              onCredentialListingsChange={setCredentialListings}
+              pickHarnessVersions
+              onLoadAgentModels={agents.loadAgentModels}
+              onRelist={agents.relist}
+            />
+          </fieldset>
+          <fieldset data-launch-step="judge" className="min-w-0 grid gap-3">
+            <legend className="mb-3 text-sm font-semibold text-text">Grading</legend>
+            <JudgeControls
+              judgeCredentialId={judge.judgeCredentialId}
+              onPickJudgeCredential={(id) =>
+                changeIntent(() => judge.setJudgeCredentialId(id))
               }
-            >
-              {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
-                (round) => (
-                  <option key={round} value={round}>
-                    {round}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
-          <span className="font-mono text-[11px] text-muted">
-            {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
-          </span>
-          <span className="font-mono text-[11px] text-muted">
-            {plannedTrials} planned trials
-          </span>
+              judgeBackend={judge.judgeBackend}
+              onPickJudgeBackend={(backend) =>
+                changeIntent(() => judge.pickJudgeBackend(backend))
+              }
+              judgeModel={judge.judgeModel}
+              onPickJudgeModel={(model) =>
+                changeIntent(() => judge.pickJudgeModel(model))
+              }
+              judgeEffort={judge.judgeEffort}
+              onPickJudgeEffort={(effort) =>
+                changeIntent(() => judge.setJudgeEffort(effort))
+              }
+              judgeChoices={judge.judgeChoices}
+              judgeSources={judge.judgeSources}
+              judgeCatalogLoading={judge.judgeCatalogLoading}
+              judgeCatalogError={judge.judgeCatalogError}
+              onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
+              judgeCredentialsLoading={judge.judgeCredentialsLoading}
+              judgeCredentialsError={judge.judgeCredentialsError}
+              onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
+              disabled={isSubmitting}
+            />
+
+            {(() => {
+              const onSave = vault.actions["endpoints.setSampling"];
+              const onLoad = vault.actions["endpoints.load"];
+              const onUnload = vault.actions["endpoints.unload"];
+              const onLoadProgress = vault.actions["endpoints.loadProgress"];
+              if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
+              const found = findStudioLoadModel(endpoints, judge.judgeModel);
+              if (!judge.judgeBackend || !found || targets.some((target) =>
+                target.providerModelId === found.model.gatewayAlias)) return null;
+              return <ModelSettingsForm
+                key={`${found.endpointId}:${found.model.gatewayAlias}`}
+                endpointId={found.endpointId} model={found.model}
+                onSave={onSave}
+                onSaveReady={(save) => modelSettings.register({endpointId: found.endpointId, gatewayAlias: found.model.gatewayAlias}, save)}
+                onLoad={onLoad}
+                onUnload={onUnload}
+                onLoadProgress={onLoadProgress}
+                onLoaded={() => refreshStudioSettings(found.endpointId)}
+                onActiveChange={(active) => onStudioLoadActive(found.model.gatewayAlias, active)}
+              />;
+            })()}
+          </fieldset>
         </div>
-        <label className="grid gap-1 font-mono text-[11px] text-faint">
-          Max concurrent trials
-          <input
-            type="number"
-            min={1}
-            step={1}
-            value={maxConcurrency}
-            placeholder="Uncapped"
-            disabled={isSubmitting}
-            className="input w-56"
-            aria-label="Max concurrent trials"
-            onChange={(event) =>
-              changeIntent(() => setMaxConcurrencyInput(event.target.value))
-            }
-          />
-          {maxConcurrencyRefusal ? (
-            <span role="alert">{maxConcurrencyRefusal}</span>
-          ) : null}
-          <span>
-            {hasSubscriptionTarget
-              ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
-              : "Leave blank to start every trial at once."}
-          </span>
-          {comparedVersions > 1 ? (
-            <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
-          ) : null}
-        </label>
-        {gatewayLaunches > 0 ? (
+        <fieldset className="grid items-start gap-4 border-t border-border-soft pt-4 sm:grid-cols-2 lg:grid-cols-3">
+          <legend className="pr-3 text-sm font-semibold text-text">Execution</legend>
+          <div data-launch-step="rounds" className="grid justify-items-start gap-1">
+            <label className="grid gap-1 font-mono text-[11px] text-faint">
+              Rounds
+              <select
+                aria-label="Rounds"
+                className="input w-20"
+                disabled={isSubmitting}
+                value={rounds}
+                onChange={(event) =>
+                  changeIntent(() => setRounds(Number(event.target.value)))
+                }
+              >
+                {Array.from({ length: MAX_ROUNDS }, (_unused, index) => index + 1).map(
+                  (round) => (
+                    <option key={round} value={round}>
+                      {round}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <span className="font-mono text-[11px] text-muted">
+              {rounds} {rounds === 1 ? "round enables" : "rounds enable"} pass@{rounds}
+            </span>
+            <span className="font-mono text-[11px] text-muted">
+              {plannedTrials} planned trials
+            </span>
+          </div>
           <label className="grid gap-1 font-mono text-[11px] text-faint">
-            Max spend per task (USD)
+            Max concurrent trials
             <input
               type="number"
-              min={0}
-              step={0.01}
-              value={maxSpend}
-              placeholder={spendLimitPlaceholder(settingsSpendLimit)}
+              min={1}
+              step={1}
+              value={maxConcurrency}
+              placeholder="Uncapped"
               disabled={isSubmitting}
               className="input w-56"
-              aria-label="Max spend per task"
-              onChange={(event) => changeIntent(() => setMaxSpend(event.target.value))}
+              aria-label="Max concurrent trials"
+              onChange={(event) =>
+                changeIntent(() => setMaxConcurrencyInput(event.target.value))
+              }
             />
-            {maxSpendRefusal ? <span role="alert">{maxSpendRefusal}</span> : null}
+            {maxConcurrencyRefusal ? (
+              <span role="alert">{maxConcurrencyRefusal}</span>
+            ) : null}
             <span>
-              {"The most one task's run may spend through the gateway, all rounds included. "}
-              {spendLimitBlankHelp(settingsSpendLimit)}
+              {hasSubscriptionTarget
+                ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
+                : "Leave blank to start every trial at once."}
             </span>
-            {spendLimitPerTask !== null && gatewayTaskRuns > 0 ? (
-              <span>
-                {`${gatewayTaskRuns} task ${gatewayTaskRuns === 1 ? "run" : "runs"} × ${formatUsd(spendLimitPerTask)} = up to ${formatUsd(gatewayTaskRuns * spendLimitPerTask)} for this launch, before retries.`}
-              </span>
+            {comparedVersions > 1 ? (
+              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
             ) : null}
           </label>
-        ) : null}
-        <label className="grid gap-1 font-mono text-[11px] text-faint">
-          Keep agent working until time budget
-          <select
-            aria-label="Keep agent working until time budget"
-            value={continuation}
-            disabled={isSubmitting}
-            className="input w-56"
-            onChange={(event) =>
-              changeIntent(() =>
-                setContinuation(event.target.value as "" | "on" | "off"),
-              )
-            }
-          >
-            <option value="">Task default (long tasks on)</option>
-            <option value="on">On for every task</option>
-            <option value="off">Off (single turn)</option>
-          </select>
-        </label>
-        <div
-          data-launch-step="automatic-retries"
-          className="grid justify-items-start gap-1"
-        >
+          {gatewayLaunches > 0 ? (
+            <label className="grid gap-1 font-mono text-[11px] text-faint">
+              Max spend per task (USD)
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={maxSpend}
+                placeholder={spendLimitPlaceholder(settingsSpendLimit)}
+                disabled={isSubmitting}
+                className="input w-56"
+                aria-label="Max spend per task"
+                onChange={(event) => changeIntent(() => setMaxSpend(event.target.value))}
+              />
+              {maxSpendRefusal ? <span role="alert">{maxSpendRefusal}</span> : null}
+              <span>
+                {"The most one task's run may spend through the gateway, all rounds included. "}
+                {spendLimitBlankHelp(settingsSpendLimit)}
+              </span>
+              {spendLimitPerTask !== null && gatewayTaskRuns > 0 ? (
+                <span>
+                  {`${gatewayTaskRuns} task ${gatewayTaskRuns === 1 ? "run" : "runs"} × ${formatUsd(spendLimitPerTask)} = up to ${formatUsd(gatewayTaskRuns * spendLimitPerTask)} for this launch, before retries.`}
+                </span>
+              ) : null}
+            </label>
+          ) : null}
           <label className="grid gap-1 font-mono text-[11px] text-faint">
-            Automatic retries
+            Keep agent working until time budget
             <select
-              aria-label="Automatic retries"
-              className="input w-20"
+              aria-label="Keep agent working until time budget"
+              value={continuation}
               disabled={isSubmitting}
-              value={automaticRetries}
+              className="input w-56"
               onChange={(event) =>
                 changeIntent(() =>
-                  setAutomaticRetries(Number(event.target.value)),
+                  setContinuation(event.target.value as "" | "on" | "off"),
                 )
               }
             >
-              {Array.from(
-                { length: MAX_AUTOMATIC_RETRIES + 1 },
-                (_unused, index) => index,
-              ).map((retries) => (
-                <option key={retries} value={retries}>
-                  {retries}
-                </option>
-              ))}
+              <option value="">Task default (long tasks on)</option>
+              <option value="on">On for every task</option>
+              <option value="off">Off (single turn)</option>
             </select>
           </label>
-          <span className="font-mono text-[11px] text-muted">
-            {automaticRetries === 0
-              ? "never retries a rate-limited or transient system failure"
-              : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
-          </span>
-        </div>
-        <div data-launch-step="run-on">
-          <fieldset
-            className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
-            aria-label="Run on"
-            disabled={isSubmitting}
+          <div
+            data-launch-step="automatic-retries"
+            className="grid justify-items-start gap-1"
           >
-            <legend className="text-faint">Run on</legend>
-            {laneReadiness.isPending ? (
-              <span className="text-faint">checking…</span>
-            ) : null}
-            {lanes.map((lane) => (
-              <label key={lane.provider} className="flex items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="benchmark-run-lane"
-                  checked={runLane === lane.provider}
-                  aria-describedby={`benchmark-run-lane-${lane.provider}-state`}
-                  onChange={() =>
-                    changeIntent(() => setRunLane(lane.provider))
-                  }
-                />
-                {lane.label}
-                <span
-                  id={`benchmark-run-lane-${lane.provider}-state`}
-                  aria-hidden="true"
-                  className={lane.ready ? "text-ok" : "text-warn"}
-                >
-                  {lane.ready ? "ready" : lane.canPrepare ? "prepares automatically" : "unavailable"}
-                </span>
-              </label>
-            ))}
+            <label className="grid gap-1 font-mono text-[11px] text-faint">
+              Automatic retries
+              <select
+                aria-label="Automatic retries"
+                className="input w-20"
+                disabled={isSubmitting}
+                value={automaticRetries}
+                onChange={(event) =>
+                  changeIntent(() =>
+                    setAutomaticRetries(Number(event.target.value)),
+                  )
+                }
+              >
+                {Array.from(
+                  { length: MAX_AUTOMATIC_RETRIES + 1 },
+                  (_unused, index) => index,
+                ).map((retries) => (
+                  <option key={retries} value={retries}>
+                    {retries}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="font-mono text-[11px] text-muted">
+              {automaticRetries === 0
+                ? "never retries a rate-limited or transient system failure"
+                : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
+            </span>
+          </div>
+          <div data-launch-step="run-on" className="sm:col-span-2 lg:col-span-3">
+            <fieldset
+              className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
+              aria-label="Run on"
+              disabled={isSubmitting}
+            >
+              <legend className="text-faint">Run on</legend>
+              {laneReadiness.isPending ? (
+                <span className="text-faint">checking…</span>
+              ) : null}
+              {lanes.map((lane) => (
+                <label key={lane.provider} className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="benchmark-run-lane"
+                    checked={runLane === lane.provider}
+                    aria-describedby={`benchmark-run-lane-${lane.provider}-state`}
+                    onChange={() =>
+                      changeIntent(() => setRunLane(lane.provider))
+                    }
+                  />
+                  {lane.label}
+                  <span
+                    id={`benchmark-run-lane-${lane.provider}-state`}
+                    aria-hidden="true"
+                    className={lane.ready ? "text-ok" : "text-warn"}
+                  >
+                    {lane.ready ? "ready" : lane.canPrepare ? "prepares automatically" : "unavailable"}
+                  </span>
+                </label>
+              ))}
           </fieldset>
         </div>
-        <div data-launch-step="launch" className="justify-self-start">
+        </fieldset>
+        <div data-launch-step="launch" className="justify-self-start border-t border-border-soft pt-4">
           <Button
             type="button"
             onClick={() => void launch()}

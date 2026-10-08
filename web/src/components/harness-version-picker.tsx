@@ -27,7 +27,7 @@ export function HarnessVersionPicker({
         <select
           id={id}
           aria-label={`${harness} version`}
-          className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+          className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
           value={value ?? versions.newestVersion ?? versions.versions[0]}
           onChange={(event) => onChange(event.target.value)}
         >

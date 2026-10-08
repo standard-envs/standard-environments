@@ -344,3 +344,7 @@ creation with count-and-claim. Endpoint lock acquisition is nonblocking under th
 lock; DNS, secret lookup and model loading run in the background task.
 
 Supplied Skill2Env projects add no workflow or queue. The frozen generation request carries the public repository, target and optional comparison commit, and assignment. The existing phase engine acquires the checkout and retains its original tree in shared CAS; Temporal still carries job identities rather than repository contents.
+
+## Inline submission controls
+
+The web forms group existing inputs under Agent, Grading and Execution. These are presentation groups; the submission payload and workflow admission remain the same for Docker and GCP Batch. See [run submission](run-submission.md#inline-launch-presentation).

@@ -79,6 +79,14 @@ covers:
 
 # Run Outcome Classification
 
+## Result presentation
+
+Across local Docker and cloud execution lanes, the verifier panel treats a recorded scalar reward (including zero) as a scored result without requiring per-criterion details or a task validity gate. No-answer and void outcomes retain their distinct labels; absent results are not described as completed grades. The validity gate is presented separately from the trial score.
+
+The browser reads the associated task's bounded `task.toml` file for a simple `[metadata].grading_type` declaration and labels `automated`, `llm_judge`, and `hybrid` accordingly. This is the task's declared method, not proof of which checks ran; missing, unsupported, or unreadable metadata leaves the score visible without an inferred method. Other simple identifiers are displayed with underscores replaced by spaces. Scalar-only results are described neutrally because automated checks, LLM judges, and hybrid verifiers may report them.
+
+The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
+
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
 
 Harbor reports a job as succeeded when its pipeline ran. That is not the same
@@ -1080,3 +1088,5 @@ unchanged. `RunRead.continuation` projects the job config's record (`applied`,
 ## Skill2Env integration (2026-10-01)
 
 Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.
+
+The transcript read model retains the API's task name for trial-page orientation. This label is trial context, not a score or validity assertion.

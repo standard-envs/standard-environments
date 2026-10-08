@@ -179,6 +179,7 @@ export const judgeSelectorsWireSchema = z.object({
 
 /** Exported so the corpus browser can read a task's runs off `GET /trials`. */
 export const trialWireSchema = z.object({
+  task_name: z.string().nullable().optional().default(null),
   trial_id: z.string().uuid(),
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),
@@ -1391,6 +1392,7 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
   return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
 }
 
+/** Load a trial transcript with its retained task identity and outcome. */
 export async function fetchTranscript(
   trialId: string,
   devUserId?: string,
@@ -1408,6 +1410,7 @@ export async function fetchTranscript(
   const finished = trial.finished_at ? Date.parse(trial.finished_at) : started;
   return {
     trialId: trial.trial_id,
+    taskName: trial.task_name,
     agent: trial.agent_name,
     model: trial.model_name ?? trial.resolved_model_name ?? "runtime default",
     resolvedModel: trial.resolved_model_name,

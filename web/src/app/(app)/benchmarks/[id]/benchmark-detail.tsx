@@ -100,6 +100,7 @@ export function BenchmarkDetail({
   );
 }
 
+/** Filter benchmark tasks while retaining selection and launch configuration. */
 function BenchmarkDetailForDataset({
   datasetId,
   initialDomain = "",
@@ -122,6 +123,7 @@ function BenchmarkDetailForDataset({
   /* Rows seen on any page, so a subset picked across pages resolves to names. */
   const seenTasks = useRef(new Map<string, CorpusTask>());
   const [search, setSearch] = useState("");
+  const [showMetadata, setShowMetadata] = useState(false);
   const [domain, setDomain] = useState(initialDomain);
 
   const [category, setCategory] = useState(initialCategory);
@@ -461,67 +463,37 @@ function BenchmarkDetailForDataset({
             onChange={(event) => filter({ search: event.target.value })}
           />
         </label>
-        <div className="flex-1" />
+        {hasDomains ? (
+          <div role="group" aria-label="Domains">
+            <label className="grid gap-1 text-xs text-muted">
+              Domain
+              <select className="input max-w-64" value={domain} onChange={(event) => filter({ domain: event.target.value })}>
+                <option value="">All domains · {domains.data?.total ?? "—"}</option>
+                {domains.data?.items.map((item) => (
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
+        {hasCategories ? (
+          <div role="group" aria-label="Capabilities">
+            <label className="grid gap-1 text-xs text-muted">
+              Capability
+              <select className="input max-w-64" value={category} onChange={(event) => filter({ category: event.target.value })}>
+                <option value="">All capabilities · {categories.data?.total ?? "—"}</option>
+                {categories.data?.items.map((item) => (
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
+        <label className="ml-auto flex items-center gap-2 text-xs text-muted">
+          <input type="checkbox" checked={showMetadata} onChange={(event) => setShowMetadata(event.target.checked)} />
+          Show task metadata
+        </label>
       </div>
-
-      {/* Omit taxonomy controls when the benchmark has no values for them. */}
-      {hasDomains ? (
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
-          role="group"
-          aria-label="Domains"
-        >
-          <span className="section-label mr-1">Domain</span>
-          <button type="button" onClick={() => filter({ domain: "" })}>
-            <Chip tone={domain === "" ? "accent" : "neutral"}>
-              all · {domains.data?.total ?? "—"}
-            </Chip>
-          </button>
-          {domains.data?.items.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={domain === item.value}
-              onClick={() =>
-                filter({ domain: domain === item.value ? "" : item.value })
-              }
-            >
-              <Chip tone={domain === item.value ? "accent" : "neutral"}>
-                {item.value} · {item.taskCount}
-              </Chip>
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {hasCategories ? (
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
-          role="group"
-          aria-label="Capabilities"
-        >
-          <span className="section-label mr-1">Capability</span>
-          <button type="button" onClick={() => filter({ category: "" })}>
-            <Chip tone={category === "" ? "accent" : "neutral"}>
-              all · {categories.data?.total ?? "—"}
-            </Chip>
-          </button>
-          {categories.data?.items.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={category === item.value}
-              onClick={() =>
-                filter({ category: category === item.value ? "" : item.value })
-              }
-            >
-              <Chip tone={category === item.value ? "accent" : "neutral"}>
-                {item.value} · {item.taskCount}
-              </Chip>
-            </button>
-          ))}
-        </div>
-      ) : null}
 
       {datasetId !== DERIVED_CORPUS_ID ? (
         <fieldset disabled={launching} className="contents">
@@ -613,7 +585,7 @@ function BenchmarkDetailForDataset({
             >
               <thead>
                 <tr className="border-b border-border-soft text-left">
-                  {["Task", "Domain", "Capability", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
+                  {["Task", "Domain", "Capability", "Graded runs", ...(showMetadata ? ["Difficulty", "Apps", "Digest"] : []), ""].map(
                     (heading, index) => (
                       <th
                         key={heading || `actions-${index}`}
@@ -730,6 +702,7 @@ function BenchmarkDetailForDataset({
                         );
                       })()}
                     </td>
+                    {showMetadata ? <>
                     <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                       {task.difficulty ?? <span className="text-faint">—</span>}
                     </td>
@@ -748,6 +721,7 @@ function BenchmarkDetailForDataset({
                     >
                       {task.digest.slice(0, 13)}…
                     </td>
+                    </> : null}
                     <td className="px-3.5 py-2.5">
                       <span className="flex gap-1.5">
                         <Link href={`/tasks/${task.id}/inspect`}>
@@ -775,7 +749,7 @@ function BenchmarkDetailForDataset({
                   </tr>
                   {runExpansion.has(task.id) ? (
                     <tr className="border-b border-border-soft bg-elev/50">
-                      <td colSpan={8} className="px-3.5 py-2">
+                      <td colSpan={showMetadata ? 8 : 5} className="px-3.5 py-2">
                         <TaskRunExpansion
                           key={`${identity.userId}:${runExpansion.get(task.id)}`}
                           taskId={task.id}

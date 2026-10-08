@@ -38,12 +38,12 @@ export function WorkspaceHeader({
             {meta}
           </div>
           {title ? (
-            <h1 className="mt-0.5 truncate text-[18px] font-semibold tracking-[-0.025em] text-text">
+            <h1 className="mt-0.5 break-words text-[20px] font-semibold tracking-[-0.025em] text-text">
               {title}
             </h1>
           ) : null}
           {description ? (
-            <p className="mt-0.5 max-w-3xl text-[12px] leading-relaxed text-muted">
+            <p className="mt-0.5 max-w-[72ch] text-sm leading-relaxed text-muted">
               {description}
             </p>
           ) : null}

@@ -31,21 +31,21 @@
    ───────────────────────────────────────────────────────────────────────── */
 :root {
   color-scheme: dark;
-  --bg: oklch(0.105 0.012 242);
-  --panel: oklch(0.145 0.015 242);
-  --elev: oklch(0.18 0.018 242);
-  --elev2: oklch(0.225 0.024 242);
-  --border: oklch(0.29 0.032 238);
-  --border-soft: oklch(0.22 0.024 240);
+  --bg: oklch(0.235 0.012 242);
+  --panel: oklch(0.27 0.015 242);
+  --elev: oklch(0.305 0.018 242);
+  --elev2: oklch(0.34 0.018 242);
+  --border: oklch(0.43 0.025 238);
+  --border-soft: oklch(0.355 0.018 240);
   --text: oklch(0.965 0.012 232);
-  --muted: oklch(0.8 0.02 234);
-  --faint: oklch(0.7 0.025 235);
+  --muted: oklch(0.85 0.02 234);
+  --faint: oklch(0.77 0.018 235);
   --accent: oklch(0.79 0.125 230);
   --accent-dim: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-fg: oklch(0.16 0.025 235);
   --ok: #4ac26b;
   --ok-dim: #4ac26b1a;
-  --err: #f4645c;
+  --err: #f68079;
   --err-dim: #f4645c1a;
   --warn: #d6a53a;
   --warn-dim: #d6a53a1a;
@@ -84,7 +84,7 @@
   --field-background: var(--elev);
   --field-foreground: var(--text);
   --field-placeholder: var(--faint);
-  --field-border: var(--border);
+  --field-border: oklch(0.59 0.025 238);
   --focus: var(--accent);
   --link: var(--accent);
   --separator: var(--border-soft);
@@ -100,21 +100,22 @@
   --elev2: oklch(0.945 0.012 230);
   --border: oklch(0.86 0.025 230);
   --border-soft: oklch(0.925 0.014 230);
-  --text: oklch(0.21 0.035 240);
-  --muted: oklch(0.48 0.035 238);
-  --faint: oklch(0.55 0.035 235);
-  --accent: oklch(0.63 0.16 235);
+  --text: oklch(0.18 0.035 240);
+  --muted: oklch(0.36 0.035 238);
+  --faint: oklch(0.43 0.035 235);
+  --accent: oklch(0.48 0.13 235);
   --accent-dim: color-mix(in oklab, var(--accent) 12%, transparent);
   --accent-fg: #ffffff;
-  --ok: #1a7f37;
+  --field-border: oklch(0.6 0.025 230);
+  --ok: #197a35;
   --ok-dim: #1a7f3712;
-  --err: #cf222e;
+  --err: #cd222e;
   --err-dim: #cf222e12;
-  --warn: #9a6700;
+  --warn: #8f6000;
   --warn-dim: #9a670012;
   --model: #7048b8;
   --model-dim: #7048b812;
-  --cost: #087990;
+  --cost: #08748a;
   --cost-dim: #08799012;
   --scrim: #1c1c2166;
   --entity-aqua: oklch(0.52 0.14 220);
@@ -172,7 +173,8 @@
       var(--bg);
     color: var(--text);
     font-family: var(--sans);
-    font-size: 14px;
+    font-size: 15px;
+    font-weight: 500;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
@@ -219,7 +221,7 @@
   /* Two recurring shapes from the prototype that are used everywhere and
      read badly as 12-utility strings. Everything else stays inline. */
   .section-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.07em;
     text-transform: uppercase;
@@ -229,10 +231,9 @@
   .markdown-heading {
     margin-top: 12px;
     color: var(--text);
-    font-size: 11px;
-    font-weight: 680;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.4;
   }
 
   .markdown-heading:first-child {
@@ -252,7 +253,7 @@
     color: color-mix(in oklab, var(--entity-color) 82%, var(--text));
     box-shadow: 0 2px 8px color-mix(in oklab, var(--entity-color) 8%, transparent);
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: 11.5px;
     font-weight: 550;
     letter-spacing: 0.01em;
     line-height: 1.2;
@@ -275,25 +276,8 @@
       var(--bg);
   }
 
-  .app-atmosphere::before {
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    pointer-events: none;
-    content: "";
-    opacity: 0.32;
-    background-image: linear-gradient(var(--border-soft) 1px, transparent 1px),
-      linear-gradient(90deg, var(--border-soft) 1px, transparent 1px);
-    background-size: 42px 42px;
-    mask-image: linear-gradient(to bottom, black, transparent 36%);
-  }
-
   [data-theme="light"] .app-atmosphere {
     background: var(--bg);
-  }
-
-  [data-theme="light"] .app-atmosphere::before {
-    opacity: 0.14;
   }
 
   .workspace-header {
@@ -315,8 +299,8 @@
   }
 
   .input {
-    min-height: 30px;
-    border: 1px solid var(--border);
+    min-height: 32px;
+    border: 1px solid var(--field-border);
     border-radius: var(--radius);
     background: var(--elev);
     padding: 5px 9px;

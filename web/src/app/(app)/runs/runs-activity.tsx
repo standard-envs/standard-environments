@@ -152,6 +152,7 @@ export function RunsActivity({
   );
 }
 
+/** Show live status with a link only when a readable destination exists. */
 function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
@@ -196,12 +197,9 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
           {detail}
         </Link>
       ) : (
-        /* A stranger's live run is visible, not readable: the stream
-           authorizes submitter-or-admin only, so this row deliberately goes
-           nowhere rather than offering a link that 403s. */
         <span
           className="flex flex-wrap items-center gap-2 px-1 py-1"
-          title="Someone else's run. Its trajectory is not readable by you."
+          title="No trial is available to open from this row."
         >
           {detail}
           <Chip>activity</Chip>

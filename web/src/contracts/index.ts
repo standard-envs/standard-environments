@@ -1006,6 +1006,8 @@ export interface JudgeSelectors {
 
 export interface Transcript {
   readonly trialId: string;
+  /** Authoritative task name retained with the trial, when available. */
+  readonly taskName?: string | null;
   readonly agent: string;
   readonly model: string;
   /** The model the CLI actually ran, from its trajectory (191); null when unattested. */

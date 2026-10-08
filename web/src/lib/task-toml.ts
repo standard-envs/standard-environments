@@ -39,6 +39,29 @@ export interface TaskTomlFacts {
 const ENVIRONMENT_TABLE = "environment";
 const MCP_SERVERS_TABLE = "environment.mcp_servers";
 
+/** Read a simple metadata grading declaration; unsupported TOML stays unknown. */
+export function readTaskGradingType(source: string): string | null {
+  if (source.includes('"""') || source.includes("'''")) return null;
+  let metadata = false;
+  let gradingType: string | null = null;
+  let seen = false;
+  for (const raw of source.split("\n")) {
+    const line = withoutComment(raw).trim();
+    if (line.startsWith("[")) {
+      metadata = line === "[metadata]";
+      continue;
+    }
+    if (!metadata) continue;
+    const pair = keyValue(line);
+    if (pair?.[0] !== "grading_type") continue;
+    if (seen) return null;
+    seen = true;
+    const value = asString(pair[1]) ?? /^'([^']*)'$/.exec(pair[1])?.[1];
+    gradingType = value && /^[a-z][a-z0-9_]*$/.test(value) ? value : null;
+  }
+  return gradingType;
+}
+
 /** Drop a trailing `#` comment without cutting one that lives inside a string. */
 function withoutComment(line: string): string {
   let quoted = false;

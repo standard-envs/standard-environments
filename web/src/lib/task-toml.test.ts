@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readTaskToml } from "./task-toml";
+import { readTaskToml, readTaskGradingType } from "./task-toml";
 
 /** Trimmed from `cli/example/composed-two-mcp/task.toml`, structure intact. */
 const COMPOSED = `
@@ -100,5 +100,21 @@ describe("readTaskToml", () => {
       '[[environment.mcp_servers]]\nname = "fs"\nargs = [\n  "a",\n]\n',
     );
     expect(facts.mcpServers).toEqual([{ name: "fs", args: [] }]);
+  });
+});
+
+
+describe("declared task grading", () => {
+  it.each(["automated", "llm_judge", "hybrid"])("reads %s from metadata", (kind) => {
+    expect(readTaskGradingType(`[metadata]\ngrading_type = "${kind}" # upstream`)).toBe(kind);
+  });
+  it.each([
+    '[verifier]\ngrading_type = "automated"',
+    '[metadata]\n[other]\ngrading_type = "automated"',
+    '[metadata]\n["other"]\ngrading_type = "automated"',
+    '[metadata]\ngrading_type = 42',
+    'description = """\n[metadata]\ngrading_type = "automated"\n"""',
+  ])("does not infer a grading type from unsupported or unrelated TOML", (source) => {
+    expect(readTaskGradingType(source)).toBeNull();
   });
 });

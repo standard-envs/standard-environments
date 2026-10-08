@@ -46,12 +46,12 @@ const COMPONENTS: Components = {
   // `[&>code]` resets the inline-code chrome for a fenced block, which is the
   // only way to tell the two apart without react-markdown's retired `inline`.
   pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto border-l border-border bg-panel px-2.5 py-2 font-mono text-[11.5px] leading-[1.6] text-muted [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-[11.5px]">
+    <pre className="my-2 overflow-x-auto border-l border-border bg-panel px-2.5 py-2 font-mono text-[12.5px] leading-[1.6] text-muted [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-[12.5px]">
       {children}
     </pre>
   ),
   code: ({ children, className }) => (
-    <code className={cn("bg-elev px-1 py-px font-mono text-[11px]", className)}>
+    <code className={cn("bg-elev px-1 py-px font-mono text-xs", className)}>
       {children}
     </code>
   ),
@@ -61,7 +61,7 @@ const COMPONENTS: Components = {
     </div>
   ),
   th: ({ children }) => (
-    <th className="border-b border-border px-2 py-1 font-mono text-[11px] font-medium text-faint">
+    <th className="border-b border-border px-2 py-1 font-mono text-xs font-medium text-faint">
       {children}
     </th>
   ),
@@ -70,6 +70,7 @@ const COMPONENTS: Components = {
   ),
 };
 
+/** Render readable task and agent prose without enabling raw HTML. */
 export function Markdown({
   children,
   className,
@@ -78,7 +79,7 @@ export function Markdown({
   className?: string;
 }) {
   return (
-    <div className={cn("text-[12.5px] leading-[1.6] break-words", className)}>
+    <div className={cn("text-sm leading-[1.7] break-words", className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
         {children}
       </ReactMarkdown>

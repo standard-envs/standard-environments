@@ -384,8 +384,10 @@ function RunRow({
           <span className="flex items-center gap-1.5">
             <Chip tone={runStageTone(run)}>{run.stage ?? run.status}</Chip>
             {own ? null : (
-              <Chip title="Someone else's run. Its trajectory is not readable by you.">
-                activity
+              <Chip title={href
+                ? "Submitted by another user. Open the trial to inspect its results."
+                : "Submitted by another user. No trial is available to open from this row."}>
+                {href ? "shared" : "activity"}
               </Chip>
             )}
             {run.retryOfJobId ? (

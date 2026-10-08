@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * token names are not used verbatim.
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius)] font-medium transition-[background,border-color,filter] duration-100 disabled:pointer-events-none disabled:opacity-40",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius)] font-semibold transition-[background,border-color,filter] duration-100 disabled:pointer-events-none disabled:opacity-40",
   {
     variants: {
       variant: {
@@ -35,6 +35,7 @@ const buttonVariants = cva(
 export type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants>;
 
+/** Render a shared button with semantic theme colors and consistent emphasis. */
 export function Button({ className, variant, size, ...props }: ButtonProps) {
   return (
     <button
