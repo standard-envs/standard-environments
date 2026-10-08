@@ -18,7 +18,7 @@ import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The results.csv columns worth a glance; the rest stay in the file. */
-const RESULT_COLUMNS = ["task_name", "capability_label", "round", "outcome", "reward", "error_type", "failure_mode"] as const;
+const RESULT_COLUMNS = ["task_name", "capability_label", "outcome", "reward", "error_type", "failure_mode"] as const;
 /** Rows mounted at a time: a published CSV is untrusted and may hold huge row counts. */
 const RESULT_PAGE = 500;
 /** Columns a reader narrows the results by. */
@@ -35,6 +35,13 @@ interface NavGroup {
   readonly files: readonly NavFile[];
   /** One report per task, folded so a large group does not bury the next. */
   readonly tasks: readonly NavFile[];
+}
+
+/** A results cell as shown: rewards to three places, an empty cell as a dash. */
+function cell(name: string, value: string | undefined): string {
+  if (!value) return "—";
+  const number = Number(value);
+  return name === "reward" && Number.isFinite(number) ? number.toFixed(3) : value;
 }
 
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
@@ -113,7 +120,7 @@ function ResultsTable({ text }: { text: string }) {
           <tbody>
             {mounted.map((record, index) => (
               <tr key={`${record.trial_id ?? ""}-${record.job_id ?? ""}-${index}`} className="border-t border-border-soft">
-                {RESULT_COLUMNS.map((name) => <td key={name} className="px-2 py-1.5 align-top">{record[name] || "—"}</td>)}
+                {RESULT_COLUMNS.map((name) => <td key={name} className="px-2 py-1.5 align-top">{cell(name, record[name])}</td>)}
               </tr>
             ))}
           </tbody>
@@ -203,17 +210,24 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
                   </button>
                 </li>
               );
-              return (
+              const tasks = group.tasks.length > 0 ? (
+                <details open={group.tasks.some((entry) => entry.path === path)}>
+                  <summary className="cursor-pointer text-faint hover:text-text">{group.tasks.length} task reports</summary>
+                  <ul className="pl-2">{group.tasks.map(item)}</ul>
+                </details>
+              ) : null;
+              // The top group stays open; each section folds to its one name line.
+              return group === groups[0] ? (
                 <div key={group.label} className="mb-3">
                   <div className="mb-1 text-faint">{group.label}</div>
                   <ul>{group.files.map(item)}</ul>
-                  {group.tasks.length > 0 ? (
-                    <details open={group.tasks.some((entry) => entry.path === path)}>
-                      <summary className="cursor-pointer text-faint hover:text-text">{group.tasks.length} task reports</summary>
-                      <ul className="pl-2">{group.tasks.map(item)}</ul>
-                    </details>
-                  ) : null}
                 </div>
+              ) : (
+                <details key={group.label} className="mb-1" open={[...group.files, ...group.tasks].some((entry) => entry.path === path)}>
+                  <summary className="cursor-pointer text-muted hover:text-text">{group.label}</summary>
+                  <ul className="pl-2">{group.files.map(item)}</ul>
+                  <div className="pl-2">{tasks}</div>
+                </details>
               );
             })}
           </nav>

@@ -112,11 +112,29 @@ describe("RoundAnalysisView", () => {
     expect(within(nav).getByRole("button", { name: "gws-email-triage" })).not.toBeVisible();
   });
 
+  it("folds each section to one line, and shows rewards without the round column", async () => {
+    // The principal (2026-10-08): the page "looks a little busy".
+    const user = userEvent.setup();
+    CONTENT["results.csv"] =
+      "task_name,capability_label,round,outcome,reward,error_type,failure_mode\n" +
+      "pinchbench/csv-cities-density,Data Analysis & Modeling,1,scored,0.8702857142857143,,\n";
+    renderView();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+
+    expect(within(nav).getAllByRole("button", { name: "Summary" })[1]).not.toBeVisible();
+    expect(within(nav).getByRole("button", { name: "Analysis" })).not.toBeVisible();
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    const table = await screen.findByRole("table", { name: "Analysis results" });
+    expect(within(table).queryByRole("columnheader", { name: "round" })).toBeNull();
+    expect(within(table).getByText("0.870")).toBeInTheDocument();
+  });
+
   it("opens a section, and the results table filters by outcome", async () => {
     const user = userEvent.setup();
     renderView();
     const nav = await screen.findByRole("navigation", { name: "Analysis files" });
 
+    await user.click(within(nav).getByText("tool api use"));
     await user.click(within(nav).getAllByRole("button", { name: "Summary" })[1]);
     expect(await screen.findByText("One task never passed.")).toBeInTheDocument();
     // Security review (2026-10-08): anyone signed in publishes, so a report's images never load.
