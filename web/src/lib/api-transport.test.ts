@@ -207,11 +207,62 @@ describe("API-key bridge (TM-01)", () => {
     expect(presentedApiKey(request)).toBe(key);
   });
 
-  it("follows the deployment's configured key prefix", () => {
-    vi.stubEnv("GE_IDENTITY__API_KEY_PREFIX", "acme-sk-");
-    const request = (key: string) => new Request("https://ge.test/", { headers: { authorization: `Bearer ${key}` } });
-    expect(presentedApiKey(request("acme-sk-abc.def"))).toBe("acme-sk-abc.def");
-    expect(presentedApiKey(request("ge-sk-abc.def"))).toBeNull();
+  it("recognises a key under any SPEC 402 prefix, with no web setting to keep in step", () => {
+    const request = (header: string) => new Request("https://ge.test/", { headers: { authorization: header } });
+    expect(presentedApiKey(request("Bearer acme-sk-0123456789ab.secret"))).toBe("acme-sk-0123456789ab.secret");
+    expect(presentedApiKey(request("bearer ge-sk-0123456789ab.secret"))).toBe("ge-sk-0123456789ab.secret");
+    expect(presentedApiKey(request("BEARER ge-sk-0123456789ab.secret"))).toBe("ge-sk-0123456789ab.secret");
+    expect(presentedApiKey(request("Bearer acme-sk-abc.def"))).toBeNull();
+    expect(presentedApiKey(request("Bearer eyJhbGci.eyJzdWIi.c2ln"))).toBeNull();
+  });
+
+  it("refuses an upload that stalls, freeing the API's reader", async () => {
+    vi.useFakeTimers();
+    try {
+      let push!: ReadableStreamDefaultController<Uint8Array>;
+      const upload = new ReadableStream<Uint8Array>({ start(controller) { push = controller; } });
+      let signal: AbortSignal | undefined;
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+        signal = init?.signal ?? undefined;
+        await new Response(init?.body).arrayBuffer();
+        return new Response("{}", { status: 201 });
+      });
+      const request = new Request("https://ge.test/api/ge/bundles", {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: upload, duplex: "half",
+      } as RequestInit & { duplex: "half" });
+      const pending = forwardApiKeyRequest(request, ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher);
+      push.enqueue(new Uint8Array(8));
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(signal?.aborted).toBe(true);
+      expect((await pending).status).toBe(408);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps one key's uploads in flight", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response("{}", { status: 201 });
+    });
+    const upload = () => forwardApiKeyRequest(
+      new Request("https://ge.test/api/ge/bundles", {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
+      }),
+      ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const first = upload();
+    const second = upload();
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+    expect((await upload()).status).toBe(429);
+    holds.forEach((release) => release());
+    expect((await first).status).toBe(201);
+    expect((await second).status).toBe(201);
+    const after = upload();
+    await vi.waitFor(() => expect(holds).toHaveLength(3));
+    holds[2]();
+    expect((await after).status).toBe(201);
   });
 
   it("forwards a CLI upload without a browser origin, with only the presented key", async () => {
@@ -246,8 +297,11 @@ describe("API-key bridge (TM-01)", () => {
         body: upload, duplex: "half",
       } as RequestInit & { duplex: "half" });
       const pending = forwardApiKeyRequest(request, ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher);
-      push.enqueue(new Uint8Array(8));
-      await vi.advanceTimersByTimeAsync(300_000);
+      // A slow but live uplink: a chunk every 30 s for five minutes.
+      for (let second = 0; second < 300; second += 30) {
+        push.enqueue(new Uint8Array(8));
+        await vi.advanceTimersByTimeAsync(30_000);
+      }
       expect(signal?.aborted).toBe(false);
       push.close();
       expect((await pending).status).toBe(201);

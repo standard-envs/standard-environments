@@ -45,20 +45,43 @@ async function forwardIdentifiedRequest(
       headerDeadline.abort(new DOMException("API response headers timed out", "TimeoutError"));
     }, 240_000);
   };
+  // An upload that stops sending, or never ends, gives up the API's bundle reader.
+  const uploadDeadline = new AbortController();
+  let stalled = false;
+  let uploadStream: TransformStreamDefaultController<Uint8Array> | undefined;
+  const giveUp = () => {
+    stalled = true;
+    const reason = new DOMException("Upload stalled", "TimeoutError");
+    uploadStream?.error(reason);
+    uploadDeadline.abort(reason);
+  };
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
   const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    start(controller) {
+      uploadStream = controller;
+      idleTimer = setTimeout(giveUp, 60_000);
+      totalTimer = setTimeout(giveUp, 15 * 60_000);
+    },
     transform(chunk, controller) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(giveUp, 60_000);
       received += chunk.byteLength;
       if (received > maxBodyBytes) { exceeded = true; controller.error(new Error("Request too large")); }
       else controller.enqueue(chunk);
     },
-    flush() { startDeadline(); },
+    flush() {
+      clearTimeout(idleTimer);
+      clearTimeout(totalTimer);
+      startDeadline();
+    },
   }));
   const sendsBody = Boolean(body) && !["GET", "HEAD"].includes(request.method);
   if (!sendsBody) startDeadline();
   try {
     const init: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, cache: "no-store", redirect: "manual",
-      signal: AbortSignal.any([request.signal, headerDeadline.signal]),
+      signal: AbortSignal.any([request.signal, headerDeadline.signal, uploadDeadline.signal]),
     };
     if (sendsBody) { init.body = body; init.duplex = "half"; }
     const upstream = await fetcher(url, init);
@@ -75,12 +98,15 @@ async function forwardIdentifiedRequest(
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");
+    if (stalled) return error(408, "Upload stalled or took too long");
     // A client that walked away is not an outage; only log when the upstream failed us.
     if (!request.signal.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
     return error(502, loopback ? `GE API is unavailable at ${configuration.upstream}` : "GE API is unavailable");
   } finally {
     clearTimeout(headerTimer);
+    clearTimeout(idleTimer);
+    clearTimeout(totalTimer);
   }
 }
 
@@ -97,13 +123,21 @@ export async function forwardAuthenticatedRequest(
   return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher);
 }
 
-/** The `ge-sk-` key a CLI presented as its bearer (SPEC 402), or null for anything else. */
+/**
+ * SPEC 402's key shape under any configured prefix (>=4 chars ending in '-'), then 12 hex
+ * and the secret: one dot, so a JWT never matches, and no web setting to keep in step.
+ */
+const API_KEY_SHAPE = /^[A-Za-z0-9_-]{3,}-[0-9a-f]{12}\.[A-Za-z0-9_-]+$/;
+
+/** The platform key a CLI presented as its bearer, or null for anything else. */
 export function presentedApiKey(request: Request): string | null {
-  const prefix = process.env.GE_IDENTITY__API_KEY_PREFIX ?? "ge-sk-";
-  const value = request.headers.get("authorization") ?? "";
-  const key = value.startsWith("Bearer ") ? value.slice("Bearer ".length).trim() : "";
-  return key.startsWith(prefix) && key.length > prefix.length ? key : null;
+  const match = /^bearer\s+(\S+)\s*$/i.exec(request.headers.get("authorization") ?? "");
+  return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
+
+/** Uploads one key may have in flight through this bridge; more wait for a 429 retry. */
+const MAX_UPLOADS_PER_KEY = 2;
+const uploadsInFlight = new Map<string, number>();
 
 /** API-key bridge (TM-01): forwards the CLI's own key unchanged; the API verifies it. */
 export async function forwardApiKeyRequest(
@@ -112,7 +146,25 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false);
+  const uploading = Boolean(request.body) && !["GET", "HEAD"].includes(request.method);
+  const active = uploadsInFlight.get(apiKey) ?? 0;
+  if (uploading && active >= MAX_UPLOADS_PER_KEY) {
+    return Response.json({ detail: "Too many uploads in flight for this key" }, {
+      status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "30" },
+    });
+  }
+  if (uploading) uploadsInFlight.set(apiKey, active + 1);
+  try {
+    return await forwardIdentifiedRequest(
+      request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false,
+    );
+  } finally {
+    if (uploading) {
+      const left = (uploadsInFlight.get(apiKey) ?? 1) - 1;
+      if (left > 0) uploadsInFlight.set(apiKey, left);
+      else uploadsInFlight.delete(apiKey);
+    }
+  }
 }
 
 /**
