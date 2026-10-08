@@ -229,4 +229,30 @@ describe("API-key bridge (TM-01)", () => {
     expect(response.status).toBe(201);
     expect(String(fetcher.mock.calls[0][0])).toBe("https://api.internal.test/bundles");
   });
+
+  it("starts the response deadline only once a slow upload has been sent", async () => {
+    vi.useFakeTimers();
+    try {
+      let push!: ReadableStreamDefaultController<Uint8Array>;
+      const upload = new ReadableStream<Uint8Array>({ start(controller) { push = controller; } });
+      let signal: AbortSignal | undefined;
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+        signal = init?.signal ?? undefined;
+        await new Response(init?.body).arrayBuffer();
+        return new Response("{}", { status: 201 });
+      });
+      const request = new Request("https://ge.test/api/ge/bundles", {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" },
+        body: upload, duplex: "half",
+      } as RequestInit & { duplex: "half" });
+      const pending = forwardApiKeyRequest(request, ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher);
+      push.enqueue(new Uint8Array(8));
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(signal?.aborted).toBe(false);
+      push.close();
+      expect((await pending).status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

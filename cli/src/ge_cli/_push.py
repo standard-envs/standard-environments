@@ -23,14 +23,17 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ge_core.bundle import (
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_BUNDLE_ENTRIES,
+)
 from ge_core.scrubber import SHAPES, is_sensitive_key
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
-#: Matches the API's `MAX_BUNDLE_BYTES` (routers/bundles.py).
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 
 #: File names that only ever hold credentials.
@@ -226,40 +229,48 @@ def _scan_file(
     size: int,
     depth: int,
     platform: re.Pattern[str],
+    out: list[str],
     budget: _Budget | None = None,
-) -> list[str]:
-    """One file at *where*: its name, its whole content, its members if an archive."""
+) -> None:
+    """One file at *where*: its name, its whole content, its members if an archive.
+    Findings go to *out* as they appear, so a later refusal never hides them."""
     if _secret_name(where.rpartition("!")[2]):
-        return [f"{where}: credential file name"]
-    reasons = []
+        out.append(f"{where}: credential file name")
+        return
     if _stream_leaks(where, handle, platform, budget):
-        reasons.append(f"{where}: looks like a credential")
-    if where.lower().endswith(_ARCHIVE_SUFFIXES):
-        if size > _MAX_INSPECT_BYTES:
-            return [*reasons, f"{where}: archive too large to inspect"]
-        handle.seek(0)
-        if budget is None:
-            # Each shipped archive gets its own budget, shared by everything inside it.
-            budget = _Budget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
-            try:
-                inner = io.BytesIO(b"".join(_chunks(handle, None)))
-                reasons += _scan_archive(inner, where, depth + 1, platform, budget)
-            except _OverBudget as exc:
-                reasons.append(f"{where}: {exc}")
-        else:
-            inner = io.BytesIO(b"".join(_chunks(handle, budget)))
-            reasons += _scan_archive(inner, where, depth + 1, platform, budget)
-    return reasons
+        out.append(f"{where}: looks like a credential")
+    if not where.lower().endswith(_ARCHIVE_SUFFIXES):
+        return
+    if size > _MAX_INSPECT_BYTES:
+        out.append(f"{where}: archive too large to inspect")
+        return
+    handle.seek(0)
+    if budget is not None:
+        inner = io.BytesIO(b"".join(_chunks(handle, budget)))
+        _scan_archive(inner, where, depth + 1, platform, out, budget)
+        return
+    # Each shipped archive gets its own budget, shared by everything inside it.
+    try:
+        inner = io.BytesIO(b"".join(_chunks(handle, None)))
+        budget = _Budget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
+        _scan_archive(inner, where, depth + 1, platform, out, budget)
+    except _OverBudget as exc:
+        out.append(f"{where}: {exc}")
 
 
 def _scan_archive(
-    handle: Any, rel: str, depth: int, platform: re.Pattern[str], budget: _Budget
-) -> list[str]:
+    handle: Any,
+    rel: str,
+    depth: int,
+    platform: re.Pattern[str],
+    out: list[str],
+    budget: _Budget,
+) -> None:
     """Every member of the tar or zip at *rel*; one we cannot read through is refused,
     keeping what it already showed."""
     if depth > _MAX_DEPTH:
-        return [f"{rel}: archive nested too deep to inspect"]
-    reasons: list[str] = []
+        out.append(f"{rel}: archive nested too deep to inspect")
+        return
     try:
         if rel.lower().endswith(".zip"):
             with zipfile.ZipFile(handle) as archive:
@@ -268,8 +279,14 @@ def _scan_archive(
                         budget.spend(members=1)
                         with archive.open(info) as inner:
                             where = f"{rel}!{info.filename}"
-                            reasons += _scan_file(
-                                inner, where, info.file_size, depth, platform, budget
+                            _scan_file(
+                                inner,
+                                where,
+                                info.file_size,
+                                depth,
+                                platform,
+                                out,
+                                budget,
                             )
         else:
             with tarfile.open(fileobj=handle) as archive:
@@ -278,8 +295,8 @@ def _scan_archive(
                     entry = archive.extractfile(member) if member.isfile() else None
                     if entry is not None:
                         where = f"{rel}!{member.name}"
-                        reasons += _scan_file(
-                            entry, where, member.size, depth, platform, budget
+                        _scan_file(
+                            entry, where, member.size, depth, platform, out, budget
                         )
     except (
         tarfile.TarError,
@@ -290,8 +307,7 @@ def _scan_archive(
         RuntimeError,  # an encrypted zip entry
         NotImplementedError,  # a zip compression method Python cannot read
     ) as exc:
-        reasons.append(f"{rel}: unreadable archive ({exc})")
-    return reasons
+        out.append(f"{rel}: unreadable archive ({exc})")
 
 
 def allowed(reason: str, patterns: list[str]) -> bool:
@@ -327,7 +343,7 @@ def unsafe_reasons(
         for member in archive:
             handle = archive.extractfile(member) if member.isfile() else None
             if handle is not None:
-                reasons += _scan_file(handle, member.name, member.size, 0, platform)
+                _scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
                     reasons += _toml_secrets(handle.read())
@@ -391,7 +407,13 @@ def pack(task_dir: Path) -> bytes:
         gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as archive,
     ):
+        if len(files) > MAX_BUNDLE_ENTRIES:
+            raise PushRefused(f"{len(files)} files: more files than the server accepts")
+        unpacked = 0
         for path in files:
+            unpacked += path.stat().st_size
+            if unpacked > MAX_BUNDLE_DECOMPRESSED_BYTES:
+                raise PushRefused("the task unpacks past what the server accepts")
             info = archive.gettarinfo(path, path.relative_to(root).as_posix())
             info.uid = info.gid = 0
             info.uname = info.gname = ""

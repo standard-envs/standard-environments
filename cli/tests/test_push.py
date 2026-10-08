@@ -50,6 +50,7 @@ def mock_platform(monkeypatch, handler, user="dev-contributor") -> list[httpx.Re
     seen: list[httpx.Request] = []
 
     def record(request: httpx.Request) -> httpx.Response:
+        """Record *request*, answering whoami itself unless told not to."""
         if user is not None and request.url.path.endswith("/identity/current"):
             return httpx.Response(200, json={"user_id": user})
         seen.append(request)
@@ -184,6 +185,7 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
     names = iter("ab")
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
         name = next(names)
         task = {
             "task_id": f"id-{name}",
@@ -276,6 +278,7 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
         if request.url.path.endswith("/trust"):
             return httpx.Response(
                 200, json={"digest": "sha256:" + "a" * 64, "trusted_at": "now"}
@@ -521,6 +524,7 @@ def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login)
     theirs |= {"state": "draft", "visibility": "private", "contributor_id": "someone"}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer this test's platform requests."""
         return httpx.Response(200, json={"task": theirs, "created": False})
 
     mock_platform(monkeypatch, handler)
@@ -817,4 +821,35 @@ def test_task_toml_refuses_literal_values_under_sensitive_keys(tmp_path):
         )
     assert _push.unsafe_reasons(task) == [
         "task.toml: verifier.env.UNLISTED_VENDOR_API_KEY holds a literal secret"
+    ]
+
+
+def test_pack_stops_at_the_servers_entry_limit(tmp_path, monkeypatch):
+    """Packing refuses past the API's entry limit instead of sending a doomed upload."""
+    task = make_task(tmp_path / "t")
+    for i in range(12):
+        (task / "environment" / f"f{i}.txt").write_text("x")
+    monkeypatch.setattr(_push, "MAX_BUNDLE_ENTRIES", 10)
+    with pytest.raises(_push.PushRefused, match="more files than the server accepts"):
+        _push.pack(task)
+
+
+def test_pack_stops_at_the_servers_unpacked_limit(tmp_path, monkeypatch):
+    """Highly compressible data past the API's unpacked limit refuses while packing."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "zeros.bin").write_bytes(b"\0" * (2 * 1024 * 1024))
+    monkeypatch.setattr(_push, "MAX_BUNDLE_DECOMPRESSED_BYTES", 1024 * 1024)
+    with pytest.raises(_push.PushRefused, match="unpacks past what the server accepts"):
+        _push.pack(task)
+
+
+def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkeypatch):
+    """A credential found before the budget ran out is still reported."""
+    task = make_task(tmp_path / "t")
+    members = {"repo/.env": b"A=1\n", **{f"f{i}.txt": b"x" for i in range(20)}}
+    (task / "environment" / "big.tar.gz").write_bytes(_tar_bytes(members))
+    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    assert _push.unsafe_reasons(task) == [
+        "environment/big.tar.gz!repo/.env: credential file name",
+        "environment/big.tar.gz: archive has too many members to inspect",
     ]

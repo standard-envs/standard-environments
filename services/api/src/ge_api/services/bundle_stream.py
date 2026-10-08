@@ -15,6 +15,7 @@ from pathlib import PurePosixPath
 from typing import IO, Any, TypeVar
 
 from ge_api.services.authoring import MAX_TREE_ENTRIES
+from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES, MAX_BUNDLE_ENTRIES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -26,10 +27,6 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
-#: The most an upload may unpack to; a gzip bomb stops here (principal, 2026-10-01).
-MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
-#: The most entries an upload may hold, the per-task limit dataset import applies.
-MAX_BUNDLE_ENTRIES = 100_000
 #: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
 MAX_TAR_HEADER_BYTES = 1024 * 1024
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.

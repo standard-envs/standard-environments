@@ -37,23 +37,30 @@ async function forwardIdentifiedRequest(
   if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
   let exceeded = false;
   let received = 0;
+  const headerDeadline = new AbortController();
+  let headerTimer: ReturnType<typeof setTimeout> | undefined;
+  // The deadline counts from the end of the upload, so a slow uplink is not a timeout.
+  const startDeadline = () => {
+    headerTimer ??= setTimeout(() => {
+      headerDeadline.abort(new DOMException("API response headers timed out", "TimeoutError"));
+    }, 240_000);
+  };
   const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       received += chunk.byteLength;
       if (received > maxBodyBytes) { exceeded = true; controller.error(new Error("Request too large")); }
       else controller.enqueue(chunk);
     },
+    flush() { startDeadline(); },
   }));
-  const headerDeadline = new AbortController();
-  const headerTimer = setTimeout(() => {
-    headerDeadline.abort(new DOMException("API response headers timed out", "TimeoutError"));
-  }, 240_000);
+  const sendsBody = Boolean(body) && !["GET", "HEAD"].includes(request.method);
+  if (!sendsBody) startDeadline();
   try {
     const init: RequestInit & { duplex?: "half" } = {
       method: request.method, headers, cache: "no-store", redirect: "manual",
       signal: AbortSignal.any([request.signal, headerDeadline.signal]),
     };
-    if (body && !["GET", "HEAD"].includes(request.method)) { init.body = body; init.duplex = "half"; }
+    if (sendsBody) { init.body = body; init.duplex = "half"; }
     const upstream = await fetcher(url, init);
     clearTimeout(headerTimer);
     if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {

@@ -35,15 +35,11 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.task_reads import task_read
 from ge_api.services.visibility import visible_to
-from ge_core.bundle import LegacyTarballBundle
+from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
 from ge_core.storage_stream import TooLarge
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
 
-#: Refused before reading the body into memory. Bundles are source trees plus
-#: seed data; anything past this is either a mistake or an image that should
-#: have been a registry component (SPEC 8.4).
-MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 #: The multipart body the route reads from the raw stream, published unchanged.
 STREAMED_BODY_SCHEMAS: dict[str, Any] = {
     "Body_ingest": {
