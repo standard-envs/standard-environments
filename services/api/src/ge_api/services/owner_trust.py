@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     TaskOwnerTrust,
     ValidityGateResult,
 )
-from ge_core.bundle import LegacyTarballBundle, admission_view
+from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.source_network import read_build_network_policy
@@ -105,6 +105,8 @@ async def trust_task(
             approved_source_images(root, sources)
     except (ImageSourceError, LegacyTarballBundle) as exc:
         raise TrustRefused(f"the version's image sources are refused: {exc}") from exc
+    except (FileNotFoundError, CorruptBundleObject) as exc:
+        raise TrustRefused(f"the stored bundle cannot be read: {exc}") from exc
     await session.execute(
         pg_insert(TaskOwnerTrust)
         .values(

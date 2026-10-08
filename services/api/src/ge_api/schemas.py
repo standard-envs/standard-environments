@@ -1338,6 +1338,8 @@ class TrustCreate(BaseModel):
 
 
 class TrustRead(ORMModel):
+    """The receipt for one trusted version: its exact digest, by whom and when."""
+
     task_id: UUID
     digest: str
     trusted_by: str

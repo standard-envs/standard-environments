@@ -12,7 +12,6 @@ import io
 import json
 import os
 import re
-import stat
 import tarfile
 import zlib
 from dataclasses import dataclass
@@ -34,9 +33,20 @@ _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 
 #: File names that only ever hold credentials.
 _SECRET_NAMES = re.compile(
-    r"(^|/)(\.env|\.netrc|auth\.json|credentials(\.json)?|"
+    r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|\.netrc|auth\.json|credentials(\.json)?|"
     r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
 )
+#: Committed dotenv templates carry placeholders, so they ship.
+_TEMPLATE_NAMES = re.compile(
+    r"(^|/)[^/]*\.env(\.[^/]+)*\.(example|sample|template|dist)$"
+)
+
+
+def _secret_name(path: str) -> bool:
+    """Whether *path* names a file that only ever holds credentials."""
+    return bool(_SECRET_NAMES.search(path)) and not _TEMPLATE_NAMES.search(path)
+
+
 #: Shapes the platform's sensitive-key registry lacks. They stay here because that
 #: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
 _EXTRA_SHAPES = (
@@ -154,20 +164,20 @@ def task_dirs(paths: list[Path]) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
-def _archive_reasons(path: Path, rel: str) -> list[str]:
-    """Credential files in a tar archive: by name, package configs by content."""
+def _archive_reasons(handle: Any, rel: str) -> list[str]:
+    """Credential files in a tar archive read from *handle*: by name, then content."""
     reasons: list[str] = []
     try:
-        with tarfile.open(path) as archive:
+        with tarfile.open(fileobj=handle) as archive:
             for member in archive:
                 if not member.isfile():
                     continue
                 where = f"{rel}!{member.name}"
-                if _SECRET_NAMES.search(member.name):
+                if _secret_name(member.name):
                     reasons.append(f"{where}: credential file name")
                     continue
-                handle = archive.extractfile(member)
-                if handle and _stream_leaks(member.name, handle):
+                inner = archive.extractfile(member)
+                if inner and _stream_leaks(member.name, inner):
                     reasons.append(f"{where}: looks like a credential")
     except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
         # An archive we cannot read through is refused, keeping what it already showed.
@@ -191,23 +201,35 @@ def check_url(url: str) -> None:
         raise PushRefused(f"{url}: use an https:// URL (plain http only for localhost)")
 
 
-def unsafe_reasons(task_dir: Path) -> list[str]:
-    """Symlinks and anything that looks like a credential, by relative path."""
+def unsafe_reasons(task_dir: Path, bundle: bytes | None = None) -> list[str]:
+    """Symlinks in *task_dir*, then credentials in *bundle* (its packed bytes by
+    default): the scan reads exactly what uploads."""
     reasons: list[str] = []
     for root, dirs, files in os.walk(task_dir, followlinks=False):
         for name in sorted([*dirs, *files]):
             path = Path(root) / name
-            rel = path.relative_to(task_dir).as_posix()
             if path.is_symlink():
-                reasons.append(f"{rel}: symlink")
-            elif not stat.S_ISDIR(path.lstat().st_mode) and _SECRET_NAMES.search(rel):
+                reasons.append(f"{path.relative_to(task_dir).as_posix()}: symlink")
+    if reasons:
+        return reasons
+    with tarfile.open(
+        fileobj=io.BytesIO(pack(task_dir) if bundle is None else bundle)
+    ) as archive:
+        for member in archive:
+            if not member.isfile():
+                continue
+            rel = member.name
+            if _secret_name(rel):
                 reasons.append(f"{rel}: credential file name")
-            elif path.is_file():
-                with path.open("rb") as handle:
-                    if _stream_leaks(rel, handle):
-                        reasons.append(f"{rel}: looks like a credential")
-                if name.endswith((".tar", ".tar.gz", ".tgz")):
-                    reasons += _archive_reasons(path, rel)
+                continue
+            handle = archive.extractfile(member)
+            if handle is None:
+                continue
+            if _stream_leaks(rel, handle):
+                reasons.append(f"{rel}: looks like a credential")
+            if rel.endswith((".tar", ".tar.gz", ".tgz")):
+                handle.seek(0)
+                reasons += _archive_reasons(handle, rel)
     return reasons
 
 
@@ -223,16 +245,22 @@ class _CappedSink(io.BytesIO):
 
 def pack(task_dir: Path) -> bytes:
     """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+    # harbor is a pinned dependency of ge-core, which the CLI depends on, so it is
+    # always importable here (review note, PR 785).
     from harbor.publisher.packager import Packager
 
     root = task_dir.resolve()
+    files = Packager.collect_files(root)
+    if (root / ".gitignore").is_file():
+        # The server selects files by this policy too, so it travels with them.
+        files = sorted([*files, root / ".gitignore"], key=lambda f: f.relative_to(root))
     sink = _CappedSink()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (
         gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as archive,
     ):
-        for path in Packager.collect_files(root):
+        for path in files:
             info = archive.gettarinfo(path, path.relative_to(root).as_posix())
             info.uid = info.gid = 0
             info.uname = info.gname = ""

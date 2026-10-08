@@ -278,3 +278,29 @@ async def test_a_skill2env_generated_version_is_refused_trust(
     refused = await trust(client, task_id)
     assert refused.status_code == 409
     assert "Skill2Env" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("error", ["missing", "corrupt"])
+async def test_unreadable_stored_bytes_are_a_named_refusal(
+    client, users, tmp_path, monkeypatch, error
+):
+    """A missing or corrupt stored bundle is a 409 the author can read, not a 500."""
+    from contextlib import asynccontextmanager
+
+    from ge_api.services import owner_trust
+    from ge_core.bundle import CorruptBundleObject
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+
+    @asynccontextmanager
+    async def broken(storage, digest):
+        """Fail the way the CAS reader does for this case."""
+        if error == "missing":
+            raise FileNotFoundError(digest)
+        raise CorruptBundleObject("environment/Dockerfile", digest)
+        yield
+
+    monkeypatch.setattr(owner_trust, "admission_view", broken)
+    refused = await trust(client, task_id)
+    assert refused.status_code == 409
+    assert "stored bundle" in refused.json()["detail"]

@@ -210,7 +210,7 @@ def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
     """A refused task exits 1 without stopping the others."""
     make_task(tmp_path / "set" / "a", "acme/a")
     bad = make_task(tmp_path / "set" / "b", "acme/b")
-    (bad / "auth.json").write_text("{}")
+    (bad / "environment" / "auth.json").write_text("{}")
     task = {"task_id": "id-a", "org": "acme", "name": "a", "version": 1}
     task |= {
         "state": "draft",
@@ -591,3 +591,42 @@ def test_a_token_past_the_first_megabytes_is_found(tmp_path):
         "environment/big.txt: looks like a credential",
         "environment/repo.tar.gz!repo/big.txt: looks like a credential",
     ]
+
+
+def test_the_scan_reads_the_bundle_that_uploads(tmp_path):
+    """Content is checked in the packed bytes; an edit after packing changes nothing."""
+    task = make_task(tmp_path / "t")
+    bundle = _push.pack(task)
+    (task / "environment" / "late.txt").write_text("ghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    assert _push.unsafe_reasons(task, bundle) == []
+    dirty = make_task(tmp_path / "d")
+    (dirty / "environment" / "late.txt").write_text("ghp_" + "a1B2c3D4e5F6g7H8" * 2)
+    assert _push.unsafe_reasons(task, _push.pack(dirty)) == [
+        "environment/late.txt: looks like a credential"
+    ]
+
+
+def test_the_ignore_policy_ships_with_the_bundle(tmp_path):
+    """A task's .gitignore travels with it, so the server selects the same files."""
+    task = make_task(tmp_path / "t")
+    (task / ".gitignore").write_text("*.log\n")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(task)), mode="r:gz") as archive:
+        assert ".gitignore" in archive.getnames()
+
+
+@pytest.mark.parametrize("name", [".env.local", ".env.production", "app.env"])
+def test_dotenv_variants_are_refused(tmp_path, name):
+    """Any dotenv file is refused by name, whatever its values look like."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / name).write_text("DATABASE_PASSWORD=correct-horse\n")
+    assert _push.unsafe_reasons(task) == [f"environment/{name}: credential file name"]
+
+
+@pytest.mark.parametrize(
+    "name", [".env.example", ".env.sample", ".env.template", ".env.local.example"]
+)
+def test_dotenv_templates_still_ship(tmp_path, name):
+    """Committed templates carry placeholders, not credentials."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / name).write_text("DATABASE_PASSWORD=\n")
+    assert _push.unsafe_reasons(task) == []

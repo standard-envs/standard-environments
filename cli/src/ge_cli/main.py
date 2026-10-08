@@ -628,7 +628,8 @@ def _push_one(
 ) -> None:
     """Check, upload and optionally trust one task, printing its link and state."""
     typer.echo(f"{task_dir}")
-    reasons = _push.unsafe_reasons(task_dir)
+    bundle = _push.pack(task_dir)
+    reasons = _push.unsafe_reasons(task_dir, bundle)
     allowed = [r for r in reasons if _push.allowed(r, allow)]
     if refused := [r for r in reasons if r not in allowed]:
         raise _push.PushRefused("; ".join(refused[:10]))
@@ -646,7 +647,6 @@ def _push_one(
             typer.secho(
                 f"  note: {finding.name}: {finding.detail}", fg=typer.colors.YELLOW
             )
-    bundle = _push.pack(task_dir)
     evidence = None
     if trust:
         nop, oracle, checked_at = _gate.run_ladder(
