@@ -1760,9 +1760,7 @@ async def test_failed_settings_load_cannot_admit_resident_model_or_next_job(
 
 
 @pytest.mark.parametrize("judge", [False, True])
-@pytest.mark.parametrize(
-    "drift", ["context", "lanes", "variant", "cache", "matching", "legacy"]
-)
+@pytest.mark.parametrize("drift", ["context", "lanes", "variant", "matching", "legacy"])
 async def test_saved_settings_are_verified_without_a_local_load_job(
     session, users, judge, drift
 ) -> None:
@@ -1779,7 +1777,6 @@ async def test_saved_settings_are_verified_without_a_local_load_job(
             "context_length": 256000 if drift == "context" else 128000,
             "lanes": 4 if drift == "lanes" else 1,
             "gguf_variant": "Q4_K_M" if drift == "variant" else "UD-IQ1_M",
-            "cache_type_kv": "q8_0",
         }
     job = _job(
         status=RunStatus.PENDING,
@@ -1796,12 +1793,6 @@ async def test_saved_settings_are_verified_without_a_local_load_job(
     server = _StudioServer(model.model_id, alias, parallel_slots=1)
     server.active_model = model.model_id
     server.context_length = 128000
-    if drift != "legacy":
-        # Studio reports the KV cache type it runs, which drifts from the saved q8_0;
-        # the entry route froze the saved type, as a launch after the save does.
-        server.loaded_with = {"cache_type_kv": "f16" if drift == "cache" else "q8_0"}
-        if not judge:
-            job.gateway_route.model_load_cache_type_kv = "q8_0"
     admission = await _tick(
         session,
         sessionmaker=await _session_bound_sessionmaker(session),
@@ -1817,7 +1808,6 @@ async def test_saved_settings_are_verified_without_a_local_load_job(
             "context": "context length",
             "lanes": "lanes",
             "variant": "GGUF variant",
-            "cache": "KV cache type",
         }[drift]
         assert f"Studio {label}: requested" in admission.load_failures[job.job_id][0]
         assert "Settings were not applied." in admission.load_failures[job.job_id][0]
@@ -1852,215 +1842,3 @@ def test_auto_load_preserves_observed_settings_without_saved_request() -> None:
     assert options.context_length == 8192
     assert options.lanes == 2
     assert options.settings == model.load_settings
-
-
-@pytest.mark.parametrize("failure", ["status", "resolver"])
-async def test_saved_intent_waits_after_due_probe_failure_and_recovers(
-    session, users, monkeypatch, failure
-) -> None:
-    """Only a recent successful observation proves saved intent, not stored facts."""
-    import ge_worker.studio_admission as admission_module
-
-    alias = "sh-00000250-observed"
-    endpoint, model = await _endpoint(
-        session, users, label="studio-observed", alias=alias, parallel_slots=1
-    )
-    model.context_length = 128000
-    model.requested_load_options = {"context_length": 128000, "lanes": 1}
-    job = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(job)
-    await session.flush()
-    now = [datetime.now(UTC)]
-
-    class Clock(datetime):
-        """Advance admission's clock without waiting for the refresh window."""
-
-        @classmethod
-        def now(cls, tz=None):
-            """Read the test's current observation time."""
-            return now[0]
-
-    class Resolver(_FakeResolver):
-        """Make one due DNS attempt unreachable without touching real networking."""
-
-        unreachable = False
-
-        async def resolve(self, host):
-            """Fail on demand, otherwise use the normal public test address."""
-            return () if self.unreachable else await super().resolve(host)
-
-    class Server(_StudioServer):
-        """Fail a due status request while leaving the last observed model intact."""
-
-        unavailable = False
-
-        async def request(self, method, url, **kwargs):
-            """Return a transport failure on demand, otherwise serve normal status."""
-            if self.unavailable:
-                self.calls.append((method, "/v1/status"))
-                raise RuntimeError("Studio unavailable")
-            return await super().request(method, url, **kwargs)
-
-    monkeypatch.setattr(admission_module, "datetime", Clock)
-    server = Server(model.model_id, alias, parallel_slots=1)
-    server.active_model = model.model_id
-    server.context_length = 128000
-    resolver = Resolver()
-    cache = {}
-
-    async def tick():
-        """Keep the process's observation cache across admission attempts."""
-        return await studio_admission_for_tick(
-            session,
-            store=_UnusedStore(),
-            settings=Settings(),
-            resolver=resolver,
-            transport=server,
-            refresh_cache=cache,
-        )
-
-    assert (await tick()).reservations == {job.job_id: 1}
-    now[0] += timedelta(seconds=31)
-    server.unavailable = failure == "status"
-    resolver.unreachable = failure == "resolver"
-    failed = await tick()
-    assert failed.reservations == {}
-    assert failed.blocked_job_ids == [job.job_id]
-    assert failed.load_failures == {}
-    assert model.context_length == 128000
-    assert model.loaded is True
-    failed_calls = len(server.calls)
-    assert (await tick()).blocked_job_ids == [job.job_id]
-    assert len(server.calls) == failed_calls
-    server.unavailable = False
-    resolver.unreachable = False
-    now[0] += timedelta(seconds=31)
-    assert (await tick()).reservations == {job.job_id: 1}
-    assert len(server.calls) == failed_calls + 1
-    # Studio may change inside the bounded window; reuse only the actual success.
-    server.context_length = 4096
-    now[0] += timedelta(seconds=29)
-    assert (await tick()).reservations == {job.job_id: 1}
-    assert len(server.calls) == failed_calls + 1
-
-
-@pytest.mark.parametrize("unknown", ["context", "model", "lanes"])
-async def test_unknown_live_status_cannot_verify_saved_intent(
-    session, users, unknown
-) -> None:
-    """An unknown field cannot borrow a matching last-known database value."""
-    alias = "sh-00000251-unknown"
-    _, model = await _endpoint(
-        session, users, label="studio-unknown", alias=alias, parallel_slots=1
-    )
-    model.context_length = 128000
-    model.requested_load_options = {"context_length": 128000, "lanes": 1}
-    job = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(job)
-    await session.flush()
-    server = _StudioServer(model.model_id, alias, parallel_slots=1)
-    server.active_model = None if unknown == "model" else model.model_id
-    server.context_length = None if unknown == "context" else 128000
-    if unknown == "lanes":
-        server.parallel_slots = None
-    admission = await studio_admission_for_tick(
-        session,
-        store=_UnusedStore(),
-        settings=Settings(),
-        resolver=_FakeResolver(),
-        transport=server,
-        refresh_cache={},
-    )
-    assert admission.reservations == {}
-    assert admission.blocked_job_ids == [job.job_id]
-    assert admission.load_failures == {}
-
-
-async def test_completed_auto_load_replaces_older_cached_status(session, users) -> None:
-    """A completed load invalidates the prior model's receipt before admission."""
-    alias = "sh-00000252-auto"
-    endpoint, model = await _endpoint(
-        session,
-        users,
-        label="studio-auto",
-        alias=alias,
-        parallel_slots=None,
-        loaded=False,
-    )
-    model.quantization = "UD-IQ1_M"
-    model.requested_load_options = {"context_length": 128000, "lanes": 1}
-    job = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(job)
-    await session.flush()
-    server = _StudioServer(model.model_id, alias, parallel_slots=1)
-    server.active_model = "previous/model"
-    server.context_length = 4096
-    cache = {}
-    jobs = {}
-    maker = await _session_bound_sessionmaker(session)
-    endpoint_id, job_id = endpoint.endpoint_id, job.job_id
-
-    async def tick():
-        """Use the same cache before and after the worker's asynchronous load."""
-        return await studio_admission_for_tick(
-            session,
-            store=_UnusedStore(),
-            settings=Settings(),
-            resolver=_FakeResolver(),
-            transport=server,
-            refresh_cache=cache,
-            sessionmaker=maker,
-            load_jobs=jobs,
-        )
-
-    assert (await tick()).blocked_job_ids == [job_id]
-    await jobs[endpoint_id].task
-    assert jobs[endpoint_id].state == "loaded"
-    session.expire_all()
-    calls = len(server.calls)
-    superseded = await tick()
-    assert superseded.blocked_job_ids == [job_id]
-    assert superseded.load_failures == {}
-    assert len(server.calls) == calls
-    assert (await tick()).reservations == {job_id: 1}
-    assert len(server.calls) == calls + 1
-
-
-async def test_api_refresh_supersedes_cached_context_receipt(session, users) -> None:
-    """Another process's completed settings update cannot use the prior receipt."""
-    alias = "sh-00000253-api"
-    _, model = await _endpoint(
-        session, users, label="studio-api", alias=alias, parallel_slots=1
-    )
-    model.context_length = 128000
-    model.requested_load_options = {"context_length": 128000, "lanes": 1}
-    job = _job(status=RunStatus.PENDING, alias=alias)
-    session.add(job)
-    await session.flush()
-    server = _StudioServer(model.model_id, alias, parallel_slots=1)
-    server.active_model = model.model_id
-    server.context_length = 128000
-    cache = {}
-
-    async def tick():
-        """Share the worker's cache across an API-written settings change."""
-        return await studio_admission_for_tick(
-            session,
-            store=_UnusedStore(),
-            settings=Settings(),
-            resolver=_FakeResolver(),
-            transport=server,
-            refresh_cache=cache,
-        )
-
-    assert (await tick()).reservations == {job.job_id: 1}
-    model.context_length = 64000
-    model.requested_load_options = {"context_length": 64000, "lanes": 1}
-    await session.flush()
-    server.context_length = 64000
-    superseded = await tick()
-    assert superseded.blocked_job_ids == [job.job_id]
-    assert superseded.load_failures == {}
-    assert len(server.calls) == 1
-    assert (await tick()).reservations == {job.job_id: 1}
-    assert len(server.calls) == 2

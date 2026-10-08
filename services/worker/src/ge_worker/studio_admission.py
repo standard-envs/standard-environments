@@ -65,8 +65,9 @@ STUDIO_LOAD_HOLD_TIMEOUT_SECONDS = 900.0
 #: `parallel_slots` is always None and carries no ceiling.
 LANE_BEARING_SERVER_KINDS = (ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP)
 
-#: Successful status is reused for 30 seconds; per-pass polling would add network
-#: waits under the global admission lock without preventing post-probe changes.
+#: A live Studio status refresh is throttled to once per endpoint per this
+#: many seconds (415 finding 1); the principal edits endpoints from Studio's
+#: own UI, which never writes back to our database.
 STUDIO_LANE_REFRESH_SECONDS = 30
 
 #: A job's self-hosted aliases live on job_gateway_routes (its entry, judge_model);
@@ -197,15 +198,6 @@ async def _candidate_endpoint_ids(
     return {row[0] for row in rows}
 
 
-@dataclass(frozen=True)
-class StudioLaneObservation:
-    """One throttled attempt and, only on success, its actual status evidence."""
-
-    attempted_at: float
-    observed_at: float | None = None
-    status: StudioStatus | None = None
-
-
 async def _refresh_lane_facts(
     session: AsyncSession,
     endpoint_ids: set[UUID],
@@ -214,16 +206,19 @@ async def _refresh_lane_facts(
     settings: Settings,
     resolver: Resolver | None,
     transport: EndpointTransport | None,
-    refresh_cache: dict[UUID, StudioLaneObservation],
+    refresh_cache: dict[UUID, float],
 ) -> None:
-    """Refresh stored facts and cache actual status for the 30-second window.
-    A failed attempt preserves stored facts but invalidates admission evidence."""
+    """Best-effort live `/v1/status` refresh before judging candidates, so a
+    model the principal unloaded from Studio's own UI is not admitted on
+    stale `endpoint_models` facts (415 finding 1). Throttled per endpoint;
+    an unreachable server keeps the stored facts and logs once.
+    """
     now = datetime.now(UTC).timestamp()
     due = {
         endpoint_id
         for endpoint_id in endpoint_ids
-        if endpoint_id not in refresh_cache
-        or now - refresh_cache[endpoint_id].attempted_at >= STUDIO_LANE_REFRESH_SECONDS
+        if now - refresh_cache.get(endpoint_id, -STUDIO_LANE_REFRESH_SECONDS)
+        >= STUDIO_LANE_REFRESH_SECONDS
     }
     if not due:
         return
@@ -237,7 +232,7 @@ async def _refresh_lane_facts(
         )
     ).all()
     for endpoint in endpoints:
-        refresh_cache[endpoint.endpoint_id] = StudioLaneObservation(attempted_at=now)
+        refresh_cache[endpoint.endpoint_id] = now
         target = await _probe_target(endpoint, store, settings, resolver or Resolver())
         if isinstance(target, CatalogUnavailableReason):
             logger.warning(
@@ -255,9 +250,6 @@ async def _refresh_lane_facts(
                 exc,
             )
             continue
-        refresh_cache[endpoint.endpoint_id] = StudioLaneObservation(
-            attempted_at=now, observed_at=datetime.now(UTC).timestamp(), status=live
-        )
         for model in endpoint.models:
             model.loaded = model.model_id == live.active_model
             if model.loaded:
@@ -312,43 +304,23 @@ def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
     )
 
 
-def _status_superseded(model: EndpointModel, live: StudioStatus) -> bool:
-    """New loaded facts supersede a cached receipt from before another load."""
-    return (
-        live.active_model != model.model_id
-        or live.parallel_slots != model.parallel_slots
-        or (
-            live.context_length is not None
-            and live.context_length != model.context_length
-        )
-        or (
-            live.gguf_variant is not None
-            and live.gguf_variant != model.effective_quantization
-        )
-        or (
-            live.load_settings is not None and live.load_settings != model.load_settings
-        )
-    )
-
-
-def _saved_settings_refusal(
-    model: EndpointModel, live: StudioStatus | None = None
-) -> str | None:
+def _saved_settings_refusal(model: EndpointModel) -> str | None:
     """A loaded Studio model must serve the owner's saved configuration."""
+    # Review (Codex, PR 766, verify saved settings against live status): the stored
+    # facts the throttled refresh keeps current are enough by the principal's call; a
+    # change made in Studio's own screen inside the refresh window is an accepted edge.
     if model.requested_load_options is None:
         return None
     try:
         verify_loaded_settings(
             model.model_id,
             saved_load_options(model.requested_load_options),
-            live
-            or StudioStatus(
+            StudioStatus(
                 active_model=model.model_id,
                 context_length=model.context_length,
                 native_context_length=model.training_context_length,
                 parallel_slots=model.parallel_slots,
                 gguf_variant=model.effective_quantization,
-                load_settings=model.load_settings,
             ),
         )
     except StudioControlError as exc:
@@ -568,7 +540,7 @@ async def studio_admission_for_tick(
     settings: Settings | None = None,
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
-    refresh_cache: dict[UUID, StudioLaneObservation] | None = None,
+    refresh_cache: dict[UUID, float] | None = None,
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
@@ -578,10 +550,23 @@ async def studio_admission_for_tick(
     deployment: str | None = None,
     candidate_job_ids: Collection[UUID] | None = None,
 ) -> StudioTickAdmission:
-    """Reserve endpoint capacity oldest-first; live saved intent needs a successful
-    status observation within 30 seconds, shared across admission passes."""
-    live_refresh = store is not None and settings is not None
-    observations = refresh_cache if refresh_cache is not None else {}
+    """Blocked jobs and lane reservations, read fresh every call so a reload
+    or an unload is live on the very next tick -- nothing here is cached.
+
+    Candidates are walked oldest-first, charging each admission against the
+    same endpoints before the next candidate is judged -- two PENDING jobs on
+    a one-lane endpoint in the same call admit exactly one, not both.
+
+    `store`/`settings` opt into the live refresh above (finding 1); omitted,
+    admission reads only stored `endpoint_models` facts, as before.
+
+    `sessionmaker`/`load_jobs` opt an unloaded Studio target into loading
+    itself (423), only for the `claim_kinds` and `claim_environments` this
+    worker claims; llama.cpp only waits.
+
+    `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
+    caller that blocks it for another reason frees its capacity (433).
+    """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
             session,
@@ -590,7 +575,7 @@ async def studio_admission_for_tick(
             settings=settings,
             resolver=resolver,
             transport=transport,
-            refresh_cache=observations,
+            refresh_cache=refresh_cache if refresh_cache is not None else {},
         )
     load_triggering = (
         store is not None
@@ -756,41 +741,8 @@ async def studio_admission_for_tick(
                     True,
                 )
                 break
-            live = None
-            if (
-                live_refresh
-                and server_kind is ServerKind.UNSLOTH_STUDIO
-                and model.requested_load_options is not None
-            ):
-                observation = observations.get(endpoint_id)
-                if (
-                    observation is not None
-                    and observation.observed_at is not None
-                    and datetime.now(UTC).timestamp() - observation.observed_at
-                    < STUDIO_LANE_REFRESH_SECONDS
-                ):
-                    live = observation.status
-                if live is not None and loaded and _status_superseded(model, live):
-                    # A completed load changed the facts after this observation.
-                    observations.pop(endpoint_id, None)
-                    live = None
-                if live is None or (
-                    loaded
-                    and (
-                        live.active_model is None
-                        or live.context_length is None
-                        or live.parallel_slots is None
-                        or (
-                            model.requested_load_options.get("gguf_variant") is not None
-                            and live.gguf_variant is None
-                        )
-                    )
-                ):
-                    wait_reason = f"waiting to verify saved settings on {label}"
-                    remaining = None
-                    break
             if loaded and server_kind is ServerKind.UNSLOTH_STUDIO:
-                refusal = _saved_settings_refusal(model, live)
+                refusal = _saved_settings_refusal(model)
                 if refusal is not None:
                     load_failure = (refusal, False)
                     break

@@ -616,8 +616,6 @@ async def revoke_endpoint(
     await release_slot(session, endpoint_id=endpoint.endpoint_id)
     # Secret material is destroyed by the caller after the row commits, so a
     # failed commit never leaves a live endpoint without its connector.
-    for model in endpoint.models:
-        model.requested_load_options = None
     endpoint.status = EndpointStatus.REVOKED
     endpoint.revoked_at = datetime.now(UTC)
     await session.flush()

@@ -125,50 +125,6 @@ def test_full_ascii_load_settings_remain_supported() -> None:
     assert len(request.llama_extra_args) == 32
 
 
-@pytest.mark.parametrize("reported", [{"cache_type_kv": "f16"}, {}])
-def test_a_requested_optional_setting_studio_did_not_apply_refuses(
-    reported: dict,
-) -> None:
-    """A KV cache type Studio changed or ignored is not the configuration saved."""
-    with pytest.raises(StudioControlError, match="KV cache type: requested q8_0"):
-        verify_loaded_settings(
-            "muse",
-            StudioLoadOptions(128000, 1, "Q4_K_M", {"cache_type_kv": "q8_0"}),
-            StudioStatus("muse", 128000, 131072, 1, "Q4_K_M", reported),
-        )
-
-
-def test_differing_extra_arguments_refuse_without_echoing_them() -> None:
-    """Argument lists are compared whole, and their text never enters the error."""
-    with pytest.raises(StudioControlError, match="Extra arguments") as caught:
-        verify_loaded_settings(
-            "muse",
-            StudioLoadOptions(
-                128000, 1, None, {"llama_extra_args": ("--api-key", "k1")}
-            ),
-            StudioStatus(
-                "muse",
-                128000,
-                131072,
-                1,
-                None,
-                {"llama_extra_args": ("--api-key", "k2")},
-            ),
-        )
-    assert "k1" not in caught.value.message and "k2" not in caught.value.message
-
-
-def test_applied_optional_settings_and_unusable_reports_verify() -> None:
-    """Matching settings pass, and so does a status with no usable settings report."""
-    options = StudioLoadOptions(
-        128000, 1, None, {"cache_type_kv": "q8_0", "llama_extra_args": ("--mlock",)}
-    )
-    for reported in ({"cache_type_kv": "q8_0", "llama_extra_args": ("--mlock",)}, None):
-        verify_loaded_settings(
-            "muse", options, StudioStatus("muse", 128000, 131072, 1, None, reported)
-        )
-
-
 @pytest.mark.parametrize(
     "field,value",
     [

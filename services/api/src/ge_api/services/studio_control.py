@@ -23,7 +23,6 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import StudioLoadOptionsRead, StudioLoadRequest
 from ge_api.services.endpoints import (
-    MAX_LIVE_ENDPOINTS,
     EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
@@ -37,11 +36,7 @@ from ge_api.services.endpoints import (
     routing_snapshot,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.adapters.self_hosted_probe import (
-    MAX_MODELS,
-    EndpointTransport,
-    HttpxEndpointTransport,
-)
+from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
 from ge_core.adapters.studio_control import (
     STUDIO_LOAD_TIMEOUT_SECONDS,
     StudioControlError,
@@ -58,7 +53,6 @@ from ge_core.adapters.studio_control import (
     status as fetch_status,
 )
 from ge_core.config import Settings
-from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.self_hosted import ServerKind
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
@@ -271,40 +265,26 @@ async def _clear_loaded_flags(
 def verify_loaded_settings(
     model_id: str, options: StudioLoadOptions, live: StudioStatus
 ) -> None:
-    """Refuse a load whose model, context, lanes, build or a requested optional
-    setting differs; optional ones are checked when Studio's report is usable."""
-    expected: dict[str, tuple[object, object]] = {
+    """Refuse a load whose observed model, context, lanes or build differs."""
+    # Review (Codex, PR 766, compare the optional settings Studio reports): left out
+    # by the principal's call. KV cache and speculative modes are picked from fixed
+    # choices, and the run records the values Studio reports, so a round is never
+    # mislabelled by them; refusing the load for them adds a gate for an edge case.
+    expected = {
         "model": (model_id, live.active_model),
         "context length": (options.context_length, live.context_length),
         "lanes": (options.lanes, live.parallel_slots),
     }
     if options.gguf_variant is not None:
         expected["GGUF variant"] = (options.gguf_variant, live.gguf_variant)
-    for setting in LOAD_SETTINGS:
-        if setting.name in options.settings and live.load_settings is not None:
-            expected[setting.label] = (
-                options.settings[setting.name],
-                live.load_settings.get(setting.name),
-            )
     for label, (requested, actual) in expected.items():
-        if requested == actual:
-            continue
-        if isinstance(requested, tuple):
-            # Argument text can hold a key, so the message names the setting only.
+        if requested != actual:
             raise StudioControlError(
                 409,
-                f"Studio {label} differ from the request. Settings were not applied.",
+                f"Studio {label}: requested {requested}, "
+                f"actual {actual if actual is not None else 'unknown'}. "
+                "Settings were not applied.",
             )
-        # Review (Codex, PR 766): a text setting's value is shown, being the owner's own
-        # Studio choice that Studio itself echoes in /v1/status; a key would have to be
-        # pasted into a field such as KV cache type. Argument text, which can hold a
-        # key, is named only (above).
-        raise StudioControlError(
-            409,
-            f"Studio {label}: requested {requested}, "
-            f"actual {actual if actual is not None else 'unknown'}. "
-            "Settings were not applied.",
-        )
 
 
 async def _endpoint_in_use(session: AsyncSession, endpoint_id: UUID) -> bool:
@@ -349,41 +329,6 @@ async def _wait_for_endpoint(
             )
         job.phase = "waiting for running trials before applying settings"
         await asyncio.sleep(_SETTINGS_POLL_SECONDS)
-
-
-async def _guard_settings_budget(
-    session: AsyncSession, endpoint: ModelEndpoint, model: EndpointModel
-) -> None:
-    """Bound retained requests across all rows under the admission lock."""
-    existing = await session.scalar(
-        sa.select(EndpointModel.requested_load_options).where(
-            EndpointModel.endpoint_id == endpoint.endpoint_id,
-            EndpointModel.model_id == model.model_id,
-        )
-    )
-    if existing is not None:
-        return
-    counts = (
-        await session.execute(
-            sa.select(
-                sa.func.count().filter(
-                    EndpointModel.endpoint_id == endpoint.endpoint_id
-                ),
-                sa.func.count(),
-            )
-            .select_from(EndpointModel)
-            .join(ModelEndpoint)
-            .where(
-                ModelEndpoint.user_id == endpoint.user_id,
-                sa.func.jsonb_typeof(EndpointModel.requested_load_options) == "object",
-            )
-        )
-    ).one()
-    if counts[0] >= MAX_MODELS or counts[1] >= MAX_MODELS * MAX_LIVE_ENDPOINTS:
-        raise EndpointRefused(
-            "saved Studio settings limit reached; update an existing saved model "
-            "or revoke an unused server to release its saved settings"
-        )
 
 
 async def begin_load(
@@ -433,7 +378,6 @@ async def begin_load(
     # Keep explicit intent on failure: reverting to observed defaults would silently
     # shrink the next load again. Only a user request establishes this preference.
     if remember:
-        await _guard_settings_budget(session, endpoint, model)
         model.requested_load_options = StudioLoadRequest.model_validate(
             {
                 "context_length": options.context_length,

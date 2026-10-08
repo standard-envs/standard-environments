@@ -21,13 +21,12 @@ from ge_api.db.tables import (
 )
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
-from ge_core.adapters.studio_control import StudioStatus
 from ge_core.config import RunnerSettings, Settings
 from ge_core.lanes import VM_LANES
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
 from ge_core.ports.runner import RunStatus
-from ge_worker.studio_admission import _status_superseded, studio_admission_for_tick
+from ge_worker.studio_admission import studio_admission_for_tick
 from ge_worker.testing import drive, synthetic_preparation_identity
 
 _GATEWAY_ID = "https://gateway.example"
@@ -620,27 +619,3 @@ async def test_status_omitting_context_preserves_known_context_facts(
     assert model.parallel_slots == 2
     assert model.context_length == 128000
     assert model.training_context_length == 131072
-
-
-def test_a_cached_status_from_before_a_settings_change_is_superseded() -> None:
-    """A load that changed only an optional setting makes an earlier cached
-    report stale, so admission reprobes instead of failing on the old value."""
-    model = EndpointModel(
-        model_id="unsloth/qwen",
-        parallel_slots=4,
-        context_length=65536,
-        quantization="UD-IQ1_M",
-        load_settings={"cache_type_kv": "q8_0"},
-    )
-    cached = StudioStatus(
-        active_model="unsloth/qwen",
-        context_length=65536,
-        native_context_length=None,
-        parallel_slots=4,
-        gguf_variant="UD-IQ1_M",
-        load_settings={"cache_type_kv": "f16"},
-    )
-    unreported = replace(cached, load_settings=None)
-
-    assert _status_superseded(model, cached) is True
-    assert _status_superseded(model, unreported) is False
