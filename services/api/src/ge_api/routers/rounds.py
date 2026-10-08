@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from ge_api.db.tables import CompletedRound
 from ge_api.deps import CurrentUser, DbSession
-from ge_api.schemas import CompletedRoundMemberRead, CompletedRoundRead
+from ge_api.schemas import CompletedRoundRead
 from ge_api.services.completed_rounds import round_members
 
 router = APIRouter(prefix="/rounds", tags=["datasets"])
@@ -29,7 +29,6 @@ async def read_completed_round(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no round {round_id}"
         )
-    members = await round_members(session, found, principal)
     return CompletedRoundRead(
         round_id=found.round_id,
         dataset_id=found.dataset_id,
@@ -41,10 +40,5 @@ async def read_completed_round(
         completed_at=found.completed_at,
         incomplete_since=found.incomplete_since,
         registered_at=found.registered_at,
-        members=[
-            CompletedRoundMemberRead(
-                trial_id=trial_id, task_id=task_id, job_id=job_id, run_group_id=group
-            )
-            for trial_id, task_id, job_id, group in members
-        ],
+        members=await round_members(session, found, principal),
     )

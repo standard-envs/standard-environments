@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -19,9 +20,12 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.run_groups import RunGroupJob
+from ge_api.schemas import CompletedRoundMemberRead
 from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.run_visibility import job_visible_to
 from ge_core.ports.identity import Principal
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["membership_digest", "register_completed_rounds", "round_members"]
 
@@ -33,17 +37,26 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
 
 
 async def register_completed_rounds(session: AsyncSession) -> int:
-    """Record every complete community round, committing each dataset on its own so
-    one dataset's failure keeps the others' updates; returns how many rows changed."""
+    """Record every complete community round, each dataset committed on its own, then
+    raise if any failed; returns how many rows changed."""
     task_counts = await session.execute(
         sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
         .group_by(CanonicalDatasetTask.dataset_id)
         .order_by(CanonicalDatasetTask.dataset_id)
     )
     changed = 0
+    failed: list[UUID] = []
     for dataset_id, task_count in task_counts.all():
-        changed += await _register_dataset(session, dataset_id, int(task_count))
-        await session.commit()
+        try:
+            changed += await _register_dataset(session, dataset_id, int(task_count))
+            await session.commit()
+        except Exception:
+            # One dataset's error must not stop the rest; the sweep still fails below.
+            await session.rollback()
+            logger.exception("round registry failed for dataset %s", dataset_id)
+            failed.append(dataset_id)
+    if failed:
+        raise RuntimeError(f"round registry failed for {len(failed)} dataset(s)")
     return changed
 
 
@@ -63,6 +76,9 @@ async def _register_dataset(
         .group_by(
             eligible.c.config_digest, eligible.c.round_pool, eligible.c.round_number
         )
+        # Review (2026-10-08, completeness written twice): both read the one shared
+        # eligible-trials query; the leaderboard needs score, cost and contributor
+        # aggregates beside its check, so only "covers every task" repeats.
         .having(sa.func.count() == task_count)
     )
     stored = {
@@ -123,6 +139,9 @@ async def _apply(
             .on_conflict_do_nothing(constraint="uq_completed_round_position")
         )
         return int(inserted.rowcount or 0)  # type: ignore[attr-defined]
+    # Review (2026-10-08, an id keyed by position can name other trials later): by the
+    # principal's option A, the id names a round position; `revision` and the digest
+    # say when its trials changed. A per-membership id was the rejected option B.
     if row.membership_digest == digest and row.incomplete_since is None:
         return 0
     if row.membership_digest != digest:
@@ -137,17 +156,23 @@ async def _apply(
 
 async def round_members(
     session: AsyncSession, round_row: CompletedRound, principal: Principal
-) -> list[tuple[UUID, UUID, UUID, UUID | None]]:
-    """Each member `principal` may see as (trial, task, job, run group), by trial id;
-    the run routes' own rule, so a task made private since the sweep drops out."""
+) -> list[CompletedRoundMemberRead]:
+    """Each unpurged member `principal` may see, by trial id: the run routes' own rule,
+    so a task made private or a run purged since the sweep drops out."""
     rows = await session.execute(
         sa.select(Trial.trial_id, Trial.task_id, Trial.job_id, RunGroupJob.group_id)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .outerjoin(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
         .where(
             Trial.trial_id.in_(round_row.member_trial_ids),
+            JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
         )
         .order_by(Trial.trial_id)
     )
-    return [(row[0], row[1], row[2], row[3]) for row in rows.all()]
+    return [
+        CompletedRoundMemberRead(
+            trial_id=trial_id, task_id=task_id, job_id=job_id, run_group_id=group_id
+        )
+        for trial_id, task_id, job_id, group_id in rows.all()
+    ]

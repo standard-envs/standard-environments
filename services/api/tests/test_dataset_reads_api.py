@@ -1594,31 +1594,85 @@ async def test_a_round_that_loses_coverage_keeps_its_id(
     assert stored.revision == 1
 
 
-async def test_one_datasets_failure_keeps_the_others_rounds(
+async def test_one_datasets_failure_does_not_stop_the_others(
     session, two_publications, monkeypatch
 ) -> None:
-    """Each dataset commits on its own: a sweep that fails on the second dataset has
-    already stored the first one's round."""
+    """Review (2026-10-08): a dataset that fails is skipped, the datasets after it are
+    still registered and committed, and the sweep still reports the failure."""
     first, second = sorted(two_publications.values())
     await _complete_round(
-        session, first, seed="kept", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+        session, second, seed="kept", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
     )
     await session.commit()
     original = completed_rounds_service._register_dataset
 
     async def failing(session, dataset_id, task_count):  # noqa: ANN001, ANN202
-        """Fail the second dataset the sweep reaches."""
-        if dataset_id == second:
+        """Fail the first dataset the sweep reaches."""
+        if dataset_id == first:
             raise RuntimeError("dataset failed")
         return await original(session, dataset_id, task_count)
 
     monkeypatch.setattr(completed_rounds_service, "_register_dataset", failing)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="1 dataset"):
         await register_completed_rounds(session)
-    await session.rollback()
 
     stored = (await session.scalars(sa.select(CompletedRound))).all()
-    assert [row.dataset_id for row in stored] == [first]
+    assert [row.dataset_id for row in stored] == [second]
+
+
+async def test_a_round_whole_again_clears_incomplete_since(
+    session, two_publications
+) -> None:
+    """Review (2026-10-08): a round that regains full coverage with the same members
+    clears `incomplete_since` and keeps its id and revision."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="back", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    reward = sa.update(TrialReward).where(TrialReward.trial_id == trials[0].trial_id)
+    await session.execute(
+        reward.values(
+            status=RewardStatus.ERRORED,
+            value=None,
+            error="verifier failed",
+            kind="verifier_error",
+        )
+    )
+    await register_completed_rounds(session)
+    await session.execute(
+        reward.values(status=RewardStatus.SCORED, value=1.0, error=None, kind=None)
+    )
+
+    assert await register_completed_rounds(session) == 1
+
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    assert stored.incomplete_since is None
+    assert stored.revision == 1
+
+
+async def test_a_round_leaves_out_a_purged_member(
+    client, session, two_publications
+) -> None:
+    """Review (2026-10-08): a member run purged after the sweep is not named."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="purge", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == trials[0].job_id)
+        .values(purged_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+    await session.commit()
+
+    body = (
+        await client.get(f"/rounds/{stored.round_id}", headers=as_user(READER))
+    ).json()
+
+    assert str(trials[0].trial_id) not in {m["trial_id"] for m in body["members"]}
 
 
 async def test_a_round_lists_only_members_the_caller_can_see(
