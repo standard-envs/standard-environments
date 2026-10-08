@@ -493,7 +493,7 @@ the plan and blank for the Settings number; an edited amount is posted the same 
 Since 2026-10-08 the judge is not the round's identity: optional `judge=NAME=value`
 selectors and `judge_credential_id` replace the source's judge env and credential in the
 plan (and its idempotency key), and the response's `regrades` names each missing task
-whose caller-owned trial in this configuration recorded an agent result but no score,
+whose caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`),
 ran the current task revision and keeps evidence `retry-grading` accepts;
 those tasks leave the run-group requests, and the confirm posts each to
 `POST /trials/{trial_id}/retry-grading` with the same judge. The confirm shows the

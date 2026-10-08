@@ -74,6 +74,10 @@ async def _rekey_recent_trials(session: AsyncSession) -> None:
             Trial.trial_id, Trial.evaluation_config, Trial.evaluation_config_digest
         ).where(Trial.evaluation_config.is_not(None), Trial.finished_at >= since)
     )
+    # Trials only, not `completed_rounds` (Codex on #784): the migration re-keys every
+    # older member, so an old worker can only complete a round under an old digest if
+    # every task of it was ingested inside the minutes between migrate and deploy; the
+    # sweep then registers that round under the new key and the old row goes incomplete.
     for trial_id, document, digest in rows.tuples():
         current = round_identity_digest(document)
         if current is not None and current != digest:

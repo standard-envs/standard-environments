@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import JobSubmission, Task, Trial, TrialReward, UserCredential
+from ge_api.db.tables import JobSubmission, Task, Trial, UserCredential
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -36,6 +36,7 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import grading_evidence_refusal
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.trial_policy import complete_grade
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
@@ -49,7 +50,6 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import is_self_hosted_alias
-from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -192,10 +192,6 @@ async def _regradable(
     but went ungraded, mapped to the newest trial `retry-grading` would take."""
     if not tasks:
         return {}
-    scored = sa.exists().where(
-        TrialReward.trial_id == Trial.trial_id,
-        TrialReward.status == RewardStatus.SCORED,
-    )
     rows = await session.execute(
         sa.select(Trial, JobSubmission)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -209,7 +205,7 @@ async def _regradable(
             sa.func.jsonb_typeof(Trial.harbor_payload["agent_result"]) != "null",
             JobSubmission.purged_at.is_(None),
             JobSubmission.retry_of_trial_id.is_(None),
-            ~scored,
+            ~complete_grade(),
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
@@ -432,7 +428,9 @@ async def _replayed_launch(
             session,
             [
                 credentials.get(CredentialRole.AGENT),
-                credentials.get(CredentialRole.JUDGE),
+                judge.credential_id
+                if judge is not None
+                else credentials.get(CredentialRole.JUDGE),
             ],
         ),
         max_spend_per_run_usd=max_spend_per_run_usd,

@@ -776,7 +776,7 @@ re-run or a regrade, and keeps the round's judge or takes another from the launc
 judge picker. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
 selectors and `judge_credential_id` (validated like a launch's `env`; a credential that
 is not the caller's live one is a 409) and returns `regrades`: missing tasks whose
-caller-owned trial in this configuration recorded an agent result but no score, ran the
+caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`), ran the
 current task revision, and keeps evidence `grading_evidence_refusal` accepts. The
 page posts each to `POST /trials/{trial_id}/retry-grading` with the same judge, which
 makes the final evidence call and whose refusal is named per task.

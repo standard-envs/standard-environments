@@ -1114,6 +1114,33 @@ async def test_a_chosen_judge_replaces_the_rounds_judge_and_keys_a_new_plan(
     assert request["idempotency_key"] != plain["idempotency_key"]
 
 
+async def test_a_chosen_subscription_judge_sets_the_subscription_cap(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex on #784: the cap came from the source's judge credential, so swapping in
+    a subscription judge planned every task at once against one account's limit."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    subscription = _other_credential(kind=CredentialKind.OAUTH_SUBSCRIPTION)
+    session.add(subscription)
+    await session.commit()
+    url = _completion_url(dataset_id)
+
+    kept = (await client.get(url, headers=as_user(OTHER))).json()
+    query = urlencode(
+        [*_LARGER_JUDGE, ("judge_credential_id", str(subscription.credential_id))]
+    )
+    chosen = await client.get(f"{url}&{query}", headers=as_user(OTHER))
+
+    assert kept["requests"][0]["run"]["max_concurrency"] is None
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["requests"][0]["run"][
+        "max_concurrency"
+    ] == subscription_max_concurrency_default(
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+
 async def test_completion_refuses_a_judge_that_is_not_reviewed(
     client, session, users, fake_catalogs
 ) -> None:
@@ -1249,6 +1276,46 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     body = response.json()
     assert body["requests"] == []
     assert body["regrades"] == [
+        {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
+    ]
+
+
+async def test_a_trial_whose_primary_grade_errored_is_regraded(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex on #784: a scored secondary dimension beside an errored `reward` is not a
+    complete grade on the leaderboard, so the task is regraded, not re-run."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+    )
+    session.add_all(
+        [
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                value=None,
+                status=RewardStatus.ERRORED,
+                error="judge failed",
+                kind="verifier_error",
+            ),
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="format",
+                value=1.0,
+                status=RewardStatus.SCORED,
+            ),
+        ]
+    )
+    await session.commit()
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == [
         {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
     ]
 
