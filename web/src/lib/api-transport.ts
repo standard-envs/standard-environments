@@ -13,11 +13,13 @@ async function forwardIdentifiedRequest(
   configuration: { origin: string; upstream: string },
   authHeader: [name: string, value: string],
   fetcher: typeof fetch,
+  ambient = true,
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
   });
-  if (!["GET", "HEAD"].includes(request.method) && request.headers.get("origin") !== configuration.origin) {
+  // The origin check guards ambient credentials; a caller-presented key is not one.
+  if (ambient && !["GET", "HEAD"].includes(request.method) && request.headers.get("origin") !== configuration.origin) {
     return error(403, "Request origin is not allowed");
   }
   if (path.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) {
@@ -86,6 +88,24 @@ export async function forwardAuthenticatedRequest(
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher);
+}
+
+/** The `ge-sk-` key a CLI presented as its bearer (SPEC 402), or null for anything else. */
+export function presentedApiKey(request: Request): string | null {
+  const prefix = process.env.GE_IDENTITY__API_KEY_PREFIX ?? "ge-sk-";
+  const value = request.headers.get("authorization") ?? "";
+  const key = value.startsWith("Bearer ") ? value.slice("Bearer ".length).trim() : "";
+  return key.startsWith(prefix) && key.length > prefix.length ? key : null;
+}
+
+/** API-key bridge (TM-01): forwards the CLI's own key unchanged; the API verifies it. */
+export async function forwardApiKeyRequest(
+  request: Request, path: string[],
+  configuration: { origin: string; upstream: string },
+  apiKey: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false);
 }
 
 /**

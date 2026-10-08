@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "./api-transport";
+import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequest, presentedApiKey } from "./api-transport";
 
 const configuration = { origin: "https://ge.test", upstream: "https://api.internal.test" };
 
@@ -190,5 +190,43 @@ describe("dev-header bridge (ticket 403)", () => {
     const request = new Request("https://ge.test/api/ge/tasks", { method: "POST", headers: { origin: "https://attacker.test" } });
     expect((await forwardDevHeaderRequest(request, ["tasks"], configuration, "dev-admin", fetcher)).status).toBe(403);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("API-key bridge (TM-01)", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each([
+    ["Bearer ge-sk-0123456789ab.secret", "ge-sk-0123456789ab.secret"],
+    ["Bearer eyJhbGciOi.jwt.token", null],
+    ["Basic ge-sk-0123456789ab.secret", null],
+    ["Bearer ge-sk-", null],
+    ["", null],
+  ])("reads only a ge-sk bearer from %j", (header, key) => {
+    const request = new Request("https://ge.test/api/ge/tasks", { headers: header ? { authorization: header } : {} });
+    expect(presentedApiKey(request)).toBe(key);
+  });
+
+  it("follows the deployment's configured key prefix", () => {
+    vi.stubEnv("GE_IDENTITY__API_KEY_PREFIX", "acme-sk-");
+    const request = (key: string) => new Request("https://ge.test/", { headers: { authorization: `Bearer ${key}` } });
+    expect(presentedApiKey(request("acme-sk-abc.def"))).toBe("acme-sk-abc.def");
+    expect(presentedApiKey(request("ge-sk-abc.def"))).toBeNull();
+  });
+
+  it("forwards a CLI upload without a browser origin, with only the presented key", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer ge-sk-0123456789ab.secret");
+      expect(headers.get("cookie")).toBeNull();
+      expect(await new Response(init?.body).text()).toBe("upload");
+      return new Response("{}", { status: 201 });
+    });
+    const request = new Request("https://ge.test/api/ge/bundles", {
+      method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret", cookie: "x=1" }, body: "upload",
+    });
+    const response = await forwardApiKeyRequest(request, ["bundles"], configuration, "ge-sk-0123456789ab.secret", fetcher);
+    expect(response.status).toBe(201);
+    expect(String(fetcher.mock.calls[0][0])).toBe("https://api.internal.test/bundles");
   });
 });
