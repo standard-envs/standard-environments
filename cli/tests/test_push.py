@@ -127,6 +127,27 @@ def test_unsafe_reasons_look_inside_tarballs(tmp_path):
     ]
 
 
+def test_package_configs_pass_unless_they_hold_auth(tmp_path):
+    """A settings-only .npmrc ships; one holding auth, loose or archived, does not."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / ".npmrc").write_text("engine-strict=true\n")
+    (task / "environment" / "credentials").mkdir()
+    assert _push.unsafe_reasons(task) == []
+    (task / "environment" / ".npmrc").write_text("//registry.npmjs.org/:_authToken=x\n")
+    assert _push.unsafe_reasons(task) == ["environment/.npmrc: looks like a credential"]
+    (task / "environment" / ".npmrc").unlink()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = b"_auth = c2VjcmV0\n"
+        info = tarfile.TarInfo("repo/.npmrc")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/.npmrc: looks like a credential"
+    ]
+
+
 def test_pack_is_deterministic(tmp_path):
     """Equal trees pack to equal bytes whatever their timestamps."""
     first = make_task(tmp_path / "a")

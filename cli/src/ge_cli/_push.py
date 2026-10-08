@@ -28,7 +28,7 @@ _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
 
 #: File names that only ever hold credentials.
 _SECRET_NAMES = re.compile(
-    r"(^|/)(\.env|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\.json)?|"
+    r"(^|/)(\.env|\.netrc|auth\.json|credentials(\.json)?|"
     r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
 )
 #: Token shapes of the vendors this platform talks to, plus private key blocks.
@@ -36,8 +36,12 @@ _SECRET_TEXT = re.compile(
     rb"(sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj|or-v1)-[A-Za-z0-9_-]{20,}|"
     rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|"
     rb"AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|"
-    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    rb"^\s*(\S*:)?_(authToken|auth|password)\s*=|^\s*password\s*[=:])",
+    re.MULTILINE,
 )
+#: Package-manager configs: committed for settings, refused only when they carry auth.
+_CONFIG_NAMES = re.compile(r"(^|/)\.(npmrc|pypirc)$")
 _SCAN_BYTES = 4 * 1024 * 1024
 
 
@@ -115,13 +119,24 @@ def task_dirs(paths: list[Path]) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
-def _archive_members(path: Path) -> list[str]:
-    """Member names of a tar archive, or none when it is not one."""
+def _archive_reasons(path: Path, rel: str) -> list[str]:
+    """Credential files in a tar archive: by name, package configs by content."""
+    reasons: list[str] = []
     try:
         with tarfile.open(path) as archive:
-            return archive.getnames()
+            for member in archive:
+                if not member.isfile():
+                    continue
+                where = f"{rel}!{member.name}"
+                if _SECRET_NAMES.search(member.name):
+                    reasons.append(f"{where}: credential file name")
+                elif _CONFIG_NAMES.search(member.name):
+                    handle = archive.extractfile(member)
+                    if handle and _SECRET_TEXT.search(handle.read(_SCAN_BYTES)):
+                        reasons.append(f"{where}: looks like a credential")
     except (tarfile.TarError, OSError):
         return []
+    return reasons
 
 
 def unsafe_reasons(task_dir: Path) -> list[str]:
@@ -140,11 +155,7 @@ def unsafe_reasons(task_dir: Path) -> list[str]:
                     if _SECRET_TEXT.search(handle.read(_SCAN_BYTES)):
                         reasons.append(f"{rel}: looks like a credential")
                 if name.endswith((".tar", ".tar.gz", ".tgz")):
-                    reasons += [
-                        f"{rel}!{member}: credential file name"
-                        for member in _archive_members(path)
-                        if _SECRET_NAMES.search(member)
-                    ]
+                    reasons += _archive_reasons(path, rel)
     return reasons
 
 
