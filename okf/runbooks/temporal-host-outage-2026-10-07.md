@@ -4,11 +4,11 @@ title: "Temporal host outage, 2026-10-07"
 description: "What stalled every worker schedule and gcpbatch run for nine hours on 2026-10-07, how it was recovered, and what is still open."
 resource: "infra/temporal/dynamicconfig.yaml"
 tags: [runbook, temporal, incident, gcp]
-timestamp: "2026-10-08T01:45:00Z"
+timestamp: "2026-10-08T01:45:41Z"
 status: stable
 verified:
   by: "claude/docs/temporal-outage-2026-10-07"
-  at: "2026-10-08T01:45:00Z"
+  at: "2026-10-08T01:45:41Z"
   method: "Written the night of the outage from the evidence gathered during recovery: worker logs in Cloud Logging, ge-dev-temporal's serial console, Cloud Monitoring CPU and memory series, journalctl on the VM, python -X importtime as the signer user, and job_submissions and trials rows. Each fix is read against the merged code of PRs 775, 776 and 778."
   details: "New note (2026-10-07): timeline, causes, recovery steps and open follow-ups for the Temporal host outage."
   status: pass
