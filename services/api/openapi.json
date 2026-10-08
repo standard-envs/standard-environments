@@ -11215,7 +11215,7 @@
         "type": "string"
       },
       "RoundCompletionRead": {
-        "description": "An incomplete round, the run-group requests that re-run its missing tasks\nwith its exact model configuration (post each to `POST /run-groups`\nunchanged), and the tasks that only need grading again.",
+        "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
           "progress": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressRead"
@@ -20950,7 +20950,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/completion": {
       "get": {
-        "description": "The round at this panel position, replayed from a run that produced it,\non the caller's own credentials; `judge` (`NAME=value` selectors) and\n`judge_credential_id` choose another judge. 409 says why it cannot match.",
+        "description": "The round at this panel position replayed on the caller's credentials,\nunder another judge when `judge` is given; 409 says why it cannot match.",
         "operationId": "getRoundCompletion",
         "parameters": [
           {
