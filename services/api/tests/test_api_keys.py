@@ -376,3 +376,28 @@ async def test_operator_issue_and_revoke_are_audited(isolated_engine):
         ("created", "operator", "alice"),
         ("revoked", "operator", "alice"),
     ]
+
+
+async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
+    """Two revokes of one key give one revocation and one audit row."""
+    from ge_api.db.tables.identity import ApiKeyEvent
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
+    async with sessions() as holder, holder.begin():
+        row = await holder.scalar(
+            sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
+        )
+        racing = asyncio.create_task(repo.revoke(prefix))
+        await asyncio.sleep(0.5)
+        row.revoked_at = datetime.now(UTC)
+    assert await racing is False
+    async with sessions() as session:
+        revoked = await session.scalar(
+            sa.select(sa.func.count()).where(
+                ApiKeyEvent.prefix == prefix, ApiKeyEvent.action == "revoked"
+            )
+        )
+    assert revoked == 0

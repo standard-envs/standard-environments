@@ -6,6 +6,7 @@ export const apiKeyKeys = {
   own: (userId: string) => ["api-keys", userId] as const,
 };
 
+/** The signed-in user's keys, cached per user. */
 export function useApiKeys(userId: string) {
   return useQuery({
     queryKey: apiKeyKeys.own(userId),
@@ -13,6 +14,7 @@ export function useApiKeys(userId: string) {
   });
 }
 
+/** Creates a key and refreshes the list; the caller keeps the one-time secret. */
 export function useCreateApiKey(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -22,6 +24,7 @@ export function useCreateApiKey(userId: string) {
   });
 }
 
+/** Revokes a key by prefix and refreshes the list. */
 export function useRevokeApiKey(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({

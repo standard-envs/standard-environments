@@ -137,24 +137,25 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** `POST /bundles` uploads one identity may have in flight here; more get a 429 to retry. */
+/** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
 /** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
 const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** Runs *forward* holding an upload slot when the request is a bundle upload, else directly. */
-/** The routes that stream into one of the API's few bundle readers: bundles and round analyses. */
+/** The routes that stream a large request body: bundles, round analyses and Skill2Env sources. */
 function isUpload(request: Request, path: string[]): boolean {
   if (request.method !== "POST") return false;
   return (path.length === 1 && path[0] === "bundles")
-    || (path.length === 3 && path[0] === "rounds" && path[2] === "analyses");
+    || (path.length === 3 && path[0] === "rounds" && path[2] === "analyses")
+    || (path.length === 3 && path[0] === "skill2env" && path[1] === "sources" && path[2] === "upload");
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
 const API_KEY_BODY_BYTES = 1024 * 1024;
 
+/** Runs *forward* holding an upload slot when the request is an upload, else directly. */
 async function withUploadSlot(
   request: Request, path: string[], identity: string, forward: () => Promise<Response>,
 ): Promise<Response> {

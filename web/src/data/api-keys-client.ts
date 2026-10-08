@@ -30,7 +30,9 @@ export interface CreatedApiKey {
   readonly apiKey: ApiKey;
 }
 
+/** A refused key request, carrying the API's status and its `detail` message. */
 export class ApiKeyRequestError extends Error {
+  /** Keeps the status beside the message, so callers can tell a cap (409) from a rate limit (429). */
   constructor(
     message: string,
     readonly status: number,
@@ -40,6 +42,7 @@ export class ApiKeyRequestError extends Error {
   }
 }
 
+/** The API's snake_case key row, as the page's camelCase `ApiKey`. */
 function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   return {
     prefix: wire.prefix,
@@ -52,6 +55,7 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   };
 }
 
+/** One call under `/settings/api-keys`; a refusal throws `ApiKeyRequestError` with the API's detail. */
 async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}/settings/api-keys${path}`, init);
   const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
@@ -65,10 +69,12 @@ async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown>
   return payload;
 }
 
+/** The caller's own keys, revoked and expired ones included. */
 export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
   return z.array(apiKeyWireSchema).parse(await apiKeysRequest("", { signal })).map(fromWire);
 }
 
+/** Creates a key; the response is the only time its secret is shown. */
 export async function createApiKey(label: string, expiresInDays: number | null): Promise<CreatedApiKey> {
   const payload = await apiKeysRequest("", {
     method: "POST",
@@ -79,6 +85,7 @@ export async function createApiKey(label: string, expiresInDays: number | null):
   return { key: wire.key, apiKey: fromWire(wire.api_key) };
 }
 
+/** Revokes one of the caller's keys by its prefix. */
 export async function revokeApiKey(prefix: string): Promise<void> {
   await apiKeysRequest(`/${encodeURIComponent(prefix)}`, { method: "DELETE" });
 }

@@ -169,8 +169,12 @@ class ApiKeyRepository:
         raise RuntimeError("could not allocate a unique API key prefix")
 
     async def revoke(self, prefix: str) -> bool:
+        """Revoke a live key for the operator CLI; False if unknown or revoked."""
         async with self._sessions() as session, session.begin():
-            row = await session.get(ApiKey, prefix)
+            # Locked and rechecked as in revoke_own_key: one revocation, one audit row.
+            row = await session.scalar(
+                sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
+            )
             if row is None or row.revoked_at is not None:
                 return False
             row.revoked_at = datetime.now(UTC)

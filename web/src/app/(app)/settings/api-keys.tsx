@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
@@ -16,10 +16,15 @@ export function ApiKeys() {
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
-  const [shownKey, setShownKey] = useState<string | null>(null);
+  const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
   const parsedDays = days.trim() === "" ? null : Number(days);
   const validDays = parsedDays === null || (Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  // A key that expires while the page is open leaves the active list within half a minute.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   // Matches the server's cap: a revoked or expired key no longer counts as live.
   const live = (keys.data ?? []).filter(
     (key) => key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
@@ -42,7 +47,8 @@ export function ApiKeys() {
               value={label}
               maxLength={100}
               placeholder="laptop"
-              onChange={(event) => { create.reset(); setLabel(event.target.value); }}
+              // Never while a create is in flight: reset would detach it and lose the new key.
+              onChange={(event) => { if (!create.isPending) create.reset(); setLabel(event.target.value); }}
               className="input w-48"
             />
           </label>
@@ -63,7 +69,13 @@ export function ApiKeys() {
             disabled={!label.trim() || !validDays || create.isPending}
             onClick={() => create.mutate(
               { label: label.trim(), expiresInDays: parsedDays },
-              { onSuccess: (created) => { setShownKey(created.key); setLabel(""); setDays(""); } },
+              {
+                onSuccess: (created) => {
+                  setShownKey({ key: created.key, prefix: created.apiKey.prefix });
+                  setLabel("");
+                  setDays("");
+                },
+              },
             )}
           >
             {create.isPending ? "Creating…" : "Create key"}
@@ -72,7 +84,7 @@ export function ApiKeys() {
         {shownKey ? (
           <div role="status" className="space-y-1 text-[12px]">
             <p>Copy this key now. It is not shown again.</p>
-            <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey}</code>
+            <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey.key}</code>
             <Button size="sm" onClick={() => setShownKey(null)}>I have copied it</Button>
           </div>
         ) : null}
@@ -96,7 +108,10 @@ export function ApiKeys() {
                 variant="danger"
                 size="sm"
                 disabled={revoke.isPending}
-                onClick={() => revoke.mutate(key.prefix)}
+                onClick={() => revoke.mutate(key.prefix, {
+                  // A revoked key's secret is useless; stop showing it.
+                  onSuccess: () => setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown)),
+                })}
                 aria-label={`Revoke ${key.label ?? key.prefix}`}
               >
                 Revoke
