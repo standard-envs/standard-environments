@@ -745,8 +745,8 @@ special file is refused by name, and so is a bundle that unpacks past
 (100,000) members, each one counted, the archive root and repeated paths included. Since
 2026-10-08 it also refuses tar extended headers (PAX or GNU long name) past 1 MiB before
 tarfile reads them: global PAX headers summed over the upload, a member's own summed and at
-most 8, and a tree that lists more than the reader's 100,000 entries once parent
-directories are filled in. A parsed file past its read cap is a 422 naming it; a storage failure
+most 8, a member path past 4,096 bytes, and a tree that lists more than the reader's
+100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
 their own executor, so concurrent uploads never hold the threads their storage calls need. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor

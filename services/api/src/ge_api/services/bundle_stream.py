@@ -32,6 +32,8 @@ MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 MAX_BUNDLE_ENTRIES = 100_000
 #: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
 MAX_TAR_HEADER_BYTES = 1024 * 1024
+#: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
+MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, never on the default pool their storage calls need.
@@ -62,6 +64,8 @@ class _Collected:
     #: Every member read, a repeated path included: each one costs a storage write.
     members: int = 0
     unpacked: int = 0
+    #: Every path the written tree will list, its folders included, as members arrive.
+    listed: set[str] = field(default_factory=set)
 
 
 class _QueueReader(io.RawIOBase):
@@ -168,6 +172,20 @@ class _BoundedTarInfo(tarfile.TarInfo):
         return super()._proc_member(tarfile_)  # type: ignore[misc]
 
 
+def _count_folders(collected: _Collected, path: str) -> None:
+    """Add *path* and its folders to the tree count, refusing a path or tree the
+    reader could not hold, before any parent is built."""
+    if len(path.encode()) > MAX_MEMBER_PATH_BYTES:
+        raise UploadRefused(f"bundle member path is too long: {path[:80]!r}...")
+    while path and path not in collected.listed:
+        collected.listed.add(path)
+        path = path.rpartition("/")[0]
+    if len(collected.listed) > MAX_TREE_ENTRIES:
+        raise UploadRefused(
+            f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
+        )
+
+
 def _member_path(name: str) -> str | None:
     """The member's canonical relative path, None for the archive root itself."""
     raw = name.removeprefix("./").rstrip("/")
@@ -214,6 +232,7 @@ def _consume(
                 path = _member_path(member.name)
                 if path is None:
                     continue
+                _count_folders(collected, path)
                 if member.isdir():
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue
@@ -330,10 +349,6 @@ async def store_streamed_bundle(
     collected = await consumer
     try:
         entries = _rooted(collected.entries, entry_file)
-        if len(entries) > MAX_TREE_ENTRIES:
-            raise UploadRefused(
-                f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
-            )
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )

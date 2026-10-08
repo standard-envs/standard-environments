@@ -285,3 +285,18 @@ async def test_extended_headers_are_capped_together(tmp_path) -> None:
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
         )
+
+
+async def test_a_member_path_past_the_cap_is_refused_as_it_arrives(tmp_path) -> None:
+    """Review (Gitar, PR 783): parents of a very long path cost memory with the square
+    of its length, so a path past the cap is refused before any parent is built."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, then a file 2,500 folders deep."""
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, "a/" * 2500 + "f.txt", b"")
+
+    with pytest.raises(UploadRefused, match="too long"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
