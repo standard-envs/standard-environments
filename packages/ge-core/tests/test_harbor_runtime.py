@@ -93,10 +93,13 @@ def test_group_with_exited_leader_remains_active_until_descendant_stops(
     child_pid_path = tmp_path / "child.pid"
     release_leader = tmp_path / "release"
     child_code = "import time; time.sleep(60)"
+    # The pid is written beside the file and renamed in, so the polled path never
+    # exists empty (a read between create and write failed the gate on 2026-10-08).
     leader_code = (
-        "import pathlib, subprocess, sys, time; "
+        "import os, pathlib, subprocess, sys, time; "
         f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
-        f"pathlib.Path({str(child_pid_path)!r}).write_text(str(child.pid)); "
+        f"pathlib.Path({str(child_pid_path) + '.part'!r}).write_text(str(child.pid)); "
+        f"os.replace({str(child_pid_path) + '.part'!r}, {str(child_pid_path)!r}); "
         f"release=pathlib.Path({str(release_leader)!r}); "
         "\nwhile not release.exists(): time.sleep(0.01)"
     )
