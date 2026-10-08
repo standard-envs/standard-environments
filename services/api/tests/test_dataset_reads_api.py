@@ -34,6 +34,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api.routers.datasets as datasets_router
+import ge_api.services.completed_rounds as completed_rounds_service
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     CanonicalDatasetComponent,
@@ -1591,6 +1592,61 @@ async def test_a_round_that_loses_coverage_keeps_its_id(
     stored = (await session.scalars(sa.select(CompletedRound))).one()
     assert stored.incomplete_since is not None
     assert stored.revision == 1
+
+
+async def test_one_datasets_failure_keeps_the_others_rounds(
+    session, two_publications, monkeypatch
+) -> None:
+    """Each dataset commits on its own: a sweep that fails on the second dataset has
+    already stored the first one's round."""
+    first, second = sorted(two_publications.values())
+    await _complete_round(
+        session, first, seed="kept", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await session.commit()
+    original = completed_rounds_service._register_dataset
+
+    async def failing(session, dataset_id, task_count):  # noqa: ANN001, ANN202
+        """Fail the second dataset the sweep reaches."""
+        if dataset_id == second:
+            raise RuntimeError("dataset failed")
+        return await original(session, dataset_id, task_count)
+
+    monkeypatch.setattr(completed_rounds_service, "_register_dataset", failing)
+    with pytest.raises(RuntimeError):
+        await register_completed_rounds(session)
+    await session.rollback()
+
+    stored = (await session.scalars(sa.select(CompletedRound))).all()
+    assert [row.dataset_id for row in stored] == [first]
+
+
+async def test_a_round_lists_only_members_the_caller_can_see(
+    client, session, two_publications
+) -> None:
+    """Review (security, 2026-10-08): a member whose task its author made private
+    after the round was stored is left out for anyone the job is hidden from."""
+    dataset = two_publications["alpha"]
+    trials = await _complete_round(
+        session, dataset, seed="hide", finished_at=datetime(2026, 9, 20, tzinfo=UTC)
+    )
+    await register_completed_rounds(session)
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == trials[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+
+    stranger = await client.get(f"/rounds/{stored.round_id}", headers=as_user(STRANGER))
+    owner = await client.get(f"/rounds/{stored.round_id}", headers=as_user(READER))
+
+    assert stranger.status_code == 200, stranger.text
+    hidden = str(trials[0].trial_id)
+    assert hidden not in {m["trial_id"] for m in stranger.json()["members"]}
+    assert len(stranger.json()["members"]) == len(trials) - 1
+    assert hidden in {m["trial_id"] for m in owner.json()["members"]}
 
 
 async def test_a_round_reads_its_members_by_id(

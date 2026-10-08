@@ -12,9 +12,16 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.clock import database_now
-from ge_api.db.tables import CanonicalDatasetTask, CompletedRound, Trial
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CompletedRound,
+    JobSubmission,
+    Trial,
+)
 from ge_api.db.tables.run_groups import RunGroupJob
 from ge_api.services.dataset_leaderboard import eligible_round_trials
+from ge_api.services.run_visibility import job_visible_to
+from ge_core.ports.identity import Principal
 
 __all__ = ["membership_digest", "register_completed_rounds", "round_members"]
 
@@ -26,15 +33,17 @@ def membership_digest(trial_ids: Sequence[UUID]) -> str:
 
 
 async def register_completed_rounds(session: AsyncSession) -> int:
-    """Record every complete community round; returns how many rows changed."""
+    """Record every complete community round, committing each dataset on its own so
+    one dataset's failure keeps the others' updates; returns how many rows changed."""
     task_counts = await session.execute(
-        sa.select(CanonicalDatasetTask.dataset_id, sa.func.count()).group_by(
-            CanonicalDatasetTask.dataset_id
-        )
+        sa.select(CanonicalDatasetTask.dataset_id, sa.func.count())
+        .group_by(CanonicalDatasetTask.dataset_id)
+        .order_by(CanonicalDatasetTask.dataset_id)
     )
     changed = 0
     for dataset_id, task_count in task_counts.all():
         changed += await _register_dataset(session, dataset_id, int(task_count))
+        await session.commit()
     return changed
 
 
@@ -127,13 +136,18 @@ async def _apply(
 
 
 async def round_members(
-    session: AsyncSession, round_row: CompletedRound
+    session: AsyncSession, round_row: CompletedRound, principal: Principal
 ) -> list[tuple[UUID, UUID, UUID, UUID | None]]:
-    """Each member as (trial, task, job, run group), ordered by trial id."""
+    """Each member `principal` may see as (trial, task, job, run group), by trial id;
+    the run routes' own rule, so a task made private since the sweep drops out."""
     rows = await session.execute(
         sa.select(Trial.trial_id, Trial.task_id, Trial.job_id, RunGroupJob.group_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .outerjoin(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
-        .where(Trial.trial_id.in_(round_row.member_trial_ids))
+        .where(
+            Trial.trial_id.in_(round_row.member_trial_ids),
+            job_visible_to(principal),
+        )
         .order_by(Trial.trial_id)
     )
     return [(row[0], row[1], row[2], row[3]) for row in rows.all()]

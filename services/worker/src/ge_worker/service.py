@@ -5133,9 +5133,7 @@ class JobService:
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""
         async with self._sessionmaker() as session:
-            changed = await register_completed_rounds(session)
-            await session.commit()
-            return changed
+            return await register_completed_rounds(session)
 
     async def recover_image_build_progress(self) -> int:
         if IMAGE_BUILD_KIND not in self._settings.kinds:

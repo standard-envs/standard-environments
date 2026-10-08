@@ -22,15 +22,14 @@ router = APIRouter(prefix="/rounds", tags=["datasets"])
 async def read_completed_round(
     principal: CurrentUser, session: DbSession, round_id: UUID
 ) -> CompletedRoundRead:
-    """Signed-in callers only: the members name jobs and run groups, which the public
-    leaderboard does not show."""
-    del principal
+    """Signed-in callers only, and only the members whose job the caller may see: the
+    members name jobs and run groups, which the public leaderboard does not show."""
     found = await session.get(CompletedRound, round_id)
     if found is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no round {round_id}"
         )
-    members = await round_members(session, found)
+    members = await round_members(session, found, principal)
     return CompletedRoundRead(
         round_id=found.round_id,
         dataset_id=found.dataset_id,
