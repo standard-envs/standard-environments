@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -12,11 +13,19 @@ import {
   DERIVED_CORPUS_ID,
   type DatasetLeaderboardContributor,
   type DatasetLeaderboardProgress,
+  type CompletionJudge,
+  type RoundJudge,
+  type RoundRegrade,
   knownLicense,
   type DatasetSummary,
   fetchRoundCompletion,
 } from "@/data/dataset-client";
 import { submitRunGroupBody } from "@/data/run-groups-client";
+import {
+  judgeConfigurationRefusal,
+  judgeSelectionEnvironment,
+} from "@/data/run-setup";
+import { retryTrialGrading } from "@/data/trial-stream";
 import {
   useDatasetFacets,
   useDatasetLeaderboard,
@@ -338,9 +347,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
                     <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
                     <td className="px-2 py-2">
-                      {row.configuration.judge.backend}/{row.configuration.judge.model}
-                      {row.configuration.judge.modelQuantization ? ` · ${row.configuration.judge.modelQuantization}` : ""}
-                      {` · ${row.configuration.judge.effort}`}
+                      {judgesText(row.configuration.judges)}
                     </td>
                     <td className="px-2 py-2">{options}</td>
                     <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
@@ -404,13 +411,29 @@ function contributorsText(contributors: readonly DatasetLeaderboardContributor[]
 type CompletionPlan = {
   readonly missingTaskCount: number;
   readonly requests: readonly Record<string, unknown>[];
+  readonly regrades: readonly RoundRegrade[];
 };
 
 type CompleteRoundState =
   | { readonly step: "idle" | "preparing" | "launching" }
   | { readonly step: "confirm"; readonly plan: CompletionPlan; readonly changed?: boolean }
-  | { readonly step: "launched"; readonly plan: CompletionPlan; readonly groupIds: readonly string[] }
+  | {
+      readonly step: "launched";
+      readonly plan: CompletionPlan;
+      readonly groupIds: readonly string[];
+      readonly regradeFailures: readonly string[];
+    }
   | { readonly step: "refused" | "failed"; readonly message: string };
+
+/** Each judge of a round with the tasks it graded, most first. */
+function judgesText(judges: readonly RoundJudge[]): string {
+  return judges
+    .map((judge) => {
+      const quantization = judge.modelQuantization ? ` · ${judge.modelQuantization}` : "";
+      return `${judge.backend}/${judge.model}${quantization} · ${judge.effort} (${judge.trialCount})`;
+    })
+    .join(", ");
+}
 
 /** "N task(s)" for a confirm or success line. */
 function taskCount(count: number): string {
@@ -447,7 +470,8 @@ function withRunFields(
   return { ...request, run: { ...(request.run as Record<string, unknown>), ...changed } };
 }
 
-/** Fetch the server-built launch for this round, confirm it, then post it with the chosen cap. */
+/** Complete a round: its missing tasks, its model locked, and a judge that may
+ *  change, since the judge is not part of the round's identity (2026-10-08). */
 function CompleteRoundAction({
   datasetId,
   progress,
@@ -460,21 +484,28 @@ function CompleteRoundAction({
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
   const [cap, setCap] = useState("");
   const [spend, setSpend] = useState("");
+  const [choosingJudge, setChoosingJudge] = useState(false);
+  const [judge, setJudge] = useState<CompletionJudge | null>(null);
+  const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
+  const [replanning, setReplanning] = useState(false);
   const { identity } = useIdentity();
   const settingsSpendLimit = useSpendLimit(identity.userId).data?.maxSpendPerRunUsd;
   const configuration = progress.configuration;
-  const fetchPlan = async (): Promise<CompletionPlan | string> => {
+  const fetchPlan = async (
+    chosen: CompletionJudge | null,
+  ): Promise<CompletionPlan | string> => {
     const completion = await fetchRoundCompletion(
       datasetId,
       configuration.digest,
       incompleteRoundOffset,
+      chosen,
     );
     return completion.kind === "ready" ? completion : completion.reason;
   };
-  const prepare = async () => {
+  const prepare = async (chosen: CompletionJudge | null) => {
     setState({ step: "preparing" });
     try {
-      const plan = await fetchPlan();
+      const plan = await fetchPlan(chosen);
       if (typeof plan !== "string") {
         setCap(planCap(plan));
         setSpend(planSpendLimit(plan));
@@ -482,6 +513,19 @@ function CompleteRoundAction({
       setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
     } catch (error) {
       setState({ step: "failed", message: errorMessage(error) });
+    }
+  };
+  // A judge change re-plans inside the open confirm: leaving it would unmount the
+  // picker and drop the pick.
+  const replan = async (chosen: CompletionJudge | null) => {
+    setReplanning(true);
+    try {
+      const plan = await fetchPlan(chosen);
+      setState(typeof plan === "string" ? { step: "refused", message: plan } : { step: "confirm", plan });
+    } catch (error) {
+      setState({ step: "failed", message: errorMessage(error) });
+    } finally {
+      setReplanning(false);
     }
   };
   // Re-plan first: a contributor may have filled tasks while the confirm sat open.
@@ -493,12 +537,15 @@ function CompleteRoundAction({
     setState({ step: "launching" });
     const groupIds: string[] = [];
     try {
-      const plan = await fetchPlan();
+      const plan = await fetchPlan(judge);
       if (typeof plan === "string") {
         setState({ step: "refused", message: plan });
         return;
       }
-      if (JSON.stringify(plan.requests) !== JSON.stringify(confirmed.requests)) {
+      if (
+        JSON.stringify(plan.requests) !== JSON.stringify(confirmed.requests) ||
+        JSON.stringify(plan.regrades) !== JSON.stringify(confirmed.regrades)
+      ) {
         setState({ step: "confirm", plan, changed: true });
         return;
       }
@@ -512,7 +559,19 @@ function CompleteRoundAction({
         const body = Object.keys(changed).length ? withRunFields(request, changed) : request;
         groupIds.push((await submitRunGroupBody(body)).groupId);
       }
-      setState({ step: "launched", plan, groupIds });
+      // A regrade the server refuses (no retained evidence) is named, not hidden.
+      const regradeFailures: string[] = [];
+      for (const regrade of plan.regrades) {
+        try {
+          await retryTrialGrading(
+            regrade.trialId,
+            judge ? { env: { ...judge.env }, judgeCredentialId: judge.credentialId ?? undefined } : {},
+          );
+        } catch (error) {
+          regradeFailures.push(`${taskName(progress, regrade.taskId)}: ${errorMessage(error)}`);
+        }
+      }
+      setState({ step: "launched", plan, groupIds, regradeFailures });
     } catch (error) {
       const launched = groupIds.length
         ? ` (${groupIds.length} of ${confirmed.requests.length} groups launched)`
@@ -529,66 +588,143 @@ function CompleteRoundAction({
       limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
         ? "Enter a positive whole number, or leave it blank to run every task at once."
         : null;
+    const regraded = new Set(state.plan.regrades.map((regrade) => regrade.taskId));
     return (
-      <div role="group" aria-label="Confirm round completion" className="mt-2 flex flex-wrap items-center gap-2">
-        <span>
+      <section
+        role="group"
+        aria-label="Confirm round completion"
+        className="mt-2 grid gap-3 rounded-[var(--radius)] border border-border p-3"
+      >
+        <p>
           {state.changed ? "The round changed since you opened this. " : ""}
-          {`Launches the ${tasks} this round is missing with its exact configuration`}
+          {`Launches the ${tasks} this round is missing with its model locked`}
           {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
           {" on your own credential."}
-        </span>
-        <label className="flex items-center gap-1">
-          At most
-          <input
-            type="number"
-            min={1}
-            step={1}
-            value={cap}
-            placeholder="all"
-            aria-label="Tasks at a time"
-            className="input w-16"
-            onChange={(event) => setCap(event.target.value)}
-          />
-          at a time
-        </label>
-        {gateway ? (
-          <label className="flex items-center gap-1">
-            Spend at most $
+        </p>
+        <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
+          <dt className="font-mono text-[10.5px]">model · locked</dt>
+          <dd>
+            {configuration.modelProvider}/{configuration.modelName}
+            {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
+            {frozenSuffix(configuration)}
+            {` · ${configuration.harness} ${configuration.harnessVersion} · ${configuration.reasoningEffort}`}
+            {` · ${configuration.credentialSource}`}
+          </dd>
+        </dl>
+        <ul aria-label="Tasks to complete" className="grid gap-1">
+          {progress.missingTasks.map((task) => (
+            <li key={task.taskId} className="flex items-center gap-2">
+              <Chip tone={regraded.has(task.taskId) ? "accent" : "neutral"}>
+                {regraded.has(task.taskId) ? "regrade" : "re-run"}
+              </Chip>
+              <Link className="underline" href={`/tasks/${task.taskId}`}>{task.name}</Link>
+            </li>
+          ))}
+        </ul>
+        <fieldset className="grid gap-2" aria-label="Completion judge">
+          <label className="flex items-center gap-2">
             <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={spend}
-              placeholder={spendLimitPlaceholder(settingsSpendLimit)}
-              aria-label="Max spend per task"
-              className="input w-40"
-              onChange={(event) => setSpend(event.target.value)}
+              type="radio"
+              name="completion-judge"
+              checked={!choosingJudge}
+              onChange={() => {
+                setChoosingJudge(false);
+                setJudge(null);
+                setJudgeRefusal(null);
+                void replan(null);
+              }}
             />
-            per task
+            {`Keep the round's judge (${judgesText(configuration.judges)})`}
           </label>
-        ) : null}
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={capRefusal !== null || spendRefusal !== null}
-          onClick={() => void launch(state.plan, limit, fieldNumber(spend))}
-        >
-          {`Launch ${tasks}`}
-        </Button>
-        <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
+          <label className="flex items-center gap-2">
+            <input
+              type="radio"
+              name="completion-judge"
+              checked={choosingJudge}
+              onChange={() => setChoosingJudge(true)}
+            />
+            Choose another judge
+          </label>
+          {choosingJudge ? (
+            <CompletionJudgePicker
+              devUserId={identity.userId}
+              onChange={(chosen, refusal) => {
+                setJudgeRefusal(refusal);
+                if (refusal === null && chosen && JSON.stringify(chosen) !== JSON.stringify(judge)) {
+                  setJudge(chosen);
+                  void replan(chosen);
+                }
+              }}
+            />
+          ) : null}
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-2">
+          {state.plan.requests.length ? (
+            <label className="flex items-center gap-1">
+              At most
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={cap}
+                placeholder="all"
+                aria-label="Tasks at a time"
+                className="input w-16"
+                onChange={(event) => setCap(event.target.value)}
+              />
+              at a time
+            </label>
+          ) : null}
+          {gateway ? (
+            <label className="flex items-center gap-1">
+              Spend at most $
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={spend}
+                placeholder={spendLimitPlaceholder(settingsSpendLimit)}
+                aria-label="Max spend per task"
+                className="input w-40"
+                onChange={(event) => setSpend(event.target.value)}
+              />
+              per task
+            </label>
+          ) : null}
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={
+              replanning ||
+              capRefusal !== null ||
+              spendRefusal !== null ||
+              (choosingJudge && (judge === null || judgeRefusal !== null))
+            }
+            onClick={() => void launch(state.plan, limit, fieldNumber(spend))}
+          >
+            {`Launch ${tasks}`}
+          </Button>
+          <Button size="sm" onClick={() => setState({ step: "idle" })}>Cancel</Button>
+        </div>
+        {choosingJudge && judgeRefusal ? <p role="alert" className="text-err">{judgeRefusal}</p> : null}
         {capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
         {spendRefusal ? <p role="alert" className="text-err">{spendRefusal}</p> : null}
-      </div>
+      </section>
     );
   }
   if (state.step === "launched") {
     return (
-      <div role="status" className="mt-2 flex flex-wrap items-center gap-3 text-ok">
-        <span>{`Launched ${taskCount(state.plan.missingTaskCount)} for this round.`}</span>
-        {state.groupIds.map((groupId) => (
-          <Link key={groupId} className="underline" href={`/benchmarks/${datasetId}?view=runs&group=${groupId}`}>
-            Open run group
-          </Link>
+      <div role="status" className="mt-2 grid gap-1">
+        <div className="flex flex-wrap items-center gap-3 text-ok">
+          <span>{`Launched ${taskCount(state.plan.missingTaskCount)} for this round.`}</span>
+          {state.groupIds.map((groupId) => (
+            <Link key={groupId} className="underline" href={`/benchmarks/${datasetId}?view=runs&group=${groupId}`}>
+              Open run group
+            </Link>
+          ))}
+        </div>
+        {state.regradeFailures.map((failure) => (
+          <p key={failure} role="alert" className="text-err">{`Regrade refused for ${failure}`}</p>
         ))}
       </div>
     );
@@ -596,7 +732,7 @@ function CompleteRoundAction({
   const busy = state.step === "preparing" || state.step === "launching";
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Button variant="primary" disabled={busy} onClick={() => void prepare()}>
+      <Button variant="primary" disabled={busy} onClick={() => void prepare(judge)}>
         {state.step === "preparing"
           ? "Preparing…"
           : state.step === "launching"
@@ -606,6 +742,71 @@ function CompleteRoundAction({
       {state.step === "refused" || state.step === "failed" ? (
         <p role="alert" className="text-err">{state.message}</p>
       ) : null}
+    </div>
+  );
+}
+
+/** A missing task's name from the progress page, or its id when off this page. */
+function taskName(progress: DatasetLeaderboardProgress, taskId: string): string {
+  return progress.missingTasks.find((task) => task.taskId === taskId)?.name ?? taskId;
+}
+
+/** The launcher's judge picker; mounted only while choosing, so the panel does
+ *  not fetch the vault and judge catalog by default. */
+function CompletionJudgePicker({
+  devUserId,
+  onChange,
+}: {
+  devUserId: string;
+  onChange: (judge: CompletionJudge | null, refusal: string | null) => void;
+}) {
+  const judge = useJudgeSetup(devUserId);
+  const env = judgeSelectionEnvironment(
+    judge.judgeSources,
+    judge.judgeBackend,
+    judge.judgeModel,
+    judge.judgeEffort,
+  );
+  const refusal =
+    judge.judgeCatalogRefusal ??
+    (judge.judgeBackend
+      ? judgeConfigurationRefusal(
+          judge.judgeSources,
+          judge.judgeBackend,
+          judge.judgeModel,
+          judge.judgeEffort,
+          judge.judgeCredentialId,
+        )
+      : "Pick a judge.");
+  const chosen = env
+    ? { env, credentialId: judge.judgeCredentialId || null }
+    : null;
+  const chosenKey = JSON.stringify(chosen);
+  useEffect(() => {
+    onChange(chosen, refusal);
+    // The pick is reported by value; `onChange` is a fresh closure every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenKey, refusal]);
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <JudgeControls
+        judgeCredentialId={judge.judgeCredentialId}
+        onPickJudgeCredential={judge.setJudgeCredentialId}
+        judgeBackend={judge.judgeBackend}
+        onPickJudgeBackend={judge.pickJudgeBackend}
+        judgeModel={judge.judgeModel}
+        onPickJudgeModel={judge.pickJudgeModel}
+        judgeEffort={judge.judgeEffort}
+        onPickJudgeEffort={judge.setJudgeEffort}
+        judgeChoices={judge.judgeChoices}
+        judgeSources={judge.judgeSources}
+        judgeCatalogLoading={judge.judgeCatalogLoading}
+        judgeCatalogError={judge.judgeCatalogError}
+        onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
+        judgeCredentialsLoading={judge.judgeCredentialsLoading}
+        judgeCredentialsError={judge.judgeCredentialsError}
+        onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
+      />
     </div>
   );
 }
@@ -664,18 +865,16 @@ function IncompleteRoundProgress({
       {configuration.credentialSource ? (
         <p className="mt-1 text-faint">
           {`Credential route: ${configuration.credentialSource}`}
-          {configuration.judge.credentialSource
-            ? ` · Judge route: ${configuration.judge.credentialSource}`
+          {configuration.judges[0]?.credentialSource
+            ? ` · Judge route: ${configuration.judges[0].credentialSource}`
             : ""}
-          {configuration.judge.credentialProvider
-            ? ` (${configuration.judge.credentialProvider})`
+          {configuration.judges[0]?.credentialProvider
+            ? ` (${configuration.judges[0].credentialProvider})`
             : ""}
         </p>
       ) : null}
       <p className="mt-1 text-faint">
-        {`Judge: ${configuration.judge.backend}/${configuration.judge.model}`}
-        {configuration.judge.modelQuantization ? ` · ${configuration.judge.modelQuantization}` : ""}
-        {` · ${configuration.judge.effort} · Options: ${options}`}
+        {`Judge: ${judgesText(configuration.judges)} · Options: ${options}`}
       </p>
       <details className="mt-2" open={missingCount <= 10}>
         <summary className="cursor-pointer text-accent">

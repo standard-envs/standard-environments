@@ -531,10 +531,36 @@ describe("fetchRoundCompletion", () => {
       kind: "ready",
       missingTaskCount: 4,
       requests: [request],
+      regrades: [],
     });
     expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining("/datasets/ds-1/leaderboard/completion?config_digest=sha256%3Aabc&incomplete_offset=2"),
       expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("asks for a chosen judge and maps the tasks to regrade", async () => {
+    // 2026-10-08: the judge is not a round's identity, so completion may change it.
+    const trial = "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+    const task = "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f";
+    const fetch = vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 1 },
+      requests: [],
+      regrades: [{ task_id: task, trial_id: trial }],
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchRoundCompletion("ds-1", "sha256:abc", 0, {
+      env: { REWARDKIT_JUDGE: "claude-code", REWARDKIT_MODEL: "claude-x-1m" },
+      credentialId: "cred-1",
+    })).resolves.toEqual({
+      kind: "ready",
+      missingTaskCount: 1,
+      requests: [],
+      regrades: [{ taskId: task, trialId: trial }],
+    });
+    expect(fetch.mock.calls[0]?.[0]).toContain(
+      "&judge=REWARDKIT_JUDGE%3Dclaude-code&judge=REWARDKIT_MODEL%3Dclaude-x-1m&judge_credential_id=cred-1",
     );
   });
 
@@ -563,12 +589,13 @@ describe("fetchDatasetLeaderboard", () => {
           harness_version: "1.2.3",
           reasoning_effort: "xhigh",
           agent_options: { reasoning_effort: "xhigh" },
-          judge: {
+          judges: [{
             backend: "codex",
             model: "gpt-5.2",
             effort: "high",
             model_quantization: "int8",
-          },
+            trial_count: 1,
+          }],
         },
         round_number: 2,
         score: 0.75,
@@ -600,14 +627,15 @@ describe("fetchDatasetLeaderboard", () => {
           reasoning_effort: "xhigh",
           agent_options: {},
           credential_source: "byo_oauth",
-          judge: {
+          judges: [{
             backend: "claude-code",
             model: "claude-haiku-4-5-20251001",
             effort: "provider_default",
             model_quantization: null,
             credential_source: "byo_api_key",
             credential_provider: "anthropic",
-          },
+            trial_count: 2,
+          }],
         },
         contributors: [
           { name: "Ada", task_count: 200 },
@@ -657,10 +685,11 @@ describe("fetchDatasetLeaderboard", () => {
           harnessVersion: "2.1.266",
           reasoningEffort: "xhigh",
           credentialSource: "byo_oauth",
-          judge: {
+          judges: [{
             credentialSource: "byo_api_key",
             credentialProvider: "anthropic",
-          },
+            trialCount: 2,
+          }],
         },
       },
       items: [{
@@ -675,7 +704,7 @@ describe("fetchDatasetLeaderboard", () => {
           harnessVersion: "1.2.3",
           reasoningEffort: "xhigh",
           modelQuantization: "fp8",
-          judge: { modelQuantization: "int8" },
+          judges: [{ modelQuantization: "int8", trialCount: 1 }],
         },
       }],
     });
@@ -696,12 +725,13 @@ describe("fetchDatasetLeaderboard", () => {
         harness_version: "1.2.3",
         reasoning_effort: "high",
         agent_options: {},
-        judge: {
+        judges: [{
           backend: "codex",
           model: "gpt-5.2",
           effort: "high",
           model_quantization: null,
-        },
+          trial_count: 1,
+        }],
       },
       round_number: roundNumber,
       score: 0.5,
@@ -755,12 +785,13 @@ describe("fetchDatasetLeaderboard", () => {
         harness_version: "1.2.3",
         reasoning_effort: "high",
         agent_options: {},
-        judge: {
+        judges: [{
           backend: "codex",
           model: "gpt-5.2",
           effort: "high",
           model_quantization: null,
-        },
+          trial_count: 1,
+        }],
       },
       round_number: roundNumber,
       score: 0.5,
@@ -846,12 +877,13 @@ describe("fetchDatasetLeaderboard", () => {
         harness_version: "1.2.3",
         reasoning_effort: "high",
         agent_options: {},
-        judge: {
+        judges: [{
           backend: "codex",
           model: "gpt-5.2",
           effort: "high",
           model_quantization: null,
-        },
+          trial_count: 1,
+        }],
       },
       round_number: roundNumber,
       score: 0.5,

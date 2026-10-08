@@ -186,7 +186,7 @@ export interface DatasetLeaderboardContributor {
 }
 
 export interface DatasetLeaderboardRow {
-  readonly configuration: EvaluationConfiguration;
+  readonly configuration: LeaderboardConfiguration;
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
   readonly score: number;
@@ -220,13 +220,24 @@ export interface DatasetLeaderboardProgress {
   readonly missingTasks: readonly DatasetLeaderboardMissingTask[];
 }
 
+/** One judge of a round and how many of its tasks it graded. */
+export type RoundJudge = EvaluationConfiguration["judge"] & {
+  readonly trialCount: number;
+};
+
+/** A round's model identity; its judges are listed, not part of the identity. */
+export type LeaderboardConfiguration = Omit<EvaluationConfiguration, "judge"> & {
+  /** Every judge that graded the round's tasks, most tasks first. */
+  readonly judges: readonly RoundJudge[];
+};
+
 export interface DatasetLeaderboardProgressConfiguration
-  extends EvaluationConfiguration {
+  extends Omit<LeaderboardConfiguration, "judges"> {
   readonly credentialSource: z.infer<typeof credentialSourceWireSchema>;
-  readonly judge: EvaluationConfiguration["judge"] & {
+  readonly judges: readonly (RoundJudge & {
     readonly credentialSource: z.infer<typeof credentialSourceWireSchema> | null;
     readonly credentialProvider: string | null;
-  };
+  })[];
 }
 
 export interface DatasetLeaderboardPage {
@@ -294,13 +305,21 @@ const datasetDetailWireSchema = datasetWireSchema.extend({
   created_at: z.string().datetime({ offset: true }),
 });
 
+const roundJudgeWireSchema = evaluationConfigurationWireSchema.shape.judge.extend({
+  trial_count: z.number().int().positive(),
+});
+
+const leaderboardConfigurationWireSchema = evaluationConfigurationWireSchema
+  .omit({ judge: true })
+  .extend({ judges: z.array(roundJudgeWireSchema).min(1) });
+
 const datasetLeaderboardProgressConfigurationWireSchema =
-  evaluationConfigurationWireSchema.extend({
+  leaderboardConfigurationWireSchema.extend({
     credential_source: credentialSourceWireSchema,
-    judge: evaluationConfigurationWireSchema.shape.judge.extend({
+    judges: z.array(roundJudgeWireSchema.extend({
       credential_source: credentialSourceWireSchema.nullable().default(null),
       credential_provider: z.string().nullable().default(null),
-    }),
+    })).min(1),
   });
 
 const datasetLeaderboardContributorsWireSchema = z.array(z.object({
@@ -310,7 +329,7 @@ const datasetLeaderboardContributorsWireSchema = z.array(z.object({
 
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
-    configuration: evaluationConfigurationWireSchema,
+    configuration: leaderboardConfigurationWireSchema,
     contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
     score: z.number(),
@@ -354,18 +373,39 @@ function contributorsFromWire(
   return wire.map((share) => ({ name: share.name, taskCount: share.task_count }));
 }
 
+/** A round judge's public fields and the number of tasks it graded. */
+function roundJudgeFromWire(wire: z.infer<typeof roundJudgeWireSchema>): RoundJudge {
+  return {
+    backend: wire.backend,
+    model: wire.model,
+    effort: wire.effort,
+    modelQuantization: wire.model_quantization,
+    trialCount: wire.trial_count,
+  };
+}
+
+/** A round's model identity and its judges, from the wire. */
+function leaderboardConfigurationFromWire(
+  wire: z.infer<typeof leaderboardConfigurationWireSchema>,
+): LeaderboardConfiguration {
+  const { judge: _first, ...model } = evaluationConfigurationFromWire({
+    ...wire,
+    judge: wire.judges[0],
+  });
+  return { ...model, judges: wire.judges.map(roundJudgeFromWire) };
+}
+
 function leaderboardProgressConfigurationFromWire(
   wire: z.infer<typeof datasetLeaderboardProgressConfigurationWireSchema>,
 ): DatasetLeaderboardProgressConfiguration {
-  const configuration = evaluationConfigurationFromWire(wire);
   return {
-    ...configuration,
+    ...leaderboardConfigurationFromWire(wire),
     credentialSource: wire.credential_source,
-    judge: {
-      ...configuration.judge,
-      credentialSource: wire.judge.credential_source,
-      credentialProvider: wire.judge.credential_provider,
-    },
+    judges: wire.judges.map((judge) => ({
+      ...roundJudgeFromWire(judge),
+      credentialSource: judge.credential_source,
+      credentialProvider: judge.credential_provider,
+    })),
   };
 }
 
@@ -674,7 +714,7 @@ export async function fetchDatasetLeaderboard(
       })),
     } : null,
     items: page.items.map((row) => ({
-      configuration: evaluationConfigurationFromWire(row.configuration),
+      configuration: leaderboardConfigurationFromWire(row.configuration),
       contributors: contributorsFromWire(row.contributors),
       roundNumber: row.round_number,
       score: row.score,
@@ -699,24 +739,49 @@ export type RoundCompletion =
       readonly missingTaskCount: number;
       /** `POST /run-groups` bodies, posted unchanged so the launch stays exact. */
       readonly requests: readonly Record<string, unknown>[];
+      /** Missing tasks whose agent finished: regrade these trials instead. */
+      readonly regrades: readonly RoundRegrade[];
     }
   | { readonly kind: "refused"; readonly reason: string };
 
+/** A missing task whose agent finished in the round's configuration. */
+export interface RoundRegrade {
+  readonly taskId: string;
+  readonly trialId: string;
+}
+
+/** A judge chosen to finish a round: its reviewed selectors and credential. */
+export interface CompletionJudge {
+  readonly env: Readonly<Record<string, string>>;
+  readonly credentialId: string | null;
+}
+
 const roundCompletionWireSchema = z.object({
   progress: z.object({ missing_task_total: z.number().int().positive() }),
-  requests: z.array(z.record(z.string(), z.unknown())).min(1),
+  requests: z.array(z.record(z.string(), z.unknown())),
+  regrades: z
+    .array(z.object({ task_id: z.string().uuid(), trial_id: z.string().uuid() }))
+    .default([]),
 });
 
-/** The run-group requests that complete the round at this panel position. */
+/** The work that completes the round at this panel position, under the round's
+ *  own judge or `judge` when one was chosen. */
 export async function fetchRoundCompletion(
   datasetId: string,
   configDigest: string,
   incompleteOffset: number,
+  judge: CompletionJudge | null = null,
 ): Promise<RoundCompletion> {
   const params = new URLSearchParams({
     config_digest: configDigest,
     incomplete_offset: String(incompleteOffset),
   });
+  if (judge) {
+    for (const [name, value] of Object.entries(judge.env)) {
+      params.append("judge", `${name}=${value}`);
+    }
+    if (judge.credentialId) params.set("judge_credential_id", judge.credentialId);
+  }
   const response = await fetch(
     `${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/leaderboard/completion?${params}`,
     { method: "GET" },
@@ -736,6 +801,10 @@ export async function fetchRoundCompletion(
     kind: "ready",
     missingTaskCount: wire.progress.missing_task_total,
     requests: wire.requests,
+    regrades: wire.regrades.map((item) => ({
+      taskId: item.task_id,
+      trialId: item.trial_id,
+    })),
   };
 }
 
