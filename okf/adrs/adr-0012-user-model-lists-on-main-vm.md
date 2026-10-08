@@ -9,7 +9,7 @@ tags:
   - credentials
   - harness-versions
   - main-vm
-timestamp: "2026-10-03T03:59:25Z"
+timestamp: "2026-10-08T00:44:04Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/cli_listing.py"
@@ -22,10 +22,10 @@ sources:
   - "scripts/build_hosted_image.py"
   - "images/control-plane/Dockerfile"
 verified:
-  by: "claude/node-24"
-  at: "2026-10-05T23:59:40Z"
-  method: "Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: Read decision 4 against images/control-plane/Dockerfile: the useradd layer sits before the CLI layer and changes neither the baked releases nor the per-call homes. Earlier: agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
-  details: "Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: Control-plane uid (2026-10-03): the image now creates uid 65532 (ge, /home/ge); decision 4's baked-CLI layer is unchanged and each listing still runs in its own fresh home."
+  by: "claude/fix/relist-aged-model-lists"
+  at: "2026-10-08T00:44:04Z"
+  method: "Aged list relisting (2026-10-07): read decision 3 against model_catalogs.user_listed_catalog (RELIST_AFTER, database_now, _request_listing_now) and user_cli_models.request_listing; test_an_aged_list_is_read_and_relisted_once and test_a_new_release_relists_an_aged_older_list red then green. The rest of the note was not re-read. Earlier: Read the note's build_hosted_image passages; they cover the control-plane image, harbor wheels or backups, not _stage_web. Earlier: Read decision 4 against images/control-plane/Dockerfile: the useradd layer sits before the CLI layer and changes neither the baked releases nor the per-call homes. Earlier: agy base plus --effort (2026-10-02): decision 6 names effort_suffix_pattern as the row field that folds tiered listings; read against cli_listing.parse_tab_separated, model_providers (effort_suffix_pattern, legacy_model_names, the agy row), model_shapes.agy_model_efforts, launch_options.launch_options_for, jobs._refuse_a_tiered_model_without_effort and the membership check, job_env_sql's agy block and migration 2c7d9e1f3a5b, web launch-options.ts, launch-option-controls.tsx and run-setup.ts; probe agy-1.2.14-base-plus-effort.md."
+  details: "Aged list relisting (2026-10-07): decision 3 now says a read of a good list older than six hours (RELIST_AFTER) returns it and enqueues a fresh listing, and claude-code no longer lists once per sign-in. Earlier: Node 24 (2026-10-05): build_hosted_image._stage_web now also archives .nvmrc and the web image's Node installer and checksum row; this note says nothing about the web image's staging or base, so its body is unchanged. Earlier: Control-plane uid (2026-10-03): the image now creates uid 65532 (ge, /home/ge); decision 4's baked-CLI layer is unchanged and each listing still runs in its own fresh home."
   status: pass
 stale_after: "2027-04-01"
 related:
@@ -71,7 +71,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    or Anthropic's models API is called for a list. The API builds no catalog source
    for the three rows, and no laptop or `mise` task installs a vendor CLI.
 3. **A reader asks; the sweep answers.** A read with no entry enqueues a request in
-   its own transaction and returns `listing`. The sweep leases requests (`FOR UPDATE
+   its own transaction and returns `listing`. A read of a good list older than six
+   hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a
+   provider ships appears without Settings' refresh (2026-10-07: a Claude list from
+   Oct 3 never showed Haiku 5.5). The sweep leases requests (`FOR UPDATE
    SKIP LOCKED`, 10 minutes, at most two attempts, then `listing_timed_out`).
 4. **The baked CLI, newest release; a past pick reads the newest list.** The
    control-plane image bakes each CLI listing row's newest release
@@ -82,8 +85,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    the next image build (nothing triggers one). The sweep runs that
    CLI and stores the list under the version it reports. A card on a past release
    with no list of its own reads the sign-in's newest list, named by its release;
-   Harbor installs the picked release in the trial container. claude-code lists once
-   per sign-in through Anthropic's models API. A version outside the catalog is
+   Harbor installs the picked release in the trial container. claude-code lists per
+   sign-in through Anthropic's models API. A version outside the catalog is
    refused, never listed.
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the

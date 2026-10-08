@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import HarnessReleaseRow
 from ge_api.services.credentials import register_credential
 from ge_api.services.model_catalogs import (
+    RELIST_AFTER,
     ListingVersionRefused,
     user_listed_catalog,
 )
@@ -271,6 +272,62 @@ async def test_a_listed_entry_is_read_with_no_listing_requested(
     assert catalog.models[0].efforts == ("low", "high")
     assert catalog.observed_at is not None
     assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def _age_entries(session: AsyncSession, user_id: str, harness: str) -> None:
+    """Move every stored entry of `harness` back past the relisting age."""
+    row = await read_listing(session, user_id=user_id, harness=harness)
+    assert row is not None
+    aged = (datetime.now(UTC) - RELIST_AFTER - timedelta(minutes=1)).isoformat()
+    row.versions = {
+        version: {
+            cred: {**entry, "listed_at": aged} for cred, entry in sign_ins.items()
+        }
+        for version, sign_ins in row.versions.items()
+    }
+    await session.flush()
+
+
+async def test_an_aged_list_is_read_and_relisted_once(
+    session, secret_store, users
+) -> None:
+    """2026-10-07: a Claude list from Oct 3 never refreshed, so Haiku 5.5 never showed;
+    an aged list is still read, and the main VM is asked for a fresh one."""
+    credential = await _codex_key(session, secret_store, users)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+
+    first = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    second = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    for catalog in (first, second):
+        assert catalog.freshness is CatalogFreshness.FRESH
+        assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
+    requested = await _requests(session, users["contributor"], "codex")
+    assert [(r["credential_id"], r["version"]) for r in requested] == [
+        (str(credential.credential_id), "0.159.3")
+    ]
+
+
+async def test_a_new_release_relists_an_aged_older_list(
+    session, secret_store, users
+) -> None:
+    """A pick of a release with no list reads the newest one, and asks for its own."""
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=15)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+
+    assert catalog.listed_release == "0.159.3"
+    requested = await _requests(session, users["contributor"], "codex")
+    assert [r["version"] for r in requested] == ["0.161.0"]
 
 
 async def test_no_version_reads_the_newest_live_release(
