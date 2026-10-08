@@ -1,7 +1,10 @@
 # General Environments coming-soon site
 
 This is the standalone public page for `general-environments.ai`. It has no
-application runtime or account signup. Developer sign-in links to
+application runtime or account signup. The teaser presents community benchmarks and
+bespoke services for individuals, teams and businesses, joined by an evaluation,
+analysis and reviewed-improvement loop. Section navigation stays on this page.
+Developer sign-in links to
 `https://dev.general-environments.ai/auth/sign-in`.
 
 From the repository root, run `python3 -m http.server 3203 --directory landing/public`
