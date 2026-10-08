@@ -89,6 +89,27 @@ def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     assert not _push.config_path().exists()
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<html>site root</html>"),
+        httpx.Response(200, json=["dev-contributor"]),
+        httpx.Response(200, json={"display_name": "x"}),
+        httpx.Response(200, json={"user_id": ""}),
+    ],
+)
+def test_auth_refuses_a_malformed_identity_and_saves_nothing(
+    tmp_path, monkeypatch, response
+):
+    """Only an object with a non-empty string user id counts as a sign-in."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    mock_platform(monkeypatch, lambda request: response, user=None)
+    result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
+    assert result.exit_code == 1
+    assert "not a GE identity" in result.output
+    assert not _push.config_path().exists()
+
+
 def test_task_dirs_finds_every_task_once(tmp_path):
     """A parent folder yields its tasks; a task's own subfolders are not tasks."""
     a = make_task(tmp_path / "set" / "a")

@@ -204,7 +204,15 @@ def whoami(login: Login, client: httpx.Client) -> str:
     response = client.get(f"{login.url}/identity/current", headers=login.headers)
     if response.status_code != 200:
         raise PushRefused(f"the platform refused the key ({response.status_code})")
-    return str(response.json().get("user_id"))
+    try:
+        user = response.json().get("user_id")
+    except (ValueError, AttributeError):
+        user = None
+    if not isinstance(user, str) or not user:
+        raise PushRefused(
+            f"{login.url}/identity/current answered, but not a GE identity"
+        )
+    return user
 
 
 def task_dirs(paths: list[Path]) -> list[Path]:
