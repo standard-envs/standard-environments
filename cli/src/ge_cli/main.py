@@ -589,6 +589,11 @@ def push(
         raise typer.Exit(code=2) from exc
     refused = 0
     with _push.client() as http:
+        try:
+            user = _push.whoami(login, http)
+        except (_push.PushRefused, httpx.HTTPError) as exc:
+            typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2) from exc
         for task_dir in tasks:
             try:
                 _push_one(
@@ -600,6 +605,7 @@ def push(
                     judge_model,
                     judge_env_file,
                     allow,
+                    user,
                 )
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
@@ -618,6 +624,7 @@ def _push_one(
     judge_model: str | None,
     judge_env_file: Path | None,
     allow: list[str],
+    user: str,
 ) -> None:
     """Check, upload and optionally trust one task, printing its link and state."""
     typer.echo(f"{task_dir}")
@@ -664,6 +671,11 @@ def _push_one(
             )
     body = _push.upload(login, http, task_dir, bundle)
     task = body["task"]
+    if task.get("contributor_id") != user:
+        raise _push.PushRefused(
+            "these exact bytes are another user's task; nothing was added to your "
+            "My tasks (change any file to upload your own version)"
+        )
     typer.echo(
         f"  {task['org']}/{task['name']} v{task['version']}: "
         f"{'uploaded' if body['created'] else 'already uploaded'}, "

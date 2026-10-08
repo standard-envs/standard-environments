@@ -7,12 +7,14 @@ token; it is stored once, mode 0600, and never printed back.
 from __future__ import annotations
 
 import fnmatch
+import gzip
 import io
 import json
 import os
 import re
 import stat
 import tarfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -63,6 +65,18 @@ def _leaks(name: str, data: bytes) -> bool:
 
 
 _SCAN_BYTES = 4 * 1024 * 1024
+#: Carried between chunks so a token split across a boundary is still seen whole.
+_OVERLAP = 64 * 1024
+
+
+def _stream_leaks(name: str, handle: Any) -> bool:
+    """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
+    tail = b""
+    while chunk := handle.read(_SCAN_BYTES):
+        if _leaks(name, tail + chunk):
+            return True
+        tail = (tail + chunk)[-_OVERLAP:]
+    return False
 
 
 class PushRefused(ValueError):
@@ -153,9 +167,9 @@ def _archive_reasons(path: Path, rel: str) -> list[str]:
                     reasons.append(f"{where}: credential file name")
                     continue
                 handle = archive.extractfile(member)
-                if handle and _leaks(member.name, handle.read(_SCAN_BYTES)):
+                if handle and _stream_leaks(member.name, handle):
                     reasons.append(f"{where}: looks like a credential")
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
         # An archive we cannot read through is refused, keeping what it already showed.
         reasons.append(f"{rel}: unreadable archive ({exc})")
     return reasons
@@ -190,11 +204,21 @@ def unsafe_reasons(task_dir: Path) -> list[str]:
                 reasons.append(f"{rel}: credential file name")
             elif path.is_file():
                 with path.open("rb") as handle:
-                    if _leaks(rel, handle.read(_SCAN_BYTES)):
+                    if _stream_leaks(rel, handle):
                         reasons.append(f"{rel}: looks like a credential")
                 if name.endswith((".tar", ".tar.gz", ".tgz")):
                     reasons += _archive_reasons(path, rel)
     return reasons
+
+
+class _CappedSink(io.BytesIO):
+    """A buffer that refuses the write that would take it past the upload limit."""
+
+    def write(self, data: Any) -> int:
+        """Append *data*, or raise `PushRefused` before exceeding the limit."""
+        if self.tell() + len(data) > MAX_BUNDLE_BYTES:
+            raise PushRefused("the packed task is over the upload limit")
+        return super().write(data)
 
 
 def pack(task_dir: Path) -> bytes:
@@ -202,8 +226,12 @@ def pack(task_dir: Path) -> bytes:
     from harbor.publisher.packager import Packager
 
     root = task_dir.resolve()
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=6) as archive:
+    sink = _CappedSink()
+    # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
+    with (
+        gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as archive,
+    ):
         for path in Packager.collect_files(root):
             info = archive.gettarinfo(path, path.relative_to(root).as_posix())
             info.uid = info.gid = 0
@@ -211,12 +239,7 @@ def pack(task_dir: Path) -> bytes:
             info.mtime = 0
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
-    data = buffer.getvalue()
-    if len(data) > MAX_BUNDLE_BYTES:
-        raise PushRefused(
-            f"{task_dir.name}: {len(data)} bytes is over the upload limit"
-        )
-    return data
+    return sink.getvalue()
 
 
 def upload(

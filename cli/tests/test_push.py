@@ -44,11 +44,14 @@ def login(tmp_path, monkeypatch) -> _push.Login:
     return login
 
 
-def mock_platform(monkeypatch, handler) -> list[httpx.Request]:
-    """Route `_push.client()` to *handler*; returns the requests it saw."""
+def mock_platform(monkeypatch, handler, user="dev-contributor") -> list[httpx.Request]:
+    """Route `_push.client()` to *handler*, answering whoami as *user* unless None;
+    returns the requests *handler* saw."""
     seen: list[httpx.Request] = []
 
     def record(request: httpx.Request) -> httpx.Response:
+        if user is not None and request.url.path.endswith("/identity/current"):
+            return httpx.Response(200, json={"user_id": user})
         seen.append(request)
         return handler(request)
 
@@ -64,6 +67,7 @@ def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
     seen = mock_platform(
         monkeypatch,
         lambda request: httpx.Response(200, json={"user_id": "dev-contributor"}),
+        user=None,
     )
     result = runner.invoke(app, ["auth", "--url", URL + "/", "--key-stdin"], input=KEY)
     assert result.exit_code == 0, result.output
@@ -78,7 +82,7 @@ def test_auth_stores_the_key_owner_only(tmp_path, monkeypatch):
 def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
     """A key the platform refuses leaves no login behind."""
     monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
-    mock_platform(monkeypatch, lambda request: httpx.Response(401))
+    mock_platform(monkeypatch, lambda request: httpx.Response(401), user=None)
     result = runner.invoke(app, ["auth", "--url", URL, "--key-stdin"], input=KEY)
     assert result.exit_code == 1
     assert not _push.config_path().exists()
@@ -188,6 +192,7 @@ def test_push_uploads_each_task_and_prints_its_page(tmp_path, monkeypatch, login
             "version": 1,
             "state": "draft",
             "visibility": "private",
+            "contributor_id": "dev-contributor",
         }
         return httpx.Response(201, json={"task": task, "created": True})
 
@@ -207,7 +212,11 @@ def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(
     bad = make_task(tmp_path / "set" / "b", "acme/b")
     (bad / "auth.json").write_text("{}")
     task = {"task_id": "id-a", "org": "acme", "name": "a", "version": 1}
-    task |= {"state": "draft", "visibility": "private"}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
     seen = mock_platform(
         monkeypatch,
         lambda request: httpx.Response(201, json={"task": task, "created": True}),
@@ -260,7 +269,11 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login):
         ),
     )
     task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
-    task |= {"state": "draft", "visibility": "private"}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/trust"):
@@ -288,7 +301,11 @@ def test_an_unreadable_file_refuses_its_task_and_the_push_goes_on(
     locked.write_text("x")
     locked.chmod(0)
     task = {"task_id": "id-b", "org": "acme", "name": "b", "version": 1}
-    task |= {"state": "draft", "visibility": "private"}
+    task |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
     seen = mock_platform(
         monkeypatch,
         lambda request: httpx.Response(201, json={"task": task, "created": True}),
@@ -353,7 +370,9 @@ def test_auth_refuses_a_plaintext_or_odd_url_before_sending_the_key(
 ):
     """The key only ever goes over HTTPS, or plain HTTP to this machine."""
     monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
-    seen = mock_platform(monkeypatch, lambda request: httpx.Response(200, json={}))
+    seen = mock_platform(
+        monkeypatch, lambda request: httpx.Response(200, json={}), user=None
+    )
     result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
     assert result.exit_code == 1
     assert seen == []
@@ -368,7 +387,9 @@ def test_auth_allows_plain_http_to_loopback(tmp_path, monkeypatch, url):
     """Local development keeps working over HTTP on loopback."""
     monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
     mock_platform(
-        monkeypatch, lambda request: httpx.Response(200, json={"user_id": "dev"})
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"user_id": "dev"}),
+        user=None,
     )
     result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
     assert result.exit_code == 0, result.output
@@ -463,7 +484,11 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
         "ghp_" + "a1B2c3D4e5F6g7H8" * 2 + "\n"
     )
     task_body = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
-    task_body |= {"state": "draft", "visibility": "private"}
+    task_body |= {
+        "state": "draft",
+        "visibility": "private",
+        "contributor_id": "dev-contributor",
+    }
     seen = mock_platform(
         monkeypatch,
         lambda request: httpx.Response(201, json={"task": task_body, "created": True}),
@@ -487,3 +512,82 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
     assert both.exit_code == 0, both.output
     assert "allowed: environment/fixture.py: looks like a credential" in both.output
     assert len(seen) == 1
+
+
+def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
+    """Bytes another user already uploaded never count as landing in your My tasks."""
+    make_task(tmp_path / "t")
+    theirs = {"task_id": "id-x", "org": "acme", "name": "widget", "version": 1}
+    theirs |= {"state": "draft", "visibility": "private", "contributor_id": "someone"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"task": theirs, "created": False})
+
+    mock_platform(monkeypatch, handler)
+    result = runner.invoke(app, ["push", str(tmp_path / "t")])
+    assert result.exit_code == 1
+    assert "another user" in result.output
+
+
+def test_pack_stops_at_the_upload_limit(tmp_path, monkeypatch):
+    """Past the limit, packing refuses as it writes and never buffers beyond it."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "blob.bin").write_bytes(os.urandom(2 * 1024 * 1024))
+    monkeypatch.setattr(_push, "MAX_BUNDLE_BYTES", 256 * 1024)
+    sizes: list[int] = []
+    original = _push._CappedSink.write
+
+    def record(self, data):
+        """Note the buffer size at every write, then write as normal."""
+        sizes.append(self.tell())
+        return original(self, data)
+
+    monkeypatch.setattr(_push._CappedSink, "write", record)
+    with pytest.raises(_push.PushRefused, match="over the upload limit"):
+        _push.pack(task)
+    assert max(sizes) <= 256 * 1024
+
+
+def test_pack_is_identical_across_clock_seconds(tmp_path, monkeypatch):
+    """No packing time in the gzip header: the same tree packs to the same bytes."""
+    import gzip
+
+    task = make_task(tmp_path / "t")
+    monkeypatch.setattr(gzip.time, "time", lambda: 1_000_000.0)
+    first = _push.pack(task)
+    monkeypatch.setattr(gzip.time, "time", lambda: 2_000_000.0)
+    assert _push.pack(task) == first
+
+
+def test_a_truncated_gzip_is_refused_not_raised(tmp_path):
+    """A .tar.gz cut before its end marker is an unreadable archive, not a crash."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = os.urandom(64 * 1024)
+        info = tarfile.TarInfo("repo/data.bin")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    data = buffer.getvalue()
+    (task / "environment" / "repo.tar.gz").write_bytes(data[: len(data) // 2])
+    assert _push.unsafe_reasons(task)[0].startswith(
+        "environment/repo.tar.gz: unreadable archive"
+    )
+
+
+def test_a_token_past_the_first_megabytes_is_found(tmp_path):
+    """The whole file is scanned, loose or archived, not only its first 4 MiB."""
+    token = b"\nsk-ant-" + b"x1" * 12 + b"\n"
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "big.txt").write_bytes(b"a" * (5 * 1024 * 1024) + token)
+    body = b"b" * (5 * 1024 * 1024) + token
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("repo/big.txt")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/big.txt: looks like a credential",
+        "environment/repo.tar.gz!repo/big.txt: looks like a credential",
+    ]
