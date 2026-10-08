@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.plugins.skill2env._upstream import generator
+from ge_core.plugins.skill2env.contracts import GenerationOptions
 
 
 @pytest.mark.parametrize(
@@ -134,5 +135,85 @@ def test_root_probe_prepares_mounts_before_native_sandbox(tmp_path, monkeypatch)
     monkeypatch.setattr(generator, "_host_command", command)
     try:
         runner._check_command_sandbox()
+    finally:
+        runner.close()
+
+
+def test_root_creator_mount_ownership_precedes_native_execution(tmp_path, monkeypatch):
+    """A root host gives the creator its workspace and private login before launch."""
+    auth = tmp_path / "auth.json"
+    auth.write_text('{"canary":"NOT_A_CREDENTIAL"}')
+    auth.chmod(0o600)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(mode=0o700)
+    runner = generator.ContainerizedCodexRunner(auth_json=auth)
+    changed = set()
+    monkeypatch.setattr(generator.os, "getuid", lambda: 0)
+    monkeypatch.setattr(generator.os, "getgid", lambda: 0)
+    monkeypatch.setattr(
+        generator.os, "chown", lambda path, *args, **kwargs: changed.add(Path(path))
+    )
+    monkeypatch.setattr(runner, "_creator_network_args", lambda: [])
+
+    def launch(args, **kwargs):
+        """Check mounts at the process boundary without invoking a model."""
+        assert {workspace, auth} <= changed
+        assert args[args.index("--user") + 1] == "65532:65532"
+        assert auth.stat().st_mode & 0o777 == 0o600
+        raise OSError("native launch boundary reached")
+
+    monkeypatch.setattr(generator.subprocess, "Popen", launch)
+    try:
+        with pytest.raises(
+            generator.GeneratorError, match="native launch boundary reached"
+        ):
+            runner._execute_codex(
+                workspace=workspace,
+                prompt="fake probe",
+                transcript_path=workspace / "transcript.jsonl",
+                output_path=workspace / "result.json",
+                timeout=30,
+                state_dir=tmp_path,
+                variant_index=0,
+            )
+    finally:
+        runner.close()
+
+
+def test_root_project_mount_ownership_precedes_acquisition(tmp_path, monkeypatch):
+    """Public project acquisition can write its private destination as non-root."""
+    auth = tmp_path / "auth.json"
+    auth.write_text('{"canary":"NOT_A_CREDENTIAL"}')
+    destination = tmp_path / "project"
+    runner = generator.ContainerizedCodexRunner(auth_json=auth)
+    changed = set()
+    monkeypatch.setattr(generator.os, "getuid", lambda: 0)
+    monkeypatch.setattr(generator.os, "getgid", lambda: 0)
+    monkeypatch.setattr(
+        generator.os, "chown", lambda path, *args, **kwargs: changed.add(Path(path))
+    )
+    monkeypatch.setattr(runner, "_creator_network_args", lambda: [])
+    monkeypatch.setattr(generator, "snapshot_digest", lambda path: "sha256:" + "a" * 64)
+
+    def command(args, **kwargs):
+        """Assert ownership at Docker launch and write the acquisition result shape."""
+        if args[:2] == ["docker", "run"]:
+            assert destination in changed
+            assert args[args.index("--user") + 1] == "65532:65532"
+            (destination / "repository").mkdir()
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(generator, "_host_command", command)
+    options = GenerationOptions(
+        assignment="Review set_key escaping in the pinned source.",
+        project={
+            "repository_url": "https://github.com/theskumar/python-dotenv",
+            "commit": "2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6",
+        },
+    )
+    try:
+        assert (
+            runner.acquire_project(options, destination) == destination / "repository"
+        )
     finally:
         runner.close()
