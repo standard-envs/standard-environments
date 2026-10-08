@@ -15,6 +15,8 @@ export function ApiKeys() {
   const revoke = useRevokeApiKey(identity.userId);
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("");
+  // Held apart from the mutation, so clearing an error while typing never hides a new key.
+  const [shownKey, setShownKey] = useState<string | null>(null);
   const parsedDays = days.trim() === "" ? null : Number(days);
   const validDays = parsedDays === null || (Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
   const [now] = useState(() => Date.now());
@@ -61,16 +63,17 @@ export function ApiKeys() {
             disabled={!label.trim() || !validDays || create.isPending}
             onClick={() => create.mutate(
               { label: label.trim(), expiresInDays: parsedDays },
-              { onSuccess: () => { setLabel(""); setDays(""); } },
+              { onSuccess: (created) => { setShownKey(created.key); setLabel(""); setDays(""); } },
             )}
           >
             {create.isPending ? "Creating…" : "Create key"}
           </Button>
         </div>
-        {create.data ? (
+        {shownKey ? (
           <div role="status" className="space-y-1 text-[12px]">
             <p>Copy this key now. It is not shown again.</p>
-            <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{create.data.key}</code>
+            <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey}</code>
+            <Button size="sm" onClick={() => setShownKey(null)}>I have copied it</Button>
           </div>
         ) : null}
       </section>

@@ -66,6 +66,25 @@ describe("ApiKeys", () => {
     expect(screen.getByText("never used")).toBeInTheDocument();
   });
 
+  it("keeps a new key on screen while the next name is typed, until dismissed", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockResolvedValueOnce(response([LAPTOP]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("laptop"), "ci");
+    expect(screen.getByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "I have copied it" }));
+    expect(screen.queryByText("ge-sk-0123456789ab.SECRET")).not.toBeInTheDocument();
+  });
+
   it("leaves an expired key out of the active list", async () => {
     const expired = { ...LAPTOP, prefix: "ffffffffffff", starts_with: "acme-key-ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));
