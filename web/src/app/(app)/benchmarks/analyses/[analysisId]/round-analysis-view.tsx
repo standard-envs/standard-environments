@@ -217,7 +217,7 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
               file.data.path.endsWith(".csv") ? (
                 <ResultsTable text={file.data.content} />
               ) : (
-                <Markdown>{withoutComments(file.data.content)}</Markdown>
+                <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
               )
             ) : null}
           </section>

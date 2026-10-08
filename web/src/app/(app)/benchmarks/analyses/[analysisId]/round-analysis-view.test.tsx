@@ -46,7 +46,7 @@ const CONTENT: Record<string, string> = {
     "task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n" +
     'pinchbench/blog,Communication & Support,1,scored,1.0,,,"clear, short"\n' +
     "pinchbench/gws-email-triage,Tool & API Use,1,failed,,infra_error,sandbox lost,\n",
-  "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.",
+  "sections/tool_api_use/summary.md": "# Tool & API Use\n\nOne task never passed.\n\n![tracker](https://example.invalid/pixel.png)",
 };
 
 function renderView() {
@@ -97,6 +97,9 @@ describe("RoundAnalysisView", () => {
 
     await user.click(within(nav).getAllByRole("button", { name: "Summary" })[1]);
     expect(await screen.findByText("One task never passed.")).toBeInTheDocument();
+    // Security review (2026-10-08): anyone signed in publishes, so a report's images never load.
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByText("[image: tracker]")).toBeInTheDocument();
 
     await user.click(within(nav).getByRole("button", { name: "Results table" }));
     const table = await screen.findByRole("table", { name: "Analysis results" });
