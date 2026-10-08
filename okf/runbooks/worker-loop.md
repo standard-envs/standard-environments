@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-08T13:46:01Z"
+timestamp: "2026-10-08T18:55:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"

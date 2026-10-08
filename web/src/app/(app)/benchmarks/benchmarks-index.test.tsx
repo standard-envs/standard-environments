@@ -289,7 +289,8 @@ describe("BenchmarksPage", () => {
         runtimeCoveredTasks: 480,
         attemptCount: 482,
         importedTaskCount: 0,
-        roundId: null,
+        roundId: "3a1c9f0e-6b2d-4e8a-9c1f-7d5e4b3a2c10",
+        latestAnalysisId: "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
       }],
     };
     const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(
@@ -348,6 +349,10 @@ describe("BenchmarksPage", () => {
       "Contributors: Ada · 300, Contributor · 179",
     );
     expect(screen.getByText("Ada · 480")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View analysis" })).toHaveAttribute(
+      "href",
+      "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
+    );
     expect(screen.getByText("1–1 of 1 missing tasks")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "128-jr-1-f7f95d92" })).toHaveAttribute(
       "href",

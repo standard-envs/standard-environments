@@ -47,6 +47,7 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     RegistryComponent,
+    RoundAnalysis,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyClassificationRun,
@@ -63,7 +64,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_identity_digest,
 )
-from ge_api.testing import as_user
+from ge_api.testing import as_user, recorded_disk_writes
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -1889,6 +1890,421 @@ async def test_a_round_reads_its_members_by_id(
     # Review (Gitar, PR 782): the body depends on the caller, so no shared cache.
     assert "no-store" in signed_in.headers["cache-control"]
     assert "private" in signed_in.headers["cache-control"]
+
+
+#: run-analysis's results.csv header, as its 2026-10-07 pinchbench run wrote it.
+_RESULTS_HEADER = (
+    "benchmark_id,capability_key,capability_label,task_id,task_name,harness,model,"
+    "round,run_group_id,attempt_number,job_id,trial_id,started_at,outcome,reward,"
+    "passed,task_status,platform_signal,error_type,failure_mode,strengths,"
+    "weaknesses,what_changed,improvement,analysis_path\n"
+)
+
+
+def _report(root: Path, *, summary: bool = True) -> bytes:
+    """A packed report laid out as run-analysis writes one: the summary, the CSV,
+    the ledger, the index and one capability group's sections."""
+    from ge_api.services.bundles import archive_dir
+
+    if summary:
+        (root / "SUMMARY.md").parent.mkdir(parents=True, exist_ok=True)
+        (root / "SUMMARY.md").write_text(
+            "<!-- built-from: 9303d12f9b99e61d -->\n# Run analysis: master summary\n"
+        )
+    group = root / "sections" / "tool_api_use"
+    (group / "tasks").mkdir(parents=True)
+    (group / "summary.md").write_text("# Tool & API Use\n\nOne task never passed.\n")
+    (group / "analysis.md").write_text("# Tool & API Use: analysis\n")
+    (group / "tasks" / "gws-email-triage.md").write_text("# gws-email-triage\n")
+    (root / "results.csv").write_text(_RESULTS_HEADER)
+    (root / "ledger.tsv").write_text(
+        "task_id\ttask\tcapability\tstate\tproblems\tanalysis_path\n"
+    )
+    (root / "run.json").write_text('{"schema": 1, "mode": "round"}\n')
+    return archive_dir(root)
+
+
+async def _stored_round(session: AsyncSession, dataset_id: UUID) -> CompletedRound:
+    """A complete, registered community round of *dataset_id*, committed."""
+    await _complete_round(
+        session,
+        dataset_id,
+        seed="analysis",
+        finished_at=datetime(2026, 9, 20, tzinfo=UTC),
+    )
+    await register_completed_rounds(session)
+    stored = (await session.scalars(sa.select(CompletedRound))).one()
+    await session.commit()
+    return stored
+
+
+async def test_a_round_analysis_is_published_listed_and_read(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """2026-10-08: an analysis lands in the object store against its round, nothing
+    is written to disk, and the leaderboard row links the newest one."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    body = _report(tmp_path / "report")
+
+    with recorded_disk_writes(tmp_path / "blobs") as writes:
+        published = await client.post(
+            f"/rounds/{stored.round_id}/analyses?producer=run-analysis%400.2.0"
+            "&model=claude-sonnet-5-5",
+            content=body,
+            headers={**as_user(READER), "content-type": "application/gzip"},
+        )
+
+    assert published.status_code == 201, published.text
+    assert writes == []
+    analysis = published.json()
+    assert analysis["round_revision"] == 1 and analysis["stale"] is False
+    assert (analysis["file_count"], analysis["producer"]) == (7, "run-analysis@0.2.0")
+    assert analysis["author"] == "Dev Contributor"
+    url = f"/round-analyses/{analysis['analysis_id']}"
+    detail = (await client.get(url, headers=as_user(STRANGER))).json()
+    assert detail["entry_file"] == "SUMMARY.md"
+    assert {f["path"] for f in detail["files"] if not f["directory"]} >= {
+        "SUMMARY.md",
+        "results.csv",
+        "sections/tool_api_use/summary.md",
+    }
+    summary = await client.get(
+        f"{url}/files/content?path=sections/tool_api_use/summary.md",
+        headers=as_user(STRANGER),
+    )
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["content"].startswith("# Tool & API Use")
+    assert "private" in summary.headers["cache-control"]
+    missing = await client.get(
+        f"{url}/files/content?path=raw/x.json", headers=as_user(STRANGER)
+    )
+    assert missing.status_code == 404
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(STRANGER)
+    )
+    assert [a["analysis_id"] for a in listed.json()] == [analysis["analysis_id"]]
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+    assert board.json()["items"][0]["latest_analysis_id"] == analysis["analysis_id"]
+
+
+async def test_a_round_analysis_upload_is_refused_when_it_cannot_be_recorded(
+    client, session, two_publications, visitors, tmp_path: Path
+) -> None:
+    """No `SUMMARY.md`, a revision the round never had, an unknown round and a
+    visitor are each refused, and nothing is recorded."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis"
+
+    no_summary = await client.post(
+        url, content=_report(tmp_path / "a", summary=False), headers=headers
+    )
+    future = await client.post(
+        f"{url}&revision=5", content=_report(tmp_path / "b"), headers=headers
+    )
+    unknown = await client.post(
+        f"/rounds/{uuid4()}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "c"),
+        headers=headers,
+    )
+    visitor = await client.post(
+        url,
+        content=_report(tmp_path / "d"),
+        headers={"content-type": "application/gzip"},
+    )
+
+    assert no_summary.status_code == 422, no_summary.text
+    assert "SUMMARY.md" in no_summary.json()["detail"]
+    assert future.status_code == 409, future.text
+    assert unknown.status_code == 404
+    assert visitor.status_code == 401
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_a_round_analysis_goes_stale_when_its_round_changes(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """An analysis of revision 1 reads as stale once the round is at revision 2,
+    and one that names revision 1 after the bump records no membership digest."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    first = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers=headers,
+    )
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1",
+        content=_report(tmp_path / "b"),
+        headers=headers,
+    )
+
+    listed = (
+        await client.get(f"/rounds/{stored.round_id}/analyses", headers=as_user(READER))
+    ).json()
+    assert first.status_code == 201 and late.status_code == 201, late.text
+    assert [(a["stale"], a["current_revision"]) for a in listed] == [
+        (True, 2),
+        (True, 2),
+    ]
+    assert late.json()["membership_digest"] is None
+
+
+async def test_the_leaderboard_links_the_analysis_of_the_newest_revision(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (2026-10-08): a late upload of an earlier revision does not replace the
+    link to an analysis of the round's current membership."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    current = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers=headers,
+    )
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
+        f"&membership_digest=sha256:{'a' * 64}",
+        content=_report(tmp_path / "b"),
+        headers=headers,
+    )
+    assert late.status_code == 201, late.text
+    # One transaction gives both rows the same now(); date the current one earlier.
+    await session.execute(
+        sa.update(RoundAnalysis)
+        .where(RoundAnalysis.analysis_id == UUID(current.json()["analysis_id"]))
+        .values(created_at=datetime(2026, 10, 1, tzinfo=UTC))
+    )
+    await session.commit()
+
+    board = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard", headers=as_user(READER)
+    )
+    assert (
+        board.json()["items"][0]["latest_analysis_id"]
+        == (current.json()["analysis_id"])
+    )
+
+
+async def test_an_upload_cannot_name_a_store_root(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (2026-10-08): the digest of an earlier revision is not taken from the
+    client, and the analysis's membership digest is never a content-store root."""
+    from ge_api.services.content_store_sweep import live_root_digests
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    await session.execute(
+        sa.update(CompletedRound)
+        .where(CompletedRound.round_id == stored.round_id)
+        .values(revision=2, membership_digest="sha256:" + "b" * 64)
+    )
+    await session.commit()
+    pinned = "sha256:" + "e" * 64
+    late = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis&revision=1"
+        f"&membership_digest={pinned}",
+        content=_report(tmp_path / "a"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert late.status_code == 201, late.text
+    assert late.json()["membership_digest"] is None
+    assert pinned not in await live_root_digests(session)
+    stored_row = (await session.scalars(sa.select(RoundAnalysis))).one()
+    assert stored_row.manifest_digest in await live_root_digests(session)
+
+
+async def test_an_oversized_or_unreadable_upload_records_nothing(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (2026-10-08): a body past the cap is a 413 and one that is not a gzip
+    archive a 422, and neither leaves a row."""
+    import ge_api.routers.rounds as rounds_router
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis"
+    garbage = await client.post(url, content=b"not a gzip archive", headers=headers)
+    monkeypatch.setattr(rounds_router, "MAX_ANALYSIS_UPLOAD_BYTES", 100)
+    oversized = await client.post(url, content=_report(tmp_path / "a"), headers=headers)
+
+    assert garbage.status_code == 422, garbage.text
+    assert oversized.status_code == 413, oversized.text
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_only_a_contributor_publishes_a_round_analysis(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Security review (Codex, PR 783): publishing writes to the store as
+    `POST /bundles` does, so a `lab` user is refused as that route refuses one."""
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    response = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "lab"),
+        headers={**as_user("dev-lab"), "content-type": "application/gzip"},
+    )
+
+    assert response.status_code == 403, response.text
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_an_analysis_keeps_contributor_credit_after_its_publisher_is_deleted(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): only contributors publish, so a publisher deleted later
+    reads as "Contributor", never as the "Imported" of an unattributed trial."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "gone"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    assert published.status_code == 201, published.text
+    await session.execute(sa.update(RoundAnalysis).values(submitted_by=None))
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
+    )
+
+    assert [entry["author"] for entry in listed.json()] == ["Contributor"]
+
+
+async def test_a_report_file_too_large_to_read_is_refused_at_publish(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): a file past the 2 MiB read cap would publish and then
+    never open, so the upload naming it is refused and nothing is recorded."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    root = tmp_path / "big"
+    (root / "results.csv").parent.mkdir(parents=True)
+    body_rows = _RESULTS_HEADER + ("x" * 200 + "\n") * 12_000
+    (root / "results.csv").write_text(body_rows)
+    from ge_api.services.bundles import archive_dir
+
+    (root / "SUMMARY.md").write_text("# Run analysis: master summary\n")
+    response = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=archive_dir(root),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert "results.csv" in response.json()["detail"]
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_a_round_lists_a_bounded_page_of_analyses(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): the list is a page, newest first, not every row."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    for index in range(3):
+        await client.post(
+            f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+            content=_report(tmp_path / f"r{index}"),
+            headers=headers,
+        )
+
+    page = await client.get(
+        f"/rounds/{stored.round_id}/analyses?limit=2", headers=as_user(READER)
+    )
+
+    assert page.status_code == 200, page.text
+    assert len(page.json()) == 2
+
+
+async def test_a_report_the_page_cannot_open_is_refused_at_publish(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): a `SUMMARY.md` that is not UTF-8, or a manifest past the
+    reader's cap, would publish and never open, so either upload is refused."""
+    import ge_api.services.round_analyses as analyses_service
+    from ge_api.services.bundles import archive_dir
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    headers = {**as_user(READER), "content-type": "application/gzip"}
+    url = f"/rounds/{stored.round_id}/analyses?producer=run-analysis"
+    root = tmp_path / "latin1"
+    root.mkdir()
+    (root / "SUMMARY.md").write_bytes("# R\u00e9sum\u00e9\n".encode("latin-1"))
+    not_utf8 = await client.post(url, content=archive_dir(root), headers=headers)
+    monkeypatch.setattr(analyses_service, "MAX_MANIFEST_BYTES", 64)
+    too_many_paths = await client.post(
+        url, content=_report(tmp_path / "a"), headers=headers
+    )
+
+    assert not_utf8.status_code == 422, not_utf8.text
+    assert "UTF-8" in not_utf8.json()["detail"]
+    assert too_many_paths.status_code == 422, too_many_paths.text
+    assert "manifest" in too_many_paths.json()["detail"]
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
+async def test_a_default_revision_is_the_one_before_the_upload_streamed(
+    client, session, two_publications, tmp_path: Path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): the round moving on while the body streams leaves the
+    analysis on the revision it started against, so it reads as stale."""
+    import ge_api.services.round_analyses as analyses_service
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    original = analyses_service.store_streamed_bundle
+
+    async def bump_then_store(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Store the body after the registry moved the round to revision 2."""
+        await session.execute(
+            sa.update(CompletedRound)
+            .where(CompletedRound.round_id == stored.round_id)
+            .values(revision=2, membership_digest="sha256:" + "b" * 64)
+        )
+        await session.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(analyses_service, "store_streamed_bundle", bump_then_store)
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    assert published.status_code == 201, published.text
+    assert (published.json()["round_revision"], published.json()["stale"]) == (1, True)
+    assert published.json()["membership_digest"] is None
+
+
+async def test_a_round_analysis_manifest_is_a_live_store_root(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """The content-store sweep keeps an analysis's manifest as a live root."""
+    from ge_api.services.content_store_sweep import live_root_digests
+
+    stored = await _stored_round(session, two_publications["alpha"])
+    await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "a"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+
+    row = (await session.scalars(sa.select(RoundAnalysis))).one()
+    assert row.manifest_digest in await live_root_digests(session)
 
 
 async def test_leaderboard_credits_unattributed_jobs_as_imported(
