@@ -265,6 +265,25 @@ describe("API-key bridge (TM-01)", () => {
     expect((await after).status).toBe(201);
   });
 
+  it("leaves other API-key mutations alone while uploads are in flight", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith("/bundles")) await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response("{}", { status: 200 });
+    });
+    const call = (path: string[]) => forwardApiKeyRequest(
+      new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "{}",
+      }),
+      path, configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const uploads = [call(["bundles"]), call(["bundles"])];
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+    expect((await call(["tasks", "t-1", "trust"])).status).toBe(200);
+    holds.forEach((release) => release());
+    await Promise.all(uploads);
+  });
+
   it("forwards a CLI upload without a browser origin, with only the presented key", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
       const headers = new Headers(init?.headers);

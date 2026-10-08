@@ -135,7 +135,7 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Uploads one key may have in flight through this bridge; more wait for a 429 retry. */
+/** `POST /bundles` uploads one key may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_KEY = 2;
 const uploadsInFlight = new Map<string, number>();
 
@@ -146,7 +146,8 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
-  const uploading = Boolean(request.body) && !["GET", "HEAD"].includes(request.method);
+  // Only bundle ingest holds one of the API's few upload readers; other mutations pass.
+  const uploading = request.method === "POST" && path.length === 1 && path[0] === "bundles";
   const active = uploadsInFlight.get(apiKey) ?? 0;
   if (uploading && active >= MAX_UPLOADS_PER_KEY) {
     return Response.json({ detail: "Too many uploads in flight for this key" }, {

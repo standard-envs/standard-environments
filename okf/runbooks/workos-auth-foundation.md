@@ -185,7 +185,7 @@ presents its own platform key as a bearer (`ge auth`/`ge push`). The bridge reco
 SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insensitive), so
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. One key
-may have two uploads in flight through the bridge (429 past that). FastAPI still
+may have two `POST /bundles` uploads in flight through the bridge (429 past that). FastAPI still
 authenticates every protected call independently. Requests have a 128 MiB body limit. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused
 with 408 so it frees the API's bundle reader. The four-minute wait for response headers
