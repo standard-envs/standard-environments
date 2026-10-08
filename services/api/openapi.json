@@ -18261,6 +18261,7 @@
         "type": "object"
       },
       "TrustRead": {
+        "description": "The receipt for one trusted version: its exact digest, by whom and when.",
         "properties": {
           "digest": {
             "title": "Digest",
