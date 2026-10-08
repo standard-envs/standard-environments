@@ -40,9 +40,10 @@ covers:
 # Harness Release Catalog
 
 The Codex, Claude Code, Gemini CLI and Antigravity CLI rows also declare setup and
-inference hosts for the source builder. Since 2026-10-08 these rows only add to what
-`harness_hosts` derives for every offered harness, so a harness without them still
-builds; an explicitly offline verifier retains its own network policy.
+inference hosts for the source builder. Since 2026-10-08 setup rows add to what
+`harness_hosts` derives, and inference rows are a harness's reviewed sign-in hosts beside
+its run's route; a vendor CLI with neither a row nor an accepted provider is refused. An
+explicitly offline verifier retains its own network policy.
 
 A harness CLI's version can be picked only when its pinned Harbor installer reads the requested version. `HARNESS_RELEASES` in `packages/ge-core/src/ge_core/harbor/harness_releases.py` holds one row per such harness: the Harbor kwarg carrying the version, the release source and package, the accepted version shape, whether the trajectory reports the CLI's own version, the release's linux build (`ReleaseArtifact`), and for an installer that verifies its own download, the kwarg carrying the release's digests (`digests_kwarg`).
 

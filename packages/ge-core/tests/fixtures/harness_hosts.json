@@ -7,6 +7,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -21,16 +22,14 @@
     ]
   },
   "aider": {
-    "inference": [
-      "api.anthropic.com",
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -59,6 +58,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -77,15 +77,14 @@
     ]
   },
   "antigravity-sdk": {
-    "inference": [
-      "generativelanguage.googleapis.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -100,16 +99,14 @@
     ]
   },
   "apex-swe-integration": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -124,16 +121,14 @@
     ]
   },
   "archipelago-loop": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -148,16 +143,14 @@
     ]
   },
   "archipelago-loop-truncated-tools": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -172,16 +165,14 @@
     ]
   },
   "archipelago-react-toolbelt": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -196,16 +187,14 @@
     ]
   },
   "archipelago-responses": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -220,16 +209,14 @@
     ]
   },
   "archipelago-singleshot": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -256,6 +243,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -267,24 +255,18 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
-      "downloads.claude.ai",
-      "openrouter.ai"
+      "downloads.claude.ai"
     ]
   },
   "cline-cli": {
-    "inference": [
-      "api.anthropic.com",
-      "generativelanguage.googleapis.com",
-      "api.openai.com",
-      "openrouter.ai",
-      "api.x.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -301,9 +283,9 @@
   },
   "codex": {
     "inference": [
-      "api.openai.com",
       "chatgpt.com",
-      "auth.openai.com"
+      "auth.openai.com",
+      "api.openai.com"
     ],
     "setup": [
       "deb.debian.org",
@@ -311,6 +293,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -325,15 +308,14 @@
     ]
   },
   "computer-1": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -348,15 +330,14 @@
     ]
   },
   "copilot-cli": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -379,6 +360,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -401,6 +383,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -416,19 +399,14 @@
     ]
   },
   "deerflow": {
-    "inference": [
-      "api.anthropic.com",
-      "api.deepseek.com",
-      "generativelanguage.googleapis.com",
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -450,6 +428,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -466,15 +445,14 @@
     ]
   },
   "dspy-rlm": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -490,16 +468,14 @@
     ]
   },
   "enterprisebench-react": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -514,16 +490,14 @@
     ]
   },
   "enterpriseops-decomposing-planner": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -538,16 +512,14 @@
     ]
   },
   "enterpriseops-planner-react": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -562,16 +534,14 @@
     ]
   },
   "enterpriseops-react": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -593,6 +563,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -614,6 +585,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -630,10 +602,10 @@
   },
   "gemini-cli": {
     "inference": [
-      "generativelanguage.googleapis.com",
       "cloudcode-pa.googleapis.com",
       "oauth2.googleapis.com",
-      "accounts.google.com"
+      "accounts.google.com",
+      "generativelanguage.googleapis.com"
     ],
     "setup": [
       "deb.debian.org",
@@ -641,6 +613,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -655,17 +628,14 @@
     ]
   },
   "goose": {
-    "inference": [
-      "api.anthropic.com",
-      "generativelanguage.googleapis.com",
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -680,17 +650,14 @@
     ]
   },
   "grok-build": {
-    "inference": [
-      "api.anthropic.com",
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -707,19 +674,14 @@
     ]
   },
   "hermes": {
-    "inference": [
-      "api.anthropic.com",
-      "api.kimi.com",
-      "api.minimax.io",
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -734,19 +696,14 @@
     ]
   },
   "junie": {
-    "inference": [
-      "api.anthropic.com",
-      "generativelanguage.googleapis.com",
-      "api.openai.com",
-      "openrouter.ai",
-      "api.x.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -762,20 +719,14 @@
     ]
   },
   "kimi-cli": {
-    "inference": [
-      "api.anthropic.com",
-      "generativelanguage.googleapis.com",
-      "api.kimi.com",
-      "api.moonshot.cn",
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -790,15 +741,14 @@
     ]
   },
   "kimi-code": {
-    "inference": [
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -821,6 +771,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -835,15 +786,14 @@
     ]
   },
   "mcode": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -858,16 +808,14 @@
     ]
   },
   "mcp-atlas-lhaw-python": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -882,16 +830,14 @@
     ]
   },
   "mcp-atlas-reference": {
-    "inference": [
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -906,15 +852,14 @@
     ]
   },
   "mimo": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -930,15 +875,14 @@
     ]
   },
   "mini-swe-agent": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -953,15 +897,14 @@
     ]
   },
   "nemo-agent": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -984,6 +927,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -998,17 +942,14 @@
     ]
   },
   "openclaw": {
-    "inference": [
-      "api.anthropic.com",
-      "integrate.api.nvidia.com",
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1023,15 +964,14 @@
     ]
   },
   "opencode": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1046,15 +986,14 @@
     ]
   },
   "openhands": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1069,15 +1008,14 @@
     ]
   },
   "openhands-sdk": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1099,6 +1037,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1113,15 +1052,14 @@
     ]
   },
   "pi": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1136,15 +1074,14 @@
     ]
   },
   "qwen-coder": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1166,6 +1103,7 @@
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1182,15 +1120,14 @@
     ]
   },
   "swe-agent": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1206,15 +1143,14 @@
     ]
   },
   "terminus-2": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1229,18 +1165,14 @@
     ]
   },
   "trae-agent": {
-    "inference": [
-      "api.anthropic.com",
-      "generativelanguage.googleapis.com",
-      "api.openai.com",
-      "openrouter.ai"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1255,15 +1187,14 @@
     ]
   },
   "vibe": {
-    "inference": [
-      "api.openai.com"
-    ],
+    "inference": [],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
       "security.debian.org",
       "archive.ubuntu.com",
       "security.ubuntu.com",
+      "ports.ubuntu.com",
       "dl-cdn.alpinelinux.org",
       "raw.githubusercontent.com",
       "github.com",
@@ -1274,8 +1205,7 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh",
-      "api.mistral.ai"
+      "astral.sh"
     ]
   }
 }

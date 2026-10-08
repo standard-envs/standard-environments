@@ -47,7 +47,6 @@ from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import yaml
@@ -68,7 +67,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
-from ge_core.harbor.harness_hosts import harness_hosts
+from ge_core.harbor.harness_hosts import run_hosts
 from ge_core.harbor.harness_releases import (
     admits_release_digests,
     harness_release,
@@ -613,30 +612,29 @@ class LocalHarborRunner:
         )
         if source_image_builds:
             setup_hosts = list(environment.get("extra_allowed_hosts") or [])
+            model_hosts: set[str] = set()
             # Harbor applies these to allowlist and no-network tasks, not public ones.
-            gateway = (
-                urlparse(spec.gateway_runtime.base_url).hostname
-                if spec.gateway_runtime is not None
-                else None
+            endpoints = (
+                *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
+                *([spec.model_route.runtime.base_url] if spec.model_route else []),
             )
             for agent in agents:
                 if agent["name"] in {"oracle", "nop"}:
                     continue
-                hosts = harness_hosts(agent["name"])
+                hosts = run_hosts(agent["name"], agent.get("model_name"), endpoints)
                 if hosts is None:
                     raise UnsafeModelRoute(
                         f"Source builds have no host coverage for {agent['name']}"
                     )
                 setup_hosts.extend(hosts.setup)
+                model_hosts.update(hosts.inference)
                 agent["extra_allowed_hosts"] = list(
                     dict.fromkeys(
-                        [
-                            *(agent.get("extra_allowed_hosts") or []),
-                            *hosts.inference,
-                            *([gateway] if gateway else []),
-                        ]
+                        [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
                     )
                 )
+            # One environment serves every agent: no agent's model host is a setup host.
+            setup_hosts = [host for host in setup_hosts if host not in model_hosts]
             environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)

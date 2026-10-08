@@ -1,7 +1,7 @@
 """Hosts each offered harness needs when an on-demand task runs behind an allowlist.
 
-Derived, not hand-listed: installer hosts every Harbor agent may use, hostnames in its
-pinned source, its accepted providers' Harbor endpoints, and reviewed release rows.
+Setup is derived (shared installers, hostnames in the pinned source, release rows);
+model calls reach only the run's admitted route plus a release row's sign-in hosts.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ __all__ = [
     "HarnessHosts",
     "harness_hosts",
     "provider_hosts",
+    "run_hosts",
 ]
 
 #: How Harbor's agents install: distro packages, Node (nvm, npm), Python (pip, uv) and
@@ -28,6 +29,7 @@ INSTALLER_HOSTS: tuple[str, ...] = (
     "security.debian.org",
     "archive.ubuntu.com",
     "security.ubuntu.com",
+    "ports.ubuntu.com",
     "dl-cdn.alpinelinux.org",
     "raw.githubusercontent.com",
     "github.com",
@@ -99,7 +101,11 @@ def provider_hosts(providers: frozenset[str]) -> list[str]:
 
 
 def harness_hosts(harness: str) -> HarnessHosts | None:
-    """The derived hosts for *harness*, or None for a harness GE does not offer."""
+    """*harness*'s setup and reviewed sign-in hosts; None if GE does not offer it.
+
+    Source-named hosts that are any provider's endpoint never reach setup."""
+    from harbor.agents.model_connection import PROVIDERS
+
     from ge_core.harbor.custom_agents import custom_agent_binding
     from ge_core.harbor.provider_support import (
         PINNED_HARNESS_PROVIDER_SUPPORT,
@@ -113,19 +119,36 @@ def harness_hosts(harness: str) -> HarnessHosts | None:
     module = binding.import_path.partition(":")[0] if binding else support.module
     source = _custom_source(module) if binding else _module_source(module)
     release = harness_release(harness)
-    inference = list(
-        dict.fromkeys(
-            [
-                *provider_hosts(support.accepted_providers),
-                *(release.inference_hosts if release else ()),
-            ]
-        )
-    )
-    # A host the source names is an installer unless it is already a model endpoint:
-    # setup and inference stay separate phase policies (test_harness_setup_feedback).
-    named = [host for host in _source_hosts(source) if host not in inference]
+    inference = tuple(dict.fromkeys(release.inference_hosts if release else ()))
+    endpoints = {*provider_hosts(frozenset(PROVIDERS)), *inference}
+    named = [host for host in _source_hosts(source) if host not in endpoints]
     setup = [*INSTALLER_HOSTS, *(release.setup_hosts if release else ()), *named]
-    return HarnessHosts(setup=tuple(dict.fromkeys(setup)), inference=tuple(inference))
+    return HarnessHosts(setup=tuple(dict.fromkeys(setup)), inference=inference)
+
+
+def run_hosts(
+    harness: str, model_name: str | None, endpoints: tuple[str, ...] = ()
+) -> HarnessHosts | None:
+    """One agent's hosts on one run: *endpoints* (gateway or route URLs), else the
+    endpoint of a provider the harness accepts. None when no model host is known."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    hosts = harness_hosts(harness)
+    if hosts is None:
+        return None
+    route = [host for url in endpoints if (host := urlparse(url).hostname)]
+    provider = model_name.split("/", 1)[0] if model_name and "/" in model_name else None
+    accepted = provider_hosts(
+        PINNED_HARNESS_PROVIDER_SUPPORT[harness].accepted_providers
+    )
+    if not route and provider is not None:
+        # Compared by endpoint so Harbor's aliases (gemini, google) match each other.
+        route = [h for h in provider_hosts(frozenset([provider])) if h in accepted]
+    inference = tuple(dict.fromkeys([*hosts.inference, *route]))
+    if not inference:
+        return None
+    setup = tuple(host for host in hosts.setup if host not in inference)
+    return HarnessHosts(setup=setup, inference=inference)
 
 
 def _custom_source(module: str) -> str:

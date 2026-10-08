@@ -485,9 +485,10 @@ evidence and any existing failure/cancellation status.
 
 Agents on an on-demand task (2026-10-08): the phase runner and the Docker lane share
 `LocalHarborRunner._render_config`, which adds each harness's derived setup hosts to the
-environment and its model hosts (plus the gateway host on a gateway route) to the agent
-phase. Harbor applies them only to allowlist and no-network tasks. A harness with no
-provider-support row is refused before build state exists.
+environment and only the run's route host (gateway, BYO base URL, or the accepted
+provider's endpoint) plus reviewed sign-in hosts to the agent phase. Harbor applies them
+only to allowlist and no-network tasks. A harness with no knowable model host is refused
+before build state exists.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client

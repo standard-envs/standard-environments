@@ -48,30 +48,123 @@ def test_source_builder_allows_installer_hosts_only_during_setup(
 
 
 @pytest.mark.parametrize(
-    ("harness", "setup_host", "model_host"),
+    ("harness", "model", "setup_host", "model_host"),
     [
         (
             "antigravity-cli",
+            None,
             "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
             "cloudcode-pa.googleapis.com",
         ),
-        ("aider", "pypi.org", "api.anthropic.com"),
-        ("opencode", "registry.npmjs.org", "api.openai.com"),
+        ("aider", "anthropic/claude-sonnet-5-5", "pypi.org", "api.anthropic.com"),
+        ("opencode", "openai/gpt-6-luna", "registry.npmjs.org", "api.openai.com"),
+        ("terminus-2", "openai/gpt-6-luna", "ports.ubuntu.com", "api.openai.com"),
     ],
 )
 def test_source_builder_admits_harnesses_without_a_release_row(
-    tmp_path, harness, setup_host, model_host
+    tmp_path, harness, model, setup_host, model_host
 ):
     """Any offered harness builds on demand from derived hosts, not reviewed rows."""
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
-    spec = JobSpec(
-        job_id=uuid4(),
-        harbor_job_config={"agents": [{"name": harness}]},
-        environment_kwargs={"source_build_images": {}},
-    )
-    rendered = runner._render_config(spec)
+    rendered = render(tmp_path, [{"name": harness, "model_name": model}])
     assert setup_host in rendered["environment"]["extra_allowed_hosts"]
     assert model_host in rendered["agents"][0]["extra_allowed_hosts"]
+
+
+def render(tmp_path, agents, **spec):
+    """Render a source-build job for *agents* with any extra JobSpec fields."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    job = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": agents},
+        environment_kwargs={"source_build_images": {}},
+        **spec,
+    )
+    return runner._render_config(job)
+
+
+def test_model_hosts_are_the_runs_route_only(tmp_path):
+    """Cline on OpenRouter reaches OpenRouter, not every provider Cline accepts."""
+    rendered = render(tmp_path, [{"name": "cline-cli", "model_name": "openrouter/x"}])
+    hosts = rendered["agents"][0]["extra_allowed_hosts"]
+    assert "openrouter.ai" in hosts
+    assert not {"api.anthropic.com", "api.openai.com", "api.x.ai"} & set(hosts)
+
+
+def test_no_agents_model_host_is_a_setup_host(tmp_path):
+    """One environment serves every agent, so a model host never opens at setup."""
+    rendered = render(
+        tmp_path,
+        [
+            {"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"},
+            {"name": "cline-cli", "model_name": "openrouter/x"},
+        ],
+    )
+    setup = set(rendered["environment"]["extra_allowed_hosts"])
+    for agent in rendered["agents"]:
+        assert not setup & set(agent["extra_allowed_hosts"])
+    assert "openrouter.ai" not in setup
+
+
+@pytest.mark.parametrize("harness", ["cursor-cli", "devin", "rovodev-cli"])
+def test_an_opaque_vendor_cli_is_refused(tmp_path, harness):
+    """A CLI whose model calls go to an unreviewed vendor service cannot build."""
+    with pytest.raises(UnsafeModelRoute, match="no host coverage"):
+        render(tmp_path, [{"name": harness, "model_name": "anthropic/claude"}])
+    assert not (tmp_path / ".image-builds").exists()
+
+
+def test_a_routes_own_endpoint_reaches_the_agent_phase(tmp_path):
+    """A BYO route's configured base URL is the host the agent may call."""
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import (
+        GatewayKind,
+        ModelPrice,
+        ModelRoute,
+        ModelRouteTarget,
+        ProviderRuntimeRoute,
+    )
+
+    observed = datetime.now(UTC)
+    model = "openrouter/openai/gpt-4.1"
+    route = ModelRoute(
+        route_id=uuid4(),
+        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=uuid4(),
+        credential_source=CredentialSource.BYO_API_KEY,
+        endpoint="https://snapshot.openrouter.example/api/v1",
+        catalog_observed_at=observed,
+        fresh_until=observed + timedelta(minutes=5),
+        targets=(
+            ModelRouteTarget(
+                ordinal=0,
+                harness="aider",
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name=model,
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    observed_at=observed,
+                ),
+            ),
+        ),
+        total_estimated_usd=Decimal("0.3"),
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url="https://snapshot.openrouter.example/api/v1",
+        ),
+    )
+    rendered = render(
+        tmp_path, [{"name": "aider", "model_name": model}], model_route=route
+    )
+    hosts = rendered["agents"][0]["extra_allowed_hosts"]
+    assert "snapshot.openrouter.example" in hosts
+    assert "openrouter.ai" not in hosts
 
 
 def test_source_builder_refuses_a_harness_ge_does_not_offer(tmp_path):
@@ -99,7 +192,7 @@ def test_the_gateway_host_reaches_the_agent_phase(tmp_path):
         gateway_runtime=GatewayRuntime(key="k", base_url="https://gw.example.net/v1"),
     )
     rendered = runner._render_config(spec)
-    assert "gw.example.net" in rendered["agents"][0]["extra_allowed_hosts"]
+    assert rendered["agents"][0]["extra_allowed_hosts"] == ["gw.example.net"]
 
 
 @pytest.mark.parametrize(
