@@ -537,6 +537,7 @@ def auth(
     )
     login = _push.Login(url=url.rstrip("/"), key=key)
     try:
+        _push.check_url(login.url)
         with _push.client() as http:
             user = _push.whoami(login, http)
     except (_push.PushRefused, httpx.HTTPError) as exc:
@@ -570,6 +571,14 @@ def push(
         "--judge-env-file",
         help="Mode-0600 RoleCredentialChannel JSON for verifier credentials.",
     ),
+    allow: list[str] = typer.Option(
+        [],
+        "--allow",
+        help=(
+            "A reported path (glob) you checked holds no real credential, e.g. a "
+            "repo's test fixtures; each one allowed is printed. Repeatable."
+        ),
+    ),
 ) -> None:
     """Validate, then upload task directories to your private My tasks."""
     try:
@@ -583,7 +592,14 @@ def push(
         for task_dir in tasks:
             try:
                 _push_one(
-                    login, http, task_dir, trust, judge, judge_model, judge_env_file
+                    login,
+                    http,
+                    task_dir,
+                    trust,
+                    judge,
+                    judge_model,
+                    judge_env_file,
+                    allow,
                 )
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
@@ -601,11 +617,16 @@ def _push_one(
     judge: str | None,
     judge_model: str | None,
     judge_env_file: Path | None,
+    allow: list[str],
 ) -> None:
     """Check, upload and optionally trust one task, printing its link and state."""
     typer.echo(f"{task_dir}")
-    if reasons := _push.unsafe_reasons(task_dir):
-        raise _push.PushRefused("; ".join(reasons[:10]))
+    reasons = _push.unsafe_reasons(task_dir)
+    allowed = [r for r in reasons if _push.allowed(r, allow)]
+    if refused := [r for r in reasons if r not in allowed]:
+        raise _push.PushRefused("; ".join(refused[:10]))
+    for reason in allowed:
+        typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
     structure = _profile.check_structure(task_dir)
     if not all(finding.ok for finding in structure):
         raise _push.PushRefused(
@@ -618,6 +639,7 @@ def _push_one(
             typer.secho(
                 f"  note: {finding.name}: {finding.detail}", fg=typer.colors.YELLOW
             )
+    bundle = _push.pack(task_dir)
     evidence = None
     if trust:
         nop, oracle, checked_at = _gate.run_ladder(
@@ -636,7 +658,11 @@ def _push_one(
             skipped=frozenset({"quality"}),
         )
         evidence = gate.document()
-    body = _push.upload(login, http, task_dir)
+        if _push.pack(task_dir) != bundle:
+            raise _push.PushRefused(
+                "task files changed while the gate ran; nothing uploaded"
+            )
+    body = _push.upload(login, http, task_dir, bundle)
     task = body["task"]
     typer.echo(
         f"  {task['org']}/{task['name']} v{task['version']}: "

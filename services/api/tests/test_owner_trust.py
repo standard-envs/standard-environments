@@ -207,3 +207,74 @@ async def test_oracle_evidence_must_be_the_number_one(client, users, tmp_path, v
     response = await trust(client, task_id, {"nop_reward": 0.0, "oracle_reward": value})
     assert response.status_code == 409
     assert "oracle did not score 1.0" in response.json()["detail"]
+
+
+async def test_a_skill2env_generated_version_is_refused_trust(
+    client, session, users, tmp_path
+):
+    """Admission ignores owner trust for generated versions, so trust is refused."""
+    from ge_api.db.tables import (
+        JobSubmission,
+        Skill2EnvGeneration,
+        Skill2EnvSource,
+        Skill2EnvTaskOrigin,
+    )
+    from ge_core.plugins.skill2env.contracts import (
+        GenerationInput,
+        GenerationOptions,
+        SkillSource,
+    )
+    from ge_core.ports.runner import RunStatus
+
+    task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
+    task = await session.get(Task, UUID(task_id))
+    source_model = SkillSource(
+        source_kind="upload",
+        skill_path="demo",
+        name="demo",
+        manifest_digest="sha256:" + "f" * 64,
+        bundle_digest="a" * 64,
+        file_count=1,
+        size_bytes=10,
+    )
+    source = Skill2EnvSource(
+        owner_id="dev-contributor",
+        manifest_digest=source_model.manifest_digest,
+        snapshot=source_model.model_dump(mode="json"),
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        kind="skill2env_generate",
+        harbor_job_config={},
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add(job)
+    await session.flush()
+    job.harbor_job_config = {
+        "skill2env": GenerationInput(
+            job_id=job.job_id, owner_id="dev-contributor", source=source_model
+        ).model_dump(mode="json")
+    }
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        owner_id="dev-contributor",
+        source_id=source.source_id,
+        idempotency_key="trust-refusal",
+        options=GenerationOptions().model_dump(mode="json"),
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=task.task_id,
+            digest=task.digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.flush()
+
+    refused = await trust(client, task_id)
+    assert refused.status_code == 409
+    assert "Skill2Env" in refused.json()["detail"]

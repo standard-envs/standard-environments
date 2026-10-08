@@ -6,6 +6,7 @@ token; it is stored once, mode 0600, and never printed back.
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import json
 import os
@@ -15,8 +16,11 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+
+from ge_core.scrubber import SHAPES
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
@@ -31,12 +35,13 @@ _SECRET_NAMES = re.compile(
     r"(^|/)(\.env|\.netrc|auth\.json|credentials(\.json)?|"
     r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
 )
-#: Token shapes of the vendors this platform talks to, plus private key blocks.
-_SECRET_TEXT = re.compile(
-    rb"(sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj|or-v1)-[A-Za-z0-9_-]{20,}|"
-    rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|"
-    rb"AIza[0-9A-Za-z_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|"
-    rb"ge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+#: Shapes the platform's sensitive-key registry lacks. They stay here because that
+#: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
+_EXTRA_SHAPES = (
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
+    re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bge-sk-[0-9a-f]{12}\.[A-Za-z0-9_-]{20,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
@@ -49,8 +54,10 @@ _CONFIG_AUTH = re.compile(
 
 def _leaks(name: str, data: bytes) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
+    text = data.decode("latin-1")
     return bool(
-        _SECRET_TEXT.search(data)
+        any(pattern.search(text) for _, pattern in SHAPES)
+        or any(pattern.search(text) for pattern in _EXTRA_SHAPES)
         or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
     )
 
@@ -144,14 +151,30 @@ def _archive_reasons(path: Path, rel: str) -> list[str]:
                 where = f"{rel}!{member.name}"
                 if _SECRET_NAMES.search(member.name):
                     reasons.append(f"{where}: credential file name")
-                elif _CONFIG_NAMES.search(member.name):
-                    handle = archive.extractfile(member)
-                    if handle and _leaks(member.name, handle.read(_SCAN_BYTES)):
-                        reasons.append(f"{where}: looks like a credential")
+                    continue
+                handle = archive.extractfile(member)
+                if handle and _leaks(member.name, handle.read(_SCAN_BYTES)):
+                    reasons.append(f"{where}: looks like a credential")
     except (tarfile.TarError, OSError) as exc:
         # An archive we cannot read through is refused, keeping what it already showed.
         reasons.append(f"{rel}: unreadable archive ({exc})")
     return reasons
+
+
+def allowed(reason: str, patterns: list[str]) -> bool:
+    """Whether a refusal's path matches a glob the author passed to `--allow`."""
+    path = reason.rpartition(": ")[0]
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def check_url(url: str) -> None:
+    """Refuse a platform URL the key must not travel to: HTTPS, or HTTP on loopback."""
+    parsed = urlparse(url)
+    loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if not parsed.hostname or not (
+        parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
+    ):
+        raise PushRefused(f"{url}: use an https:// URL (plain http only for localhost)")
 
 
 def unsafe_reasons(task_dir: Path) -> list[str]:
@@ -175,19 +198,19 @@ def unsafe_reasons(task_dir: Path) -> list[str]:
 
 
 def pack(task_dir: Path) -> bytes:
-    """The task as a deterministic .tar.gz (sorted, owner and times zeroed)."""
+    """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
+    from harbor.publisher.packager import Packager
+
+    root = task_dir.resolve()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=6) as archive:
-        for path in sorted(task_dir.rglob("*")):
-            info = archive.gettarinfo(path, path.relative_to(task_dir).as_posix())
+        for path in Packager.collect_files(root):
+            info = archive.gettarinfo(path, path.relative_to(root).as_posix())
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             info.mtime = 0
-            if info.isfile():
-                with path.open("rb") as handle:
-                    archive.addfile(info, handle)
-            else:
-                archive.addfile(info)
+            with path.open("rb") as handle:
+                archive.addfile(info, handle)
     data = buffer.getvalue()
     if len(data) > MAX_BUNDLE_BYTES:
         raise PushRefused(
@@ -196,14 +219,14 @@ def pack(task_dir: Path) -> bytes:
     return data
 
 
-def upload(login: Login, client: httpx.Client, task_dir: Path) -> dict[str, Any]:
-    """POST the packed task to `/bundles`; returns the ingest response."""
+def upload(
+    login: Login, client: httpx.Client, task_dir: Path, bundle: bytes
+) -> dict[str, Any]:
+    """POST the packed *bundle* of *task_dir* to `/bundles`; returns the response."""
     response = client.post(
         f"{login.url}/bundles",
         headers=login.headers,
-        files={
-            "bundle": (f"{task_dir.name}.tar.gz", pack(task_dir), "application/gzip")
-        },
+        files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
     )
     if response.status_code not in (200, 201):
         raise PushRefused(f"{task_dir.name}: upload refused: {_detail(response)}")

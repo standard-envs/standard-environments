@@ -16,7 +16,12 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, TaskOwnerTrust, ValidityGateResult
+from ge_api.db.tables import (
+    Skill2EnvTaskOrigin,
+    Task,
+    TaskOwnerTrust,
+    ValidityGateResult,
+)
 from ge_core.bundle import LegacyTarballBundle, admission_view
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
@@ -76,6 +81,9 @@ async def trust_task(
         )
     if task.state is ReviewState.ACCEPTED:
         raise TrustRefused("an accepted version already builds its images on demand")
+    if await session.get(Skill2EnvTaskOrigin, task.task_id) is not None:
+        # Admission checks a generated version's receipts first and never reaches trust.
+        raise TrustRefused("a Skill2Env-generated version runs after revalidation")
     gate = await session.get(ValidityGateResult, task.task_id)
     # The canary guards training corpora, not runs, so trust does not require it.
     if gate is None or not gate.schema_valid:

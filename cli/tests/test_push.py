@@ -342,3 +342,148 @@ def test_a_login_file_that_is_not_an_object_asks_for_ge_auth(tmp_path, monkeypat
     path.write_text("[]")
     with pytest.raises(_push.PushRefused, match="run `ge auth`"):
         _push.load_login()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://ge.example.org/api/ge", "ftp://ge.test/api/ge", "ge.test/api/ge"],
+)
+def test_auth_refuses_a_plaintext_or_odd_url_before_sending_the_key(
+    tmp_path, monkeypatch, url
+):
+    """The key only ever goes over HTTPS, or plain HTTP to this machine."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(200, json={}))
+    result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
+    assert result.exit_code == 1
+    assert seen == []
+    assert not _push.config_path().exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:8000", "http://127.0.0.1:8000/api/ge", "http://[::1]:8000"],
+)
+def test_auth_allows_plain_http_to_loopback(tmp_path, monkeypatch, url):
+    """Local development keeps working over HTTP on loopback."""
+    monkeypatch.setenv("GE_CONFIG_HOME", str(tmp_path / "config"))
+    mock_platform(
+        monkeypatch, lambda request: httpx.Response(200, json={"user_id": "dev"})
+    )
+    result = runner.invoke(app, ["auth", "--url", url, "--key-stdin"], input=KEY)
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-svcacct-" + "A1b2C3d4" * 3,
+        "ASIA" + "ABCDEFGHIJKLMNOP",
+        "ghp_" + "a1B2c3D4e5F6g7H8",
+    ],
+)
+def test_the_canonical_credential_shapes_are_refused(tmp_path, token):
+    """Shapes come from the platform's sensitive-key registry, not a private list."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "notes.txt").write_text(f"key = {token}\n")
+    assert _push.unsafe_reasons(task) == [
+        "environment/notes.txt: looks like a credential"
+    ]
+
+
+def test_every_archive_member_is_scanned_for_tokens(tmp_path):
+    """A token in an ordinary file inside a shipped archive is refused."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        body = b"TOKEN=ghp_" + b"a1B2c3D4e5F6g7H8" * 2 + b"\n"
+        info = tarfile.TarInfo("repo/settings.txt")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar.gz").write_bytes(buffer.getvalue())
+    assert _push.unsafe_reasons(task) == [
+        "environment/repo.tar.gz!repo/settings.txt: looks like a credential"
+    ]
+
+
+def test_pack_ships_only_what_harbor_publishes(tmp_path):
+    """No .git, caches or local run output: Harbor's own publishable file set."""
+    task = make_task(tmp_path / "t")
+    (task / ".git").mkdir()
+    (task / ".git" / "config").write_text("[core]\n")
+    (task / "runs").mkdir()
+    (task / "runs" / "result.json").write_text("{}")
+    (task / "tests" / "__pycache__").mkdir()
+    (task / "tests" / "__pycache__" / "x.pyc").write_bytes(b"\0")
+    with tarfile.open(fileobj=io.BytesIO(_push.pack(task)), mode="r:gz") as archive:
+        names = sorted(archive.getnames())
+    assert names == [
+        "environment/Dockerfile",
+        "instruction.md",
+        "solution/solve.sh",
+        "task.toml",
+        "tests/test.sh",
+    ]
+
+
+def test_trust_refuses_when_files_change_during_the_gate(tmp_path, monkeypatch, login):
+    """The gate's evidence binds to the uploaded bytes: an edit mid-gate refuses."""
+    from datetime import UTC, datetime
+
+    from ge_cli import _gate
+    from ge_cli._gate import RungResult
+    from ge_core.models.task import GateRung
+
+    task_dir = make_task(tmp_path / "t")
+
+    def ladder(*args, **kwargs):
+        """A clean gate during which an editor rewrites the instruction."""
+        (task_dir / "instruction.md").write_text("Do another thing.\n")
+        return (
+            RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
+            RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
+            datetime.now(UTC),
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    result = runner.invoke(app, ["push", "--trust", str(task_dir)])
+    assert result.exit_code == 1
+    assert "changed while the gate ran" in result.output
+    assert seen == []
+
+
+def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, login):
+    """Fake test tokens ship only when the author names them, each shown as a note."""
+    task = make_task(tmp_path / "t")
+    (task / "environment" / "fixture.py").write_text(
+        'KEY = "sk-ant-' + "x1" * 12 + '"\n'
+    )
+    (task / "environment" / "real.txt").write_text(
+        "ghp_" + "a1B2c3D4e5F6g7H8" * 2 + "\n"
+    )
+    task_body = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+    task_body |= {"state": "draft", "visibility": "private"}
+    seen = mock_platform(
+        monkeypatch,
+        lambda request: httpx.Response(201, json={"task": task_body, "created": True}),
+    )
+    partial = runner.invoke(
+        app, ["push", "--allow", "environment/fixture.py", str(task)]
+    )
+    assert partial.exit_code == 1
+    assert "environment/real.txt" in partial.output and seen == []
+    both = runner.invoke(
+        app,
+        [
+            "push",
+            "--allow",
+            "environment/fixture.py",
+            "--allow",
+            "*/real.txt",
+            str(task),
+        ],
+    )
+    assert both.exit_code == 0, both.output
+    assert "allowed: environment/fixture.py: looks like a credential" in both.output
+    assert len(seen) == 1
