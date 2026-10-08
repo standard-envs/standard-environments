@@ -377,6 +377,10 @@ def run_review(
     out_dir.mkdir(parents=True, exist_ok=True)
     run_id = run_id or f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
     run_dir = Path(runs_dir or DEFAULT_RUNS).resolve() / run_id
+    # The agent may write its start folder, which holds the repository; the trees it is judged on
+    # and the wrappers live in the run folder, so that must sit outside (pass runs_dir).
+    if run_dir.is_relative_to(start):
+        raise ValueError(f"the run folder {run_dir} is inside {start}, which the agent can write")
     home = run_dir / "home"
     home.mkdir(parents=True)
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
