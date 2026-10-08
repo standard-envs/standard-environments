@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import CompletedRound, RoundAnalysis, User
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.deps import Contributor, CurrentUser, DbSession, Storage
 from ge_api.schemas import (
     CompletedRoundRead,
     RoundAnalysisDetailRead,
@@ -129,7 +129,7 @@ async def read_completed_round(
     summary="Publish an analysis of a completed round",
 )
 async def publish_round_analysis(
-    principal: CurrentUser,
+    principal: Contributor,
     session: DbSession,
     storage: Storage,
     request: Request,

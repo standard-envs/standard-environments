@@ -779,16 +779,23 @@ registered, and the sweep then reports the failure. Responses carry
 
 A completed round can carry published analyses (2026-10-08): reports a plugin such as
 run-analysis wrote about the round's member trials. `POST /rounds/{round_id}/analyses` takes
-the report packed as `.tar.gz` with `SUMMARY.md` at its root (64 MB unpacked, 5,000 members
-counting a repeated path each time, no file past the 2 MiB a reader can open, a manifest within
-the reader's 16 MiB and a `SUMMARY.md` that is UTF-8),
-streams it file by file into CAS through `store_streamed_bundle` without holding a database
+the report packed as `.tar.gz` with `SUMMARY.md` at its root. It refuses, recording nothing: a
+body past the upload cap (413); a report past 64 MB unpacked or 5,000 members, counting a
+repeated path and the archive root each time; any tar extended header past 1 MiB (checked before
+tarfile reads it, as for every `store_streamed_bundle` upload); a tree past the reader's 100,000
+entries once parent directories are filled in; a file past the 2 MiB a reader can open; a
+manifest past the reader's 16 MiB; or a `SUMMARY.md` that is missing or not UTF-8 (each 422).
+An unknown round is a 404; a revision the round never had, or a round removed while the body
+streamed, is a 409. These rules apply to every
+round's analyses, whichever lane ran the round's trials. The route
+streams the body file by file into CAS through `store_streamed_bundle` without holding a database
 connection, and records a `round_analyses` row: the round revision it read (the one current
 when the upload started, unless it names an earlier revision), the round's membership digest when that
 revision is current (null otherwise; the client never supplies it, and it is not a store
 root), its manifest digest (a CAS root the sweep keeps), file count, producer, model and
 publisher. Nothing is written to the host's disk.
-Any signed-in member may publish and may read every analysis, as they read the leaderboard;
+Publishing needs the contributor role (or admin), as `POST /bundles` does, so a `lab` or
+`dev` member gets 403. Any signed-in member reads every analysis, as they read the leaderboard;
 a visitor gets 401. `GET /rounds/{round_id}/analyses` lists a page of them (50 by default, at most 200) newest first with `stale`
 once the round's revision has moved on, `GET /round-analyses/{id}` adds the file tree, and
 `GET /round-analyses/{id}/files/content` returns one bounded UTF-8 file through the task

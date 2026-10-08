@@ -660,6 +660,10 @@ async def dataset_leaderboard(
         .select_from(missing_window)
         .scalar_subquery()
     )
+    # Review (Codex, PR 783), shown edge-case: after a complete round's members change,
+    # this still links the old analysis until the next round-registry sweep (five
+    # minutes) bumps the revision. Closing that gap would hash every round's members
+    # on each leaderboard read.
     latest_analysis = (
         sa.select(RoundAnalysis.analysis_id)
         .where(RoundAnalysis.round_id == CompletedRound.round_id)

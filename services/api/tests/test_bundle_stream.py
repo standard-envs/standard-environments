@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_api.services import bundle_stream
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -202,4 +203,56 @@ async def test_repeated_member_names_count_toward_the_entry_cap(tmp_path) -> Non
     with pytest.raises(UploadRefused, match="10 entries"):
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )
+
+
+async def test_root_members_count_toward_the_entry_cap(tmp_path) -> None:
+    """Review (Codex, PR 783): a member named `.` is still one to parse, so thirty
+    of them reach the cap instead of passing it uncounted."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Thirty archive-root directories, then a task.toml."""
+        for _ in range(30):
+            info = tarfile.TarInfo(".")
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="10 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), max_entries=10
+        )
+
+
+async def test_an_oversized_tar_header_is_refused_before_it_is_read(tmp_path) -> None:
+    """Security review (Codex, PR 783): tarfile reads a PAX header whole into memory,
+    so one declaring more than the header cap is refused by its size."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml carrying a 2 MiB PAX comment."""
+        info = tarfile.TarInfo("task.toml")
+        info.pax_headers = {"comment": "x" * (2 * MIB)}
+        tar.addfile(info, io.BytesIO(b""))
+
+    with pytest.raises(UploadRefused, match="header"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+async def test_a_tree_past_the_reader_entry_limit_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 783): parent directories are filled in, so a tree can list
+    more entries than it has members; one the reader cannot list is refused."""
+    monkeypatch.setattr(bundle_stream, "MAX_TREE_ENTRIES", 5)
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Two files whose parents bring the tree to six entries."""
+        _add_bytes(tar, "task.toml", b"")
+        _add_bytes(tar, "a/b/c/d/e.txt", b"")
+
+    with pytest.raises(UploadRefused, match="5 entries"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build))
         )

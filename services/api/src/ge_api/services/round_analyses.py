@@ -55,6 +55,9 @@ async def store_round_analysis(
     """Stream a packed report into CAS, then record it against the round; the
     revision it read defaults to the round's current one."""
     # The body may take minutes to arrive; hold no pooled connection while it does.
+    # Review (Codex, PR 783), shown edge-case: only an admin's run_purge deletes CAS
+    # objects, and it would need to purge a blob equal to one this upload writes while
+    # it streams. POST /bundles has that window too; neither has an in-flight marker.
     await session.rollback()
     streamed = await store_streamed_bundle(
         storage,

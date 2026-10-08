@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import IO, Any, TypeVar
 
+from ge_api.services.authoring import MAX_TREE_ENTRIES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -29,6 +30,8 @@ from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 #: The most entries an upload may hold, the per-task limit dataset import applies.
 MAX_BUNDLE_ENTRIES = 100_000
+#: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
+MAX_TAR_HEADER_BYTES = 1024 * 1024
 #: Queued body chunks between the request and the tar reader.
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, never on the default pool their storage calls need.
@@ -115,6 +118,25 @@ class _ArchiveReader(io.RawIOBase):
         return len(data)
 
 
+_EXTENDED_HEADERS = (
+    tarfile.GNUTYPE_LONGNAME,
+    tarfile.GNUTYPE_LONGLINK,
+    tarfile.XHDTYPE,
+    tarfile.XGLTYPE,
+    tarfile.SOLARIS_XHDTYPE,
+)
+
+
+class _BoundedTarInfo(tarfile.TarInfo):
+    """A tar header that refuses an extended header past the cap before reading it."""
+
+    def _proc_member(self, tarfile_: tarfile.TarFile) -> tarfile.TarInfo:
+        """Check an extended header's declared size, then parse as tarfile does."""
+        if self.type in _EXTENDED_HEADERS and self.size > MAX_TAR_HEADER_BYTES:
+            raise UploadRefused(f"bundle has a {self.size}-byte tar header; refused")
+        return super()._proc_member(tarfile_)  # type: ignore[misc]
+
+
 def _member_path(name: str) -> str | None:
     """The member's canonical relative path, None for the archive root itself."""
     raw = name.removeprefix("./").rstrip("/")
@@ -151,14 +173,16 @@ def _consume(
 
     collected = _Collected()
     try:
-        with tarfile.open(fileobj=body, mode="r|gz") as archive:
+        with tarfile.open(
+            fileobj=body, mode="r|gz", tarinfo=_BoundedTarInfo
+        ) as archive:
             for member in archive:
-                path = _member_path(member.name)
-                if path is None:
-                    continue
                 if collected.members >= max_entries:
                     raise UploadRefused(f"bundle has more than {max_entries} entries")
                 collected.members += 1
+                path = _member_path(member.name)
+                if path is None:
+                    continue
                 if member.isdir():
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue
@@ -275,6 +299,10 @@ async def store_streamed_bundle(
     collected = await consumer
     try:
         entries = _rooted(collected.entries, entry_file)
+        if len(entries) > MAX_TREE_ENTRIES:
+            raise UploadRefused(
+                f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
+            )
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )

@@ -2024,6 +2024,23 @@ async def test_an_oversized_or_unreadable_upload_records_nothing(
     assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
 
 
+async def test_only_a_contributor_publishes_a_round_analysis(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Security review (Codex, PR 783): publishing writes to the store as
+    `POST /bundles` does, so a `lab` user is refused as that route refuses one."""
+    stored = await _stored_round(session, two_publications["alpha"])
+
+    response = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "lab"),
+        headers={**as_user("dev-lab"), "content-type": "application/gzip"},
+    )
+
+    assert response.status_code == 403, response.text
+    assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
+
+
 async def test_a_report_file_too_large_to_read_is_refused_at_publish(
     client, session, two_publications, tmp_path: Path
 ) -> None:
