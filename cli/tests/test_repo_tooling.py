@@ -373,6 +373,7 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     checkout = job["steps"][0]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
     assert checkout["with"]["persist-credentials"] is False
+    assert checkout["with"]["fetch-depth"] == 0  # the action needs the merge base
     # PyYAML reads the bare `on:` key as True.
     triggers = workflow[True]["pull_request"]["types"]
     assert set(triggers) == {"opened", "synchronize", "reopened", "ready_for_review"}
@@ -1215,7 +1216,11 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
 def test_pre_push_vendored_code_review_tool_gets_lint_not_the_full_gate(
     tmp_path: Path,
 ):
-    """A change under .code-review/ is linted here, never sent to the full gate."""
+    """A change under .code-review/ is linted here, never sent to the full gate.
+
+    Markdown there still runs cli/tests on purpose: the temp-folder guard reads the code
+    blocks of every doc, vendored ones included.
+    """
     calls, output = _hook_make_calls_for_change(
         tmp_path, ".code-review/src/review_core/cli.py", capture_all=True
     )
