@@ -6,6 +6,7 @@ model calls reach only the run's admitted route plus a release row's sign-in hos
 
 from __future__ import annotations
 
+import ast
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -58,6 +59,10 @@ UNRESOLVED_PROVIDERS = frozenset(
     }
 )
 _URL_HOST = re.compile(r"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+#: A string that downloads an installer: piped to a shell, or a path naming one.
+_INSTALL_COMMAND = re.compile(
+    r"\|\s*(ba)?sh\b|/install(\.sh|-[a-z]+\.sh)?\b|/setup\.sh\b"
+)
 #: Placeholder hosts in docstrings and examples, never a real endpoint.
 _NOT_ENDPOINTS = frozenset({"example.com", "localhost", "127.0.0.1"})
 
@@ -71,10 +76,34 @@ class HarnessHosts:
 
 
 def _source_hosts(source: str) -> list[str]:
-    """Every hostname a source file names in an http(s) URL, placeholders left out."""
+    """Hosts the agent's installer fetches: URLs in its install methods, in constants
+    named for installing, or in an install command string; never docs or API URLs."""
+    tree = ast.parse(source)
+    found: list[str] = []
+
+    def take(node: ast.AST) -> None:
+        """Collect URL hosts from every string literal under *node*."""
+        for child in ast.walk(node):
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                found.extend(_URL_HOST.findall(child.value))
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name == "install" or node.name.startswith("_install"):
+                take(node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any("INSTALL" in ast.unparse(t).upper() for t in targets):
+                take(node)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _INSTALL_COMMAND.search(node.value)
+        ):
+            found.extend(_URL_HOST.findall(node.value))
     return [
         host
-        for host in (match.lower() for match in _URL_HOST.findall(source))
+        for host in (match.lower() for match in found)
         if host not in _NOT_ENDPOINTS and not host.endswith(".example.com")
     ]
 
@@ -131,6 +160,8 @@ def run_hosts(
 ) -> HarnessHosts | None:
     """One agent's hosts on one run: *endpoints* (gateway or route URLs), else the
     endpoint of a provider the harness accepts. None when no model host is known."""
+    from harbor.agents.model_connection import PROVIDERS
+
     from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 
     hosts = harness_hosts(harness)
@@ -144,7 +175,13 @@ def run_hosts(
     if not route and provider is not None:
         # Compared by endpoint so Harbor's aliases (gemini, google) match each other.
         route = [h for h in provider_hosts(frozenset([provider])) if h in accepted]
-    inference = tuple(dict.fromkeys([*hosts.inference, *route]))
+    if route and endpoints:
+        # The run chose this endpoint: a vendor API on the release row stays closed.
+        api = set(provider_hosts(frozenset(PROVIDERS)))
+        signin = [host for host in hosts.inference if host not in api]
+    else:
+        signin = list(hosts.inference)
+    inference = tuple(dict.fromkeys([*signin, *route]))
     if not inference:
         return None
     setup = tuple(host for host in hosts.setup if host not in inference)

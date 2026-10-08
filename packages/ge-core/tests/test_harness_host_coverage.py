@@ -95,3 +95,19 @@ def test_derived_hosts_match_the_reviewed_snapshot():
     assert derived == expected, (
         f"derived hosts changed; review the diff, then rewrite {SNAPSHOT.name}"
     )
+
+
+@pytest.mark.parametrize(
+    ("harness", "kept", "dropped"),
+    [
+        ("kimi-code", set(), {"api.moonshot.ai"}),
+        ("grok-build", {"x.ai"}, {"docs.x.ai", "openrouter.ai", "api.openai.com"}),
+        ("junie", {"junie.jetbrains.com"}, set()),
+        ("swe-agent", set(), {"mini-swe-agent.com"}),
+    ],
+)
+def test_setup_takes_only_installer_urls_from_source(harness, kept, dropped):
+    """Docs and API URLs in an agent's source never open at setup; installers do."""
+    setup = set(harness_hosts(harness).setup)
+    assert kept <= setup
+    assert not dropped & setup

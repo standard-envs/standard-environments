@@ -297,3 +297,17 @@ def test_source_builder_preserves_supported_and_installer_free_harnesses(
         runner._render_config(spec)["environment"]["import_path"]
         == "ge_core.harbor.source_environment:SourceDockerEnvironment"
     )
+
+
+def test_a_gateway_run_closes_the_release_rows_vendor_api(tmp_path):
+    """Claude Code through the gateway keeps sign-in hosts, not api.anthropic.com."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    rendered = render(
+        tmp_path,
+        [{"name": "claude-code", "model_name": "anthropic/claude-sonnet-5-5"}],
+        gateway_runtime=GatewayRuntime(key="k", base_url="https://gw.example.net/v1"),
+    )
+    hosts = rendered["agents"][0]["extra_allowed_hosts"]
+    assert "gw.example.net" in hosts
+    assert "api.anthropic.com" not in hosts

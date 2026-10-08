@@ -72,8 +72,7 @@
       "astral.sh",
       "antigravity.google",
       "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
-      "storage.googleapis.com",
-      "aistudio.google.com"
+      "storage.googleapis.com"
     ]
   },
   "antigravity-sdk": {
@@ -440,8 +439,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
-      "cli.devin.ai",
-      "docs.devin.ai"
+      "cli.devin.ai"
     ]
   },
   "dspy-rlm": {
@@ -463,8 +461,7 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh",
-      "docs.deno.com"
+      "astral.sh"
     ]
   },
   "enterprisebench-react": {
@@ -669,7 +666,6 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
-      "docs.x.ai",
       "x.ai"
     ]
   },
@@ -759,8 +755,7 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh",
-      "api.moonshot.ai"
+      "astral.sh"
     ]
   },
   "langgraph": {
@@ -915,8 +910,7 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh",
-      "myresource.openai.azure.com"
+      "astral.sh"
     ]
   },
   "nop": {
@@ -1115,8 +1109,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
-      "acli.atlassian.com",
-      "hello.atlassian.net"
+      "acli.atlassian.com"
     ]
   },
   "swe-agent": {
@@ -1138,8 +1131,7 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh",
-      "mini-swe-agent.com"
+      "astral.sh"
     ]
   },
   "terminus-2": {
