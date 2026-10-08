@@ -127,6 +127,22 @@ def test_unsafe_reasons_look_inside_tarballs(tmp_path):
     ]
 
 
+def test_a_truncated_tarball_keeps_its_findings_and_is_refused(tmp_path):
+    """A read error later in the stream neither erases a found .env nor passes."""
+    task = make_task(tmp_path / "t")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(tarfile.TarInfo("repo/.env"), io.BytesIO(b""))
+        body = b"x" * 4096
+        info = tarfile.TarInfo("repo/big.bin")
+        info.size = len(body)
+        archive.addfile(info, io.BytesIO(body))
+    (task / "environment" / "repo.tar").write_bytes(buffer.getvalue()[:1024])
+    reasons = _push.unsafe_reasons(task)
+    assert reasons[0] == "environment/repo.tar!repo/.env: credential file name"
+    assert reasons[1].startswith("environment/repo.tar: unreadable archive")
+
+
 def test_package_configs_pass_unless_they_hold_auth(tmp_path):
     """A settings-only .npmrc ships; one holding auth, loose or archived, does not."""
     task = make_task(tmp_path / "t")

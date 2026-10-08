@@ -148,8 +148,9 @@ def _archive_reasons(path: Path, rel: str) -> list[str]:
                     handle = archive.extractfile(member)
                     if handle and _leaks(member.name, handle.read(_SCAN_BYTES)):
                         reasons.append(f"{where}: looks like a credential")
-    except (tarfile.TarError, OSError):
-        return []
+    except (tarfile.TarError, OSError) as exc:
+        # An archive we cannot read through is refused, keeping what it already showed.
+        reasons.append(f"{rel}: unreadable archive ({exc})")
     return reasons
 
 
