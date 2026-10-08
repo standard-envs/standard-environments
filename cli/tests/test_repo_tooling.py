@@ -357,6 +357,16 @@ def test_ci_okf_checks_have_history_and_a_merge_base() -> None:
     assert "path: ${{ runner.temp }}/okf-freshness.json" in lint
 
 
+def test_pre_push_vendored_code_review_markdown_still_runs_cli_tests(
+    tmp_path: Path,
+):
+    """Docs under .code-review/ still run the temp-folder guard on their code blocks."""
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path, ".code-review/README.md", capture_all=True
+    )
+    assert "<cli/tests>" in calls[-1]
+
+
 def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     """Drafts, forks and Dependabot are not reviewed; the last two get no secrets."""
     workflow = yaml.safe_load(
