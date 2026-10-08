@@ -23,6 +23,8 @@ const RESULT_COLUMNS = ["task_name", "capability_label", "outcome", "reward", "e
 const RESULT_PAGE = 500;
 /** Columns a reader narrows the results by. */
 const RESULT_FILTERS = ["outcome", "error_type", "capability_label"] as const;
+/** A filter is offered only for a column this categorical: the CSV is untrusted. */
+const FILTER_CHOICES = 100;
 
 interface NavFile {
   readonly path: string;
@@ -93,6 +95,7 @@ function ResultsTable({ text }: { text: string }) {
       <div className="mb-2 flex flex-wrap gap-3 font-mono text-[11px] text-faint">
         {RESULT_FILTERS.map((name) => {
           const values = [...new Set(records.map((record) => record[name]).filter(Boolean))].sort();
+          if (values.length > FILTER_CHOICES) return null;
           return (
             <label key={name} className="flex items-center gap-1.5">
               {name.replaceAll("_", " ")}
@@ -247,6 +250,9 @@ export function RoundAnalysisView({ analysisId }: { analysisId: string }) {
               file.data.path.endsWith(".csv") ? (
                 <ResultsTable text={file.data.content} />
               ) : (
+                // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
+                // is capped at 2 MiB, and the transcript viewer renders agent-written
+                // Markdown the same way; truncating would hide part of the report.
                 <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
               )
             ) : null}

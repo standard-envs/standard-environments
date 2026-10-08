@@ -83,7 +83,8 @@ def _analysis_read(
         unpacked_bytes=row.unpacked_bytes,
         producer=row.producer,
         model=row.model,
-        author=contributor_label(name, attributed=row.submitted_by is not None),
+        # Only a contributor publishes, so a null publisher is a deleted account.
+        author=contributor_label(name, attributed=True),
         created_at=row.created_at,
     )
 

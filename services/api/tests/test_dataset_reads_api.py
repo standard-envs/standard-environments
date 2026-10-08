@@ -2165,6 +2165,27 @@ async def test_only_a_contributor_publishes_a_round_analysis(
     assert (await session.scalars(sa.select(RoundAnalysis))).all() == []
 
 
+async def test_an_analysis_keeps_contributor_credit_after_its_publisher_is_deleted(
+    client, session, two_publications, tmp_path: Path
+) -> None:
+    """Review (Codex, PR 783): only contributors publish, so a publisher deleted later
+    reads as "Contributor", never as the "Imported" of an unattributed trial."""
+    stored = await _stored_round(session, two_publications["alpha"])
+    published = await client.post(
+        f"/rounds/{stored.round_id}/analyses?producer=run-analysis",
+        content=_report(tmp_path / "gone"),
+        headers={**as_user(READER), "content-type": "application/gzip"},
+    )
+    assert published.status_code == 201, published.text
+    await session.execute(sa.update(RoundAnalysis).values(submitted_by=None))
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(READER)
+    )
+
+    assert [entry["author"] for entry in listed.json()] == ["Contributor"]
+
+
 async def test_a_report_file_too_large_to_read_is_refused_at_publish(
     client, session, two_publications, tmp_path: Path
 ) -> None:

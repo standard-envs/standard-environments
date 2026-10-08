@@ -129,6 +129,20 @@ describe("RoundAnalysisView", () => {
     expect(within(table).getByText("0.870")).toBeInTheDocument();
   });
 
+  it("offers a filter only for a column with few distinct values", async () => {
+    // Review (Codex, PR 783): one <option> per distinct value of an untrusted CSV.
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 300 }, (_, at) => `pinchbench/t${at},Tool & API Use,1,outcome-${at},1.0,,,`);
+    CONTENT["results.csv"] = `task_name,capability_label,round,outcome,reward,error_type,failure_mode,strengths\n${rows.join("\n")}\n`;
+    renderView();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    await screen.findByRole("table", { name: "Analysis results" });
+    expect(screen.queryByLabelText("outcome")).toBeNull();
+    expect(screen.getByLabelText("capability label")).toBeInTheDocument();
+  });
+
   it("opens a section, and the results table filters by outcome", async () => {
     const user = userEvent.setup();
     renderView();

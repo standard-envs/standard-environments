@@ -235,6 +235,8 @@ def _consume(
                 collected.members += 1
                 path = _member_path(member.name)
                 if path is None:
+                    if not member.isdir():
+                        raise UploadRefused("bundle has a file at its archive root")
                     continue
                 _count_folders(collected, path)
                 if member.isdir():

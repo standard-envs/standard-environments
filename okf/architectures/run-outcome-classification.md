@@ -806,7 +806,7 @@ the report packed as `.tar.gz` with `SUMMARY.md` at its root. It refuses, record
 body past the upload cap (413); a report past 64 MB unpacked or 5,000 members, counting a
 repeated path and the archive root each time; tar extended headers past 1 MiB (global ones summed over the
 upload, a member's own summed and at most 8, checked before tarfile reads them, as for every
-`store_streamed_bundle` upload); a member name that is not UTF-8, a member path past 4,096 bytes, or a tree past the
+`store_streamed_bundle` upload); a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, or a tree past the
 reader's 100,000 entries with its folders, counted as members arrive; a file past the 2 MiB a reader can open; a
 manifest past the reader's 16 MiB; or a `SUMMARY.md` that is missing or not UTF-8 (each 422).
 An unknown round is a 404; a revision the round never had, or a round removed while the body
@@ -828,7 +828,9 @@ the newest upload, and the table's
 Analysis column links it to `/benchmarks/analyses/{id}`, which renders `SUMMARY.md`, each
 capability group's reports and `results.csv` as a filterable table; images in a report
 render as their alt text, so a published report cannot make a reader's browser fetch a URL,
-and the results table mounts 500 rows at a time. The plugin itself stays
+and the results table mounts 500 rows at a time and offers a filter only for a column with at
+most 100 distinct values. A publisher whose account is later deleted reads as "Contributor",
+since only contributors publish. The plugin itself stays
 on the analyst's machine: only its report is uploaded, never the run files it read.
 
 The leaderboard executes its ranked page, exact total, communal progress, and

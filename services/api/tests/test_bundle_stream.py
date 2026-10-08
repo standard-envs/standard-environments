@@ -314,3 +314,22 @@ async def test_a_member_name_that_is_not_utf8_is_refused(tmp_path) -> None:
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(raw.getvalue())
         )
+
+
+async def test_a_root_member_with_a_payload_is_refused(tmp_path) -> None:
+    """Review (Codex, PR 783): a regular file named `.` was skipped before its size
+    was charged, so its payload decompressed outside the unpacked cap."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A regular `.` carrying 2 MiB, then a task.toml."""
+        info = tarfile.TarInfo(".")
+        info.size = 2 * MIB
+        tar.addfile(info, io.BytesIO(b"\0" * (2 * MIB)))
+        _add_bytes(tar, "task.toml", b"")
+
+    with pytest.raises(UploadRefused, match="archive root"):
+        await store_streamed_bundle(
+            LocalFileStorage(tmp_path / "cas"),
+            _chunks(_archive(build)),
+            max_unpacked=MIB,
+        )
