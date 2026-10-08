@@ -19,6 +19,9 @@ stock `harbor run`.
 | `ge grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `ge criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `ge doctor` | Report which external tools are installed | — |
+| `ge auth --url <site>/api/ge` | Store a platform API key (`ge-sk-...`, issued by an admin), mode 0600 | — |
+| `ge push <dir>...` | Upload task dirs, or folders of them, to your private My tasks; refuses symlinks and credentials | — |
+| `ge push --trust <dir>...` | Also trust each private version for on-demand image builds, after a clean local nop/oracle gate | `harbor run -a nop`, `harbor run -a oracle` |
 
 `ge run` forwards unrecognised flags straight to `harbor run` except `--yes`.
 That flag grants task-controlled host-environment access, so use Harbor directly
