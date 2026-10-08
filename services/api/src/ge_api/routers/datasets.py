@@ -21,6 +21,7 @@ from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -40,8 +41,10 @@ from ge_api.schemas import (
     DatasetPage,
     DatasetRead,
     DatasetTaskRead,
+    JobEnvSelectors,
     Page,
     RoundCompletionRead,
+    RoundRegradeRead,
 )
 from ge_api.services.dataset_filters import (
     PublicationFilters,
@@ -57,7 +60,12 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
-from ge_api.services.round_completion import RoundCompletionRefused, round_completion
+from ge_api.services.round_completion import (
+    JudgeOverride,
+    JudgeRouteRefused,
+    RoundCompletionRefused,
+    round_completion,
+)
 from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -428,9 +436,12 @@ async def get_round_completion(
     dataset_id: UUID,
     config_digest: Annotated[str, Query(min_length=1, max_length=128)],
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
+    judge: Annotated[list[str] | None, Query(max_length=8)] = None,
+    judge_credential_id: UUID | None = None,
 ) -> RoundCompletionRead:
-    """The round at this panel position, replayed from a run that produced it,
-    on the caller's own credentials; 409 says why it cannot be matched exactly."""
+    """The round at this panel position replayed on the caller's credentials,
+    under another judge when `judge` is given; 409 says why it cannot match."""
+    override = _judge_override(judge, judge_credential_id)
     principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -450,7 +461,14 @@ async def get_round_completion(
                     incomplete_offset=incomplete_offset,
                     page_size=settings.max_page_size,
                     harness_versions_enabled=services.settings.harness_versions_enabled,
+                    judge=override,
                 )
+    except JudgeRouteRefused as exc:
+        # The page offers another judge for this one; any other refusal stays a string.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"reason": str(exc), "judge_replaceable": True},
+        ) from exc
     except RoundCompletionRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
@@ -462,8 +480,44 @@ async def get_round_completion(
             headers={"Retry-After": "1"},
         ) from exc
     return RoundCompletionRead(
-        progress=completion.progress, requests=completion.requests
+        progress=completion.progress,
+        requests=completion.requests,
+        regrades=[
+            RoundRegradeRead(task_id=item.task_id, trial_id=item.trial_id)
+            for item in completion.regrades
+        ],
     )
+
+
+def _judge_override(
+    selectors: list[str] | None, credential_id: UUID | None
+) -> JudgeOverride | None:
+    """The completion's chosen judge, validated like a launch's `env`; None keeps
+    the round's own judge."""
+    if not selectors:
+        if credential_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="judge_credential_id needs judge selectors",
+            )
+        return None
+    env: dict[str, str] = {}
+    for selector in selectors:
+        name, separator, value = selector.partition("=")
+        if not separator or not name or not value or name in env:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"judge selector {selector!r} is not one NAME=value",
+            )
+        env[name] = value
+    try:
+        validated = JobEnvSelectors.from_mapping(env).as_mapping()
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"not a reviewed judge: {exc.errors()[0]['msg']}",
+        ) from exc
+    return JudgeOverride(env=validated, credential_id=credential_id)
 
 
 @router.get(
