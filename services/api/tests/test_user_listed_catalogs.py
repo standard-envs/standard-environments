@@ -11,11 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import HarnessReleaseRow
 from ge_api.services.credentials import register_credential
 from ge_api.services.model_catalogs import (
+    RELIST_AFTER,
     ListingVersionRefused,
     user_listed_catalog,
 )
 from ge_api.services.user_cli_models import (
     LISTING_TIMED_OUT,
+    claim_listings,
     read_listing,
     record_listing,
 )
@@ -270,6 +272,163 @@ async def test_a_listed_entry_is_read_with_no_listing_requested(
     assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
     assert catalog.models[0].efforts == ("low", "high")
     assert catalog.observed_at is not None
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def _age_entries(session: AsyncSession, user_id: str, harness: str) -> None:
+    """Move every stored entry of `harness` back past the relisting age."""
+    row = await read_listing(session, user_id=user_id, harness=harness)
+    assert row is not None
+    aged = (datetime.now(UTC) - RELIST_AFTER - timedelta(minutes=1)).isoformat()
+    row.versions = {
+        version: {
+            cred: {**entry, "listed_at": aged} for cred, entry in sign_ins.items()
+        }
+        for version, sign_ins in row.versions.items()
+    }
+    await session.flush()
+
+
+async def test_an_aged_list_is_read_and_relisted_once(
+    session, secret_store, users
+) -> None:
+    """2026-10-07: a Claude list from Oct 3 never refreshed, so Haiku 5.5 never showed;
+    an aged list is still read, and the main VM is asked for a fresh one."""
+    credential = await _codex_key(session, secret_store, users)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+
+    first = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    second = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    for catalog in (first, second):
+        assert catalog.freshness is CatalogFreshness.FRESH
+        assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
+    requested = await _requests(session, users["contributor"], "codex")
+    assert [(r["credential_id"], r["version"]) for r in requested] == [
+        (str(credential.credential_id), "0.159.3")
+    ]
+
+
+async def test_a_new_release_relists_an_aged_older_list(
+    session, secret_store, users
+) -> None:
+    """A pick of a release with no list reads the newest one, and asks for its own."""
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=15)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+
+    assert catalog.listed_release == "0.159.3"
+    requested = await _requests(session, users["contributor"], "codex")
+    assert [r["version"] for r in requested] == ["0.161.0"]
+
+
+async def test_an_aged_pick_with_a_newer_list_asks_nothing(
+    session, secret_store, users
+) -> None:
+    """Review (2026-10-07): the relist lands under the baked release, so a past pick's
+    own aged list is fresh enough once any newer list for the sign-in exists."""
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=15)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.161.0", slugs=["gpt-6.1-sol"]
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    assert catalog.listed_release == "0.159.3"
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def test_a_failed_relist_waits_out_the_age_again(
+    session, secret_store, users
+) -> None:
+    """Review (2026-10-07): a failed relist keeps the last good list; its attempt time,
+    not the old list's, decides when to ask again."""
+    credential = await _codex_key(session, secret_store, users)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+    await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.159.3",
+        models=[],
+        reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
+        reported_version=None,
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def _fail_new_release_relist(session, secret_store, users):
+    """An aged list read at a new release, whose relist is queued under that release."""
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=20)
+    await _release(session, "codex", "0.161.0", age=15)
+    await seed_cli_listing(
+        session, credential, harness="codex", version="0.159.3", slugs=["gpt-6.1-sol"]
+    )
+    await _age_entries(session, users["contributor"], "codex")
+    await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+    return credential
+
+
+async def test_a_failed_relist_at_a_new_release_keeps_the_good_list(
+    session, secret_store, users
+) -> None:
+    """Review (Gitar, Codex; PR 776): the failure lands under the new release, where
+    no list stood, and must not hide the sign-in's good list from the older one."""
+    credential = await _fail_new_release_relist(session, secret_store, users)
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.161.0",
+        models=[],
+        reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE.value,
+        reported_version=None,
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+
+    assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
+    assert await _requests(session, users["contributor"], "codex") == []
+
+
+async def test_a_timed_out_relist_keeps_the_list_and_waits(
+    session, secret_store, users
+) -> None:
+    """Review (Gitar, PR 776): a relist whose leases all expire stamps the kept list,
+    so the next read neither hides it nor asks again at once."""
+    credential = await _fail_new_release_relist(session, secret_store, users)
+    for _ in range(3):
+        await claim_listings(session, lease=timedelta(seconds=-1), limit=10)
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
+
+    assert [m.harbor_model_name for m in catalog.models] == ["openai/gpt-6.1-sol"]
     assert await _requests(session, users["contributor"], "codex") == []
 
 

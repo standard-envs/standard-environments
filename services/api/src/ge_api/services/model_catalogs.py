@@ -10,11 +10,12 @@ import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     credential_health,
@@ -22,7 +23,7 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_api.services.harness_releases import is_cataloged, newest_release
-from ge_api.services.user_cli_models import read_listing, request_listing
+from ge_api.services.user_cli_models import last_attempt, read_listing, request_listing
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.cli_listing import listing_row, model_from_json
@@ -85,6 +86,11 @@ _LISTING_FOLLOWS = 3
 
 #: The version key of a list that does not vary by CLI version (Claude's API).
 UNVERSIONED = "*"
+
+
+#: A stored list older than this is still read, and the main VM is asked for a fresh
+#: one, so a model a provider ships appears without a manual refresh (2026-10-07).
+RELIST_AFTER = timedelta(hours=6)
 
 
 class ListingVersionRefused(ValueError):
@@ -204,6 +210,17 @@ async def user_listed_catalog(
             if queued
             else CatalogUnavailableReason(entry["reason"])
         )
+    listed_at = datetime.fromisoformat(entry["listed_at"])
+    newest = max(last_attempt(listed) for listed in entries.values())
+    if not queued and newest + RELIST_AFTER < await database_now(session):
+        # The sign-in's newest attempt decides: the sweep lists its baked CLI only.
+        await _request_listing_now(
+            session,
+            user_id=credential.user_id,
+            harness=harness,
+            credential_id=credential.credential_id,
+            version=key,
+        )
     models = tuple(model_from_json(model) for model in entry["models"])
     return ModelCatalog(
         provider=provider.credential_provider,
@@ -211,7 +228,7 @@ async def user_listed_catalog(
         endpoint=f"{harness} {listed_version}",
         freshness=CatalogFreshness.FRESH,
         models=models,
-        observed_at=datetime.fromisoformat(entry["listed_at"]),
+        observed_at=listed_at,
         fresh_until=None,
         stale_until=None,
         provider_total=len(models),
