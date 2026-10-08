@@ -139,6 +139,7 @@ export function BenchmarkRunLauncher({
   );
 }
 
+/** Configure the selected benchmark tasks and submit one retained launch intent. */
 function BenchmarkRunLauncherIntent({
   source,
   devUserId,

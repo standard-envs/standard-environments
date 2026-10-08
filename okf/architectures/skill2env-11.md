@@ -55,3 +55,5 @@ The configuration client validates the server defaults and compressed upload lim
 The browser opened the initially collapsed portfolio panel for a retained generated task, displayed the NVIDIA Research credit, selected its exact version for an owned benchmark, and received the successful append response. Sharing explicitly selected one completed trial, remained private pending review, and was withdrawn. A server-issued deletion preview named the selected run; choosing Keep runs preserved it. Opening the exact run displayed its retained transcript, all five Harbor reward dimensions, and three declared outputs.
 
 The local database copy required its old fixture schema to be brought into the current model shape. This browser check does not validate a production migration or launch a new conversion or solver trial. Fresh disposable-VM acceptance remains pending.
+
+Retained trial pages display the task name supplied by the trial API and a copyable trial ID, including generated-task trials. Missing task names use a neutral Trial heading; this presentation does not alter owner-only history or sharing controls.

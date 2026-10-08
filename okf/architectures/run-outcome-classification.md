@@ -1088,3 +1088,5 @@ unchanged. `RunRead.continuation` projects the job config's record (`applied`,
 ## Skill2Env integration (2026-10-01)
 
 Generated tasks retain immutable trial/task-version bindings. Their owner history is independent of later task publication, including transcript access. A confirmed owner deletion stamps the selected terminal job as purged and removes its reward rows; `completed_graded_run` excludes purged jobs. Conversion candidates use separate static/Oracle/NOP receipts and do not enter ordinary trial ingest.
+
+The transcript read model retains the API's task name for trial-page orientation. This label is trial context, not a score or validity assertion.

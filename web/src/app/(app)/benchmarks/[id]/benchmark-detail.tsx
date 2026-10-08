@@ -100,6 +100,7 @@ export function BenchmarkDetail({
   );
 }
 
+/** Filter benchmark tasks while retaining selection and launch configuration. */
 function BenchmarkDetailForDataset({
   datasetId,
   initialDomain = "",

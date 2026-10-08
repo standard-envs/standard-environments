@@ -1522,3 +1522,5 @@ Skill2Env creation now binds its phase launches to the existing worker job reser
 ## Owner names on run groups (2026-10-07)
 
 The run groups table's Owner column, for every lane, shows the submitter's saved name and a role label and never the account id. The API still returns `submitted_by`; the table resolves the page's distinct ids in one `GET /identity/names` request (`usePersonNames`) and renders `PersonName`. A submitter who has saved no name reads "Unnamed", and while the names are loading or the request has failed the cell shows a dash. The individual runs table, trial review and task pages pass the viewer's id to their requests and do not print one. Migration `b7d3f9a1c6e2` adds the profile columns to `users` ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
+
+The single-task execution lane select and boot-disk field stay within their form column even when an unavailable lane has a long diagnostic. The full readiness reason remains in the form's explanatory text.

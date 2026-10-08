@@ -29,6 +29,15 @@ const criteria: CriteriaSet = {
 };
 
 describe("CriteriaList", () => {
+  it("does not infer invalid grading from an absent structured rubric", () => {
+    render(<CriteriaList instanceId="criteria" config={criteriaListConfigSchema.parse({})}
+      data={{ criteria: { aggregation: "weighted_mean", criteria: [] } }}
+      actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }}
+      capabilities={CAPS} />);
+    expect(screen.getByText(/No structured criteria are recorded/)).toBeVisible();
+    expect(screen.queryByText(/cannot clear the validity gate/)).toBeNull();
+  });
+
   it("renders nested RewardKit configuration as JSON instead of object coercion", () => {
     render(
       <CriteriaList

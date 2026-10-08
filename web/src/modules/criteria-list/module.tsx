@@ -18,6 +18,7 @@ type Props = ModuleProps<
   | "ui.openCriterion"
 >;
 
+/** Present declared structured criteria without inferring task validity from their absence. */
 export default function CriteriaList({
   instanceId,
   config,
@@ -96,7 +97,9 @@ export default function CriteriaList({
 
         {visible.length === 0 ? (
           <p className="py-4 text-center text-[12.5px] text-faint">
-            No criteria. A task cannot clear the validity gate without at least one.
+            {data.criteria.criteria.length > 0
+              ? "No criteria match this view."
+              : "No structured criteria are recorded. This task may use its own verifier or judge rubric."}
           </p>
         ) : null}
       </div>

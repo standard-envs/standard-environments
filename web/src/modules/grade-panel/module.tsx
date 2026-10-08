@@ -15,6 +15,7 @@ type Props = ModuleProps<
   "grade.setGroundTruth"
 >;
 
+/** Show reported criteria and capability-gated ground-truth annotations. */
 export default function GradePanel({
   instanceId,
   config,
@@ -75,7 +76,7 @@ export default function GradePanel({
           {config.showGroundTruth && !capabilities.canReview ? (
             <>
               <br />
-              ground truth locked · needs can_review
+              Recording ground-truth annotations requires reviewer access.
             </>
           ) : null}
         </div>

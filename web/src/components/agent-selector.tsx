@@ -1094,7 +1094,7 @@ export function AgentSelector({
           <select
             id="add-harness"
             aria-label="Harness"
-            className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+            className="h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
             value={atCap ? (targets[targets.length - 1]?.harness ?? "") : pendingHarness}
             onChange={(event) => {
               if (event.target.value) void pickHarness(event.target.value);
@@ -1493,7 +1493,7 @@ export function AgentSelector({
                     <select
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
-                      className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                      className="h-7 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
                       value={routeValue}
                       onChange={(event) => {
                         if (event.target.value.startsWith("byok:")) {
@@ -1757,7 +1757,7 @@ export function AgentSelector({
                     <select
                       id={`target-${index}-model`}
                       aria-label={`${target.harness} model`}
-                      className="h-7 max-w-[430px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+                      className="h-7 max-w-[430px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
                       value={target.providerModelId ?? ""}
                       disabled={nothingSelectable}
                       onChange={(event) =>
@@ -1858,7 +1858,7 @@ export function AgentSelector({
                     <select
                       id={`target-${index}-model`}
                       aria-label={`${target.harness} model`}
-                      className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                      className="h-7 max-w-[330px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
                       value={target.providerModelId ?? ""}
                       onChange={(event) =>
                         onTargetsChange(

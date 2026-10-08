@@ -35,6 +35,7 @@ const buttonVariants = cva(
 export type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants>;
 
+/** Render a shared button with semantic theme colors and consistent emphasis. */
 export function Button({ className, variant, size, ...props }: ButtonProps) {
   return (
     <button

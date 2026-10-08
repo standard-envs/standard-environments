@@ -71,6 +71,7 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
+/** Present trial identity, retained evidence and grading without conflating access. */
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
@@ -129,10 +130,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
-        <span className="text-[13px] text-muted">trial</span>
-        <span className="text-faint">/</span>
-        <b className="font-mono text-[12.5px] font-medium">{trialId}</b>
+      <div className="workspace-header flex min-h-[64px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
+        <TrialIdentity key={trialId} trialId={trialId} taskName={transcript?.taskName} />
         {/* The header renders from whatever exists. A trial whose transcript
             has not started yet is a real state, not a load failure. */}
         <Chip
@@ -187,15 +186,10 @@ export function TrialReview({ trialId }: { trialId: string }) {
           <DownloadTrace
             trialId={trialId}
             name={TRAJECTORY}
-            label="Download ATIF"
-            title="Downloads the recorded trajectory as run. This is not the generated analysis report."
+            label="Download trajectory"
+            title="Download the recorded trajectory as ATIF JSON."
           />
         ) : null}
-        {capabilities.canReview ? (
-          <Chip tone="accent">can_review</Chip>
-        ) : (
-          <Chip tone="warn">ground truth locked</Chip>
-        )}
         {associatedTaskId ? (
           <Button
             variant="ghost"
@@ -290,7 +284,29 @@ export function TrialReview({ trialId }: { trialId: string }) {
   );
 }
 
-/** Fetch the whole scrubbed artifact with the caller's identity, then save it. */
+/** Show the task identity and a copyable trial reference without hiding long names. */
+export function TrialIdentity({ trialId, taskName }: { trialId: string; taskName?: string | null }) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  return (
+    <div className="min-w-0 max-w-full basis-80">
+      <h1 className="break-words text-base font-semibold text-text">{taskName || "Trial"}</h1>
+      <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+        <span className="break-all font-mono">{trialId}</span>
+        <button type="button" className="text-accent underline underline-offset-2" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(trialId);
+            setCopyState("copied");
+          } catch {
+            setCopyState("failed");
+          }
+        }}>Copy trial ID</button>
+        <span role="status">{copyState === "copied" ? "Copied" : copyState === "failed" ? "Could not copy; select the ID above." : ""}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Download a recorded artifact and show a retryable error on failure. */
 function DownloadTrace({
   trialId,
   name,
@@ -320,7 +336,7 @@ function DownloadTrace({
         }
       }}
       className={cn(
-        "shrink-0 font-mono text-[10.5px] uppercase tracking-wide",
+        "shrink-0 text-xs font-semibold",
         state === "failed" ? "text-err" : "text-faint hover:text-muted",
       )}
     >

@@ -278,7 +278,7 @@ describe("ModuleInstance, end to end", () => {
         capabilities={CAPS.contributor}
       />,
     );
-    expect(await screen.findByText(/ground truth locked/)).toBeInTheDocument();
+    expect(await screen.findByText(/Recording ground-truth annotations requires reviewer access/)).toBeInTheDocument();
     unmount();
 
     render(

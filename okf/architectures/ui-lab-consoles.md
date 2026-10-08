@@ -155,3 +155,11 @@ Benchmark task pages place Domain and Capability selects beside Search instead o
 ## Desktop readability
 
 Shared theme tokens use lighter charcoal surfaces in dark mode and darker primary and secondary text in light mode. Body text uses medium weight, Markdown prose is 14px, and workspace titles wrap. Contrast regressions cover text and links across the four base surfaces, input boundaries and primary button labels in both themes. Benchmark tables keep difficulty, apps and digest behind Show task metadata; selection and run controls stay visible.
+
+## Trial orientation and annotation permissions
+
+Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
+
+An empty structured-criteria list does not assert that a task cannot pass its validity gate: imported tasks can carry their own verifier or judge rubric. A filtered view with no matching criteria is labeled separately. The gate's server-reported outcome remains authoritative.
+
+The live activity list also describes a missing trial destination without claiming the trajectory is private; link and log authorization remain unchanged.

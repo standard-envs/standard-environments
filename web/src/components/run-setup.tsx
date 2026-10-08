@@ -1105,6 +1105,7 @@ export interface ExecutionLaneOption {
   readonly sizesBootDisk?: boolean;
 }
 
+/** Keep single-task agent, grading and execution choices visible before launch. */
 export function EmptyRun({
   picker,
   agentsLoading,
@@ -1304,10 +1305,10 @@ export function EmptyRun({
           </fieldset>
           <fieldset className="min-w-0 grid gap-3 border-t border-border-soft pt-3">
             <legend className="pr-3 text-sm font-semibold text-text">Execution</legend>
-            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+            <label className="grid min-w-0 gap-1 text-xs text-muted">
               run on
               <select
-                className="input"
+                className="input w-full min-w-0"
                 value={sandboxProvider}
                 onChange={(event) =>
                   onPickSandbox(event.target.value as SandboxProvider)
@@ -1331,10 +1332,10 @@ export function EmptyRun({
               </select>
             </label>
             {selectedLane?.sizesBootDisk && onPickSandboxDiskGb ? (
-              <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              <label className="grid min-w-0 gap-1 text-xs text-muted">
                 boot disk (GB)
                 <input
-                  className="input"
+                  className="input w-full min-w-0"
                   type="number"
                   min={BOOT_DISK_GB.min}
                   max={BOOT_DISK_GB.max}

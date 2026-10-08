@@ -748,3 +748,5 @@ database but not lifecycle ownership. Provider catalog retirement selects only
 rows tagged `ge_platform_provider=cheaperinference`; endpoint detach continues
 to select its existing self-hosted provenance fields. Focused sync tests prove
 that stale provider cleanup does not delete unrelated registrations.
+
+Trial transcript metadata retains the API task name for the trial header, including self-hosted runs. The shared selector strengthens select-control boundaries and text; relay routing, endpoint values and model selections retain their existing behavior.

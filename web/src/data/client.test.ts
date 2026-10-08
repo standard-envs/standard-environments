@@ -1693,6 +1693,12 @@ describe("fetchTranscript / fetchGrade", () => {
     expect(grade.reportedReward).toBe(0);
   });
 
+  it("retains the authoritative task name for trial orientation", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(apiTrialWire({ task_name: "pinchbench/earnings-analysis" }))));
+    const transcript = await client.fetchTranscript("36af7554-ad7d-4141-b9bb-d31b12933aa0", "dev-contributor");
+    expect(transcript).toHaveProperty("taskName", "pinchbench/earnings-analysis");
+  });
+
   it("stamps the requested trial id onto the transcript", async () => {
     const transcript = await client.fetchTranscript("trl_whatever");
     expect(() => transcriptSchema.parse(transcript)).not.toThrow();

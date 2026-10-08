@@ -191,6 +191,7 @@ describe("RunsSurface in-progress aggregation", () => {
     renderRuns();
 
     expect(await screen.findByText("activity")).toBeInTheDocument();
+    expect(screen.queryByTitle(/trajectory is not readable/)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /codex/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
   });
