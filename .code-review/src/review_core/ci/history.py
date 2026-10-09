@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from review_core.ci.github import _MARKER, API, BOT, _request
+from review_core.ci.github import _MARKER, API, BOT, _pages, _request
 
 MAX_REPLY = 600  # characters of one reply
 MAX_FILE = 40_000  # characters of the whole file
@@ -32,6 +32,8 @@ query($owner: String!, $name: String!, $pr: Int!, $after: String) {
 _BADGE = re.compile(r"!\[(P[0-3]) Badge\]")
 _TITLE = re.compile(r"^\*\*.*</sub>\s*(.+?)\*\*\s*$", re.MULTILINE)
 _HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)
+# The permalink each review-body finding opens with: .../blob/<commit>/<path>#L<a>-L<b>
+_LINK = re.compile(r"/blob/[0-9a-f]+/(\S+?)#L(\d+)-L(\d+)")
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class Thread:
     raised_on: str  # short commit id
     raised_at: str
     replies: tuple[Reply, ...]
+    in_body: bool = False  # posted in a review body (off the diff), so it has no thread
 
 
 def fetch(request: Callable, repo: str, pr: int, token: str, api: str = API) -> dict:
@@ -80,12 +83,14 @@ def fetch(request: Callable, repo: str, pr: int, token: str, api: str = API) -> 
 
 
 def open_count(request: Callable, repo: str, pr: int, token: str, bot: str = BOT,
-               api: str = API) -> int:  # fmt: skip
-    """How many of this action's threads are still open; 0 when they cannot be read."""
+               api: str = API) -> int | None:  # fmt: skip
+    """How many of this action's threads are still open; None when they cannot be read."""
     try:
         response = fetch(request, repo, pr, token, api)
-    except Exception:  # noqa: BLE001 - the summary goes on without the count
-        return 0
+    except Exception:  # noqa: BLE001 - the summary says the count is unknown
+        return None
+    if response.get("errors"):
+        return None
     return sum(t.state == "open" for t in our_threads(thread_nodes(response), bot))
 
 
@@ -138,6 +143,27 @@ def our_threads(nodes: list[dict], bot: str = BOT) -> list[Thread]:
     return sorted(found, key=lambda t: t.raised_at, reverse=True)
 
 
+def body_threads(reviews: list[dict], bot: str = BOT) -> list[Thread]:
+    """Findings this action posted in its review bodies (those it could not place on the diff),
+    newest first. They have no thread to resolve, so each stands as open."""
+    found = []
+    for review in reviews:
+        if _login((review.get("user") or {}).get("login", "")) != _login(bot):
+            continue
+        for block in (review.get("body") or "").split("\n---\n")[1:]:
+            link, badge, title = _LINK.search(block), _BADGE.search(block), _TITLE.search(block)
+            if not (_MARKER.search(block) and link):
+                continue
+            found.append(Thread(
+                file=_plain(link.group(1)).replace("`", "'"), start=int(link.group(2)),
+                end=int(link.group(3)), severity=badge.group(1) if badge else "",
+                title=_plain(title.group(1) if title else ""), state="open",
+                raised_on=(review.get("commit_id") or "")[:7],
+                raised_at=review.get("submitted_at") or "", replies=(), in_body=True,
+            ))  # fmt: skip
+    return sorted(found, key=lambda t: t.raised_at, reverse=True)
+
+
 def render(threads: list[Thread]) -> str:
     """The file the reviewers read, within MAX_FILE characters."""
     head = [
@@ -152,7 +178,8 @@ def render(threads: list[Thread]) -> str:
     for i, t in enumerate(threads, start=1):
         # The path is the pull request's to choose: one line, shown as code.
         place = f"`{t.file}`:{t.start}" if t.start == t.end else f"`{t.file}`:{t.start}-{t.end}"
-        block = [f"## {i}. {t.state} · {t.severity or 'P?'} · {place} (raised on {t.raised_on})",
+        state = f"{t.state} (review body)" if t.in_body else t.state
+        block = [f"## {i}. {state} · {t.severity or 'P?'} · {place} (raised on {t.raised_on})",
                  "", t.title]  # fmt: skip
         block += [f'- reply from {r.author}: "{r.text}"' for r in t.replies]
         piece = "\n".join(["", *block, ""])
@@ -182,6 +209,14 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
         print(f"no earlier review read: {why}", file=sys.stderr)
         return 0
     threads = our_threads(thread_nodes(response), args.bot)
+    try:
+        url = f"{API}/repos/{args.repo}/pulls/{args.pr}/reviews"
+        reviews = _pages(request, url, os.environ.get("GITHUB_TOKEN", ""))
+    except Exception as exc:  # noqa: BLE001 - the threads are still worth passing on
+        print(f"review bodies not read: {exc}", file=sys.stderr)
+        reviews = []
+    threads = sorted([*threads, *body_threads(reviews, args.bot)],
+                     key=lambda t: t.raised_at, reverse=True)  # fmt: skip
     if threads:
         args.out.write_text(render(threads), encoding="utf-8")
     print(f"earlier review: {len(threads)} thread(s)")

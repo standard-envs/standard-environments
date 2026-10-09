@@ -177,25 +177,27 @@ def _ordered(findings) -> list[Finding]:
     return sorted(findings, key=lambda f: (SEVERITIES.index(f.severity), f.file, f.line_start))
 
 
-def _counts(findings, head: str, still_open: int = 0) -> str:
-    """The one count line: total in bold, then a chip per severity."""
+def _counts(findings, head: str, still_open: int | None = 0) -> str:
+    """The one count line: total in bold, then a chip per severity. `still_open` None means the
+    earlier threads could not be read, so a clean line is never claimed."""
     if not findings:
-        return (
-            f"No new issues on `{head[:7]}`." if still_open else f"No issues found on `{head[:7]}`."
-        )
+        clean = still_open == 0
+        return f"No issues found on `{head[:7]}`." if clean else f"No new issues on `{head[:7]}`."
     noun = "finding" if len(findings) == 1 else "findings"
     chips = [f"{sum(f.severity == s for f in findings)} {s}" for s in SEVERITIES
              if any(f.severity == s for f in findings)]  # fmt: skip
     return " · ".join([f"**{len(findings)} {noun}** on `{head[:7]}`", *chips])
 
 
-def _outcome(run, head: str, still_open: int = 0) -> list[str]:
+def _outcome(run, head: str, still_open: int | None = 0) -> list[str]:
     """What the run found, never read as a clean review when reviewers did not finish or
     earlier findings are still open (the reviewers are told not to repeat those)."""
     if run.envelope.status == "failed":
         return [f"**The review did not complete** on `{head[:7]}`, so no code was checked."]
     lines = [_counts(_published(run), head, still_open)]
-    if still_open:
+    if still_open is None:
+        lines += ["", "Earlier findings could not be read, so some may still be open."]
+    elif still_open:
         noun = "finding is" if still_open == 1 else "findings are"
         lines += ["", f"{still_open} earlier {noun} still open; see their threads above."]
     unfinished = [r.reviewer for r in run.envelope.reviewers if r.outcome not in SUCCESS_OUTCOMES]
@@ -290,7 +292,7 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9`])")
 
 def render_summary(doc: dict, *, head: str, repo: str, change_summary: str | None,
                    title: str = TITLE, base: str | None = None,
-                   still_open: int = 0) -> str:  # fmt: skip
+                   still_open: int | None = 0) -> str:  # fmt: skip
     """The summary issue comment: the outcome, a table of findings, the change as bullets."""
     run = load_run_envelope(doc)
     lines = [SUMMARY_MARKER, f"## {_title(title)}", "", *_outcome(run, head, still_open)]
@@ -412,14 +414,13 @@ def _pages(request: Callable, url: str, token: str, limit: int = 50) -> list[dic
 def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summary: str | None,
             token: str, dry_run: Path | None = None, request: Callable = _request,
             api: str = API, secrets: list[str] = (), title: str = TITLE,
-            bot: str = BOT, base: str | None = None,
-            still_open: int | None = None) -> None:  # fmt: skip
+            bot: str = BOT, base: str | None = None) -> None:  # fmt: skip
     """Post the review and create or edit the summary comment; with dry_run, write them instead.
 
     Raises CredentialInOutput, before any call, when the text holds one of `secrets`.
     """
     _check([change_summary or "", *_strings(doc["findings"])], list(secrets))  # before any call
-    posted = set()
+    posted, still_open = set(), 0
     if dry_run is None:
         url = f"{api}/repos/{repo}/pulls/{pr}/comments"
         # Inline comments and review bodies (off-diff findings) both carry markers; only the
@@ -428,14 +429,13 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
                  *_pages(request, f"{api}/repos/{repo}/pulls/{pr}/reviews", token)]  # fmt: skip
         ours = [c for c in found if (c.get("user") or {}).get("login") == bot]
         posted = posted_fingerprints([c.get("body", "") for c in ours])
-        if still_open is None:
-            from review_core.ci.history import open_count  # history imports this module
+        from review_core.ci.history import open_count  # history imports this module
 
-            still_open = open_count(request, repo, pr, token, bot, api)
+        still_open = open_count(request, repo, pr, token, bot, api)
     payload = review_payload(doc, diff, head=head, repo=repo, title=title, posted=posted,
                              base=base)  # fmt: skip
     summary = render_summary(doc, head=head, repo=repo, change_summary=change_summary,
-                             title=title, base=base, still_open=still_open or 0)  # fmt: skip
+                             title=title, base=base, still_open=still_open)  # fmt: skip
     _check([*_strings(payload), summary, change_summary or "", *_strings(doc["findings"])],
            list(secrets))  # fmt: skip
     if dry_run is not None:
