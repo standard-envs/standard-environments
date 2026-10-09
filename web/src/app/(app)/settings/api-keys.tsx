@@ -114,8 +114,11 @@ export function ApiKeys() {
                 size="sm"
                 disabled={revoke.isPending}
                 onClick={() => revoke.mutate(key.prefix, {
-                  // A revoked key's secret is useless; stop showing it.
-                  onSuccess: () => setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown)),
+                  // A revoked key's secret is useless, and a cap refusal is now stale.
+                  onSuccess: () => {
+                    setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown));
+                    if (create.isError) create.reset();
+                  },
                 })}
                 aria-label={`Revoke ${key.label ?? key.prefix}`}
               >

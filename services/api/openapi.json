@@ -25797,7 +25797,7 @@
         ]
       },
       "post": {
-        "description": "Browser session only (TM-01); capped per user, rate-limited, and audited.",
+        "description": "Session, OIDC and push-capable roles only; capped and audited (ADR-0013).",
         "operationId": "createApiKey",
         "requestBody": {
           "content": {
