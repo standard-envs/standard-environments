@@ -14,11 +14,12 @@ export function ApiKeys() {
   const create = useCreateApiKey(identity.userId);
   const revoke = useRevokeApiKey(identity.userId);
   const [label, setLabel] = useState("");
-  const [days, setDays] = useState("");
+  // Every key expires: 90 days unless chosen, a year at most (owner, 2026-10-09).
+  const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
   const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
-  const parsedDays = days.trim() === "" ? null : Number(days);
-  const validDays = parsedDays === null || (Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 3650);
+  const parsedDays = Number(days);
+  const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
   // A key that expires while the page is open leaves the active list within half a minute.
   useEffect(() => {
@@ -57,8 +58,7 @@ export function ApiKeys() {
             <input
               type="number"
               min="1"
-              max="3650"
-              placeholder="never"
+              max="365"
               value={days}
               onChange={(event) => setDays(event.target.value)}
               className="input w-32"
@@ -73,7 +73,7 @@ export function ApiKeys() {
                 onSuccess: (created) => {
                   setShownKey({ key: created.key, prefix: created.apiKey.prefix });
                   setLabel("");
-                  setDays("");
+                  setDays("90");
                 },
               },
             )}

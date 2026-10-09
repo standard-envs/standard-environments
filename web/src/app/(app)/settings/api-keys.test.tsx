@@ -62,7 +62,7 @@ describe("ApiKeys", () => {
     expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
     expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string)).toEqual({
       label: "laptop",
-      expires_in_days: null,
+      expires_in_days: 90,
     });
     expect(await screen.findByText("acme-key-0123456789ab…")).toBeInTheDocument();
     expect(screen.getByText("never used")).toBeInTheDocument();
@@ -153,6 +153,22 @@ describe("ApiKeys", () => {
       expect(screen.queryByText("acme-key-0123456789ab…")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("lets a key last 1 to 365 days, and never forever", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([])));
+    const user = userEvent.setup();
+    mount();
+
+    const days = await screen.findByLabelText("Expires after (days)");
+    expect(days).toHaveValue(90);
+    await user.type(screen.getByPlaceholderText("laptop"), "laptop");
+    const create = screen.getByRole("button", { name: "Create key" });
+    for (const [value, allowed] of [["366", false], ["", false], ["0", false], ["365", true], ["1", true]] as const) {
+      await user.clear(days);
+      if (value) await user.type(days, value);
+      expect(create).toHaveProperty("disabled", !allowed);
     }
   });
 

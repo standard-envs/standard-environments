@@ -14,6 +14,19 @@ from ge_api.testing import as_user
 KEYS = "/settings/api-keys"
 
 
+@pytest.fixture(autouse=True)
+def oidc_deployment(request, api_app):
+    """These tests stand for an OIDC deployment; the dev-header test opts out."""
+    from ge_api.deps import durable_keys_accepted
+
+    if request.node.name == "test_a_dev_header_deployment_refuses_to_issue_keys":
+        yield
+        return
+    api_app.dependency_overrides[durable_keys_accepted] = lambda: True
+    yield
+    api_app.dependency_overrides.pop(durable_keys_accepted, None)
+
+
 async def create(client, label="laptop", user="dev-contributor", **extra):
     """POST a create as *user* through the browser-session (dev header) path."""
     return await client.post(
@@ -115,3 +128,29 @@ async def test_revoke_is_owner_only_and_audited(client, session, users):
         )
     ).all()
     assert [tuple(e) for e in events] == [("created", "owner"), ("revoked", "owner")]
+
+
+async def test_a_dev_header_deployment_refuses_to_issue_keys(client, users):
+    """The dev backend never reads stored keys, so it hands out none."""
+    response = await create(client)
+    assert response.status_code == 409
+    assert "OIDC" in response.json()["detail"]
+
+
+async def test_a_key_expires_after_90_days_unless_told_otherwise(
+    client, session, users
+):
+    """No expiry given means 90 days; the owner chose expiry over never."""
+    response = await create(client)
+    assert response.status_code == 201
+    prefix = response.json()["api_key"]["prefix"]
+    row = await session.get(ApiKey, prefix)
+    left = row.expires_at - datetime.now(UTC)
+    assert timedelta(days=89, hours=23) < left <= timedelta(days=90)
+
+
+@pytest.mark.parametrize("days", [None, 0, 366, 3650])
+async def test_expiry_must_be_one_to_365_days(client, users, days):
+    """A key that never expires, or lasts past a year, is refused."""
+    response = await create(client, expires_in_days=days)
+    assert response.status_code == 422

@@ -18,7 +18,7 @@ export function useApiKeys(userId: string) {
 export function useCreateApiKey(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ label, expiresInDays }: { label: string; expiresInDays: number | null }) =>
+    mutationFn: ({ label, expiresInDays }: { label: string; expiresInDays: number }) =>
       createApiKey(label, expiresInDays),
     // Not awaited: the one-time secret must reach the page even while the list refresh hangs.
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) }); },

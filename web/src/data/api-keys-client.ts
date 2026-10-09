@@ -75,7 +75,7 @@ export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
 }
 
 /** Creates a key; the response is the only time its secret is shown. */
-export async function createApiKey(label: string, expiresInDays: number | null): Promise<CreatedApiKey> {
+export async function createApiKey(label: string, expiresInDays: number): Promise<CreatedApiKey> {
   const payload = await apiKeysRequest("", {
     method: "POST",
     headers: { "content-type": "application/json" },

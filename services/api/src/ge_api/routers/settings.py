@@ -44,6 +44,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    DurableKeys,
     ModelCatalogs,
     SessionUser,
 )
@@ -783,8 +784,17 @@ async def create_api_key(
     session: DbSession,
     services: CoreServices,
     body: ApiKeyCreate,
+    durable_keys: DurableKeys,
 ) -> ApiKeyCreated:
     """Browser session only (TM-01); capped per user, rate-limited, and audited."""
+    if not durable_keys:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "API keys need OIDC sign-in; this deployment signs in with "
+                "dev_header, which never reads stored keys"
+            ),
+        )
     try:
         row, key = await issue_own_key(
             session,

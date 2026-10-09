@@ -923,17 +923,11 @@
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
           "expires_in_days": {
-            "anyOf": [
-              {
-                "maximum": 3650.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires In Days"
+            "default": 90,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "type": "integer"
           },
           "label": {
             "maxLength": 100,

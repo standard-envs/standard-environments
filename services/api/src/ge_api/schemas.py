@@ -1317,7 +1317,8 @@ class ApiKeyCreate(BaseModel):
     """A key the caller makes for themselves; the name is how they tell keys apart."""
 
     label: str = Field(min_length=1, max_length=100)
-    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+    #: Every self-service key expires (owner, 2026-10-09): 90 days, a year at most.
+    expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
 class ApiKeyRead(ORMModel):

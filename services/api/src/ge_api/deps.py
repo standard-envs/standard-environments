@@ -53,7 +53,7 @@ from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
 )
-from ge_core.config import Settings, get_settings
+from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
     build_harness_registry,
@@ -431,6 +431,14 @@ def require_capability(capability: Capability) -> Callable[[Principal], Principa
 Contributor = Annotated[Principal, Depends(require_roles(Role.CONTRIBUTOR))]
 Lab = Annotated[Principal, Depends(require_roles(Role.LAB))]
 Admin = Annotated[Principal, Depends(require_roles(Role.ADMIN))]
+
+
+def durable_keys_accepted(services: CoreServices) -> bool:
+    """True on OIDC, the one sign-in backend that reads stored API keys (402)."""
+    return services.settings.identity.backend is IdentityBackend.OIDC
+
+
+DurableKeys = Annotated[bool, Depends(durable_keys_accepted)]
 
 
 #: Uploads one user may stream at once, whatever key or session they use; the
