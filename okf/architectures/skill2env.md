@@ -1,47 +1,269 @@
 ---
 type: architecture
-title: "Skill2Env private task conversion"
-description: "External skill intake, isolated NVIDIA conversion, exact-version runtime receipts, and private portfolio history."
+title: Skill2Env private task conversion
+description: External skill intake, isolated NVIDIA conversion, exact-version runtime receipts, and private portfolio history.
 status: draft
-tags: [skill2env, authoring, harbor, security, portfolio]
+tags:
+- skill2env
+- authoring
+- harbor
+- security
+- portfolio
 sources:
-  - resource: "https://github.com/NVlabs/Skill2Env/tree/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91"
-  - resource: "packages/ge-core/src/ge_core/plugins/skill2env/engine.py"
-  - resource: "services/api/src/ge_api/services/skill2env.py"
-  - resource: "packages/ge-core/src/ge_core/plugins/skill2env/runtime.py"
+- resource: https://github.com/NVlabs/Skill2Env/tree/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91
+- resource: packages/ge-core/src/ge_core/plugins/skill2env/engine.py
+- resource: services/api/src/ge_api/services/skill2env.py
+- resource: packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
+- resource: packages/ge-core/src/ge_core/plugins/__init__.py
+- resource: packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
+- resource: packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md
+- resource: packages/ge-core/src/ge_core/plugins/skill2env/sources.py
+- resource: packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py
+- resource: packages/ge-core/src/ge_core/adapters/factory.py
+- resource: services/api/src/ge_api/db/schema_revision.py
+- resource: services/api/src/ge_api/main.py
+- resource: okf/architectures/security-threat-model.md
+- resource: services/api/src/ge_api/plugins/__init__.py
+- resource: packages/ge-core/src/ge_core/adapters/local_runner.py
+- resource: web/src/app/(app)/tasks/[id]/workbench.tsx
+- resource: web/src/components/skill2env-section.tsx
 verified:
-  by: "claude/owner-trusted-private-tasks"
-  at: "2026-10-08T23:30:00Z"
-  method: "Test timeouts (2026-10-08): read the deletion-cap and sharing-selection sentences against the two tests; both still assert the 200-run cap and selection past offset 1,000. Earlier: Scoped acceptance update: read the added evidence passages against the retained repair integrity, source-builder journals, Harbor result and grader diagnostics. The repaired task builds and its four public tests pass in the world container; a real Codex trial completes with six mixed rewards and separate grading, without Oracle/NOP first. The original failed task and trial remain unchanged, both builders and job credential copies are cleaned, and the native login is unchanged. This verifies local execution of a manual task repair, not fresh automatic repair, full-score quality, browser completion or hosted acceptance."
+  by: codex/skill2env-docs-consolidation
+  at: '2026-10-09T19:25:47.726206+00:00'
+  method: 'Scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
   status: pass
-stale_after: "2027-01-01"
+stale_after: '2027-01-01'
 related:
-  - "okf/architectures/security-threat-model.md"
-  - "okf/architectures/two-vm-gcp-batch.md"
-  - "okf/architectures/temporal-orchestration.md"
-  - "okf/datasets/custom-benchmarks.md"
-  - "okf/architectures/ui-lab-consoles.md"
+- okf/architectures/security-threat-model.md
+- okf/architectures/two-vm-gcp-batch.md
+- okf/architectures/temporal-orchestration.md
+- okf/datasets/custom-benchmarks.md
+- okf/architectures/ui-lab-consoles.md
+- okf/architectures/harbor-fork-chain.md
 depends_on:
-  - "okf/architectures/content-addressed-storage.md"
+- okf/architectures/content-addressed-storage.md
 implements: []
 supersedes: []
 covers:
-  - "packages/ge-core/src/ge_core/plugins/**"
-  - "services/api/src/ge_api/plugins/**"
-  - "services/api/src/ge_api/db/tables/skill2env.py"
-  - "services/api/src/ge_api/services/skill2env.py"
-  - "services/api/src/ge_api/routers/skill2env.py"
-  - "services/api/src/ge_api/skill2env_schemas.py"
-  - "services/api/src/ge_api/services/owned_run_deletion.py"
-  - "services/api/src/ge_api/routers/owned_run_deletion.py"
-  - "services/api/migrations/versions/20261001_skill2env.py"
-  - "web/src/components/skill2env-*.tsx"
-  - "web/src/data/skill2env-client.ts"
+- packages/ge-core/src/ge_core/plugins/**
+- services/api/src/ge_api/plugins/**
+- services/api/src/ge_api/db/tables/skill2env.py
+- services/api/src/ge_api/services/skill2env.py
+- services/api/src/ge_api/routers/skill2env.py
+- services/api/src/ge_api/skill2env_schemas.py
+- services/api/src/ge_api/services/owned_run_deletion.py
+- services/api/src/ge_api/routers/owned_run_deletion.py
+- services/api/migrations/versions/20261001_skill2env.py
+- web/src/components/skill2env-*.tsx
+- web/src/data/skill2env-client.ts
+- packages/ge-core/tests/plugins/skill2env/test_contracts.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_boundaries.py
+- packages/ge-core/tests/plugins/skill2env/test_generator_image_integrity.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_audit.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_lifecycle.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_second_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_third_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_fourth_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_fifth_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_sixth_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_seventh_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_eighth_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_creator_network_bootstrap.py
+- packages/ge-core/tests/plugins/skill2env/test_creator_lifecycle_resources.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_receipt_write_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_public_cli_setup.py
+- packages/ge-core/tests/plugins/skill2env/test_inherited_base_policy.py
+- packages/ge-core/src/ge_core/plugins/skill2env/__main__.py
+- packages/ge-core/tests/plugins/skill2env/test_contract_digest_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_separate_grader.py
+- packages/ge-core/tests/test_image_sources.py
+- packages/ge-core/src/ge_core/harbor/image_sources.py
+- packages/ge-core/tests/plugins/skill2env/test_upstream_source_boundary.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package.json
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json
+- packages/ge-core/tests/control_plane_allowlist.toml
+- packages/ge-core/tests/plugins/skill2env/test_review_shape_20261005.py
+- packages/ge-core/tests/plugins/skill2env/test_review_bundle_shape_20261005.py
+- packages/ge-core/tests/plugins/skill2env/test_review_consumer_policy_20261005.py
+- packages/ge-core/tests/plugins/skill2env/test_review_network_policy_20261005.py
+- packages/ge-core/tests/plugins/skill2env/test_generator_policy.py
+- packages/ge-core/src/ge_core/plugins/__init__.py
+- packages/ge-core/src/ge_core/plugins/skill2env/__init__.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/LICENSE
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/THIRD_PARTY_NOTICES.md
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/__init__.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/__main__.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/axes.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/batch.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/buildaudit.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/bundle.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/cli.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.Dockerfile
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/models.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/output.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/pipeline.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/prompts.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/submit.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/task_config.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/tracker.py
+- packages/ge-core/src/ge_core/plugins/skill2env/_upstream/validation.py
+- packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
+- pyproject.toml
+- packages/ge-core/tests/plugins/skill2env/test_intake_selection_lifecycle.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_snapshot_fidelity.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_fourth_wave.py
+- packages/ge-core/src/ge_core/plugins/skill2env/sources.py
+- packages/ge-core/tests/plugins/skill2env/test_sources.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_second_wave.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_third_wave.py
+- packages/ge-core/src/ge_core/plugins/skill2env/engine.py
+- packages/ge-core/tests/plugins/skill2env/test_buildaudit.py
+- packages/ge-core/tests/plugins/skill2env/test_engine.py
+- packages/ge-core/tests/test_gcp_batch_runner.py
+- images/batch-runner/Dockerfile
+- infra/gcpbatch/skill2env-runtime.md
+- packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py
+- packages/ge-core/src/ge_core/config.py
+- packages/ge-core/src/ge_core/deployment_switches.py
+- packages/ge-core/src/ge_core/gcp_batch/client.py
+- packages/ge-core/src/ge_core/gcp_batch/placement.py
+- packages/ge-core/src/ge_core/gcp_batch/testing.py
+- packages/ge-core/src/ge_core/plugins/skill2env/gcp_runner.py
+- packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
+- packages/ge-core/tests/plugins/skill2env/test_generator_security.py
+- packages/ge-core/tests/plugins/skill2env/test_runtime.py
+- packages/ge-core/tests/plugins/skill2env/test_phase_runtime_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_gcp_runtime_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_phase_second_wave.py
+- packages/ge-core/tests/test_build_batch_runner_image_script.py
+- scripts/build_batch_runner_image.py
+- packages/ge-core/src/ge_core/plugins/skill2env/README.md
+- packages/ge-core/tests/plugins/skill2env/test_local_second_wave.py
+- packages/ge-core/src/ge_core/adapters/factory.py
+- packages/ge-core/src/ge_core/plugins/registry.py
+- packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py
+- packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py
+- packages/ge-core/src/ge_core/plugins/skill2env/plugin.py
+- packages/ge-core/tests/plugins/skill2env/test_local_682_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_settings_681_accounts.py
+- packages/ge-core/tests/plugins/skill2env/test_settings_681_capacity.py
+- packages/ge-core/tests/plugins/skill2env/test_settings_681_preflight.py
+- packages/ge-core/tests/plugins/skill2env/test_settings_iam_681_remaining.py
+- packages/ge-core/tests/plugins/skill2env/test_local_conversion.py
+- packages/ge-core/tests/plugins/skill2env/test_local_runtime_feedback.py
+- packages/ge-core/tests/plugins/skill2env/test_factory_runtime_feedback.py
+- packages/ge-core/tests/plugins/test_creation_plugins.py
+- packages/ge-core/tests/test_config_factory.py
+- services/api/src/ge_api/db/tables/run_purges.py
+- services/api/src/ge_api/services/run_purge.py
+- services/api/tests/test_skill2env_evidence.py
+- services/api/tests/test_skill2env_683_feedback.py
+- services/api/src/ge_api/services/dataset_reads.py
+- services/api/src/ge_api/services/dataset_leaderboard.py
+- services/api/src/ge_api/db/schema_revision.py
+- services/api/src/ge_api/db/tables/__init__.py
+- services/api/src/ge_api/routers/custom_benchmarks.py
+- services/api/src/ge_api/services/custom_benchmarks.py
+- services/api/src/ge_api/services/forks.py
+- services/api/tests/test_skill2env_benchmark_feedback.py
+- services/api/tests/test_skill2env_fork_feedback.py
+- services/api/src/ge_api/services/run_visibility.py
+- services/api/src/ge_api/services/trial_artifacts.py
+- services/api/src/ge_api/services/trial_policy.py
+- services/api/src/ge_api/services/visibility.py
+- services/api/tests/test_cli_credentials.py
+- services/api/tests/test_migrations.py
+- services/api/tests/test_no_local_task_data.py
+- services/api/tests/test_skill2env_intake_quota.py
+- services/api/tests/test_skill2env_intake_durability.py
+- services/api/tests/test_skill2env_sharing_quota.py
+- packages/ge-core/tests/plugins/skill2env/test_intake_before_store.py
+- services/api/tests/test_api_second_wave.py
+- services/api/src/ge_api/services/run_group_retries.py
+- services/api/openapi.json
+- services/api/src/ge_api/main.py
+- services/api/src/ge_api/services/jobs.py
+- services/api/src/ge_api/services/trial_analysis.py
+- services/api/tests/test_owned_run_deletion_feedback.py
+- services/api/tests/test_skill2env_intake_feedback.py
+- services/api/tests/test_skill2env_portfolio.py
+- services/api/tests/test_skill2env_684_retention.py
+- services/api/tests/test_skill2env_review.py
+- services/api/tests/test_skill2env_plugin_lifecycle.py
+- services/api/tests/test_skill2env_auth_release_feedback.py
+- services/api/src/ge_api/plugins/__init__.py
+- services/api/src/ge_api/plugins/registry.py
+- services/api/src/ge_api/plugins/skill2env.py
+- services/worker/src/ge_worker/service.py
+- services/worker/src/ge_worker/settings.py
+- services/worker/tests/test_skill2env_worker.py
+- services/worker/tests/test_skill2env_worker_feedback.py
+- services/worker/tests/test_plugin_second_wave.py
+- services/worker/tests/test_durability.py
+- services/worker/tests/test_runner_policy_configuration.py
+- services/worker/tests/test_runner_selected_policy.py
+- services/worker/tests/test_runner_preparation_capacity_recovery.py
+- services/worker/tests/test_runner_preparation_phase_boundary.py
+- services/worker/tests/test_runner_preparation_vm_slot.py
+- services/worker/tests/test_worker_runner_preparation.py
+- services/api/src/ge_api/services/run_group_lanes.py
+- packages/ge-core/src/ge_core/gcp_batch/runner.py
+- packages/ge-core/tests/test_source_token_phase.py
+- packages/ge-core/src/ge_core/harbor/harness_releases.py
+- packages/ge-core/tests/test_local_harbor_setup_egress.py
+- packages/ge-core/tests/test_harness_setup_feedback.py
+- services/api/tests/test_trial_directory_outputs.py
+- services/api/tests/test_trial_directory_work_feedback.py
+- services/api/tests/test_skill2env_runtime_lane_feedback.py
+- services/api/tests/test_gcpbatch_gpu_admission.py
+- services/api/tests/test_skill2env_local_runs.py
+- packages/ge-core/src/ge_core/adapters/local_runner.py
+- packages/ge-core/tests/test_local_runner.py
+- services/api/src/ge_api/db/tables/jobs.py
+- services/api/src/ge_api/routers/run_groups.py
+- services/api/src/ge_api/services/sandbox.py
+- services/api/tests/test_run_groups_api.py
+- services/api/tests/test_sandbox_preflight.py
+- web/src/app/(app)/tasks/[id]/workbench-run-setup.test.tsx
+- web/src/modules/verifier-panel/module.test.tsx
+- web/src/modules/verifier-panel/module.tsx
+- web/src/app/(app)/tasks/[id]/workbench.tsx
+- web/src/app/(app)/tasks/[id]/workbench-portfolio-feedback.test.tsx
+- web/src/components/skill2env-task-actions.tsx
+- web/src/components/skill2env-task-actions-feedback.test.tsx
+- web/src/components/skill2env-history-feedback.test.tsx
+- web/src/components/skill2env-history-second-wave.test.tsx
+- web/src/components/skill2env-task-history.test.tsx
+- web/src/components/skill2env-task-history.tsx
+- web/src/data/client.ts
+- web/src/data/hooks.ts
+- web/src/data/dataset-client.ts
+- web/src/data/dataset-sharing-pagination-feedback.test.ts
+- web/src/data/skill2env-client.test.ts
+- web/src/lib/job-status.ts
+- web/src/components/skill2env-section.tsx
+- web/src/components/skill2env-section.test.tsx
+- web/src/components/skill2env-feedback.test-support.tsx
+- web/src/components/skill2env-intake-feedback.test.tsx
+- web/src/components/skill2env-model-feedback.test.tsx
+- web/src/components/skill2env-generation-pagination.test.tsx
+- infra/gcpbatch/skill2env-runtime.md
+- packages/ge-core/src/ge_core/plugins/skill2env/README.md
 ---
+
+
 
 # Skill2Env private task conversion
 
 ## What the tool does
+
+This is the single Skill2Env architecture and operations note. The
+[package README](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
+contains the app quickstart and real-project testing checklist. Technical contracts,
+API behavior and dated evidence are kept here rather than in per-PR notes.
 
 Skill2Env uses a creator agent to turn a skill into a runnable Harbor task. The
 skill supplies the workflow and standards. The task supplies a concrete project
@@ -206,354 +428,437 @@ GE_SKILL2ENV__ENABLED=true
 
 This is the feature switch. Backend images and runtime configuration belong to
 [local setup](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#local-conversion)
-and the [hosted runtime](../../infra/gcpbatch/skill2env-runtime.md).
+and the [hosted runtime](#hosted-runner-operations).
 
 The worker checks creation-runner readiness only for a job waiting for admission
 on that tool's selected backend. An idle tool makes no readiness probe. Active
 conversion status checks collect progress and completion; closing the tile does
-not cancel that work. See [worker integration](skill2env-09.md).
+not cancel that work. See [worker lifecycle integration](#worker-lifecycle-integration).
 
-## Implementation details and retained validation history
+## NVIDIA package and creator contracts
 
-My Tasks includes a collapsed Skill2Env tile. Clicking it opens the conversion
-form for public GitHub URLs, ZIP uploads, and a
-searchable SkillHub source index fetched from GitHub and cached for ten minutes.
-The catalog and collection license assets are not bundled in GE; only a selected
-skill and its original license assets are downloaded at the index commit.
-The form mounts its queries on first opening; closing preserves its inputs and
-keeps active conversion polling mounted without cancelling server jobs.
-Discovery refreshes independently of the pinned converter version. Search matches
-skill names, paths, and source repositories; descriptions load on selection.
-Intake reads content without
-executing it, pins GitHub to an immutable commit, and stores each selectable
-skill separately. ZIP limits are 32 MiB compressed, 128 MiB expanded, and 10,000
-entries; links, special files, encrypted entries, duplicate paths, and traversal
-are refused. Skill licenses and attribution survive the snapshot.
-Downloads and ZIP extraction stream to bounded temporary files; inventory also
-counts long text lines in chunks. YAML frontmatter uses the same delimiters as
-upstream, with aliases and anchors rejected before upstream parsing. GitHub
-rate limits, missing repositories, and network failures return actionable errors.
+The implementation ships in `ge-core` as `ge_core.plugins.skill2env`; the
+platform registration and lifecycle handlers are in `ge_api.plugins.skill2env`.
+The worker dispatches registered creation kinds rather than loading external
+plugin code. NVIDIA Research's Apache-2.0 source is pinned to
+`3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. Copyright, SPDX headers, license and
+third-party notices remain beside the vendored files. There is no bundled
+SkillHub corpus or collection license archive. Imported assets keep their licenses.
 
-The converter vendors NVIDIA Research's Skill2Env at the revision above under
-Apache-2.0, preserving its planner workflow, axis sampler, creator retry behavior,
-static checker, and Oracle/NOP acceptance. The modified generator accepts trusted
-container isolation arguments. The bundle adapter counts lines in bounded chunks
-while preserving byte digests. The UI credits NVIDIA Research and links upstream;
-SkillHub sources retain their original licenses instead of inheriting NVIDIA's.
+The default authoring recipe pins the official Node 22.19.0 multiarch index,
+Debian snapshots at `20260920T000000Z`, and Codex 0.146.0 with npm integrity
+hashes and package scripts disabled. The execution host builds only that recipe
+and its lockfiles through `TaskImageBuilder`, then uses the inspected image ID.
+An operator-provided immutable image may select another CLI version; it remains
+a trust input. Local image-ID binding does not attest signed publisher provenance.
 
-The shared planner/creator brief renders the supplied assignment as escaped task data;
-it cannot override the host role, output contract or credential rules.
+The creator receives workspace access, a protected native login mount and no
+blanket shell approvals. A credential-free startup probe must demonstrate usable
+workspace writes and denied direct, linked and procfs login reads before real
+authentication is mounted. Containers drop capabilities and set no-new-privileges;
+the Docker profile exceptions needed by the nested sandbox remain explicit.
+Diagnostics use the shared credential scrubber. Native error events determine
+retries; agent-authored messages do not grant them. Version and isolation probes
+run offline. Source staging verifies admitted bytes and canonical executable modes.
 
-The adapted creator prompt requires regular task files, necessary distribution
-metadata, pinned dependencies, precreated artifact directories, and explicit
-control-case requirements when they affect reward. Retained project tests require
-their fixture dependencies and declared extras, plus an offline collection check
-in the image build. Collection does not require a defective candidate's tests to pass.
-Unexpected verifier failures
-must terminate without a reward; invalid solver deliverables can still score zero.
-Normal SystemExit must not be caught as a verifier failure.
-Replay requirements must accommodate defect-presence assertions that fail after
-repair, or explicitly require observation probes that exit normally on both versions.
-Independent replay must match the declared public readers and modes; an
-interpolating reader cannot silently be compared with a non-interpolating oracle.
-These are authoring instructions; strict intake and Harbor runs enforce acceptance.
+Standalone generation through the CLI is refused before run state or Docker
+work because a shared local builder has no per-job disk quota. The private pipeline
+remains available to GE's execution runtime. Existing resume markers bind admitted
+source bytes and accepted task digests; structural discovery cannot replace
+acceptance. Linked, special or overlapping source/output/private-state paths are
+refused. Publication verifies the copied digest and uses descriptor-bound atomic
+replacement for manifests and completion markers. Cancellation fences launches
+and prevents a newly copied task from being published.
 
-A conversion uses the owner's saved native Codex credential and its live model
-catalog. The default is `gpt-5.6-sol` with `xhigh` reasoning; an unavailable default
-model is refused. The planner chooses up to eight workflows, optionally capped by the
-owner. At most four creators run concurrently. One active conversion per owner
-is admitted under the owner lock, with idempotency for uncertain HTTP responses.
+## External skill intake
 
-Skill2Env is bundled in `ge-core` under `ge_core.plugins.skill2env`. The core
-registry declares its kind, environment, runner and NVIDIA source; the platform
-registry binds preparation, progress, credential rotation and completion handlers.
-The shared worker dispatches those handlers by job kind without importing the
-conversion implementation. Default worker kinds and active native-auth exclusions
-come from the core registrations. Missing platform handlers refuse a registered
-creation job rather than falling through to ordinary Harbor ingestion.
-Conversion defaults to the configured ordinary GCP Batch runner image. Batch
-overrides its entrypoint to start `ge_core.plugins.skill2env.runtime` through the
-common bootstrap; each phase still receives the launching worker's wheels from
-shared CAS. Optional phase image overrides retain their own converter entrypoint
-and signed publication checks. The runner image hosts the build tools; task
-agent/world and grader images are built on demand from the retained Dockerfiles.
-The same source builder builds the bundled authoring helper when no Codex image
-override is provided. Only its trusted Dockerfile and two npm manifests enter that
-build context; the image remains alive throughout authoring and is cleaned afterward.
+Intake reads external content without executing its instructions or scripts.
+Sources are a public GitHub file/folder, ZIP upload, or one selected entry from
+NVIDIA's GitHub-backed SkillHub index. The ten-minute index cache contains metadata;
+only selected skill and license assets are downloaded. GitHub refs, including
+slash-containing branches and tags, resolve to immutable commits through bounded
+requests. Truncated inventories, size mismatches, unsupported selected submodules,
+invalid URLs and Git blob identity mismatches fail before persistence.
 
-The existing durable worker workflow handles admission, cancellation, restart,
-and terminalization. A generation Batch VM runs creator containers without a
-Docker socket, using a reviewed egress allowlist and resource limits. A Codex
-permission profile denies command access to native login state and disables approval
-escalation. A fake-login startup probe refuses hosts that cannot enforce the policy;
-placing auth outside the writable workspace alone does not deny reads.
-Rotated login state returns only through
-Secret Manager and a vault compare-and-swap. Generation must terminate and clear
-its secret before a fresh validation VM starts without a user login. Both phases
-default to the ordinary runner account; existing phase-account overrides remain
-optional and shared accounts do not assert phase-scoped IAM.
-Malformed, too-short, or foreign-account rotation never replaces saved auth or
-blocks terminal cleanup. The native refresh sweep excludes credentials attached
-to active conversions. Reconciliation retains foreign deployment jobs and secrets.
-Validation receives no model credential. Hosted IAM restrictions on validation
-receipt writes remain a live deployment acceptance check.
+A source may expose at most 32 skills. Compressed ZIP input is limited to 32 MiB;
+expanded source snapshots are limited to 128 MiB and 10,000 file/directory entries.
+Copied snapshots count independently against the staging budget. Intake rejects
+traversal, encryption, duplicate/colliding paths, links, special files and unsupported
+compression. Paths allow 255 UTF-8 bytes per component, 512 overall and 32 components.
+YAML metadata rejects aliases and bounds nodes and nesting to 64 levels; names and
+descriptions must be text. Executable modes come from source metadata, not suffixes.
+License remapping cannot overwrite or nest conflicting selected assets.
 
-The packaging phase freezes public image dependencies and records structural
-creation checks without starting Harbor. Task agent, verifier and environment
-networks are denied. Already-pinned OCI manifests are fetched with Buildx and
-hashed against their pins. Default build egress includes Docker's registry,
-authentication and delivery hosts. Explicit revalidation uses GE's source builder
-through Harbor and requires Oracle to pass and NOP to earn zero. Only that run
-sets runtime validation; a structural creation receipt contains no trial rewards.
-Successful siblings survive failures; structurally rejected candidates do not
-mint tasks.
-Source snapshots, validated request/options documents, and result manifests are
-retained contracts. The source manifest has a promoted digest column for CAS GC.
+Source parsing, bounded downloads, copying and cleanup run off the API event loop.
+Cancellation waits for pending I/O before removing spools. All selected snapshots
+are validated before the first storage write. CAS has no batch transaction; a later
+storage failure can leave unreferenced content, which intake does not delete because
+it may be shared. Stable selected-root names supply missing metadata defaults.
 
-Imported tasks start as owned private drafts. An exact creation receipt or a
-runtime-validation receipt permits that version's first Docker or GCP Batch trial;
-neither constitutes security approval. Direct and grouped admission retain the task's pinned base images and
-explicit build-network policy.
-Admission batches lineage lookup once and checks each task ID and digest against
-both trusted receipt references; a receipt for an older version is refused. Owners
-can run the task, edit it, or append it to an owned custom benchmark. Edits and
-forks inherit generated lineage but invalidate runtime validation. Revalidation
-uses the exact edited archive without a credential or generation phase.
+Owner intake admission runs before GitHub downloads, CAS writes or ZIP streaming.
+It reserves the parser maximum of 128 MiB and 32 records against 1 GiB and 256
+retained source records per owner. Exact immutable source rows commit before CAS
+writes and remain charged after cancellation, storage failure or request rollback.
+Malformed historical sizes charge the full source bound. GitHub transport, rate
+limit and upstream-server failures return retryable HTTP 503; malformed input
+returns HTTP 422 and oversized streaming input returns HTTP 413.
 
-Sharing records a pending request for one exact task version. Selected trial IDs
-default to empty. The database blocks direct publication, accepted state, and
-TaskShare writes until an explicit security approval exists, including generated
-successors and forks. V1 has request/withdrawal APIs and no approval UI. Publishing
-a task cannot implicitly publish its earlier trials or transcripts.
+## Candidate acceptance and grading
 
-Version history retains prior tasks and trials. An owner may preview and confirm
-deletion of selected terminal runs; active runs, foreign runs, active regrade
-inputs, and trial evidence selected for pending sharing are refused. Deletion
-removes run-specific outputs and reward rows while keeping task CAS and audit
-records. Purge progress commits per run so a later storage failure preserves the
-audit and permits retry. Preview slots are bounded per owner; sharing and purge
-lock trial jobs consistently. Old-version trials remain separate from the current
-task's results. Deletion results remain visible until the history panel closes.
+One skill may generate up to eight sampled workflows. The requested cap is passed
+to planning, with one-task fallback when planning fails. Each candidate retains its
+realized archetype/verifier and sampled presentation axes. Creator futures are
+observed in completion order so an unexpected failure cancels remaining creators;
+inventory order remains the variant order. Terminal workspaces and private CLI
+state are cleaned. Observer failures produce bounded warnings without discarding
+completed work; a storage failure marks the affected variant without erasing siblings.
 
-## Rollout evidence and remaining security work
+Every candidate is limited to 128 MiB and 10,000 entries after authoritative
+`task.toml` writing. Equal/nested candidate roots, links, special trees and oversized
+inventories fail before audit. Each request shares one registry resolver, bounded
+to 16 distinct image dependencies; same-reference callers share one lookup and
+unrelated lookups can progress independently. Returned manifests must match pins.
+Complete index/manifest hashes retain Docker platform selection and equal-digest
+mirror approvals. Anonymous lookups use an empty Docker config rather than operator
+credentials. Inspected platform configs cannot inherit ONBUILD instructions.
 
-The [Skill2Env README](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
-records the real-project validation procedure, grading limits, and local evidence.
+The parser inventories both world and grader dependencies and preserves Dockerfile
+escape directives, continuations and heredocs while pinning FROM references.
+External Dockerfile frontends, remote ADD, unaudited external COPY/RUN mount
+references, task-level Compose overrides, nonempty grader ENTRYPOINT instructions,
+network overrides and security entitlements are refused. Internal stage references,
+local ADD, an empty ENTRYPOINT reset and nested project Compose fixtures remain
+supported. Authored graders must stay alive for Harbor's later exec, rather than
+run grading as the container entrypoint. Role builds follow the recorded GE build
+policy; ordinary Harbor execution uses `SourceDockerEnvironment` and the secured
+runner, with no implicit legacy auditor fallback.
 
-Local validation on 2026-10-01 converted one installed code-review SKILL.md with the
-real NVIDIA planner and creator; Harbor Oracle scored one and NOP scored zero.
+Creation builds and probes the world, freezes structural evidence and imports a
+private draft. It records `creation_checks_passed=true`, `runtime_validated=false`
+and `quality_check_passed=false`, with no Oracle/NOP reward fields or validation
+timestamp. A credential-free packaging phase owns those checks. Private creation
+allows shared starting data in the world and grader; credential and private-source
+provenance scans still apply. Creation alone proves neither grader execution nor
+rubric quality.
 
-The trusted importer retained those bytes as a private draft in a test portfolio;
-repeat import and benchmark append were idempotent, and a different digest was refused.
+Explicit revalidation checks the selected task ID, source ownership, content and
+canonical archive digests, executable modes, admitted image approvals and build
+hosts before calling Harbor. It restores the admitted config after the identity
+probe and rechecks the archive after auditing. It does not repin or rewrite the
+selected version. Both role runtime networks are disabled. Oracle must receive
+exact full reward and NOP must meet its configured ceiling; GE's passing receipt
+uses Oracle 1, NOP 0 and zero trial exceptions. Nonfinite/out-of-range dimensions,
+terminal reward errors and malformed root or step error sidecars fail acceptance.
+`quality_check_passed` stays false because this audit does not run Harbor analyze.
 
-Incorrect review anchors and impacts scored zero, but placeholder prose with correct
-coded findings scored one; written explanation and remediation quality remain ungraded.
+Privacy scans include binary/invalid-UTF-8 assets and bounded descriptor reads.
+They refuse actual credentials, private source provenance and exact copied private
+tests/reference files in environment assets, including renamed copies. Public
+project tests under `tests/public/` may be shared; the exemption for identical role
+recipes applies only to the exact two Dockerfile paths. Unchanged reference
+scaffolding belongs in public tests, with changed reference files or a repair patch
+kept private. Exact-byte checks do not prove resistance to transformed disclosure
+or verifier-process tampering. Runtime acceptance never grants publication approval.
 
-A real-project conversion used Harbor PR 6's reviewed commit and independently
-confirmed later repair. Automatic generation rejected documentation symlinks;
-a local task adaptation also corrected package installation, verifier error
-propagation, and output-directory collection. The adapted task passed Oracle/NOP.
-A native Codex solver with the original code-review skill found both confirmed
-bugs and received full reward in four metrics, with no trial exception and an
-unchanged task digest. Its control-matrix score was zero because the instruction
-omitted the verifier's exact required cases. The README records the snapshots,
-adaptations, result, and required contract clarification. This is local repaired-task
-evidence; automatic conversion of that input and hosted portfolio execution remain unverified.
+## Conversion phase isolation
 
-A smaller python-dotenv PR 662 fixture independently reproduces one remaining
-round-trip defect; its verified parser-only repair makes all five checks pass.
-The first generated task failed Oracle because the verifier caught SystemExit(0).
-A fresh conversion after creator-guidance changes passed Oracle/NOP without manual
-task edits and preserved all 21 source and test files. Its real Codex solver found
-the defect and passed the existing suite, but all metrics scored zero because the
-verifier silently required normal probe exit on repaired source. The submitted
-probe asserted defect presence. A fabricated-evidence control also scored zero,
-with no exception or task change. A third automatic conversion corrected the exit
-contract, but its real solver exposed a second mismatch: the assignment allowed
-get_key while independent replay used only non-interpolating dotenv_values.
-Two metrics passed and three scored zero despite genuine parser evidence.
-A new local version repairs only the private verifier and oracle. Oracle/NOP
-passed, and the byte-identical original solver submission then passed all five
-metrics. The original results remain retained; this version includes a manual
-verifier repair. The README records the commits, API semantics, and limits.
-A fresh native Codex trial on that corrected version passed all five metrics;
-the original skill was read and the remaining parser defect was reproduced.
-A fresh fabricated-evidence control scored zero in all five metrics. Both trials
-had no exception, successful artifact collection, and unchanged canonical task
-digest. Written review quality remains qualitatively inspected. The isolated
-browser user has no saved Codex credential, so browser conversion and portfolio
-launch remain unvalidated.
+The ordinary GE runner hosts generation and credential-free packaging on separate
+disposable phase VMs. The task defines independent agent/world and grader recipes;
+those are built on the execution host, rather than pre-published as platform images.
+Both phases reuse one owned reservation and launch attempt. Only the trusted host
+adapter receives the host Docker socket and VM identity. Generated workloads have
+no Docker socket, cloud credentials or host namespace.
 
-On 2026-10-02, a fresh conversion through the bundled plugin namespace required no
-manual task edits and preserved all 21 python-dotenv source and test files. Oracle
-passed all four metrics, NOP scored zero, and an actual native Codex solver using the
-original installed Sentry skill passed all four. Its report and executable probes
-reproduced the remaining parser defect. A fabricated-output control scored zero.
-Both trials collected their outputs without exceptions and retained the same task
-digest. The generated environment omitted `click`, so the full project suite could
-not collect; the four passing metrics cover probe replay and grading, not that suite.
+The creator uses GE's packet-filtered public-host proxy; private IPv4/IPv6,
+metadata and direct socket bypass are denied. Generation/build host lists use the
+canonical exact-host parser before source I/O or credential/capacity writes; empty
+lists mean deny all. Oracle/NOP and the separate grader remain offline. Approved
+base pulls are distinct from Dockerfile RUN egress; dependency acquisition happens
+under the declared build policy. Authored tasks cannot widen it with Docker flags.
 
-The registered platform handlers imported the exact result as a private draft in a
-disposable test portfolio. Ownership, exact-version refusal, repeated import and
-benchmark append were verified there. The locally rebuilt phase image started the
-new runtime module with built wheels, without publication or a GCP launch. Browser
-source preview and tile interactions passed on port 3004; the isolated browser user
-still lacks a saved Codex credential. Normal browser conversion and standalone
-portfolio execution remain unvalidated. The README links the local evidence and
-distinguishes these checks from hosted enablement.
+The generation identity receives access only through the job-owned credential
+channel. Credential intent is durable before creation; recovery needs the saved
+version to launch. Original and rotated hosted login payloads are bounded to
+64 KiB. Only changed, valid same-account rotation is reconciled against the unchanged
+owner vault under locks. The mounted login and private channel are removed before
+packaging. A missing generation job requires a bound receipt or durable stop
+evidence; disappearance alone cannot release the login. Release remains retryable
+without rereading an already deleted secret.
 
-Hosted generation is disabled by default. On a configured Batch stack,
-`GE_SKILL2ENV__ENABLED=true` uses its ordinary runner image and account. The
-execution host builds the bundled authoring Dockerfile and pinned dependencies
-through GE's source builder. The authoring image, phase images and phase accounts
-are optional overrides; isolation policy version 1 is the default. Existing egress
-and job admission requirements remain enforced. Unit and database tests are implementation evidence;
-they do not certify VM isolation or deployed IAM. Enablement requires actual GCP
-proof of metadata/private-network refusal, creator socket isolation, credential
-cleanup and rotation, credential-free validation, cancellation, crash recovery,
-and an Oracle-pass/NOP-zero task that runs from its private portfolio entry.
+Durable cancel intent, deterministic phase names, checkpointed handles and separate
+completion/rotation receipts survive stale writes and worker restarts. Launch
+rechecks cancellation, credential release, workflow ownership and selected image
+proof after readiness, wheel staging and admission. A VM created across the final
+cancellation race is cancelled through the existing adapter. Deadlines prevent a
+new packaging launch. Recovery refuses a changed project/region launch namespace,
+while existing jobs remain pollable at their saved names. Unknown/foreign labels
+are reported for operator review. Completion objects are bounded to 4096 bytes;
+validation results are bounded to 64 KiB before JSON/schema parsing.
 
-Later local checks on 2026-10-02 used a fresh automatic task with pinned fixture
-dependencies and offline test collection at build time. Its real Codex solver ran
-228 project tests with one skip. Four metrics passed; traceability scored 0.75
-because an attribution regex missed accurate wording. A valid fabricated-output
-control scored zero in all five metrics. The original bytes and scores remain.
+## Local conversion lifecycle
 
-The isolated browser owner now has a saved native Codex credential in its local
-file vault. A new conversion for that owner passed Oracle/NOP and imported as an
-exact validated private draft. Local admission now passes its approved image pins
-to GE's bounded source builder and persists them in the job's Harbor configuration.
-Harness registry rows distinguish setup and inference hosts; an explicit offline
-verifier retains its own phase policy. A browser-launched local Harbor trial
-completed with all five metrics at 1, no exception, and the exact task digest
-unchanged. The browser created a private benchmark and appended that version.
-Owner reads succeeded; another contributor's task, benchmark and trial reads
-returned 404. The Grades tab renders reported Harbor dimensions without inventing
-an aggregate grade or platform criteria.
+The explicit Docker backend is confined to an enabled local development deployment
+with local storage and a pinned trusted egress sidecar. Creator and packaging run
+in separate processes with a durable job journal. The helper uses pin-specific
+aliases and `linux/amd64`, including on ARM64 Docker; task and authoring images keep
+normal Docker platform selection. A trusted process-local Harbor context supplies
+the sidecar pin and is restored afterward. The default authoring recipe builds on
+demand and its owned resources are cleaned after use.
 
-Native sandbox startup uses fake authentication to verify credential read denial
-before mounting a usable credential. Actual Docker probes denied direct, symlink
-and procfs auth reads; native inference and workspace writes succeeded. The local
-proxy refused metadata, private addresses, unlisted hosts and direct bypasses.
-Cloud validation is deferred to the infrastructure owners; local conversion and
-Harbor trials need no cloud resources. Explicit `skill2env.backend=docker` routes
-the normal conversion and revalidation APIs to a local runner with durable
-process identities. Separate creator and validator processes retain the existing
-intake, credential and exact-version acceptance checks. The creator login mount
-is removed before validation. The default backend remains Batch; local execution
-requires local storage and the local development environment. A normal browser
-conversion completed after its worker was killed during creation: the replacement
-adopted the same supervisor identity and the job retained one launch attempt.
-Its creator credential directory was removed before validation. The fresh private
-task passed Oracle/NOP and a browser-launched Codex 0.160.0 solver scored one in
-all five verifier dimensions. The browser appended its exact version to the private
-benchmark; foreign task, benchmark, trial and conversion reads returned 404.
-Browser cancellation of a running revalidation removed its processes, containers,
-build network and Compose resources before the terminal receipt, with no task
-digest change or retained credential. Real Docker cleanup tests preserve another
-job's resources. Hosted acceptance remains deferred.
+Local generation checks encoded login size against its one-MiB cap before parsing
+or private writes. Finalization holds the job lock through rotation persistence
+and mounted-login removal, then releases it before Docker teardown. Failure,
+timeout and cancellation preserve valid rotation for worker reconciliation.
+A pending durable copy protects rotation if final publication fails; cleanup
+retains the sole validated recovery copy if even that write fails. Teardown failure
+records the intended outcome and keeps the handle nonterminal for retry.
 
-A sandbox reduces exposure but does not neutralize prompt injection, native
-credential misuse, supply-chain code, denial of service, or forged quality claims.
-The isolation controls above address those boundaries. A later publication review
-must independently inspect source provenance and license, build inputs and egress,
-solution/verifier behavior, embedded secrets, unwanted executable payloads,
-resource use, and selected trial disclosure. Passing quality checks never replaces
-that review.
-Local API instrumentation shares process state with submitted probes and has not
-been proven tamper-resistant. Prefer trusted replay of data-only cases; executable
-probes require isolation from private grader files and writable audit state.
+An interrupted pre-spawn submission retires its intent under lock so the same job
+can retry. Running/unknown processes fence cleanup and relaunch. Status rereads
+the journal after an inactive-process probe so a just-written success survives.
+Reaper startup failure uses an asynchronous fallback until the child is reaped.
+Cancellation replaces a pending success under the admission lock. All cleanup is
+job-scoped. Local development evidence creates no production dependency on a Mac.
 
-The task tool derives its default model, effort and ZIP limit from the API.
-Changing a GitHub URL clears the earlier preview and selection; switching source
-kinds clears a retained ZIP. Native models with no effort restriction use the
-converter's configured efforts. Restricted models use the intersection. The form
-reconciles effort after a model or catalog change and submits the displayed value.
-Retry persistence is best-effort: blocked storage leaves the frozen request and
-idempotency key available in the mounted form, including through collapse/reopen.
-Recovery across navigation requires working storage. See the scoped
-[task-tool review validation](skill2env-12.md) for these UI checks.
-A pending source preview disables history reuse so its late response cannot
-replace a reused selection. UI regressions exercise configured defaults, an
-oversized upload and preview completion before reuse.
-After a saved login is replaced, the form polls while its model catalog reports
-`listing` and keeps the selected skill. Polling stops when the catalog settles;
-the owner can continue without reloading the page.
-History loads 50 conversions per page and offers Load more conversions for older
-records. Failed page loads retain the loaded history for retry. Polling includes
-active conversions on every loaded page, even when the tile is collapsed.
+## Private task records
 
-Post-review browser revalidation ran the retained exact task locally with one
-attempt and no credential binding. Oracle passed all five dimensions, NOP scored
-zero, both had no exception, and task/archive digests stayed unchanged. Owned
-Docker resources and the credential directory were absent after terminalization;
-the foreign result read returned 404.
+Immutable source snapshots, generation progress, task origins and sharing requests
+are stored in Postgres. Trusted receipts are bounded, content-address verified and
+bound to the owner, source, task ID and exact task/archive digests before import.
+Creation is idempotent and remains a private draft. Failed revalidation retains its
+reason without renewing runtime authority. Generated forks and edited successors
+keep lineage and require new approval; parent security approval is not copied.
+Database listing/RFQ publication guards prevent an unapproved generated lineage
+from becoming public.
 
-A fresh browser creator conversion then completed without manual task edits;
-Oracle scored one and NOP zero in all four dimensions, without exceptions.
-The production web build launched a real Codex trial on that new private task.
-Its project suite recorded 228 passed, 1 skipped; three dimensions scored one and
-review traceability scored 5/6 because the generated attribution regex missed
-accurate wording. The original score and task bytes remain. A fabricated-observation
-control scored zero in every dimension without an exception. The browser opened
-the retained outputs and appended the exact version to the private benchmark.
-Owner reads passed, foreign reads returned 404, and Docker resources and job
-credential material were removed. The README identifies the retained proof files.
+Benchmark append pins the exact owned task version without a preliminary fork.
+Sorted task locks precede the benchmark lock, matching private-save membership
+updates; ownership and live benchmark state are checked under those locks even
+when an administrator acts for the owner. Runtime eligibility, benchmark membership
+and public security approval are independent. Downgrade locks conversion/previews
+and refuses while retained source, generation, origin, sharing or owner-preview
+records exist. Use main's canonical Alembic graph; this feature does not migrate
+Cloud SQL to another database.
 
+## Portfolio API
 
-Fresh local validation on 2026-10-04 exercised the reviewed task-tool build. The
-first automatic candidate failed Oracle and retained no task; Docker copy exposed
-unreadable mode-0700 grader support directories for its UID-65534 probe. A second
-conversion of the same source passed Oracle/NOP without candidate edits. Its real
-Codex 0.160.0 trial reproduced the defect, passed the three controls and preserved
-the repository. Traceability scored 0.9 because the generated regex missed accurate
-parent-attribution wording; the original report and score remain. A fabricated-
-observation control scored zero in all four dimensions. The browser inspected the
-report and diagnostics and appended the exact private version to an owned benchmark.
-Foreign reads returned 404, and owned Docker resources and credential material were
-removed. GitHub preview clearing and the raw ZIP API were exercised; browser ZIP
-upload was blocked by extension file access. The [dated README proof](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#review-fix-validation-2026-10-04)
-records both conversions and the focused project-suite scope. These local checks
-do not establish hosted execution, security approval or skill benefit.
+The app form uses the authenticated API lifecycle. Paths below are relative to
+the application's configured API prefix; current OpenAPI defines their envelopes.
 
-A running worker does not reload Python modules after a Git update. If its start time precedes #756 and logs repeat `shared Batch phase admission`, restart it through the stack's normal worker lifecycle after accounting for active work. The corrected worker binds phase admission before its readiness probe; changing the feature flag cannot update an already imported module.
+| Method and path | Behavior |
+| --- | --- |
+| `GET /skill2env/config` | Server enablement, model/effort defaults and upload limit. |
+| `GET /skill2env/skillhub` | Search paginated GitHub index metadata. |
+| `POST /skill2env/sources/github` | Snapshot a public GitHub skill. |
+| `POST /skill2env/sources/upload` | Stream a bounded ZIP snapshot. |
+| `POST /skill2env/sources/skillhub` | Snapshot the selected catalog entry. |
+| `POST /skill2env/generations` | Queue an owner/credential-scoped creation. |
+| `GET /skill2env/generations` | Read owner-scoped conversion pages. |
+| `GET /skill2env/generations/{generation_id}` | Read job status, stage, source, options, candidates and errors. |
+| `POST /skill2env/generations/{generation_id}/cancel` | Record cancellation through the existing job system. |
+| `GET /skill2env/tasks/{task_id}/history` | Read owned lineage and exact-version evidence. |
+| `POST /skill2env/tasks/{task_id}/revalidate` | Queue credential-free validation of the selected version. |
+| `GET`/`POST /skill2env/tasks/{task_id}/sharing-requests` | Read or record explicit sharing intent. |
+| `POST /skill2env/sharing-requests/{request_id}/withdraw` | Withdraw intent without deleting its audit record. |
+| `POST /custom-benchmarks/{benchmark_id}/tasks/append` | Append exact owned task versions. |
 
-The default-authoring follow-up completed a fresh local creation without a
-preconfigured creator image, then imported its actual CAS result through the
-production portfolio and benchmark services on an isolated database. It retained
-a generated Sentry-style fixture, not a user-selected real repository commit.
-The task has separate agent and grader Dockerfiles and no runtime-validation
-stamp. Its requested Harbor trial failed at an incorrect generated test-count
-assertion before solver execution, producing no reward. The README records the
-exact task digest and failed outcome. Hosted and browser acceptance remain pending.
+Generation requests include `source_id`, `credential_id`, `idempotency_key` and
+`GenerationOptions`. Options include model, effort, task cap, optional project
+`repository_url`/`commit`/`comparison_commit`, and assignment. Project/assignment
+persist in existing JSONB and the frozen job request. Legacy option dictionaries
+normalize before idempotency comparison; changing a project, commit or assignment
+conflicts with the original key. A project requires a nonblank assignment, capped
+at 8,000 characters. Unknown fields are refused.
 
-## Supplied-project validation, 2026-10-07 UTC
+An owner lock and active-conversion check run before native credential preflight,
+so refused overlap cannot rotate a running creator's login. Requested reasoning
+must exist in the selected model's saved catalog. Foreign/missing sources and
+conversions are not exposed. Exact creation or runtime receipts admit first
+private source-built trials on Docker/GCP through ordinary owner submission;
+receipt eligibility is checked once per task/digest and batched for groups.
+Other tasks retain ordinary admission. Hostile-image attestation and publication
+approval are not implied.
 
-The touched-surface gate passed 11,397 Python tests and 2,361 UI tests. A fresh python-dotenv conversion retained the original pinned checkout and authored both Dockerfiles. A real Codex/Harbor solver completed, but its generated grader rejected valid examples and hit Git ownership refusal in the separate container. A separately labelled manual grader correction scored the unchanged solver output fully; the original automatic result remains preserved. This establishes local execution and identifies draft rubric defects, rather than establishing automatic rubric quality or hosted acceptance. The package README records the exact jobs, task digest and evidence location.
+## Security and sharing
 
-The isolated browser accepted the public Sentry skill and exact project inputs, completed the durable conversion, showed the task in the private portfolio, and appended it to an owned benchmark through the UI. Creation job `7533a068-2558-4a24-8c9c-31359759632e` retained task `9dadf4b5-776a-40e3-9111-aea9cba89d28`; this second conversion used no manual candidate repair. The standalone trial submitted through that saved task's normal Run button failed under Codex 0.160.1 with missing bearer authentication despite a confirmed native-login handoff. Its live project artifact also failed CAS retention on Git symlinks. These failures remain recorded. The 0.160.0 comparison reproduced the same authentication failure. The generated world used a non-root solver without setting Harbor's `agent.user`, leaving its login upload owned by a different UID unreadable. Optional `agent_user` now reaches the authoritative task settings. For supplied projects, the host adds a fixed collection hook producing `/workspace/output/project.tar` with a top-level `project/` directory and retains regular output artifacts. The separate grader safely extracts within its own container; the host never extracts. The follow-up browser conversion and trial below exercise these settings.
+Sharing is an owner request for an exact task version, with an explicit optional
+selection of completed trial IDs. Empty selection shares no trial history.
+Requests stay pending/private until separate approval. Creation uses a fail-fast
+owner transaction lock, allows at most 1,000 selected trial IDs, and retains at
+most 256 request records per owner, including withdrawn requests. Sharing history
+is paginated with default 50, maximum 100. Unsupported overlap/quota returns 429.
 
-Completion normalizes pre-deployment generation options through the same contract
-as request replay, so missing new optional keys do not refuse an in-flight conversion.
-The form requires a repository when any project detail is entered. Both refusals
-were reproduced before their fixes. A real Git fixture also exercises acquisition
-before planning, option propagation, provenance retention and substituted-source
-refusal through `generate_candidates`.
+Owned deletion uses a server-issued hashed preview token and confirmation, with
+up to 200 runs per preview and at most five previews per owner within the shared
+limit. Confirmation locks source jobs and task identities, rechecks eligibility
+and refuses active recovery, dependent retry/regrade/analysis evidence and completed
+graded canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
+its own minimum age. A failed cleanup keeps the retained roots. Successful deletion
+removes selected transcripts/artifact roots but keeps audit tombstones, task roots,
+adjacent evidence and shared files. Purged jobs cannot resolve imported output,
+cached transcripts, analysis or retry authority; admin views withhold Harbor results
+while retaining identity/spend. Existing GC traces stored/protected references and
+reclaims only unreferenced objects, preserving unknown and shared content.
 
-A subsequent browser conversion retained task `51da6d82-06c6-4a91-8d73-5397e67afa8c`
-without manual candidate edits. Its standalone Codex 0.160.1 trial first hit provider
-capacity; an alternate GPT-6.1-Sol/high trial completed without a Harbor exception,
-job `8a148b98-4bff-4bc2-af8f-333f14d17721`. Both task role images built and the
-separate grader ran. All four draft rewards were zero: the solver reported no
-introduced findings, while the rubric required a non-empty report. This disagreement
-needs rubric review and does not prove benchmark quality. Postgres retained trial
-`157818b2-9e04-4755-9000-350947014163`; local CAS retained the review, image-build
-journals and actual checkout archive with the target HEAD and four Git symlinks.
-The retained trial’s Grades view renders all four native Harbor rewards as 0.00,
-with partial measurement and no aggregate or criterion detail.
-Both attempts' credential copies were cleaned. The UI appended the exact task to
-the owned private benchmark. The existing Local Docker evidence policy marks the
-trials `verifier_isolation_unproven`, so they do not supply authoritative publication
-evidence. Scrubbed downloads omit the compressed project archive; owned CAS retains
-it. Hosted GCS persistence, VM execution and cleanup remain unverified. The README
-names the exact receipts and digests.
+Generated native-login isolation follows GE's current run boundary. The current
+single-owner exploratory deployment retains shared trusted-host identities; that
+does not establish phase-scoped IAM or multi-user separation. Future hosted
+multi-user authority and independent publication review remain separate work.
+Mock receipt/security tests and local fake-login controls do not attest every
+sandbox bypass or a live hosted security boundary.
+
+## Worker lifecycle integration
+
+Registered prepare, progress/checkpoint, completion and credential reconciliation
+handlers dispatch by creation kind. Missing handlers fail closed; ordinary Harbor
+jobs retain their existing path. Readiness probes cannot launch jobs. Only waiting,
+admission-eligible jobs on this deployment's selected backend trigger readiness;
+an idle disabled/unavailable tool causes no periodic readiness warning. A ready
+creation kind contributes its resolved environment to capacity routing, while the
+shared VM ceiling and lane allowlist still apply.
+
+Generation/packaging use separate selected-policy keys under
+`gcpbatch/skill2env/`. Normal runner preparation publishes the policy and signed
+immutable image proof. Launch checks the selected SQL proof immediately before
+Batch creation. Disabled conversions publish no phase policies. Phase transitions
+checkpoint before preparation; recovery prepares packaging without rerunning
+creation. Both phases ship wheels through `GcpBatchClients.tree_cas` with
+`CODE_STORE_ENV=gs://{settings.storage.bucket}`. Task trees use that shared CAS too.
+Only named control records remain under the Batch bucket's
+`skill2env/control/<job>/`; no new hash-named object belongs in its `sha256/` prefix.
+
+Workflow ownership fences progress and credential writes. Status calls commit
+before external I/O and re-lock before checkpointing; callbacks borrow their owned
+session rather than requesting the same row from another connection. Rotation is
+durable before channel release, including a final terminal status poll. Pending
+native-auth jobs use the saved-credential refresh sweep; active jobs use runner
+rotation. Transient reconciliation or bounded persistence retry does not allocate
+another paid creator attempt. Failed outcomes use common failure classification
+and resource reconciliation retains each kind's known jobs across deployments.
+
+## Normal Harbor runs and output collection
+
+A retained task runs as an ordinary source-built Harbor task. The platform runner
+hosts execution; the task's world and grader Dockerfiles define the two independent
+workloads. Harbor transfers declared artifacts to their original paths in the
+grader, constrained by host validation to `/workspace` so they cannot replace
+private grader code or image executables. Agent native-login ownership follows the
+observed image user or explicit override; runtime compatibility is probed before
+retention. The conversion skill is not automatically installed into the solver;
+job-provided skills/overlays are an explicit run choice.
+
+Source builds derive setup/run egress from the existing provider-support registry
+and admitted model route. Setup allows declared package/release hosts; it does not
+open provider inference endpoints. Execution permits that run's gateway, BYO base
+URL or supported provider endpoint plus admitted sign-in hosts. Unreviewed service
+harnesses or missing provider support are refused. Ordinary prebuilt tasks retain
+existing admission. The offline verifier and task/runtime policy remain enforced.
+
+Declared output directories are indexed once, in manifest order, with overlap
+and file deduplication. Unmatched artifacts cannot consume the output-member quota.
+Safe-stat, size, traversal/depth, scrubbing and link checks still apply to direct
+files and directory members; archive validation remains separate. Only the root
+`artifacts/manifest.json` metadata is excluded from the member quota. A retained
+reward is shown as Scored even without criterion details; grading method and
+validity-gate status remain separate. Reward dimensions, readable output and
+trajectory should be inspected rather than interpreting one aggregate as proof.
+
+## Portfolio controls
+
+The task's initially collapsed panel exposes standalone execution, benchmark
+append, revalidation and sharing intent. Versions retain earlier evidence.
+Changing task/owner remounts the panel and prevents late requests from filling the
+new view. Ordinary tasks intentionally return null and hide it; failed owned
+history reads remain visible with retry. Revalidation polls only its initiating
+owner/version and stops on a terminal result or failed read.
+
+Run history polls once per second while any listed run is active, including
+concurrent and earlier-version runs. Terminal transitions refresh verifier caches.
+Confirmed deletion removes only that owner's selected cached results and displayed
+run; failures preserve them. Selection enforces the server's 200-run deletion and
+1,000-trial sharing limits. Sharing pages load on demand beyond the initial 50 and
+offset 1,000, preserve selection, deduplicate IDs and expose retry. Trial views use
+the task name and a copyable trial ID with a neutral fallback.
+
+## My Tasks creation tool
+
+The tile opens conversion only after a click. Closing preserves input and active
+conversion observation and does not cancel the job. History begins with 50 newest
+owner conversions and can load more; only loaded active conversions are polled.
+The selected source ID is cleared when its GitHub URL changes. Switching source
+kinds clears a retained upload. Generation waits for a current preview.
+
+The model picker intersects live credential capabilities with configured converter
+efforts. It keeps a supported explicit choice, then the configured default, then
+the first supported choice; missing/incompatible models stay unavailable. Uncertain
+responses retain the same source, credential, model/effort, cap, project, assignment
+and idempotency key for retry. Best-effort session storage cannot strand submission
+or mask success; mounted state survives collapse, while navigation recovery requires
+working storage. Server configuration supplies defaults and upload size.
+
+## Hosted runner operations
+
+For an already configured GCP/GCS deployment, enable conversion with
+`GE_SKILL2ENV__ENABLED=true` and restart its API/worker normally. Generation and
+packaging default to the configured ordinary Batch runner image and account.
+No separate creator-image deployment, phase accounts or Terraform resources are
+required. Optional existing phase image/account overrides retain converter
+entrypoint/publication checks; email syntax checks do not verify IAM. Isolation
+policy version 1 is the default. Readiness still needs the configured private
+Batch network/subnetwork, immutable sidecar, registry login, shared CAS, signed
+image preparation and worker-bound admission. Direct unbound runner factories
+cannot launch hosted conversions.
+
+Defaults are four parallel creators, eight VM CPUs, 16 GiB RAM and a 24-hour
+deadline. Each creator receives proportional CPU/RAM and a 512-process cap.
+The shared memory calculation reserves 2 GiB for host/Docker plus two 256 MiB
+helpers and requires at least 6 MiB per creator. The fixed validator workload
+uses two CPUs and 4096 MiB and must fit with the host reserve. Declared limits
+cannot exceed the selected custom VM shape; locally unverifiable predefined and
+shared-core shapes are refused, while custom `-ext` shapes are supported.
+
+The phase archive includes bounded task trees, admitted source and a 64 KiB
+inventory; `MAX_HANDOFF_FILES`, `MAX_HANDOFF_BYTES` and the compressed bound in
+`runtime.py` define aggregate limits including tar/gzip overhead. Extraction
+rejects escaping paths, links, special files and excess entries/expanded bytes.
+Known inactive live jobs are cancelled through normal reconciliation. Provider
+terminal evidence uses final event time, or creation time when absent. Existing
+managed resources with unknown ownership are preserved for operator review.
+
+Before declaring hosted acceptance, confirm a fresh conversion, world packaging,
+private Postgres/CAS retention, normal solver execution, exact-version benchmark
+membership and owned terminal cleanup. Verify actual shared-CAS reads from the
+phase VM and compare the Batch `sha256/` inventory before/after. Do not provision
+permissions or delete that prefix as a test. Exercise cancellation/recovery and
+credential reconciliation separately where not covered by the happy-path run.
+
+## Local validation evidence
+
+The results below are dated observations, not an attestation of the current hosted
+stack. Unit tests, manually authored controls, automatic creation, manual repair,
+solver execution and public security approval are different claims.
+
+| Evidence | Result and limitation |
+| --- | --- |
+| 2026-10-04 standalone invoice repair | Codex 0.146.0 / `gpt-5.6-sol` high generated one task; Oracle 1, NOP 0 and a real solver 1 on all five dimensions. Digest `569d90693be31b0afdb789e378bc6704ba841d43ab08d7051b60ad8279f810c7`. Local pipeline evidence, not hosted GE acceptance. |
+| Separate grader and offline-build controls | Hand-authored tasks proved role separation and offline RUN enforcement, including a negative build-egress control. They did not run fresh creator inference. |
+| 2026-10-04 app review flow | First candidate rejected; second passed controls, and the solver retained 0.9 traceability. Browser ZIP access was blocked; ZIP API intake was tested separately. No hosted or security approval claim. |
+| Archived python-dotenv PR 662 | A local real Codex trial scored 1 on five verifier dimensions; GE validity gate was unfinished. This does not validate the later supplied-project path. |
+| 2026-10-06 portfolio browser check | Selected exact version for an owned benchmark, inspected a retained run, requested then withdrew sharing, and kept runs at deletion confirmation. Local fixture-schema adjustment was required; no new conversion, solver or production migration ran. |
+| 2026-10-07 default authoring | Job `0a0a06ac-8422-406a-b444-ca78c1e831da` retained task `dd7fdc902c8672f3b28fb8b055642909192f0bfb5f436bc0dd14914b9efb6489`. Import/benchmark checks passed on local CAS and isolated Postgres. An authored four-test build guard met only three tests, so the original trial failed before solving. |
+| Manual repair of default task | Trial `ed20bcb1-ad2e-4195-aec2-d21848df0625` built both roles, ran Codex and graded six mixed rewards, including coverage zero. The original failed task remained intact; repair is not automatic conversion or full-score proof. |
+| 2026-10-07 supplied project | Sentry code-review + python-dotenv target `2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6`, comparison `751f8c148222e58aa173c83c4e5e6cfccb2cc124`. Creation `023c0de9-b61e-402e-bc85-a88dd556191b` retained digest `b8a9d5fe4aafe50116634999f697b5cb7fc889ee11acea9ff3c1df9363d5a8cc` without repair. |
+| Supplied-project solver | Job `391cc0b8-d9b6-452c-83cc-55a86d19bf2e`: schema/traceability 1, controls 0.666667, reproduction/preservation 0. Two rubric defects involved Git ownership and unstated reader/control semantics. A separately labelled manual grader replay scored five ones on unchanged output; it was not another solver or an automatic all-pass conversion. |
+| Supplied-world probes | Original checkout, Git objects and execution identities were tested through the normal builder, including UID/group fallback and refusal of omitted/changed source. Fake login ownership probes used no real credential. These test world packaging, not rubric quality or hosted compatibility. |
+| 2026-10-08 hosted attempt | Generation `a9f81e23-125d-4e16-bde0-1a4c733e101c`, job `0dd3af4c-7186-4ccb-9a1f-d27097b338a8` reached the normal Batch generation VM, then failed the native sandbox probe before planning. No task, packaging phase or solver was retained. Exact VM/secret cleanup and no new Batch `sha256/` names were confirmed. |
+| Root-host startup follow-up | Unmerged `fix/skill2env-hosted-sandbox-probe` uses UID/GID 65532 on root hosts and prepares private mount ownership. Actual bundled-image fake-login controls failed under UID 0 and passed under 65532 on arm64. No model/auth/cloud job ran. Full Skill2Env checks passed 1,193 on 2026-10-09; hosted amd64 conversion and solver remain pending. |
+
+Private receipts are under `~/.cache/ce-review-skill2env/` and
+`~/.cache/skill2env/project-input-20261007/`, including the hosted-readiness
+failure, root-user controls and dated test logs. They contain the exact commands,
+artifacts and manual interventions. Earlier per-PR review counts and migration
+restack chronology remain in Git history; they are not current runtime instructions.
+Preserve original failed tasks/results when recording later repairs or retries.
+
+A public release still requires the independent approval process. No local result,
+creation receipt, Oracle/NOP control or solver score establishes that approval.

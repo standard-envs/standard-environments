@@ -260,6 +260,33 @@ def test_moving_covering_concept_preserves_acknowledged_coverage(
     assert moved.relative_to(repository).as_posix() in report.changed_concepts
 
 
+@pytest.mark.parametrize("update_remaining", [True, False])
+def test_consolidating_overlapping_concepts_requires_surviving_update(
+    repository: Path, update_remaining: bool
+) -> None:
+    """A deleted duplicate retains coverage only through an updated survivor."""
+    first = _write_concept(repository, "resource: services/api/src/service.py\n")
+    second = first.with_name("second.md")
+    second.write_text(first.read_text().replace("title: Service", "title: Second"))
+    source = repository / "services/api/src/service.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("before\n")
+    base = _commit(repository, "overlapping coverage")
+
+    first.unlink()
+    if update_remaining:
+        second.write_text(second.read_text() + "\nConsolidated service contract.\n")
+    source.write_text("after\n")
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert report.is_current is update_remaining
+    if not update_remaining:
+        assert report.missing_updates[0].concept_paths == (
+            "okf/architectures/service.md",
+        )
+
+
 def test_governed_concept_change_requires_governing_concept_update(
     repository: Path,
 ) -> None:
