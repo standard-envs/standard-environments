@@ -8,7 +8,7 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-10-05T20:17:02Z"
+timestamp: "2026-10-09T19:40:10Z"
 status: stable
 verified:
   by: "claude/tooling-tmp-guard"
