@@ -469,13 +469,19 @@ def _skill_files(folder: Path) -> list[Path]:
 
 def pack_skills(skills_dir: Path) -> bytes:
     """Each skill folder under its own name, as a deterministic .tar.gz."""
+    files = [(folder, _skill_files(folder)) for folder in skill_folders(skills_dir)]
+    # The server caps the unpacked bytes too, which compressible files pack far under.
+    if sum(path.stat().st_size for _, paths in files for path in paths) > (
+        MAX_SKILL_OVERLAY_BYTES
+    ):
+        raise PushRefused("the skills are over the upload limit")
     sink = _CappedSink(MAX_SKILL_OVERLAY_BYTES, "skills")
     with (
         gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as archive,
     ):
-        for folder in skill_folders(skills_dir):
-            for path in _skill_files(folder):
+        for folder, paths in files:
+            for path in paths:
                 name = f"{folder.name}/{path.relative_to(folder).as_posix()}"
                 info = archive.gettarinfo(path, name)
                 info.uid = info.gid = 0

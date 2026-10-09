@@ -149,3 +149,21 @@ def test_an_overlay_over_the_servers_cap_is_refused_before_any_request(
     assert result.exit_code == 2
     assert "the packed skills is over the upload limit" in result.output
     assert seen == []
+
+
+def test_compressible_skills_past_the_unpacked_cap_are_refused_locally(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The server caps an overlay's unpacked bytes too, which zeros pack far under."""
+    skills = make_skills(tmp_path / "skills")
+    (skills / "review-security" / "fixture.txt").write_bytes(b"\0" * 5_000)
+    monkeypatch.setattr("ge_cli._push.MAX_SKILL_OVERLAY_BYTES", 1_000)
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+
+    result = runner.invoke(app, ["skills", "push", str(skills)])
+
+    assert result.exit_code == 2
+    assert "over the upload limit" in result.output
+    assert seen == []
