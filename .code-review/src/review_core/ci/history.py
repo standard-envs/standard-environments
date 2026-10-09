@@ -1,12 +1,5 @@
 """This action's earlier threads on a pull request, written as a file the next review reads.
-
-Run by the CI wrapper before the review, with the GitHub token (the review itself never gets
-it). A thread counts only when its first comment is this action's, by login and by marker: a
-marker alone can be quoted by anyone. Replies are kept only from the repository's owner, members
-and collaborators, cut and quoted, and the file says it is data. No history writes no file.
-
-    python3 -m review_core.ci.history --repo OWNER/NAME --pr N --out FILE [--bot LOGIN]
-"""
+Run by the wrapper with the token: `python3 -m review_core.ci.history --repo O/N --pr N --out F`."""
 
 from __future__ import annotations
 
@@ -18,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from review_core.ci.github import API, BOT, _request
+from review_core.ci.github import _MARKER, API, BOT, _request
 
 MAX_REPLY = 600  # characters of one reply
 MAX_FILE = 40_000  # characters of the whole file
@@ -35,7 +28,6 @@ query($owner: String!, $name: String!, $pr: Int!) {
   } }
 }
 """
-_MARKER = re.compile(r"<!-- code-review:v1 \{.*?\} -->")
 _BADGE = re.compile(r"!\[(P[0-3]) Badge\]")
 _TITLE = re.compile(r"^\*\*.*</sub>\s*(.+?)\*\*\s*$", re.MULTILINE)
 _HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -62,6 +54,23 @@ class Thread:
     raised_on: str  # short commit id
     raised_at: str
     replies: tuple[Reply, ...]
+
+
+def fetch(request: Callable, repo: str, pr: int, token: str, api: str = API) -> dict:
+    """The pull request's review threads as GitHub's GraphQL API answers."""
+    owner, name = repo.split("/", 1)
+    body = {"query": QUERY, "variables": {"owner": owner, "name": name, "pr": pr}}
+    return request("POST", f"{api}/graphql", token, body)
+
+
+def open_count(request: Callable, repo: str, pr: int, token: str, bot: str = BOT,
+               api: str = API) -> int:  # fmt: skip
+    """How many of this action's threads are still open; 0 when they cannot be read."""
+    try:
+        response = fetch(request, repo, pr, token, api)
+    except Exception:  # noqa: BLE001 - the summary goes on without the count
+        return 0
+    return sum(t.state == "open" for t in our_threads(thread_nodes(response), bot))
 
 
 def thread_nodes(response: dict) -> list[dict]:
@@ -105,7 +114,7 @@ def our_threads(nodes: list[dict], bot: str = BOT) -> list[Thread]:
             and c.get("authorAssociation") in TRUSTED
         )  # fmt: skip
         found.append(Thread(
-            file=node.get("path") or "", start=int(start), end=int(end),
+            file=_plain(node.get("path") or "").replace("`", "'"), start=int(start), end=int(end),
             severity=badge.group(1) if badge else "", title=_plain(title.group(1) if title else ""),
             state=state, raised_on=((first.get("originalCommit") or {}).get("oid") or "")[:7],
             raised_at=first.get("createdAt") or "", replies=replies,
@@ -125,7 +134,8 @@ def render(threads: list[Thread]) -> str:
     ]
     text, shown = "\n".join(head), 0
     for i, t in enumerate(threads, start=1):
-        place = f"{t.file}:{t.start}" if t.start == t.end else f"{t.file}:{t.start}-{t.end}"
+        # The path is the pull request's to choose: one line, shown as code.
+        place = f"`{t.file}`:{t.start}" if t.start == t.end else f"`{t.file}`:{t.start}-{t.end}"
         block = [f"## {i}. {t.state} · {t.severity or 'P?'} · {place} (raised on {t.raised_on})",
                  "", t.title]  # fmt: skip
         block += [f'- reply from {r.author}: "{r.text}"' for r in t.replies]
@@ -146,12 +156,14 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--bot", default=BOT, help="login the reviews are posted as")
     args = p.parse_args(argv)
-    owner, name = args.repo.split("/", 1)
-    body = {"query": QUERY, "variables": {"owner": owner, "name": name, "pr": args.pr}}
     try:
-        response = request("POST", f"{API}/graphql", os.environ.get("GITHUB_TOKEN", ""), body)
+        response = fetch(request, args.repo, args.pr, os.environ.get("GITHUB_TOKEN", ""))
     except Exception as exc:  # noqa: BLE001 - the review goes on without its history
         print(f"no earlier review read: {exc}", file=sys.stderr)
+        return 0
+    if response.get("errors"):  # GraphQL refuses with 200 and an errors list
+        why = "; ".join(str(e.get("message", e)) for e in response["errors"])[:500]
+        print(f"no earlier review read: {why}", file=sys.stderr)
         return 0
     threads = our_threads(thread_nodes(response), args.bot)
     if threads:

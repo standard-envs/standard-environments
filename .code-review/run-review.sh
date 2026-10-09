@@ -57,9 +57,8 @@ runner=${CR_RUNNER:-$runner}
 registry=()
 if [ -n "${CR_REGISTRY:-}" ]; then registry=(--registry "$CR_REGISTRY"); fi
 
-# What this review raised before on the pull request and how each thread ended, read while the
-# token is here; the reviewers get the file (outside the checkout, so a pull request cannot plant
-# one). CR_PRIOR_REVIEW names a prepared file instead (tests); a dry run calls no GitHub API.
+# The earlier threads, read with the token, for the reviewers (outside the checkout, so a PR cannot
+# plant one). CR_PRIOR_REVIEW names a prepared file instead (tests); a dry run calls no GitHub API.
 prior_file="$work/prior-review.md"
 rm -f "$prior_file"
 if [ -n "${CR_PRIOR_REVIEW:-}" ]; then

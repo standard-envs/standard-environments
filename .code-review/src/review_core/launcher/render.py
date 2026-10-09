@@ -59,10 +59,13 @@ def prompt_extras(
         if "\n" in prior_review:
             raise ValueError("the earlier review's path must be one line")
         lines.append(
-            f"Earlier review of this pull request: read {prior_review} first. A finding it marks"
-            " resolved is settled: report it again only if the lines it names changed since,"
-            " and say what changed. Do not report an open one again in other words. Report any"
-            " new problem as usual."
+            f"Earlier review of this pull request: read {prior_review} to its last line after"
+            " your skill file (if output is truncated, read the missing lines by line range)."
+            " A finding it marks resolved is settled, and a reply there explains why: report it"
+            " again only if the lines it names changed since, and say what changed. An outdated"
+            " one sat on lines that have since changed: report it only if the problem is still"
+            " there. Do not report an open one again in other words. Report any new problem as"
+            " usual."
         )
     return lines
 
