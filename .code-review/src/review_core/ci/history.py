@@ -176,8 +176,10 @@ def changed_since(repo_dir: Path, head: str) -> Callable[[str, str], bool]:
         """True when `path` differs between `commit` and `head`, or `commit` is unknown."""
         if not commit:
             return True
-        done = subprocess.run(["git", "-C", str(repo_dir), "diff", "--quiet", commit, head,
-                               "--", path], capture_output=True)  # fmt: skip
+        # --literal-pathspecs: a file named `foo*.py` is that file, not a pattern.
+        git = ["git", "--literal-pathspecs", "-C", str(repo_dir)]
+        done = subprocess.run([*git, "diff", "--quiet", commit, head, "--", path],
+                              capture_output=True)  # fmt: skip
         return done.returncode != 0
 
     return changed
