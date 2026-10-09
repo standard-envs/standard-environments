@@ -65,16 +65,19 @@ describe("Repositories", () => {
     expect(within(row).getByText("schema: Input should be 1")).toBeInTheDocument();
   });
 
-  it("sends Connect GitHub to the sign-in URL the API signed", async () => {
+  const startWire = {
+    authorize_url: "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
+    install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc",
+  };
+
+  it("opens GitHub's sign-in in a popup and keeps the page", async () => {
+    const open = vi.fn(() => ({ focus: vi.fn() }));
     const assign = vi.fn();
+    vi.stubGlobal("open", open);
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
       [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
-        response({
-          authorize_url: "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
-          install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc",
-        }),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
     });
     const user = userEvent.setup();
     mount();
@@ -82,9 +85,59 @@ describe("Repositories", () => {
     expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
 
-    expect(assign).toHaveBeenCalledWith(
-      "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
+    expect(open).toHaveBeenCalledWith(startWire.authorize_url, "ge-github", expect.stringContaining("popup"));
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a full redirect when the popup is blocked", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("open", vi.fn(() => null));
+    vi.stubGlobal("location", { ...window.location, assign });
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+
+    expect(assign).toHaveBeenCalledWith(startWire.authorize_url);
+  });
+
+  it("shows the picker for a connection its own popup posts, and ignores other origins", async () => {
+    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    mount();
+    await screen.findByText("No repositories connected yet.");
+    const connection = {
+      installations: [
+        {
+          installation_id: 169715718,
+          account_login: "davidbzyk",
+          account_type: "User",
+          repositories: [
+            { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+          ],
+        },
+      ],
+    };
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://evil.example",
+        data: { type: "ge-github-connection", connection },
+      }),
     );
+    expect(screen.queryByText("davidbzyk/Ollama")).toBeNull();
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: { type: "ge-github-connection", connection },
+      }),
+    );
+
+    expect(await screen.findByText("davidbzyk/Ollama")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
   });
 
   it("removes a repository and refreshes the list", async () => {

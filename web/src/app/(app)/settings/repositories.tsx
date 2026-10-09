@@ -1,16 +1,20 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
   fetchRepoSources,
   githubStart,
+  parseGithubConnection,
   removeRepoSource,
+  type GithubConnection,
   type RepoSource,
 } from "@/data/repo-sources-client";
+
+import { GITHUB_CONNECTION_MESSAGE, openGithubPopup, RepoPicker } from "../github/repo-picker";
 
 const MANIFEST_TEXT = {
   found: "ge.toml found",
@@ -64,14 +68,31 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
 
 /** Settings → Repositories: connect GitHub repositories through the platform's App. */
 export function Repositories() {
+  const queryClient = useQueryClient();
   const sources = useQuery({ queryKey: ["repo-sources"], queryFn: ({ signal }) => fetchRepoSources(signal) });
   const [error, setError] = useState<string | null>(null);
+  const [connection, setConnection] = useState<GithubConnection | null>(null);
 
-  /** Send the browser to GitHub's sign-in, which returns installed or not. */
+  useEffect(() => {
+    /** Take the connection the callback popup posts; anything else is ignored. */
+    function received(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as { type?: unknown; connection?: unknown } | null;
+      if (data?.type !== GITHUB_CONNECTION_MESSAGE) return;
+      const parsed = parseGithubConnection(data.connection);
+      if (parsed) setConnection(parsed);
+    }
+    window.addEventListener("message", received);
+    return () => window.removeEventListener("message", received);
+  }, []);
+
+  /** Open GitHub's sign-in in a popup (a full redirect when blocked); it returns
+   *  whether or not the App is installed. */
   async function connect() {
     setError(null);
     try {
-      window.location.assign((await githubStart()).authorize_url);
+      const { authorize_url } = await githubStart();
+      if (!openGithubPopup(authorize_url)) window.location.assign(authorize_url);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "GitHub is not available");
     }
@@ -86,6 +107,12 @@ export function Repositories() {
       </p>
       <Button onClick={() => void connect()}>Connect GitHub</Button>
       {error ? <p role="alert" className="text-[12px] text-warn">{error}</p> : null}
+      {connection ? (
+        <RepoPicker
+          connection={connection}
+          onAdded={() => void queryClient.invalidateQueries({ queryKey: ["repo-sources"] })}
+        />
+      ) : null}
       {sources.data && sources.data.length > 0 ? (
         <table className="w-full max-w-3xl text-left">
           <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">

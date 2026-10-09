@@ -113,4 +113,22 @@ describe("GitHub callback", () => {
 
     expect(assign).toHaveBeenCalledWith("https://github.com/apps/ge-dev/installations/new?state=2.def");
   });
+
+  it("in the popup, hands the connection to the page that opened it and closes", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const opener = { closed: false, postMessage: vi.fn() };
+    const close = vi.fn();
+    vi.stubGlobal("opener", opener);
+    vi.stubGlobal("close", close);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(connectionWire)));
+
+    render(<GithubCallbackPage />);
+
+    await vi.waitFor(() => expect(close).toHaveBeenCalled());
+    expect(opener.postMessage).toHaveBeenCalledWith(
+      { type: "ge-github-connection", connection: connectionWire },
+      window.location.origin,
+    );
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
 });

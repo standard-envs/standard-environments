@@ -82,6 +82,12 @@ export function connectGithub(input: {
   });
 }
 
+/** A connection the callback popup posted, or null for anything else. */
+export function parseGithubConnection(value: unknown): GithubConnection | null {
+  const parsed = connectSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 /** The caller's connected repositories, newest first. */
 export function fetchRepoSources(signal?: AbortSignal): Promise<RepoSource[]> {
   return call("", z.array(sourceSchema), { signal });
