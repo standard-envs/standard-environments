@@ -2,7 +2,6 @@
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision = "b4e8f2a61c09"
 down_revision = "7d3a9e51c2b8"
@@ -24,7 +23,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("manifest_digest", sa.Text(), nullable=False),
-        sa.Column("folders", postgresql.JSONB(), nullable=False),
+        sa.Column("folders", sa.ARRAY(sa.Text()), nullable=False),
         sa.Column("file_count", sa.Integer(), nullable=False),
         sa.Column("unpacked_bytes", sa.BigInteger(), nullable=False),
         sa.Column("label", sa.Text(), nullable=True),
@@ -41,8 +40,8 @@ def upgrade() -> None:
             name="label_length",
         ),
         sa.CheckConstraint(
-            "jsonb_typeof(folders) = 'array' AND jsonb_array_length(folders) > 0",
-            name="folders_nonempty_array",
+            "cardinality(folders) > 0",
+            name="folders_nonempty",
         ),
         sa.CheckConstraint(
             f"manifest_digest IS NULL OR manifest_digest ~ '{_DIGEST}'",

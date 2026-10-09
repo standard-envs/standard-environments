@@ -6,7 +6,6 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -27,8 +26,8 @@ class SkillOverlay(Base):
             name="label_length",
         ),
         sa.CheckConstraint(
-            "jsonb_typeof(folders) = 'array' AND jsonb_array_length(folders) > 0",
-            name="folders_nonempty_array",
+            "cardinality(folders) > 0",
+            name="folders_nonempty",
         ),
         digest_check("manifest_digest"),
         sa.Index("ix_skill_overlays_owner_created", "owner_id", "created_at"),
@@ -40,7 +39,7 @@ class SkillOverlay(Base):
     )
     manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The skill folder names at the tree's top level, sorted.
-    folders: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    folders: Mapped[list[str]] = mapped_column(sa.ARRAY(sa.Text), nullable=False)
     file_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     label: Mapped[str | None] = mapped_column(sa.Text)
