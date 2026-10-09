@@ -272,12 +272,12 @@ class _HandleReplaced(ValueError):
 
 
 def _route_identity(entries: Any) -> Any:
-    """Agent entries minus Harbor ``kwargs``: a reasoning effort rides beside
-    the admitted route and does not change it (agent model effort, 2026-09-14)."""
+    """Agent entries minus Harbor ``kwargs`` and ``skills``: an effort or a skill
+    overlay rides beside the admitted route and does not change its model."""
     if not isinstance(entries, list):
         return entries
     return [
-        {key: value for key, value in entry.items() if key != "kwargs"}
+        {key: value for key, value in entry.items() if key not in ("kwargs", "skills")}
         if isinstance(entry, dict)
         else entry
         for entry in entries

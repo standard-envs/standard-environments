@@ -1832,3 +1832,27 @@ async def test_only_a_runs_submitter_reads_its_extra_arguments(
     assert "sk-SECRET-VALUE" not in response.text
     assert theirs["model_load_settings"] == published_load_settings(load_settings)
     assert theirs["model_parallel_slots"] == 2
+
+
+async def test_only_the_owner_reads_which_skill_overlay_a_run_used(
+    client, session, corpus
+) -> None:
+    """Skill overlays (2026-10-08): an overlay is owner-only, so a stranger who may
+    see the run never reads its label, folders or id from the row."""
+    run = corpus["bench_failed"]
+    run.harbor_job_config = {
+        **run.harbor_job_config,
+        "skill_overlay": {
+            "overlay_id": "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+            "manifest_digest": "sha256:" + "d" * 64,
+            "folders": ["review-security"],
+            "label": "unreleased security prompt",
+        },
+    }
+    await session.flush()
+
+    theirs = _row(await _page(client, STRANGER), run)
+    mine = _row(await _page(client, RUNNER), run)
+
+    assert theirs["skill_overlay"] is None
+    assert mine["skill_overlay"]["label"] == "unreleased security prompt"

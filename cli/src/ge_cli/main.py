@@ -58,6 +58,12 @@ registry_app = typer.Typer(
 )
 app.add_typer(registry_app, name="registry")
 
+skills_app = typer.Typer(
+    help="Upload edited skills a run injects in place of a task image's own.",
+    no_args_is_help=True,
+)
+app.add_typer(skills_app, name="skills")
+
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
 )
@@ -691,6 +697,40 @@ def _push_one(
             )
         receipt = _push.trust(login, http, task["task_id"], evidence)
         typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
+
+
+@skills_app.command("push")
+def skills_push(
+    skills_dir: Path = typer.Argument(
+        ..., help="A folder of skill folders (each with a SKILL.md), or one of them."
+    ),
+    label: str | None = typer.Option(
+        None, "--label", help="A name to pick the overlay by in the launcher."
+    ),
+    allow: list[str] = typer.Option(
+        [],
+        "--allow",
+        help="A reported path (glob) you checked holds no real credential. Repeatable.",
+    ),
+) -> None:
+    """Upload skill folders as an overlay; a launch names its id to run them."""
+    try:
+        login = _push.load_login()
+        bundle = _push.pack_skills(skills_dir)
+        reasons = _push.unsafe_reasons(skills_dir, bundle, _push.key_prefix(login.key))
+        if refused := [r for r in reasons if not _push.allowed(r, allow)]:
+            raise _push.PushRefused("; ".join(refused[:10]))
+        for reason in reasons:
+            typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
+        with _push.client() as http:
+            overlay = _push.upload_skills(login, http, bundle, label)
+    except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        f"overlay {overlay['overlay_id']}: {', '.join(overlay['folders'])} "
+        f"({overlay['file_count']} files)"
+    )
 
 
 # --- ge run ------------------------------------------------------------------

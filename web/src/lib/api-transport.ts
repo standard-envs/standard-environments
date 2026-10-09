@@ -137,6 +137,10 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
+/** Routes whose POST streams a large body: task bundles, skill overlays and round analyses
+ *  (into one of the API's eight `store_streamed_bundle` readers), and Skill2Env sources. */
+const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^skill2env\/sources\/upload$/];
+
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
 /** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
@@ -144,12 +148,10 @@ const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** The routes that stream a large request body: bundles, round analyses and Skill2Env sources. */
+/** True when *request* is a POST to one of `UPLOAD_ROUTES`. */
 function isUpload(request: Request, path: string[]): boolean {
-  if (request.method !== "POST") return false;
-  return (path.length === 1 && path[0] === "bundles")
-    || (path.length === 3 && path[0] === "rounds" && path[2] === "analyses")
-    || (path.length === 3 && path[0] === "skill2env" && path[1] === "sources" && path[2] === "upload");
+  const route = path.join("/");
+  return request.method === "POST" && UPLOAD_ROUTES.some((upload) => upload.test(route));
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */

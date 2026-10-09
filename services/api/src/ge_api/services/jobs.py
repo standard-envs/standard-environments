@@ -112,6 +112,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
+from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
@@ -119,7 +120,9 @@ from ge_core.adapters.cheaperinference_catalog import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import (
+    SKILL_OVERLAY_CONFIG_KEY,
     materialise_bundle,
+    skill_reference_digests,
     task_reference,
     task_reference_digest,
 )
@@ -2657,6 +2660,7 @@ def task_job_config(
     release_digests: Mapping[str, str] | None = None,
     continuation: ContinuationPlan | None = None,
     model_sampling: SamplingValues | None = None,
+    skill_overlay: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -2731,11 +2735,17 @@ def task_job_config(
             digests = (release_digests or {}).get(entry["name"])
             if release.digests_kwarg is not None and digests is not None:
                 entry["kwargs"][release.digests_kwarg] = digests
+    if skill_overlay is not None:
+        # Harbor injects each folder in place of the image's skill of that name.
+        for entry in entries:
+            entry["skills"] = overlay_skills(skill_overlay)
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
         "tasks": [{"path": task_reference(task.archive_digest or "")}],
     }
+    if skill_overlay is not None:
+        config[SKILL_OVERLAY_CONFIG_KEY] = dict(skill_overlay)
     if gateway_channel is not None:
         config["gateway_channel"] = gateway_channel.as_mapping()
     if gateway_compaction:
@@ -2835,6 +2845,7 @@ async def submit_task_job(
     continue_until_budget: bool | None = None,
     max_spend_per_run_usd: float | None = None,
     compaction: Mapping[str, bool] | None = None,
+    skill_overlay: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -3314,6 +3325,7 @@ async def submit_task_job(
             continue_until_budget,
             [target.harness for target in normalized_targets] or launched_agents,
         ),
+        skill_overlay=skill_overlay,
     )
     source_images = (environment_kwargs or {}).get("source_build_images")
     if environment == "docker" and source_images is not None:
@@ -3465,5 +3477,8 @@ async def prepare_task_job(
         # aim a digest-named directory elsewhere and have us unpack into it.
         if not raw.startswith(TASK_PATH_SCHEME) and Path(raw).parent.resolve() != root:
             continue
+        materialised.append(await materialise_bundle(storage, digest, root))
+    # Skill overlays sit beside the bundles; `resolve_task_references` names them.
+    for digest in skill_reference_digests(job.harbor_job_config):
         materialised.append(await materialise_bundle(storage, digest, root))
     return materialised

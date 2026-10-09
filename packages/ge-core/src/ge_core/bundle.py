@@ -353,8 +353,8 @@ def resolve_task_path(value: Path | str, bundle_root: Path) -> Path:
 def resolve_task_references(
     config: Mapping[str, object], bundle_root: Path
 ) -> dict[str, object]:
-    """A copy of a Harbor job config whose task references are host paths under
-    *bundle_root*; what the local lane hands Harbor."""
+    """A copy of a Harbor job config whose task references and skill overlay entries
+    are host paths under *bundle_root*; what the local lane hands Harbor."""
     resolved = dict(config)
     tasks = config.get("tasks")
     if isinstance(tasks, list):
@@ -364,7 +364,93 @@ def resolve_task_references(
             else task
             for task in tasks
         ]
+    agents = config.get("agents")
+    if isinstance(agents, list):
+        resolved["agents"] = [
+            _with_resolved_skills(agent, bundle_root) for agent in agents
+        ]
     return resolved
+
+
+#: The job config key recording which skill overlay a run injected; Harbor ignores it.
+SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
+#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
+SKILL_FILE = "SKILL.md"
+#: An overlay's cap, packed or unpacked; a code-review plugin's nine folders are 2 MiB.
+MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024
+#: One plain folder name of a skill overlay: no separators, no leading dot.
+_SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def is_skill_folder(name: str) -> bool:
+    """Whether *name* is one plain folder name a skill overlay may hold."""
+    return _SKILL_FOLDER.fullmatch(name) is not None and ".." not in name
+
+
+def skill_reference(overlay_digest: str, folder: str) -> str:
+    """How a job config names one folder of a stored skill overlay, by content."""
+    if not is_skill_folder(folder):
+        raise ValueError(f"not a skill folder name: {folder!r}")
+    return f"{task_reference(overlay_digest)}/{folder}"
+
+
+def skill_reference_parts(value: object) -> tuple[str, str] | None:
+    """The overlay digest and folder a `cas:<digest>/<folder>` skill entry names;
+    None for any other entry, which stays Harbor's to resolve."""
+    if not isinstance(value, str) or not value.startswith(TASK_PATH_SCHEME):
+        return None
+    digest, separator, folder = value[len(TASK_PATH_SCHEME) :].partition("/")
+    match = _TASK_DIGEST.match(digest)
+    if not separator or match is None or not is_skill_folder(folder):
+        return None
+    return f"{match['algorithm']}:{match['hex']}", folder
+
+
+def skill_reference_digests(config: Mapping[str, object]) -> list[str]:
+    """Every skill overlay a job config names, in its agents' skills or its frozen
+    record (a regrade keeps only the record), once each, in first-seen order."""
+    digests: list[str] = []
+    record = config.get(SKILL_OVERLAY_CONFIG_KEY)
+    if isinstance(record, Mapping):
+        match = _TASK_DIGEST.match(str(record.get("manifest_digest") or ""))
+        if match is not None:
+            digests.append(f"{match['algorithm']}:{match['hex']}")
+    agents = config.get("agents")
+    for agent in agents if isinstance(agents, list) else []:
+        skills = agent.get("skills") if isinstance(agent, Mapping) else None
+        for entry in skills if isinstance(skills, list) else []:
+            parts = skill_reference_parts(entry)
+            if parts is not None and parts[0] not in digests:
+                digests.append(parts[0])
+    return digests
+
+
+def materialised_skill_parts(path: str) -> tuple[str, str] | None:
+    """The overlay digest and folder of a skill path a host materialised, read
+    from its `bundle_path` directory name; None for any other path."""
+    # Review note (PR 792): only a launch's `overlay_skills` writes agents' skills, and
+    # the directory is named by its content's digest. Lanes place it under different
+    # roots (the VM's WORK_DIR, a host's bundle root), so a root check breaks parity.
+    candidate = Path(path)
+    match = _BUNDLE_DIR.match(candidate.parent.name)
+    if match is None or not is_skill_folder(candidate.name):
+        return None
+    return f"{match['algorithm']}:{match['hex']}", candidate.name
+
+
+def _with_resolved_skills(agent: object, bundle_root: Path) -> object:
+    """*agent* with each overlay skill entry rewritten to its folder on this host."""
+    if not isinstance(agent, Mapping) or not isinstance(agent.get("skills"), list):
+        return agent
+    resolved: list[object] = []
+    for entry in agent["skills"]:
+        parts = skill_reference_parts(entry)
+        resolved.append(
+            entry
+            if parts is None
+            else str(bundle_path(bundle_root, parts[0]) / parts[1])
+        )
+    return {**agent, "skills": resolved}
 
 
 async def materialise_bundle(

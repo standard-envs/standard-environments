@@ -289,6 +289,7 @@ __all__ = [
     "RfqRequiredCriterionKind",
     "RfqSubmission",
     "Submission",
+    "SkillOverlay",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
     "Skill2EnvSource",
@@ -324,3 +325,4 @@ from ge_api.db.tables.skill2env import (
     Skill2EnvSource,
     Skill2EnvTaskOrigin,
 )
+from ge_api.db.tables.skill_overlays import SkillOverlay

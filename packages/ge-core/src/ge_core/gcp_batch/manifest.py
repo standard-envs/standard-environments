@@ -60,6 +60,9 @@ class PhaseManifest(BaseModel):
     #: set to `SOURCE_PATH_PLACEHOLDER`.
     harbor_job_config: dict[str, Any]
     task_archive_digests: list[str] = Field(default_factory=list)
+    #: Skill overlays the agent names as `cas:<digest>/<folder>` in `agents[].skills`;
+    #: the VM materialises only these, from `task_cas`.
+    skill_overlay_digests: list[str] = Field(default_factory=list)
     task_cas: CasLocation
     #: U9: where this phase writes its tree (the shared CAS); None for a job begun
     #: before it, whose trees stay in the batch bucket the VM is started with.

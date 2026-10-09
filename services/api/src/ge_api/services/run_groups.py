@@ -60,6 +60,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
     RunGroupTargetRead,
+    RunSkillOverlayRead,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -69,6 +70,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.runs import skill_overlay_read
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
     SandboxStage,
@@ -78,6 +80,7 @@ from ge_api.services.sandbox_stage import (
 from ge_api.services.trial_policy import counted_evidence
 from ge_api.services.visibility import visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
+from ge_core.bundle import skill_reference_digests
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
@@ -183,6 +186,8 @@ class ExecutionSnapshot:
     #: A route under the model's own name also freezes its build: quantization and
     #: context window. Empty for every earlier route, so those digests are unchanged.
     model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
+    #: The injected skill overlay's manifest digest; None runs the image's skills.
+    skill_overlay: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +259,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         run.pop("max_spend_per_run_usd", None)  # an unset limit keeps older digests
     if not body.run.harness_versions:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
+    if body.run.skill_overlay_id is None:
+        run.pop("skill_overlay_id", None)  # the image's own skills keep older digests
     if body.run.continue_until_budget is None:
         run.pop("continue_until_budget", None)  # the task default keeps older digests
     order = {target.harness for target in body.run.targets or []} | set(body.run.agents)
@@ -395,6 +402,12 @@ def _group_comparison_fingerprint(
                         if snapshot.model_build
                         else {}
                     ),
+                    # Nor are runs that injected other prompts.
+                    **(
+                        {"skill_overlay": snapshot.skill_overlay}
+                        if snapshot.skill_overlay
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -514,6 +527,7 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_machine_type=job.sandbox_machine_type,
         sandbox_provisioning_model=job.sandbox_provisioning_model,
         sandbox_disk_gb=job.sandbox_disk_gib,
+        skill_overlay=next(iter(skill_reference_digests(job.harbor_job_config)), None),
     )
 
 
@@ -1737,10 +1751,13 @@ async def _run_group_reads(
                 ),
             )
         )
+    overlay_by_group: dict[UUID, RunSkillOverlayRead | None] = {}
     for group_id, ordinal, harness, model_name, harness_version in targets:
         job_id, harbor_job_config, credential_source = launch_snapshot_by_target.get(
             (group_id, ordinal), (None, {}, None)
         )
+        # One launch froze one overlay for every child, so any target's config says it.
+        overlay_by_group.setdefault(group_id, skill_overlay_read(harbor_job_config))
         targets_by_group[group_id].append(
             RunGroupTargetRead(
                 harness=harness,
@@ -1812,6 +1829,7 @@ async def _run_group_reads(
                 None,
             ),
             targets=targets_by_group[group.group_id],
+            skill_overlay=overlay_by_group.get(group.group_id),
             children=[child.read for child in by_group[group.group_id]],
             progress=_progress(
                 [child.read for child in by_group[group.group_id]],

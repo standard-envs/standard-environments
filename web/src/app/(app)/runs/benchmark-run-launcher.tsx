@@ -60,6 +60,8 @@ import {
 } from "@/lib/spend-limit";
 import { formatUsd } from "@/lib/utils";
 
+import { SkillOverlayStep } from "./skill-overlay-step";
+
 const MAX_ROUNDS = 8;
 const MAX_AUTOMATIC_RETRIES = 8;
 const TASK_PAGE_SIZE = 500;
@@ -211,6 +213,8 @@ function BenchmarkRunLauncherIntent({
   const settingsSpendLimit = useSpendLimit(devUserId).data?.maxSpendPerRunUsd;
   // "" keeps each task's own default; "on"/"off" applies to every task.
   const [continuation, setContinuation] = useState<"" | "on" | "off">("");
+  // "" runs each task image's own skills; an id injects that uploaded overlay.
+  const [skillOverlay, setSkillOverlay] = useState({ overlayId: "", compare: false });
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -352,11 +356,16 @@ function BenchmarkRunLauncherIntent({
     (hasSubscriptionTarget && subscriptionDefaultMaxConcurrency
       ? String(subscriptionDefaultMaxConcurrency)
       : "");
+  // A prompt comparison adds the image's-skills run, and each run needs one slot.
+  const comparedRuns =
+    skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1 ? 2 : comparedVersions;
   const maxConcurrencyRefusal =
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
       ? "Enter a positive whole number for the concurrency cap."
-      : null;
+      : maxConcurrency && comparedRuns > 1 && Number(maxConcurrency) < comparedRuns
+        ? `A cap of ${maxConcurrency} cannot be shared across the ${comparedRuns} compared versions; raise it.`
+        : null;
   // Only a gateway run gets a budgeted key, so only those launches show the limit.
   const gatewayLaunches = siblingRunGroups(targets).filter((group) =>
     targetsUseGateway(roster, group),
@@ -537,9 +546,17 @@ function BenchmarkRunLauncherIntent({
       chosen.mode === "subset"
         ? { mode: "subset" as const, taskIds: [...chosen.taskIds].sort() }
         : chosen;
-    const requests = configuredGroups.map((configured, index) =>
+    const launches = configuredGroups.map((configured, index) =>
       runFor(configured!, groups[index] ?? []),
     );
+    /** *run* with the chosen skill overlay's id, or unchanged for the image's skills. */
+    const overlaid = (run: SubmitRunGroupInput["run"]) =>
+      skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : run;
+    // A prompt comparison runs one version twice: the image's skills, then the overlay.
+    const comparesPrompts = skillOverlay.compare && skillOverlay.overlayId && launches.length === 1;
+    const requests = comparesPrompts
+      ? [launches[0]!, overlaid(launches[0]!)]
+      : launches.map(overlaid);
     const fingerprint = JSON.stringify({ selection, requests });
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
@@ -603,7 +620,7 @@ function BenchmarkRunLauncherIntent({
       setLaunched(created[0]!.groupId);
       setLaunchNotice(
         created.length > 1
-          ? `Launched ${created.length} linked run groups to compare harness versions.`
+          ? `Launched ${created.length} linked run groups to compare ${comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}.`
           : null,
       );
     } catch (cause) {
@@ -885,8 +902,8 @@ function BenchmarkRunLauncherIntent({
                 ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
                 : "Leave blank to start every trial at once."}
             </span>
-            {comparedVersions > 1 ? (
-              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
+            {comparedRuns > 1 ? (
+              <span>{`The cap is shared across the ${comparedRuns} compared versions.`}</span>
             ) : null}
           </label>
           {gatewayLaunches > 0 ? (
@@ -966,6 +983,14 @@ function BenchmarkRunLauncherIntent({
                 : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
             </span>
           </div>
+          <SkillOverlayStep
+            devUserId={devUserId}
+            overlayId={skillOverlay.overlayId}
+            compare={skillOverlay.compare}
+            canCompare={comparedVersions <= 1}
+            disabled={isSubmitting}
+            onChange={(next) => changeIntent(() => setSkillOverlay(next))}
+          />
           <div data-launch-step="run-on" className="sm:col-span-2 lg:col-span-3">
             <fieldset
               className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"

@@ -447,7 +447,7 @@ MAX_UPLOADS_PER_USER: Final = 2
 _uploads_in_flight: dict[str, int] = {}
 
 
-async def upload_slot(principal: Contributor) -> AsyncIterator[None]:
+async def upload_slot(principal: CurrentUser) -> AsyncIterator[None]:
     """Hold one of the caller's upload slots for the request; 429 past the cap."""
     held = _uploads_in_flight.get(principal.user_id, 0)
     if held >= MAX_UPLOADS_PER_USER:

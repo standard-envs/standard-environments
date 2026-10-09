@@ -831,3 +831,71 @@ async def test_a_cli_built_vault_writes_under_tmp_not_the_checkout() -> None:
 
     assert written.is_file()
     assert (Path.cwd() / ".ge-data").resolve() not in written.resolve().parents
+
+
+async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
+    """Skill overlays (2026-10-08): the operator launch takes an overlay as `/jobs`
+    does, loaded as the submitting user so another's stays not found."""
+    task_id = uuid4()
+    overlay_id = uuid4()
+    captured: dict = {}
+    loaded: list = []
+
+    class Session:
+        """The one task `job-submit` reads, and nothing else."""
+
+        async def scalars(self, statement):
+            """The submitted task has no generated-origin row."""
+            return []
+
+        async def get(self, _model, _id):
+            """The task row `job-submit` names."""
+            return SimpleNamespace(
+                task_id=task_id,
+                qualified_name="acme/widget",
+                version="1",
+                digest="sha256:" + "a" * 64,
+                archive_digest=None,
+            )
+
+    @asynccontextmanager
+    async def fake_scope():
+        """A session scope over the stub session."""
+        yield Session()
+
+    async def fake_submit(session, task, **kwargs):
+        """Record what the launch was asked to freeze."""
+        captured.update(kwargs)
+        return SimpleNamespace(job_id=uuid4(), estimated_usd=0.0, env=[])
+
+    async def fake_load(session, principal, wanted):
+        """The caller's overlay, recording who asked for which."""
+        loaded.append((principal.user_id, wanted))
+        return SimpleNamespace(
+            overlay_id=wanted,
+            manifest_digest="sha256:" + "d" * 64,
+            folders=["review-security"],
+            label=None,
+        )
+
+    monkeypatch.setattr(api_cli, "session_scope", fake_scope)
+    monkeypatch.setattr(
+        api_cli,
+        "_ensure_user",
+        lambda session, user: _async_value(SimpleNamespace(user_id=user)),
+    )
+    monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
+    monkeypatch.setattr("ge_api.services.skill_overlays.load_skill_overlay", fake_load)
+
+    args = build_parser().parse_args(
+        ["job-submit", str(task_id), "--skill-overlay", str(overlay_id)]
+    )
+    assert await api_cli._run_job_submit(args) == 0
+
+    assert loaded == [(api_cli.DEFAULT_OWNER, overlay_id)]
+    assert captured["skill_overlay"] == {
+        "overlay_id": str(overlay_id),
+        "manifest_digest": "sha256:" + "d" * 64,
+        "folders": ["review-security"],
+        "label": None,
+    }

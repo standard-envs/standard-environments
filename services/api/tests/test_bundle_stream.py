@@ -333,3 +333,24 @@ async def test_a_root_member_with_a_payload_is_refused(tmp_path) -> None:
             _chunks(_archive(build)),
             max_unpacked=MIB,
         )
+
+
+async def test_without_an_entry_file_the_tree_is_kept_as_uploaded(tmp_path) -> None:
+    """Skill overlays (2026-10-08): their top level is the skill folders, so a lone
+    folder is kept, not stripped as a bundle root would be."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """One skill folder with two files."""
+        _add_bytes(tar, "review-security/SKILL.md", b"# Security\n")
+        _add_bytes(tar, "review-security/references/owasp.md", b"# OWASP\n")
+
+    streamed = await store_streamed_bundle(
+        LocalFileStorage(tmp_path / "cas"), _chunks(_archive(build)), entry_file=None
+    )
+
+    assert [entry.path for entry in streamed.entries] == [
+        "review-security",
+        "review-security/SKILL.md",
+        "review-security/references",
+        "review-security/references/owasp.md",
+    ]

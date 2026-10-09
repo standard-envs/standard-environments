@@ -14,6 +14,7 @@ import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import { datasetSource, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
+import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
@@ -272,6 +273,7 @@ beforeEach(() => {
   ]);
   // The vault's endpoint list, for the studio load/unload controls.
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  vi.spyOn(skillOverlaysApi, "fetchSkillOverlays").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -1833,6 +1835,154 @@ describe("BenchmarkRunLauncher", () => {
       }),
     );
   }
+
+  it("runs an uploaded skill overlay beside the image's own skills", async () => {
+    const overlayId = "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110";
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId,
+        label: "tighter security prompt",
+        folders: ["review-orchestrator", "review-security"],
+        fileCount: 4,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+    expect(screen.getByText(/Replaces review-orchestrator, review-security/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }));
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [base, overlaid] = submit.mock.calls[0]![0].runs;
+    expect(base?.skillOverlayId).toBeUndefined();
+    expect(overlaid).toEqual({ ...base, skillOverlayId: overlayId });
+    expect(
+      await screen.findByText(/compare the image's skills with the uploaded ones/),
+    ).toBeInTheDocument();
+  });
+
+  it("counts the image's-skills run in a prompt comparison's shared cap", async () => {
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+        label: "tighter security prompt",
+        folders: ["review-security"],
+        fileCount: 1,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }));
+
+    const cap = screen.getByRole("spinbutton", { name: /Max concurrent trials/ });
+    await user.clear(cap);
+    await user.type(cap, "1");
+
+    expect(screen.getByText(/cannot be shared across the 2 compared versions/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  /** Files as a folder picker reports them, each with its path under the picked folder. */
+  function folderFiles(paths: readonly string[]): File[] {
+    return paths.map((path) => {
+      const file = new File([`# ${path}\n`], path.split("/").pop()!);
+      Object.defineProperty(file, "webkitRelativePath", { value: path });
+      return file;
+    });
+  }
+
+  it("uploads a picked skills folder and selects the stored overlay", async () => {
+    const overlay = {
+      overlayId: "5a0c1b7e-2f4d-4e8a-9b61-3c2d1e0f9a87",
+      label: "skills",
+      folders: ["review-security"],
+      fileCount: 1,
+      manifestDigest: `sha256:${"e".repeat(64)}`,
+      createdAt: "2026-10-09T10:00:00Z",
+    };
+    const upload = vi
+      .spyOn(skillOverlaysApi, "uploadSkillOverlay")
+      .mockImplementation(async () => {
+        vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([overlay]);
+        return overlay;
+      });
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-security/SKILL.md"]),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Prompts" })).toHaveValue(overlay.overlayId),
+    );
+    const [input] = upload.mock.calls[0]!;
+    expect(input.label).toBe("skills");
+    expect(input.picked.map(({ path }) => path)).toEqual(["skills/review-security/SKILL.md"]);
+    expect(screen.getByText(/Replaces review-security/)).toBeInTheDocument();
+  });
+
+  it("holds the compare choice still while an upload is in flight", async () => {
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+        label: "tighter security prompt",
+        folders: ["review-security"],
+        fileCount: 1,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    vi.spyOn(skillOverlaysApi, "uploadSkillOverlay").mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-security/SKILL.md"]),
+    );
+
+    expect(
+      screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }),
+    ).toBeDisabled();
+  });
+
+  it("shows why an upload was refused and keeps the image's skills", async () => {
+    vi.spyOn(skillOverlaysApi, "uploadSkillOverlay").mockRejectedValue(
+      new Error("No SKILL.md in: review-tests"),
+    );
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-tests/notes.md"]),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("No SKILL.md in: review-tests");
+    expect(screen.getByRole("combobox", { name: "Prompts" })).toHaveValue("");
+  });
 
   it("submits untouched unloaded Studio settings with unknown lanes for worker auto-load", async () => {
     const alias = "sh-1a2b3c4d-muse";

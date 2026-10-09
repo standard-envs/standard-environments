@@ -87,6 +87,10 @@ from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
+from ge_api.services.skill_overlays import (
+    SkillOverlayNotFound,
+    launch_overlay_record,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
@@ -283,6 +287,9 @@ async def create_job(
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
+        skill_overlay = await launch_overlay_record(
+            session, principal, body.skill_overlay_id
+        )
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
@@ -387,7 +394,12 @@ async def create_job(
             task_continuation=continuation,
             continue_until_budget=body.continue_until_budget,
             compaction=body.compaction,
+            skill_overlay=skill_overlay,
         )
+    except SkillOverlayNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
     except SpendRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)

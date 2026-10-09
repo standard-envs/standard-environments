@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from ge_api.deps import upload_slot
-from ge_api.routers import bundles, rounds, skill2env
+from ge_api.routers import bundles, rounds, skill2env, skill_overlays
 from ge_core.ports.identity import Principal, Role
 
 
@@ -37,11 +37,16 @@ async def test_a_user_holds_at_most_two_uploads_whatever_the_key():
 
 @pytest.mark.parametrize(
     "endpoint",
-    [bundles.ingest, rounds.publish_round_analysis, skill2env.uploaded_source],
-    ids=["bundles", "round-analyses", "skill2env-sources"],
+    [
+        bundles.ingest,
+        rounds.publish_round_analysis,
+        skill2env.uploaded_source,
+        skill_overlays.upload_skill_overlay,
+    ],
+    ids=["bundles", "round-analyses", "skill2env-sources", "skill-overlays"],
 )
 def test_every_streaming_upload_route_takes_a_slot(endpoint):
-    """Bundles, round analyses and Skill2Env sources all stream a large body."""
+    """Every route that streams a large body holds a slot while it does."""
     hints = get_type_hints(endpoint, include_extras=True)
     calls = [
         getattr(meta, "dependency", None)

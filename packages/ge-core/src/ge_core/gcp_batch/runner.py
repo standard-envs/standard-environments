@@ -30,7 +30,7 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.bundle import bundle_path, materialise_bundle
+from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
 from ge_core.gcp_batch.client import WORK_DIR
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
@@ -76,6 +76,19 @@ def resolve_job_config(
             if digest not in manifest.task_archive_digests:
                 raise PhaseSetupError(f"task path names an undeclared digest: {digest}")
             task["path"] = str(bundle_path(bundle_root, digest))
+    for agent in config.get("agents") or []:
+        skills = agent.get("skills") if isinstance(agent, dict) else None
+        if not isinstance(skills, list):
+            continue
+        for index, entry in enumerate(skills):
+            parts = skill_reference_parts(entry)
+            if parts is None:
+                continue
+            if parts[0] not in manifest.skill_overlay_digests:
+                raise PhaseSetupError(
+                    f"agent names an undeclared skill overlay: {parts[0]}"
+                )
+            skills[index] = str(bundle_path(bundle_root, parts[0]) / parts[1])
     for source in config.get("source_jobs") or []:
         if source.get("path") == SOURCE_PATH_PLACEHOLDER:
             if manifest.phase is not BatchPhase.GRADER:
@@ -239,6 +252,8 @@ async def run_phase(
         source_registry_hosts = [
             source_build_gcp_registry_host or sidecar.split("/", 1)[0]
         ]
+    for digest in manifest.skill_overlay_digests:
+        await materialise_bundle(task_cas, digest, bundle_root)
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")

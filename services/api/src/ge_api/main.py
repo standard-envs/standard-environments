@@ -58,6 +58,7 @@ from ge_api.routers import (
     run_purge,
     runs,
     skill2env,
+    skill_overlays,
     tasks,
     trials,
 )
@@ -381,6 +382,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/jobs/")
         or path == "/run-groups"
         or path.startswith("/run-groups/")
+        or path == "/skill-overlays"
+        or path.startswith("/skill-overlays/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
         # (Devin, PR 102 flagged /runs; widened to /trials — only its stream had it).
         or path == "/runs"
@@ -538,6 +541,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
+    app.include_router(skill_overlays.router)
     app.include_router(rounds.router)
     app.include_router(rounds.analyses_router)
     app.include_router(run_purge.router)

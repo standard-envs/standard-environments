@@ -62,6 +62,7 @@ from ge_api.schemas import (
     JobEnvSelectors,
     RunContinuationRead,
     RunRead,
+    RunSkillOverlayRead,
     SelfHostedReasoningRead,
 )
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
@@ -74,6 +75,7 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_rewar
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -342,6 +344,17 @@ def _continuation_read(config: Mapping[str, Any]) -> RunContinuationRead | None:
         return None
 
 
+def skill_overlay_read(config: Mapping[str, Any]) -> RunSkillOverlayRead | None:
+    """The job config's skill overlay record; a malformed one reads as absent."""
+    record = config.get(SKILL_OVERLAY_CONFIG_KEY)
+    if not isinstance(record, Mapping):
+        return None
+    try:
+        return RunSkillOverlayRead.model_validate(record)
+    except ValueError:
+        return None
+
+
 def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     """One run row, redacted unless the caller owns it.
 
@@ -406,6 +419,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_load_settings=load_settings,
         model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
+        # The overlay is owner-only, so its record is too.
+        skill_overlay=skill_overlay_read(job.harbor_job_config) if owns else None,
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,

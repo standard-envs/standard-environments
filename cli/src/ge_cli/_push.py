@@ -27,6 +27,9 @@ from ge_core.bundle import (
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
+    MAX_SKILL_OVERLAY_BYTES,
+    SKILL_FILE,
+    is_skill_folder,
 )
 from ge_core.scrubber import SHAPES, is_sensitive_key
 
@@ -391,10 +394,18 @@ def _toml_secrets(data: bytes) -> list[str]:
 class _CappedSink(io.BytesIO):
     """A buffer that refuses the write that would take it past the upload limit."""
 
+    def __init__(self, limit: int | None = None, packed: str = "task") -> None:
+        """Cap the buffer at *limit* bytes (a task's cap when None); *packed* names what
+        the refusal is about."""
+        super().__init__()
+        self._limit = limit
+        self._packed = packed
+
     def write(self, data: Any) -> int:
         """Append *data*, or raise `PushRefused` before exceeding the limit."""
-        if self.tell() + len(data) > MAX_BUNDLE_BYTES:
-            raise PushRefused("the packed task is over the upload limit")
+        limit = MAX_BUNDLE_BYTES if self._limit is None else self._limit
+        if self.tell() + len(data) > limit:
+            raise PushRefused(f"the packed {self._packed} is over the upload limit")
         return super().write(data)
 
 
@@ -429,6 +440,79 @@ def pack(task_dir: Path) -> bytes:
             with path.open("rb") as handle:
                 archive.addfile(info, handle)
     return sink.getvalue()
+
+
+def skill_folders(skills_dir: Path) -> list[Path]:
+    """The skill folders under *skills_dir*, or *skills_dir* itself when it is one."""
+    root = skills_dir.resolve()
+    if (root / SKILL_FILE).is_file():
+        folders = [root]
+    else:
+        folders = [
+            child
+            for child in sorted(root.iterdir())
+            if child.is_dir() and not child.name.startswith(".")
+        ]
+    if unnamed := [child.name for child in folders if not is_skill_folder(child.name)]:
+        raise PushRefused(f"not a skill folder name: {', '.join(unnamed)}")
+    missing = [child.name for child in folders if not (child / SKILL_FILE).is_file()]
+    if missing:
+        raise PushRefused(f"no {SKILL_FILE} in: {', '.join(missing)}")
+    if not folders:
+        raise PushRefused(f"{skills_dir} holds no folder with a {SKILL_FILE}")
+    return folders
+
+
+def _skill_files(folder: Path) -> list[Path]:
+    """*folder*'s files, minus hidden ones and the compiled Python a run leaves."""
+    files = []
+    for path in sorted(folder.rglob("*")):
+        parts = path.relative_to(folder).parts
+        if any(part.startswith(".") or part == "__pycache__" for part in parts):
+            continue
+        if path.is_file() and path.suffix != ".pyc":
+            files.append(path)
+    return files
+
+
+def pack_skills(skills_dir: Path) -> bytes:
+    """Each skill folder under its own name, as a deterministic .tar.gz."""
+    files = [(folder, _skill_files(folder)) for folder in skill_folders(skills_dir)]
+    # The server caps the unpacked bytes too, which compressible files pack far under.
+    if sum(path.stat().st_size for _, paths in files for path in paths) > (
+        MAX_SKILL_OVERLAY_BYTES
+    ):
+        raise PushRefused("the skills are over the upload limit")
+    sink = _CappedSink(MAX_SKILL_OVERLAY_BYTES, "skills")
+    with (
+        gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as archive,
+    ):
+        for folder, paths in files:
+            for path in paths:
+                name = f"{folder.name}/{path.relative_to(folder).as_posix()}"
+                info = archive.gettarinfo(path, name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 0
+                with path.open("rb") as handle:
+                    archive.addfile(info, handle)
+    return sink.getvalue()
+
+
+def upload_skills(
+    login: Login, client: httpx.Client, bundle: bytes, label: str | None
+) -> dict[str, Any]:
+    """POST packed skill folders to `/skill-overlays`; returns the stored overlay."""
+    response = client.post(
+        f"{login.url}/skill-overlays",
+        headers={**login.headers, "Content-Type": "application/gzip"},
+        params={"label": label} if label else None,
+        content=bundle,
+    )
+    if response.status_code != 201:
+        raise PushRefused(f"upload refused: {_detail(response)}")
+    return response.json()
 
 
 def upload(

@@ -9253,6 +9253,18 @@
               }
             ]
           },
+          "skill_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Overlay Id"
+          },
           "targets": {
             "anyOf": [
               {
@@ -12476,6 +12488,18 @@
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
           },
+          "skill_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Overlay Id"
+          },
           "targets": {
             "anyOf": [
               {
@@ -12679,6 +12703,18 @@
           },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
+          },
+          "skill_overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Overlay Id"
           },
           "targets": {
             "anyOf": [
@@ -13234,6 +13270,16 @@
           "selected_task_count": {
             "title": "Selected Task Count",
             "type": "integer"
+          },
+          "skill_overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSkillOverlayRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stockout": {
             "anyOf": [
@@ -14262,6 +14308,16 @@
             ],
             "title": "Retry Of Trial Id"
           },
+          "skill_overlay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSkillOverlayRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stage": {
             "anyOf": [
               {
@@ -14392,6 +14448,45 @@
           "status"
         ],
         "title": "RunRead",
+        "type": "object"
+      },
+      "RunSkillOverlayRead": {
+        "description": "The skill overlay a run injected, as its job config froze it at launch.",
+        "properties": {
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "overlay_id": {
+            "format": "uuid",
+            "title": "Overlay Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "overlay_id",
+          "folders",
+          "manifest_digest"
+        ],
+        "title": "RunSkillOverlayRead",
         "type": "object"
       },
       "RunSort": {
@@ -14884,6 +14979,63 @@
           "path"
         ],
         "title": "SkillHubPreview",
+        "type": "object"
+      },
+      "SkillOverlayRead": {
+        "description": "Uploaded skill folders a run may inject in place of its task image's own.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "file_count": {
+            "minimum": 1.0,
+            "title": "File Count",
+            "type": "integer"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "overlay_id": {
+            "format": "uuid",
+            "title": "Overlay Id",
+            "type": "string"
+          },
+          "unpacked_bytes": {
+            "minimum": 0.0,
+            "title": "Unpacked Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "overlay_id",
+          "folders",
+          "file_count",
+          "unpacked_bytes",
+          "manifest_digest",
+          "created_at"
+        ],
+        "title": "SkillOverlayRead",
         "type": "object"
       },
       "SkillSharingRequestRead": {
@@ -26893,6 +27045,161 @@
         "summary": "Set or clear your own cap on one run's gateway spend",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/skill-overlays": {
+      "get": {
+        "description": "Only the caller's own overlays; an admin lists theirs too.",
+        "operationId": "listOverlays",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SkillOverlayRead"
+                  },
+                  "title": "Response Listoverlays",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The caller's skill overlays, newest first",
+        "tags": [
+          "runs"
+        ]
+      },
+      "post": {
+        "description": "The body is a `.tar.gz` whose top level is skill folders, each with a\n`SKILL.md`; it is stored file by file in CAS as it arrives.",
+        "operationId": "uploadSkillOverlay",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Label"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillOverlayRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload skill folders a run can inject in place of the image's own",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/skill-overlays/{overlay_id}": {
+      "get": {
+        "description": "The overlay to its owner or an admin; anyone else gets 404.",
+        "operationId": "readOverlay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "overlay_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Overlay Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillOverlayRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One skill overlay",
+        "tags": [
+          "runs"
         ]
       }
     },

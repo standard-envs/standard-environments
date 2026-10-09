@@ -15,6 +15,12 @@ import {
   sandboxBody,
 } from "./client";
 
+import {
+  runSkillOverlayFromWire,
+  runSkillOverlayWireSchema,
+  type RunSkillOverlay,
+} from "./run-skill-overlay";
+
 import { API_BASE_URL } from "@/lib/api-base";
 
 export const RUN_GROUP_RETRY_REASONS = [
@@ -112,6 +118,7 @@ const groupWireSchema = z.object({
       judge: judgeSelectorsWireSchema.nullable().default(null),
     }),
   ),
+  skill_overlay: runSkillOverlayWireSchema.nullable().optional().default(null),
   children: z.array(childWireSchema),
   progress: progressWireSchema,
   attempts: z.object({
@@ -350,8 +357,10 @@ export interface RunGroup {
     readonly version: string;
     readonly digest: string;
   } | null;
-  /** Shared by the sibling groups one harness-version comparison created. */
+  /** Shared by the sibling groups one comparison created. */
   readonly comparisonId: string | null;
+  /** The uploaded skills every child injects; null runs the image's own. */
+  readonly skillOverlay?: RunSkillOverlay | null;
   readonly selectedTaskCount: number;
   readonly totalTaskCount: number | null;
   readonly targetCount: number;
@@ -564,6 +573,8 @@ export interface SubmitRunGroupInput {
     readonly sandbox: string;
     /** GCP Batch boot disk in GB (415); absent takes the worker default. */
     readonly sandboxDiskGb?: number;
+    /** Uploaded skills every child injects in place of the image's own. */
+    readonly skillOverlayId?: string;
   };
 }
 
@@ -576,6 +587,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     taskSetDigest: wire.task_set_digest,
     comparisonFingerprint: wire.comparison_fingerprint,
     comparisonId: wire.comparison_id,
+    skillOverlay: runSkillOverlayFromWire(wire.skill_overlay),
     selectedTaskCount: wire.selected_task_count,
     totalTaskCount: wire.total_task_count,
     targetCount: wire.target_count,
@@ -882,6 +894,7 @@ function runBody(run: SubmitRunGroupInput["run"]) {
       ? { judge_credential_id: run.judgeCredentialId }
       : {}),
     ...(run.env ? { env: run.env } : {}),
+    ...(run.skillOverlayId ? { skill_overlay_id: run.skillOverlayId } : {}),
     sandbox: sandboxBody(run.sandbox, run.sandboxDiskGb),
   };
 }
