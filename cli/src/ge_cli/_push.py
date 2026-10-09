@@ -423,6 +423,74 @@ def pack(task_dir: Path) -> bytes:
     return sink.getvalue()
 
 
+#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
+SKILL_FILE = "SKILL.md"
+
+
+def skill_folders(skills_dir: Path) -> list[Path]:
+    """The skill folders under *skills_dir*, or *skills_dir* itself when it is one."""
+    root = skills_dir.resolve()
+    if (root / SKILL_FILE).is_file():
+        return [root]
+    folders = [
+        child
+        for child in sorted(root.iterdir())
+        if child.is_dir() and not child.name.startswith(".")
+    ]
+    missing = [child.name for child in folders if not (child / SKILL_FILE).is_file()]
+    if missing:
+        raise PushRefused(f"no {SKILL_FILE} in: {', '.join(missing)}")
+    if not folders:
+        raise PushRefused(f"{skills_dir} holds no folder with a {SKILL_FILE}")
+    return folders
+
+
+def _skill_files(folder: Path) -> list[Path]:
+    """*folder*'s files, minus hidden ones and the compiled Python a run leaves."""
+    files = []
+    for path in sorted(folder.rglob("*")):
+        parts = path.relative_to(folder).parts
+        if any(part.startswith(".") or part == "__pycache__" for part in parts):
+            continue
+        if path.is_file() and path.suffix != ".pyc":
+            files.append(path)
+    return files
+
+
+def pack_skills(skills_dir: Path) -> bytes:
+    """Each skill folder under its own name, as a deterministic .tar.gz."""
+    sink = _CappedSink()
+    with (
+        gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as archive,
+    ):
+        for folder in skill_folders(skills_dir):
+            for path in _skill_files(folder):
+                name = f"{folder.name}/{path.relative_to(folder).as_posix()}"
+                info = archive.gettarinfo(path, name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 0
+                with path.open("rb") as handle:
+                    archive.addfile(info, handle)
+    return sink.getvalue()
+
+
+def upload_skills(
+    login: Login, client: httpx.Client, bundle: bytes, label: str | None
+) -> dict[str, Any]:
+    """POST packed skill folders to `/skill-overlays`; returns the stored overlay."""
+    response = client.post(
+        f"{login.url}/skill-overlays",
+        headers={**login.headers, "Content-Type": "application/gzip"},
+        params={"label": label} if label else None,
+        content=bundle,
+    )
+    if response.status_code != 201:
+        raise PushRefused(f"upload refused: {_detail(response)}")
+    return response.json()
+
+
 def upload(
     login: Login, client: httpx.Client, task_dir: Path, bundle: bytes
 ) -> dict[str, Any]:

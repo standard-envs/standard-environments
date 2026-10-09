@@ -221,6 +221,11 @@ from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.skill_overlays import (
+    SkillOverlayNotFound,
+    load_skill_overlay,
+    overlay_record,
+)
 from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
@@ -1134,6 +1139,12 @@ def build_parser() -> argparse.ArgumentParser:
     submit.add_argument("--region", default=None, help="GCP region (gcpbatch).")
     submit.add_argument(
         "--machine-type", default=None, help="Batch VM machine type (gcpbatch)."
+    )
+    submit.add_argument(
+        "--skill-overlay",
+        default=None,
+        type=UUID,
+        help="Inject this uploaded skill overlay in place of the image's skills.",
     )
 
     gcpbatch = sub.add_parser(
@@ -4337,10 +4348,18 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 task_continuation=await read_task_continuation(
                     build_object_storage(settings), task.archive_digest
                 ),
+                skill_overlay=(
+                    overlay_record(
+                        await load_skill_overlay(session, principal, args.skill_overlay)
+                    )
+                    if args.skill_overlay is not None
+                    else None
+                ),
             )
         except (
             ValueError,
             JobSubmissionRefused,
+            SkillOverlayNotFound,
             SpendRefused,
             *CREDENTIAL_ERRORS,
         ) as exc:

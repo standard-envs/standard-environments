@@ -629,7 +629,8 @@ export function requestErrorDetail(
     | "Gate run"
     | "Run group"
     | "Custom benchmark"
-    | "Skill2Env",
+    | "Skill2Env"
+    | "Skill overlay",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

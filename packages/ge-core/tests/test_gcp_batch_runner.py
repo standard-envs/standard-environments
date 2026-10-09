@@ -32,7 +32,7 @@ from ge_core.adapters.gcp_batch_runner import (
     preflight_reasons,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import task_reference
+from ge_core.bundle import skill_reference, task_reference
 from ge_core.config import GcpBatchSettings, Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -390,6 +390,36 @@ async def test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest(
     ]
     assert staged[0].harbor_job_config == staged[1].harbor_job_config
     assert staged[0].task_archive_digests == staged[1].task_archive_digests == [DIGEST]
+
+
+async def test_the_agent_manifest_declares_the_skill_overlays_its_agents_name(
+    tmp_path: Path,
+) -> None:
+    """Skill overlays (2026-10-08): the VM fetches only declared overlays, so the agent
+    phase lists each one its agents name; the regrade runs no agent and lists none."""
+    overlay = "sha256:" + "d" * 64
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec.harbor_job_config["agents"] = [
+        {
+            "name": "codex",
+            "skills": [
+                skill_reference(overlay, "review-security"),
+                skill_reference(overlay, "review-tests"),
+            ],
+        }
+    ]
+    await h.launch(spec)
+
+    agent, grader = [
+        PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        )
+        for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
+    ]
+    assert agent.skill_overlay_digests == [overlay]
+    assert grader.skill_overlay_digests == []
+    assert "agents" not in grader.harbor_job_config
 
 
 async def test_submit_stages_manifests_secret_and_a_private_agent_job(

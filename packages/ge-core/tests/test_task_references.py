@@ -8,8 +8,12 @@ import pytest
 
 from ge_core.bundle import (
     bundle_path,
+    materialised_skill_parts,
     resolve_task_path,
     resolve_task_references,
+    skill_reference,
+    skill_reference_digests,
+    skill_reference_parts,
     task_reference,
     task_reference_digest,
     wrapper_reference,
@@ -88,3 +92,102 @@ def test_resolving_a_config_rewrites_only_task_paths(tmp_path: Path) -> None:
     ]
     assert resolved["agents"] == config["agents"]
     assert config["tasks"][0] == {"path": task_reference(DIGEST)}
+
+
+OTHER = "sha256:" + "c" * 64
+
+
+def test_a_skill_reference_names_one_folder_of_an_overlay() -> None:
+    """A skill overlay is one stored tree; each agent skill entry names one folder."""
+    reference = skill_reference(DIGEST, "review-security")
+
+    assert reference == f"cas:{DIGEST}/review-security"
+    assert skill_reference_parts(reference) == (DIGEST, "review-security")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "org/skill@v1",  # a Harbor source string, not ours
+        "/skills/review-security",
+        f"cas:{DIGEST}",  # a task, not a folder of an overlay
+        f"cas:{DIGEST}/a/b",
+        f"cas:{DIGEST}/..",
+        "cas:sha256:short/review-security",
+    ],
+)
+def test_anything_else_names_no_overlay_folder(value: str) -> None:
+    """Only `cas:<digest>/<folder>` with one plain folder name is an overlay entry."""
+    assert skill_reference_parts(value) is None
+
+
+@pytest.mark.parametrize("folder", ["", "..", ".hidden", "a/b", "x" * 129])
+def test_a_folder_name_that_could_leave_the_overlay_is_refused(folder: str) -> None:
+    """The folder becomes a path under the stored tree, so it stays one plain name."""
+    with pytest.raises(ValueError):
+        skill_reference(DIGEST, folder)
+
+
+def test_resolving_a_config_rewrites_overlay_skills_under_the_hosts_root(
+    tmp_path: Path,
+) -> None:
+    """Each overlay entry becomes its folder under the materialised overlay; anything
+    else in `skills` is Harbor's to resolve and stays as written."""
+    config = {
+        "agents": [
+            {
+                "name": "codex",
+                "skills": [skill_reference(DIGEST, "review-security"), "org/skill@v1"],
+            },
+            {"name": "nop"},
+        ],
+        "tasks": [{"path": task_reference(OTHER)}],
+    }
+
+    resolved = resolve_task_references(config, tmp_path)
+
+    assert resolved["agents"][0]["skills"] == [
+        str(bundle_path(tmp_path, DIGEST) / "review-security"),
+        "org/skill@v1",
+    ]
+    assert resolved["agents"][1] == {"name": "nop"}
+    assert config["agents"][0]["skills"][0] == skill_reference(
+        DIGEST, "review-security"
+    )
+
+
+def test_a_config_lists_each_overlay_digest_once() -> None:
+    """The overlays a job needs on disk, in first-seen order."""
+    config = {
+        "agents": [
+            {"skills": [skill_reference(DIGEST, "a"), skill_reference(DIGEST, "b")]},
+            {"skills": [skill_reference(OTHER, "a"), "org/skill@v1"]},
+            {"name": "nop"},
+        ]
+    }
+
+    assert skill_reference_digests(config) == [DIGEST, OTHER]
+    assert skill_reference_digests({"agents": [{"name": "nop"}]}) == []
+
+
+def test_a_materialised_skill_path_names_its_overlay(tmp_path: Path) -> None:
+    """Harbor records the host path, so the overlay is read back from the folder."""
+    path = bundle_path(tmp_path, DIGEST) / "review-security"
+
+    assert materialised_skill_parts(str(path)) == (DIGEST, "review-security")
+    assert materialised_skill_parts("/skills/review-security") is None
+    assert materialised_skill_parts(str(bundle_path(tmp_path, DIGEST))) is None
+
+
+def test_every_lane_resolves_skill_overlays() -> None:
+    """Skill overlays (2026-10-08): a host lane hands Harbor `resolve_task_references`,
+    and the one VM runner resolves them in `resolve_job_config`; a lane with another
+    runner must resolve them too before it joins this list."""
+    from ge_core.lanes import LANES, WORKER_LOCAL_ENVIRONMENTS
+
+    resolving_runners = {"ge_core.gcp_batch.runner"}
+    for spec in LANES.values():
+        assert (
+            spec.environment.value in WORKER_LOCAL_ENVIRONMENTS
+            or spec.runner_module in resolving_runners
+        ), spec

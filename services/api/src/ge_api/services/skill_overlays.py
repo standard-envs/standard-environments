@@ -1,0 +1,144 @@
+"""Store and read skill overlays: skill folders a run injects in place of the
+task image's own, so edited prompts run before they are committed."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import SkillOverlay
+from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_core.bundle import is_skill_folder, skill_reference
+from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
+SKILL_FILE = "SKILL.md"
+#: The job config key that records which overlay a run used; Harbor ignores it.
+SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
+#: Prompts and their references; a code-review plugin's nine folders are under 2 MiB.
+MAX_OVERLAY_UNPACKED_BYTES = 64 * 1024 * 1024
+MAX_OVERLAY_ENTRIES = 5_000
+MAX_OVERLAY_FOLDERS = 64
+
+__all__ = [
+    "MAX_OVERLAY_UNPACKED_BYTES",
+    "SKILL_OVERLAY_CONFIG_KEY",
+    "SkillOverlayNotFound",
+    "list_skill_overlays",
+    "load_skill_overlay",
+    "overlay_record",
+    "overlay_skills",
+    "store_skill_overlay",
+]
+
+
+class SkillOverlayNotFound(LookupError):
+    """No overlay by that id that the caller may read."""
+
+
+def _overlay_folders(entries: tuple[LayerEntry, ...]) -> list[str]:
+    """The skill folder names of an uploaded tree; refuses anything else in it."""
+    folders: list[str] = []
+    for entry in entries:
+        parts = entry.path.split("/")
+        if "__pycache__" in parts or entry.path.endswith(".pyc"):
+            raise UploadRefused(f"compiled Python is not a skill file: {entry.path}")
+        if len(parts) > 1:
+            continue
+        if not entry.directory:
+            raise UploadRefused(
+                f"{entry.path} sits at the top level; upload skill folders only"
+            )
+        if not is_skill_folder(entry.path):
+            raise UploadRefused(f"not a skill folder name: {entry.path!r}")
+        folders.append(entry.path)
+    if not folders:
+        raise UploadRefused("the upload holds no skill folder")
+    if len(folders) > MAX_OVERLAY_FOLDERS:
+        raise UploadRefused(f"an overlay holds at most {MAX_OVERLAY_FOLDERS} folders")
+    files = {entry.path for entry in entries if not entry.directory}
+    missing = [name for name in folders if f"{name}/{SKILL_FILE}" not in files]
+    if missing:
+        raise UploadRefused(f"no {SKILL_FILE} in: {', '.join(missing)}")
+    return sorted(folders)
+
+
+async def store_skill_overlay(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    body: AsyncIterator[bytes],
+    *,
+    owner_id: str,
+    label: str | None,
+) -> SkillOverlay:
+    """Stream a `.tar.gz` of skill folders into CAS, then record it for *owner_id*."""
+    # The body may take a while to arrive; hold no pooled connection while it does.
+    await session.rollback()
+    streamed = await store_streamed_bundle(
+        storage,
+        body,
+        max_unpacked=MAX_OVERLAY_UNPACKED_BYTES,
+        max_entries=MAX_OVERLAY_ENTRIES,
+        entry_file=None,
+    )
+    row = SkillOverlay(
+        owner_id=owner_id,
+        manifest_digest=streamed.manifest.digest,
+        folders=_overlay_folders(streamed.entries),
+        file_count=sum(not entry.directory for entry in streamed.entries),
+        unpacked_bytes=streamed.unpacked_bytes,
+        label=label,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def load_skill_overlay(
+    session: AsyncSession, principal: Principal, overlay_id: UUID
+) -> SkillOverlay:
+    """The overlay if the caller owns it or is an admin; anyone else gets not found."""
+    query = sa.select(SkillOverlay).where(SkillOverlay.overlay_id == overlay_id)
+    if not principal.is_admin:
+        query = query.where(SkillOverlay.owner_id == principal.user_id)
+    row = await session.scalar(query)
+    if row is None:
+        raise SkillOverlayNotFound(f"no skill overlay {overlay_id}")
+    return row
+
+
+async def list_skill_overlays(
+    session: AsyncSession, principal: Principal, *, limit: int
+) -> list[SkillOverlay]:
+    """The caller's newest *limit* overlays."""
+    rows = await session.scalars(
+        sa.select(SkillOverlay)
+        .where(SkillOverlay.owner_id == principal.user_id)
+        .order_by(SkillOverlay.created_at.desc(), SkillOverlay.overlay_id.desc())
+        .limit(limit)
+    )
+    return list(rows)
+
+
+def overlay_record(row: SkillOverlay) -> dict[str, Any]:
+    """What a job config records under `SKILL_OVERLAY_CONFIG_KEY`, frozen at launch."""
+    return {
+        "overlay_id": str(row.overlay_id),
+        "manifest_digest": row.manifest_digest,
+        "folders": list(row.folders),
+        "label": row.label,
+    }
+
+
+def overlay_skills(record: Mapping[str, Any]) -> list[str]:
+    """The `agents[].skills` entries that inject every folder of *record*."""
+    return [
+        skill_reference(record["manifest_digest"], folder)
+        for folder in record["folders"]
+    ]

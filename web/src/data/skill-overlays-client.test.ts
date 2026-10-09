@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import {
+  packTarGz,
+  skillOverlayFiles,
+  type PickedFile,
+} from "./skill-overlays-client";
+
+/** Files as a folder picker reports them, the picked folder's name first. */
+function picked(paths: readonly string[]): PickedFile[] {
+  return paths.map((path) => ({ path, file: new Blob([`# ${path}\n`]) }));
+}
+
+/** The regular-file names and sizes a ustar archive holds, read header by header. */
+async function tarEntries(gzip: Blob): Promise<[string, number][]> {
+  const raw = new Uint8Array(
+    await new Response(
+      gzip.stream().pipeThrough(new DecompressionStream("gzip")),
+    ).arrayBuffer(),
+  );
+  const text = (start: number, length: number) =>
+    new TextDecoder()
+      .decode(raw.subarray(start, start + length))
+      .replace(/\0[\s\S]*$/, "");
+  const entries: [string, number][] = [];
+  for (let offset = 0; offset < raw.length && raw[offset] !== 0;) {
+    const prefix = text(offset + 345, 155);
+    const name = text(offset, 100);
+    const size = Number.parseInt(text(offset + 124, 12), 8);
+    entries.push([prefix ? `${prefix}/${name}` : name, size]);
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+describe("skill overlay upload", () => {
+  it("keeps each skill folder's files and drops what a local run leaves", () => {
+    const files = skillOverlayFiles(
+      picked([
+        "skills/README.md",
+        "skills/.DS_Store",
+        "skills/review-security/SKILL.md",
+        "skills/review-security/references/owasp.md",
+        "skills/review-orchestrator/SKILL.md",
+        "skills/review-orchestrator/scripts/aggregate.py",
+        "skills/review-orchestrator/scripts/__pycache__/aggregate.cpython-314.pyc",
+      ]),
+    );
+
+    expect(files.map(({ path }) => path)).toEqual([
+      "review-orchestrator/SKILL.md",
+      "review-orchestrator/scripts/aggregate.py",
+      "review-security/SKILL.md",
+      "review-security/references/owasp.md",
+    ]);
+  });
+
+  it("uploads a single picked skill under its own name", () => {
+    const files = skillOverlayFiles(
+      picked([
+        "review-security/SKILL.md",
+        "review-security/references/owasp.md",
+      ]),
+    );
+
+    expect(files.map(({ path }) => path)).toEqual([
+      "review-security/SKILL.md",
+      "review-security/references/owasp.md",
+    ]);
+  });
+
+  it("refuses a folder without a SKILL.md before uploading", () => {
+    expect(() =>
+      skillOverlayFiles(
+        picked([
+          "skills/review-security/SKILL.md",
+          "skills/review-tests/notes.md",
+        ]),
+      ),
+    ).toThrow("No SKILL.md in: review-tests");
+    expect(() => skillOverlayFiles(picked(["skills/README.md"]))).toThrow(
+      "holds no skill folder",
+    );
+  });
+
+  it("packs a tar.gz the server's reader lists file by file", async () => {
+    const long = `review-language/references/${"a".repeat(90)}.md`;
+    const files = picked(["review-security/SKILL.md", long]);
+
+    const entries = await tarEntries(await packTarGz(files));
+
+    expect(entries).toEqual([
+      ["review-security/SKILL.md", "# review-security/SKILL.md\n".length],
+      [long, `# ${long}\n`.length],
+    ]);
+  });
+});

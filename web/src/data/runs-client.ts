@@ -32,6 +32,12 @@
 
 import { z } from "zod";
 
+import {
+  runSkillOverlayFromWire,
+  runSkillOverlayWireSchema,
+  type RunSkillOverlay,
+} from "./run-skill-overlay";
+
 import { API_BASE_URL } from "@/lib/api-base";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
@@ -163,6 +169,7 @@ const runWireSchema = z.object({
     })
     .nullable()
     .default(null),
+  skill_overlay: runSkillOverlayWireSchema.nullable().default(null),
   status: runStatusSchema,
   stage: sandboxStageSchema.nullable().optional().default(null),
   cancel_requested_at: z
@@ -237,6 +244,8 @@ export interface Run {
     readonly applied: readonly string[];
     readonly unsupported: readonly string[];
   };
+  /** The uploaded skills the run injected; absent ran the image's own. */
+  readonly skillOverlay?: RunSkillOverlay;
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?: SandboxStage | null;
@@ -441,6 +450,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
         }
       : undefined,
     continuation: wire.continuation ?? undefined,
+    skillOverlay: runSkillOverlayFromWire(wire.skill_overlay) ?? undefined,
     status: wire.status,
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,

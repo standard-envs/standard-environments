@@ -70,7 +70,7 @@ from ge_api.services.jobs import (
     task_job_config,
 )
 from ge_api.testing import write_bundle
-from ge_core.bundle import task_reference
+from ge_core.bundle import resolve_task_references, task_reference
 from ge_core.config import RunnerEnvironment, Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
@@ -468,6 +468,47 @@ async def test_a_local_claim_evicts_stale_bundles_past_the_cache_cap(
     assert not stale.exists()
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
     assert (expected / "task.toml").is_file()
+    assert len(runner.submissions) == 1
+
+
+async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Skill overlays (2026-10-08): an overlay sits beside the bundles, so the sweep
+    protects it as it protects the job's task until the job ends."""
+    from ge_api.settings import get_api_settings
+
+    capped = get_api_settings().model_copy(
+        update={"bundle_cache_max_bytes": 1, "bundle_cache_max_files": 1}
+    )
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: capped)
+    source = tmp_path / "overlay" / "review-security"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text("# Security reviewer, edited\n")
+    stored = await bundle_storage.put_dir_layered(tmp_path / "overlay")
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        skill_overlay={
+            "overlay_id": str(uuid4()),
+            "manifest_digest": stored.digest,
+            "folders": ["review-security"],
+            "label": None,
+        },
+    )
+
+    await drive(service)
+
+    overlay = bundle_path(data_dir / "bundles", stored.digest)
+    assert (overlay / "review-security" / "SKILL.md").is_file()
     assert len(runner.submissions) == 1
 
 
@@ -4152,6 +4193,39 @@ async def test_materialising_twice_is_a_no_op(
     )
     assert second == first
     assert marker.stat().st_mtime_ns == stamp
+
+
+async def test_the_local_lane_materialises_the_skill_overlay_harbor_reads(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Skill overlays (2026-10-08): docker and gke run Harbor on this worker, so the
+    claim path writes the overlay beside the bundles and Harbor gets its folders."""
+    source = tmp_path / "overlay" / "review-security"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text("# Security reviewer, edited\n")
+    stored = await bundle_storage.put_dir_layered(tmp_path / "overlay")
+    bundle_root = tmp_path / "data" / "bundles"
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=RefusingMeterAllowing(),
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        skill_overlay={
+            "overlay_id": str(uuid4()),
+            "manifest_digest": stored.digest,
+            "folders": ["review-security"],
+            "label": None,
+        },
+    )
+
+    await prepare_task_job(job, storage=bundle_storage, bundle_root=bundle_root)
+    resolved = resolve_task_references(job.harbor_job_config, bundle_root)
+
+    (folder,) = resolved["agents"][0]["skills"]
+    assert Path(folder).parent == bundle_path(bundle_root, stored.digest)
+    assert (Path(folder) / "SKILL.md").read_text() == "# Security reviewer, edited\n"
 
 
 class RefusingMeterAllowing(RefusingMeter):

@@ -93,6 +93,11 @@ from ge_api.services.sandbox import (
     SandboxPreflightPending,
     resolve_run_group_sandboxes,
 )
+from ge_api.services.skill_overlays import (
+    SkillOverlayNotFound,
+    load_skill_overlay,
+    overlay_record,
+)
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -212,6 +217,10 @@ def _http_refusals(prefix: str = "") -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}no credential {exc}"
         ) from exc
+    except SkillOverlayNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}{exc}"
+        ) from exc
 
 
 async def _preflight_lane(
@@ -240,6 +249,18 @@ async def _check_launch(
             await read_credential(
                 session, credential_id=credential_id, user_id=principal.user_id
             )
+    await _launch_overlay(session, principal, run)
+
+
+async def _launch_overlay(
+    session: AsyncSession, principal: Principal, run: RunGroupLaunchRequest
+) -> dict[str, Any] | None:
+    """The overlay record a launch's children freeze, or None for the image's skills."""
+    if run.skill_overlay_id is None:
+        return None
+    return overlay_record(
+        await load_skill_overlay(session, principal, run.skill_overlay_id)
+    )
 
 
 async def _resolve_sandboxes(
@@ -305,6 +326,7 @@ async def _fan_out_group(
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
+    skill_overlay = await _launch_overlay(session, principal, launch)
     jobs = []
     try:
         continuations = await read_task_continuations(
@@ -378,6 +400,7 @@ async def _fan_out_group(
             continue_until_budget=launch.continue_until_budget,
             compaction=launch.compaction,
             max_spend_per_run_usd=launch.max_spend_per_run_usd,
+            skill_overlay=skill_overlay,
         )
         jobs.append(job)
     group = await finalize_run_group(
@@ -559,6 +582,7 @@ async def create_run_group_comparison(
             refusal=RunGroupRefused,
         )
         frozen: list[dict[str, str]] = []
+        tested: list[tuple[dict[str, str], UUID | None]] = []
         identities: set[str] = set()
         for index, sibling in enumerate(siblings, start=1):
             harnesses = [target.harness for target in sibling.run.targets or ()]
@@ -588,11 +612,14 @@ async def create_run_group_comparison(
                     f"compared version {index} is identical to an earlier one"
                 )
             identities.add(identity)
-            if versions in frozen:
+            # A prompt A/B keeps the releases and changes the skills it injects.
+            under_test = (versions, sibling.run.skill_overlay_id)
+            if under_test in tested:
                 raise RunGroupRefused(
                     f"compared version {index} runs the same harness releases "
-                    "as an earlier one"
+                    "and skills as an earlier one"
                 )
+            tested.append(under_test)
             frozen.append(versions)
         await _preflight_lane(session, services, siblings[0].run)
         # One preflight for the request: a credential shared by versions is probed once.

@@ -11,6 +11,7 @@ from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
+from ge_core.bundle import materialised_skill_parts
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
@@ -58,6 +59,8 @@ from ge_core.ports.gateway_route import (
 #: Configuration keys that describe grading, not the model under test; a round's
 #: identity leaves them out so a round can finish under another judge.
 GRADING_KEYS = frozenset({"judge"})
+#: The `agent_options` label naming the skill overlay a run injected, by digest.
+SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
 TASK_DEFAULT = "task_default"
 PUBLIC_REASONING_EFFORTS = frozenset(
@@ -599,7 +602,8 @@ def _safe_options(
     ):
         return None
     for name, default in _AGENT_CONTROL_DEFAULTS.items():
-        if name in agent:
+        # Skills are identity, not a control: `_skill_overlay` reads them.
+        if name in agent and name != "skills":
             value = agent[name]
             if type(value) is not type(default) or value != default:
                 return None
@@ -797,6 +801,22 @@ def _model_identity(
     return (provider_name, resolved) if resolved is not None else None
 
 
+def _skill_overlay(skills: object) -> str | None:
+    """The one overlay digest a trial's injected skills came from, "" for none; None
+    for anything a platform launch does not inject (a source string, a bare path)."""
+    if skills is None or skills == []:
+        return ""
+    if not isinstance(skills, list):
+        return None
+    digests = set()
+    for entry in skills:
+        parts = materialised_skill_parts(entry) if isinstance(entry, str) else None
+        if parts is None:
+            return None
+        digests.add(parts[0])
+    return digests.pop() if len(digests) == 1 else None
+
+
 def evaluation_config(
     trial_payload: Mapping[str, Any],
     *,
@@ -862,6 +882,12 @@ def evaluation_config(
     if safe_options is None:
         return None
     options, environment_identity, compacted = safe_options
+    agent = config.get("agent")
+    overlay = _skill_overlay(agent.get("skills") if isinstance(agent, Mapping) else [])
+    if overlay is None:
+        return None
+    if overlay:
+        options = {**options, SKILL_OVERLAY_OPTION: overlay}
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None

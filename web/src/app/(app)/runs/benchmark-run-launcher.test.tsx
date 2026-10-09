@@ -14,6 +14,7 @@ import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import { datasetSource, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
+import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
@@ -272,6 +273,7 @@ beforeEach(() => {
   ]);
   // The vault's endpoint list, for the studio load/unload controls.
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  vi.spyOn(skillOverlaysApi, "fetchSkillOverlays").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -1833,6 +1835,39 @@ describe("BenchmarkRunLauncher", () => {
       }),
     );
   }
+
+  it("runs an uploaded skill overlay beside the image's own skills", async () => {
+    const overlayId = "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110";
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId,
+        label: "tighter security prompt",
+        folders: ["review-orchestrator", "review-security"],
+        fileCount: 4,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+    expect(screen.getByText(/Replaces review-orchestrator, review-security/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }));
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [base, overlaid] = submit.mock.calls[0]![0].runs;
+    expect(base?.skillOverlayId).toBeUndefined();
+    expect(overlaid).toEqual({ ...base, skillOverlayId: overlayId });
+    expect(
+      await screen.findByText(/compare the image's skills with the uploaded ones/),
+    ).toBeInTheDocument();
+  });
 
   it("submits untouched unloaded Studio settings with unknown lanes for worker auto-load", async () => {
     const alias = "sh-1a2b3c4d-muse";

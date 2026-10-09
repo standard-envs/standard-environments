@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -36,6 +37,7 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import grading_evidence_refusal
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.skill_overlays import SKILL_OVERLAY_CONFIG_KEY
 from ge_api.services.trial_policy import complete_grade
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
@@ -435,6 +437,14 @@ async def _replayed_launch(
         ),
         max_spend_per_run_usd=max_spend_per_run_usd,
         harness_versions={harness: harness_version},
+        # The overlay is round identity; the launch reloads it as the replaying user.
+        skill_overlay_id=(
+            UUID(overlay["overlay_id"])
+            if isinstance(
+                overlay := job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY), Mapping
+            )
+            else None
+        ),
     )
 
 
