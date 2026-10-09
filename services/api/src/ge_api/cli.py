@@ -223,8 +223,7 @@ from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
-    load_skill_overlay,
-    overlay_record,
+    launch_overlay_record,
 )
 from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
@@ -4348,12 +4347,8 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 task_continuation=await read_task_continuation(
                     build_object_storage(settings), task.archive_digest
                 ),
-                skill_overlay=(
-                    overlay_record(
-                        await load_skill_overlay(session, principal, args.skill_overlay)
-                    )
-                    if args.skill_overlay is not None
-                    else None
+                skill_overlay=await launch_overlay_record(
+                    session, principal, args.skill_overlay
                 ),
             )
         except (

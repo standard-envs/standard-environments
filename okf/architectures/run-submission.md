@@ -1483,20 +1483,26 @@ the launcher's Prompts step upload the same shape.
 `POST /jobs`, a run group's `run` and the operator's `job-submit --skill-overlay` take
 `skill_overlay_id`. The launch writes `cas:<digest>/<folder>` for every folder into
 each agent entry's `skills` and records `skill_overlay: {overlay_id, manifest_digest,
-folders, label}` in the job config (Harbor ignores the key). The gcpbatch agent
-manifest lists the digest in `skill_overlay_digests`; the VM materialises only listed
+folders, label}` in the job config (Harbor ignores the key). The gcpbatch agent and
+grader manifests, and a grade-only regrade's, list the digest in `skill_overlay_digests`
+(a regrade keeps only the record, and Harbor re-resolves the source trial's skill paths
+on the grader VM, which shares the agent VM's `WORK_DIR`); the VM materialises only listed
 overlays beside its bundles, refuses an undeclared one, and `resolve_job_config`
 rewrites the entries to those folders. The host lanes (docker, gke) do the same in
 `prepare_task_job` and `resolve_task_references`. Harbor's `_upload_injected_skills`
 then replaces `<skills_dir>/<folder>` before the agent starts; skills the overlay does
-not name stay as the image built them. A grader regrade drops `agents` and injects
-nothing.
+not name stay as the image built them. Skills ride beside an admitted model route like
+`kwargs` (`local_runner._route_identity`).
 
-An unset overlay is popped from a run group's intent digest. A comparison's siblings
+An unset overlay is popped from a run group's intent digest, and a set one joins the
+comparison fingerprint's `normalized_params`, so overlay groups form their own cohort. A
+comparison's siblings
 must differ in harness releases or overlay, so one release run with the image's skills
 and with an overlay is a prompt A/B; the launcher offers it as "Also run the image's own
 skills to compare". Retries copy the frozen config, overlay included, and round
-completion replays the overlay id from its source job, reloaded as the replaying user.
+completion replays the caller's own copy of the source job's overlay (the recorded one, or
+their newest upload of the same digest) and refuses with "push the same folder with `ge
+skills push`" when they have none.
 `RunRead.skill_overlay` and `RunGroupRead.skill_overlay` project the record, to the
 run's owner or an admin only (the overlay itself is owner-only), on every lane; the run
 groups table and the completed-runs table print "prompts: <label>", and a comparison

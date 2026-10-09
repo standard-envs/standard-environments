@@ -512,6 +512,46 @@ async def test_the_cache_sweep_keeps_the_skill_overlay_a_live_job_names(
     assert len(runner.submissions) == 1
 
 
+async def test_the_cache_sweep_keeps_the_overlay_a_pending_regrade_names(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Skill overlays (2026-10-08): a regrade drops `agents` but Harbor re-resolves
+    the source trial's skill paths, so the frozen record keeps the overlay too."""
+    overlay = "sha256:" + "d" * 64
+    protected: list[set[str]] = []
+    monkeypatch.setattr(
+        "ge_worker.service.evict_bundles",
+        lambda *a, **k: protected.append(set(k["protected"])) or [],
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        skill_overlay={
+            "overlay_id": str(uuid4()),
+            "manifest_digest": overlay,
+            "folders": ["review-security"],
+            "label": None,
+        },
+    )
+    # The shape run_group_retries gives a grader regrade: no agents, record kept.
+    job.harbor_job_config = {
+        key: value for key, value in job.harbor_job_config.items() if key != "agents"
+    }
+    await session.flush()
+
+    await service._bound_bundle_cache(session)
+
+    assert overlay in protected[0]
+
+
 async def test_a_burst_of_local_launches_sweeps_the_bundle_cache_once(
     session, bundle_storage, tmp_path, monkeypatch
 ) -> None:

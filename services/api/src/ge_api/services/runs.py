@@ -74,8 +74,8 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
-from ge_api.services.skill_overlays import SKILL_OVERLAY_CONFIG_KEY
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,

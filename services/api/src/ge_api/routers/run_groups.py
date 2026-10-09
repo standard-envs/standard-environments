@@ -95,8 +95,7 @@ from ge_api.services.sandbox import (
 )
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
-    load_skill_overlay,
-    overlay_record,
+    launch_overlay_record,
 )
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
@@ -249,18 +248,7 @@ async def _check_launch(
             await read_credential(
                 session, credential_id=credential_id, user_id=principal.user_id
             )
-    await _launch_overlay(session, principal, run)
-
-
-async def _launch_overlay(
-    session: AsyncSession, principal: Principal, run: RunGroupLaunchRequest
-) -> dict[str, Any] | None:
-    """The overlay record a launch's children freeze, or None for the image's skills."""
-    if run.skill_overlay_id is None:
-        return None
-    return overlay_record(
-        await load_skill_overlay(session, principal, run.skill_overlay_id)
-    )
+    await launch_overlay_record(session, principal, run.skill_overlay_id)
 
 
 async def _resolve_sandboxes(
@@ -326,7 +314,9 @@ async def _fan_out_group(
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
-    skill_overlay = await _launch_overlay(session, principal, launch)
+    skill_overlay = await launch_overlay_record(
+        session, principal, launch.skill_overlay_id
+    )
     jobs = []
     try:
         continuations = await read_task_continuations(

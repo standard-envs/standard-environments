@@ -27,6 +27,8 @@ from ge_core.bundle import (
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
+    SKILL_FILE,
+    is_skill_folder,
 )
 from ge_core.scrubber import SHAPES, is_sensitive_key
 
@@ -423,20 +425,19 @@ def pack(task_dir: Path) -> bytes:
     return sink.getvalue()
 
 
-#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
-SKILL_FILE = "SKILL.md"
-
-
 def skill_folders(skills_dir: Path) -> list[Path]:
     """The skill folders under *skills_dir*, or *skills_dir* itself when it is one."""
     root = skills_dir.resolve()
     if (root / SKILL_FILE).is_file():
-        return [root]
-    folders = [
-        child
-        for child in sorted(root.iterdir())
-        if child.is_dir() and not child.name.startswith(".")
-    ]
+        folders = [root]
+    else:
+        folders = [
+            child
+            for child in sorted(root.iterdir())
+            if child.is_dir() and not child.name.startswith(".")
+        ]
+    if unnamed := [child.name for child in folders if not is_skill_folder(child.name)]:
+        raise PushRefused(f"not a skill folder name: {', '.join(unnamed)}")
     missing = [child.name for child in folders if not (child / SKILL_FILE).is_file()]
     if missing:
         raise PushRefused(f"no {SKILL_FILE} in: {', '.join(missing)}")

@@ -879,7 +879,7 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
         lambda session, user: _async_value(SimpleNamespace(user_id=user)),
     )
     monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
-    monkeypatch.setattr(api_cli, "load_skill_overlay", fake_load)
+    monkeypatch.setattr("ge_api.services.skill_overlays.load_skill_overlay", fake_load)
 
     args = build_parser().parse_args(
         ["job-submit", str(task_id), "--skill-overlay", str(overlay_id)]

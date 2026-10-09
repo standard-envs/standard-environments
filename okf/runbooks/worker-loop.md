@@ -228,7 +228,8 @@ the whole cache; a call inside the interval schedules one sweep for when it ends
 so an idle worker still evicts what a burst left. Bundle directories under
 `bundle_root` beyond `bundle_cache_max_bytes` or `bundle_cache_max_files` are
 removed least recently used first, and never one a pending or running job's
-`harbor_job_config` names, a skill overlay in its agents' `skills` included (2026-10-08).
+`harbor_job_config` names, a skill overlay in its agents' `skills` or its frozen
+`skill_overlay` record included (a regrade keeps only the record; 2026-10-08).
 The claim path's `prepare_task_job` materialises those overlays beside the bundles. `evict_bundles` renames a directory aside before
 deleting it and puts it back when a launch reused it after the scan; a hit that
 finds its directory gone rebuilds it. A filesystem error is logged and the launch goes on.

@@ -89,8 +89,7 @@ from ge_api.services.sandbox import GCPBATCH, ImagePublishPending, resolve_sandb
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
-    load_skill_overlay,
-    overlay_record,
+    launch_overlay_record,
 )
 from ge_api.services.visibility import visible_to
 from ge_core.lanes import VM_LANES
@@ -288,12 +287,8 @@ async def create_job(
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
-        skill_overlay = (
-            overlay_record(
-                await load_skill_overlay(session, principal, body.skill_overlay_id)
-            )
-            if body.skill_overlay_id is not None
-            else None
+        skill_overlay = await launch_overlay_record(
+            session, principal, body.skill_overlay_id
         )
         credential_preflight = CredentialPreflight(
             session,

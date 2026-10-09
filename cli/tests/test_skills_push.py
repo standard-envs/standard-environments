@@ -85,3 +85,50 @@ def test_a_folder_holding_a_credential_uploads_nothing(
     assert result.exit_code == 2, result.output
     assert "notes.md" in result.output
     assert seen == []
+
+
+def test_a_lone_skill_folder_uploads_under_its_own_name(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """Pointing at one skill folder uploads that folder, named as on disk."""
+    skill = tmp_path / "review-security"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("# Security\n")
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+
+    result = runner.invoke(app, ["skills", "push", str(skill)])
+
+    assert result.exit_code == 0, result.output
+    with tarfile.open(fileobj=io.BytesIO(seen[0].content)) as archive:
+        assert archive.getnames() == ["review-security/SKILL.md"]
+
+
+def test_what_the_server_would_refuse_fails_before_any_request(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """A folder without SKILL.md, a name the server's rule refuses, and an empty
+    folder all exit 2 locally, with the server's own reason."""
+    missing = make_skills(tmp_path / "missing")
+    (missing / "review-tests").mkdir()
+    (missing / "review-tests" / "notes.md").write_text("x\n")
+    badly_named = make_skills(tmp_path / "named")
+    (badly_named / "a..b").mkdir()
+    (badly_named / "a..b" / "SKILL.md").write_text("# x\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+
+    results = [
+        runner.invoke(app, ["skills", "push", str(path)])
+        for path in (missing, badly_named, empty)
+    ]
+
+    assert [result.exit_code for result in results] == [2, 2, 2]
+    assert "no SKILL.md in: review-tests" in results[0].output
+    assert "not a skill folder name" in results[1].output
+    assert "holds no folder" in results[2].output
+    assert seen == []

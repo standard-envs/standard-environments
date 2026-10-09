@@ -2503,6 +2503,7 @@ class GcpBatchRunner:
             phase=BatchPhase.GRADER,
             harbor_job_config=config,
             task_archive_digests=digests,
+            skill_overlay_digests=skill_reference_digests(config),
             task_cas=self._task_cas,
             tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,

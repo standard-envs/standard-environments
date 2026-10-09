@@ -37,8 +37,9 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import grading_evidence_refusal
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.skill_overlays import SKILL_OVERLAY_CONFIG_KEY
+from ge_api.services.skill_overlays import own_overlay_like
 from ge_api.services.trial_policy import complete_grade
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
@@ -437,15 +438,25 @@ async def _replayed_launch(
         ),
         max_spend_per_run_usd=max_spend_per_run_usd,
         harness_versions={harness: harness_version},
-        # The overlay is round identity; the launch reloads it as the replaying user.
-        skill_overlay_id=(
-            UUID(overlay["overlay_id"])
-            if isinstance(
-                overlay := job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY), Mapping
-            )
-            else None
-        ),
+        skill_overlay_id=await _replayed_overlay(session, principal, job),
     )
+
+
+async def _replayed_overlay(
+    session: AsyncSession, principal: Principal, job: JobSubmission
+) -> UUID | None:
+    """The caller's own copy of the overlay the source job ran; it is round identity,
+    and another contributor's upload is not the caller's to launch."""
+    record = job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY)
+    if not isinstance(record, Mapping):
+        return None
+    overlay_id = await own_overlay_like(session, principal, record)
+    if overlay_id is None:
+        raise RoundCompletionRefused(
+            "this round ran uploaded skills you have not uploaded; push the same "
+            "folder with `ge skills push` first"
+        )
+    return overlay_id
 
 
 def _gateway_targets(

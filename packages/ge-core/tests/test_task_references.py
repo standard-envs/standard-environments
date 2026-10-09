@@ -180,9 +180,8 @@ def test_a_materialised_skill_path_names_its_overlay(tmp_path: Path) -> None:
 
 
 def test_every_lane_resolves_skill_overlays() -> None:
-    """Skill overlays (2026-10-08): a host lane hands Harbor `resolve_task_references`,
-    and the one VM runner resolves them in `resolve_job_config`; a lane with another
-    runner must resolve them too before it joins this list."""
+    """Skill overlays (2026-10-08): host lanes resolve them in resolve_task_references,
+    the VM runner in `resolve_job_config`; a new runner must resolve them too."""
     from ge_core.lanes import LANES, WORKER_LOCAL_ENVIRONMENTS
 
     resolving_runners = {"ge_core.gcp_batch.runner"}
@@ -191,3 +190,20 @@ def test_every_lane_resolves_skill_overlays() -> None:
             spec.environment.value in WORKER_LOCAL_ENVIRONMENTS
             or spec.runner_module in resolving_runners
         ), spec
+
+
+def test_a_regrade_config_names_its_overlay_through_the_frozen_record() -> None:
+    """A regrade drops `agents` but Harbor re-resolves the source trial's skill paths,
+    so the overlay the job config records must still reach the grading host."""
+    record = {
+        "overlay_id": "x",
+        "manifest_digest": OTHER,
+        "folders": ["a"],
+        "label": None,
+    }
+
+    assert skill_reference_digests({"skill_overlay": record}) == [OTHER]
+    assert skill_reference_digests(
+        {"agents": [{"skills": [skill_reference(OTHER, "a")]}], "skill_overlay": record}
+    ) == [OTHER]
+    assert skill_reference_digests({"skill_overlay": {"manifest_digest": "nope"}}) == []

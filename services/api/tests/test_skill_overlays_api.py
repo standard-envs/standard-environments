@@ -91,3 +91,38 @@ async def test_an_upload_that_is_not_skill_folders_is_refused(
 
     assert refused.status_code == 422, refused.text
     assert reason in refused.json()["detail"]
+
+
+async def test_an_overlay_past_its_folder_cap_or_holding_none_is_refused(
+    client, session, users, tmp_path: Path
+) -> None:
+    """The caps are the only guard on what an upload may hold."""
+    await session.commit()
+    many = tmp_path / "many"
+    for index in range(65):
+        (many / f"skill-{index:02d}").mkdir(parents=True)
+        (many / f"skill-{index:02d}" / "SKILL.md").write_text("# s\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    too_many = await _upload(client, archive_dir(many))
+    nothing = await _upload(client, archive_dir(empty))
+
+    assert too_many.status_code == 422, too_many.text
+    assert "at most 64 folders" in too_many.json()["detail"]
+    assert nothing.status_code == 422, nothing.text
+    assert "no skill folder" in nothing.json()["detail"]
+
+
+async def test_an_upload_past_the_byte_cap_is_refused_before_it_lands(
+    client, session, users, tmp_path: Path, monkeypatch
+) -> None:
+    """The wire cap stops a body before it ends; nothing is recorded."""
+    await session.commit()
+    monkeypatch.setattr("ge_api.routers.skill_overlays.MAX_OVERLAY_UNPACKED_BYTES", 64)
+
+    refused = await _upload(client, _skills(tmp_path / "skills"))
+    listed = await client.get("/skill-overlays", headers=as_user(OWNER))
+
+    assert refused.status_code == 413, refused.text
+    assert listed.json() == []

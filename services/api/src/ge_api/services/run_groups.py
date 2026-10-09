@@ -80,6 +80,7 @@ from ge_api.services.sandbox_stage import (
 from ge_api.services.trial_policy import counted_evidence
 from ge_api.services.visibility import visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
+from ge_core.bundle import skill_reference_digests
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
     BenchmarkIdentity,
@@ -185,6 +186,8 @@ class ExecutionSnapshot:
     #: A route under the model's own name also freezes its build: quantization and
     #: context window. Empty for every earlier route, so those digests are unchanged.
     model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
+    #: The injected skill overlay's manifest digest; None runs the image's skills.
+    skill_overlay: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,6 +402,12 @@ def _group_comparison_fingerprint(
                         if snapshot.model_build
                         else {}
                     ),
+                    # Nor are runs that injected other prompts.
+                    **(
+                        {"skill_overlay": snapshot.skill_overlay}
+                        if snapshot.skill_overlay
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -518,6 +527,7 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_machine_type=job.sandbox_machine_type,
         sandbox_provisioning_model=job.sandbox_provisioning_model,
         sandbox_disk_gb=job.sandbox_disk_gib,
+        skill_overlay=next(iter(skill_reference_digests(job.harbor_job_config)), None),
     )
 
 

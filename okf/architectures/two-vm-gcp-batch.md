@@ -142,8 +142,8 @@ The gcpbatch run-group submit no longer materialises bundles on the control
 plane: `resolve_run_group_sandboxes` reads each task's `ADMISSION_FILES` through
 its manifest (`admission_view`), and the Batch VM still fetches its own bundle
 (`gcp_batch/runner.py` `materialise_bundle`), and beside it each skill overlay the
-agent manifest lists in `skill_overlay_digests` (2026-10-08); an overlay the manifest
-does not list is refused at setup. `runtime_from_storage`, behind
+agent or grader manifest lists in `skill_overlay_digests` (2026-10-08); an overlay the
+manifest does not list is refused at setup. `runtime_from_storage`, behind
 `ge-ingest task-runtime-backfill` and the worker's index sweep, reads the same
 view and has no whole-bundle fallback for source builds or tarballs. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the

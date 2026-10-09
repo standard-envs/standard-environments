@@ -12,15 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import SkillOverlay
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
-from ge_core.bundle import is_skill_folder, skill_reference
+from ge_core.bundle import (
+    SKILL_FILE,
+    is_skill_folder,
+    skill_reference,
+)
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
-#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
-SKILL_FILE = "SKILL.md"
-#: The job config key that records which overlay a run used; Harbor ignores it.
-SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
 #: Prompts and their references; a code-review plugin's nine folders are under 2 MiB.
 MAX_OVERLAY_UNPACKED_BYTES = 64 * 1024 * 1024
 MAX_OVERLAY_ENTRIES = 5_000
@@ -28,12 +28,13 @@ MAX_OVERLAY_FOLDERS = 64
 
 __all__ = [
     "MAX_OVERLAY_UNPACKED_BYTES",
-    "SKILL_OVERLAY_CONFIG_KEY",
     "SkillOverlayNotFound",
+    "launch_overlay_record",
     "list_skill_overlays",
     "load_skill_overlay",
     "overlay_record",
     "overlay_skills",
+    "own_overlay_like",
     "store_skill_overlay",
 ]
 
@@ -113,6 +114,27 @@ async def load_skill_overlay(
     return row
 
 
+async def own_overlay_like(
+    session: AsyncSession, principal: Principal, record: Mapping[str, Any]
+) -> UUID | None:
+    """The caller's overlay with *record*'s content: the recorded one when they may
+    load it, else their newest upload of the same digest; None when they have none."""
+    try:
+        recorded = UUID(str(record.get("overlay_id")))
+        return (await load_skill_overlay(session, principal, recorded)).overlay_id
+    except (ValueError, SkillOverlayNotFound):
+        pass
+    return await session.scalar(
+        sa.select(SkillOverlay.overlay_id)
+        .where(
+            SkillOverlay.owner_id == principal.user_id,
+            SkillOverlay.manifest_digest == record.get("manifest_digest"),
+        )
+        .order_by(SkillOverlay.created_at.desc())
+        .limit(1)
+    )
+
+
 async def list_skill_overlays(
     session: AsyncSession, principal: Principal, *, limit: int
 ) -> list[SkillOverlay]:
@@ -134,6 +156,16 @@ def overlay_record(row: SkillOverlay) -> dict[str, Any]:
         "folders": list(row.folders),
         "label": row.label,
     }
+
+
+async def launch_overlay_record(
+    session: AsyncSession, principal: Principal, overlay_id: UUID | None
+) -> dict[str, Any] | None:
+    """The record a launch freezes for *overlay_id*, loaded as the caller; None runs
+    the image's own skills. Raises `SkillOverlayNotFound` for one they cannot read."""
+    if overlay_id is None:
+        return None
+    return overlay_record(await load_skill_overlay(session, principal, overlay_id))
 
 
 def overlay_skills(record: Mapping[str, Any]) -> list[str]:

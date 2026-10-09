@@ -24,6 +24,7 @@ const skillOverlayWireSchema = runSkillOverlayWireSchema.extend({
   created_at: z.string().datetime({ offset: true }),
 });
 
+/** A stored overlay in the client's camelCase shape. */
 function overlayFromWire(
   wire: z.infer<typeof skillOverlayWireSchema>,
 ): SkillOverlay {

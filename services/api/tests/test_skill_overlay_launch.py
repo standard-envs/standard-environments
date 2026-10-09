@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import (
     _benchmark,
@@ -322,7 +323,7 @@ async def test_a_retried_child_keeps_the_overlay(client, session, users) -> None
     assert replacement.harbor_job_config["agents"] == source.harbor_job_config["agents"]
 
 
-async def test_completing_a_round_replays_its_overlay(session) -> None:
+async def test_completing_a_round_replays_its_overlay(session, users) -> None:
     """A round keyed on an overlay is filled by runs of that overlay, or the replays
     land in a different configuration and the round never completes."""
     from ge_api.services.round_completion import _replayed_launch
@@ -356,14 +357,16 @@ async def test_completing_a_round_replays_its_overlay(session) -> None:
         )
     )
 
+    mine = await _overlay(session)
+    record = overlay_record(mine)
     replayed = await _replayed_launch(
         session,
-        None,
-        job({"skill_overlay": RECORD}),  # type: ignore[arg-type]
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        job({"skill_overlay": record}),  # type: ignore[arg-type]
         progress,  # type: ignore[arg-type]
     )
 
-    assert replayed.skill_overlay_id == UUID(RECORD["overlay_id"])
+    assert replayed.skill_overlay_id == mine.overlay_id
 
 
 def test_a_run_read_names_the_overlay_and_ignores_a_malformed_record() -> None:
@@ -400,3 +403,73 @@ async def test_a_run_group_read_names_its_overlay(client, session, users) -> Non
         "manifest_digest": OVERLAY,
     }
     assert plain.json()["skill_overlay"] is None
+
+
+async def test_an_overlay_group_is_its_own_comparison_cohort(
+    client, session, users
+) -> None:
+    """The comparison fingerprint keys a cohort; groups that ran other prompts are
+    not one cohort, while a plain group keeps the digest it had before overlays."""
+    overlay = await _overlay(session)
+    request = await _launch_request(session)
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request, "cohorts", {}, {"skill_overlay_id": str(overlay.overlay_id)}
+        ),
+        headers=as_user(OWNER),
+    )
+
+    assert created.status_code == 202, created.text
+    base, overlaid = created.json()["groups"]
+    assert (
+        base["comparison_fingerprint"]["digest"]
+        != overlaid["comparison_fingerprint"]["digest"]
+    )
+
+
+async def test_completing_another_users_overlay_round_uses_the_callers_copy(
+    session, users
+) -> None:
+    """The source job may be another contributor's; their overlay is not the caller's
+    to launch, so the replay takes the caller's own upload of the same content."""
+    from ge_api.services.round_completion import (
+        RoundCompletionRefused,
+        _replayed_launch,
+    )
+
+    theirs = await _overlay(session, owner=STRANGER)
+    source = SimpleNamespace(
+        harbor_job_config={
+            "agents": [{"name": "nop", "skills": overlay_skills_for(RECORD)}],
+            "n_attempts": 1,
+            "skill_overlay": overlay_record(theirs),
+        },
+        credentials=[],
+        env=[],
+        gateway_route=None,
+        model_route=None,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+        sandbox_disk_gib=None,
+    )
+    progress = SimpleNamespace(
+        configuration=SimpleNamespace(
+            harness="nop",
+            harness_version="1.0.0",
+            model_name="none",
+            agent_options={"skill_overlay": OVERLAY},
+        )
+    )
+    caller = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+    with pytest.raises(RoundCompletionRefused, match="ge skills push"):
+        await _replayed_launch(session, caller, source, progress)  # type: ignore[arg-type]
+    mine = await _overlay(session)
+    replayed = await _replayed_launch(session, caller, source, progress)  # type: ignore[arg-type]
+
+    assert replayed.skill_overlay_id == mine.overlay_id

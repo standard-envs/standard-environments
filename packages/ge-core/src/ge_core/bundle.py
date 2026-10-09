@@ -372,6 +372,10 @@ def resolve_task_references(
     return resolved
 
 
+#: The job config key recording which skill overlay a run injected; Harbor ignores it.
+SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
+#: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
+SKILL_FILE = "SKILL.md"
 #: One plain folder name of a skill overlay: no separators, no leading dot.
 _SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -401,8 +405,14 @@ def skill_reference_parts(value: object) -> tuple[str, str] | None:
 
 
 def skill_reference_digests(config: Mapping[str, object]) -> list[str]:
-    """Every skill overlay a job config names, once each, in first-seen order."""
+    """Every skill overlay a job config names, in its agents' skills or its frozen
+    record (a regrade keeps only the record), once each, in first-seen order."""
     digests: list[str] = []
+    record = config.get(SKILL_OVERLAY_CONFIG_KEY)
+    if isinstance(record, Mapping):
+        match = _TASK_DIGEST.match(str(record.get("manifest_digest") or ""))
+        if match is not None:
+            digests.append(f"{match['algorithm']}:{match['hex']}")
     agents = config.get("agents")
     for agent in agents if isinstance(agents, list) else []:
         skills = agent.get("skills") if isinstance(agent, Mapping) else None

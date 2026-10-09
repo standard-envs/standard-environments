@@ -112,7 +112,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
-from ge_api.services.skill_overlays import SKILL_OVERLAY_CONFIG_KEY, overlay_skills
+from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
@@ -120,6 +120,7 @@ from ge_core.adapters.cheaperinference_catalog import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import (
+    SKILL_OVERLAY_CONFIG_KEY,
     materialise_bundle,
     skill_reference_digests,
     task_reference,

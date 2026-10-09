@@ -155,6 +155,7 @@ from ge_core.adapters.litellm_proxy import (
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.bundle import (
+    SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
     resolve_task_references,
@@ -2748,6 +2749,7 @@ class JobService:
                 sa.select(
                     JobSubmission.harbor_job_config["tasks"],
                     JobSubmission.harbor_job_config["agents"],
+                    JobSubmission.harbor_job_config[SKILL_OVERLAY_CONFIG_KEY],
                 ).where(
                     JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
                 )
@@ -2755,7 +2757,7 @@ class JobService:
         ).all()
         protected = {
             digest
-            for tasks, _agents in live
+            for tasks, _agents, _record in live
             for entry in tasks or []
             if isinstance(entry, dict)
             and (digest := task_reference_digest(str(entry.get("path") or "")))
@@ -2763,8 +2765,10 @@ class JobService:
         # A skill overlay sits beside the bundles a live job reads, so it stays too.
         protected.update(
             digest
-            for _tasks, agents in live
-            for digest in skill_reference_digests({"agents": agents or []})
+            for _tasks, agents, record in live
+            for digest in skill_reference_digests(
+                {"agents": agents or [], SKILL_OVERLAY_CONFIG_KEY: record}
+            )
         )
         api_settings = get_api_settings()
         try:
