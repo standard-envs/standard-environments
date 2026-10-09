@@ -125,6 +125,21 @@ describe("ApiKeys", () => {
     expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
   });
 
+  it("shows the new key before the list refresh answers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+  });
+
   it("drops a key from the active list when it expires while the page is open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

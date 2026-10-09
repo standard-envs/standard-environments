@@ -374,6 +374,7 @@ async def test_refused_upload_never_reads_stream_or_creates_spool(
             session,
             bundle_storage,
             services,
+            None,
         )
     assert caught.value.status_code == 409
     stream.assert_not_called()
