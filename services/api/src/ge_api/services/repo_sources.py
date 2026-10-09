@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -37,6 +38,10 @@ __all__ = [
     "load_repo_source",
     "read_manifest",
 ]
+
+
+#: How long a grant can add repositories; access GitHub listed may since be revoked.
+GRANT_LIFETIME = timedelta(hours=1)
 
 
 class RepoSourceNotFound(LookupError):
@@ -87,8 +92,12 @@ async def add_repo_source(
     manifest_path: str,
 ) -> RepoSource:
     """Record a repository the caller's grant reaches, checked against GitHub by id."""
-    grant = await session.get(
-        GithubInstallationGrant, (principal.user_id, installation_id)
+    grant = await session.scalar(
+        sa.select(GithubInstallationGrant).where(
+            GithubInstallationGrant.user_id == principal.user_id,
+            GithubInstallationGrant.installation_id == installation_id,
+            GithubInstallationGrant.verified_at > sa.func.now() - GRANT_LIFETIME,
+        )
     )
     if grant is None or github_repo_id not in grant.repository_ids:
         raise RepoSourceRefused(

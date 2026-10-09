@@ -29,6 +29,7 @@ import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
 import { People } from "./people";
 import { Profile } from "./profile";
+import { Repositories } from "./repositories";
 import { SpendLimit } from "./spend-limit";
 import {
   SETTINGS_SECTIONS,
@@ -43,6 +44,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "spend-limit": () => <SpendLimit />,
+  repositories: () => <Repositories />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
   people: () => <People />,

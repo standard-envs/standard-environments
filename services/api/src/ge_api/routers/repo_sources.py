@@ -9,7 +9,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, Github
+from ge_api.deps import CurrentUser, DbSession, Github
 from ge_api.schemas import (
     GithubConnectRead,
     GithubConnectRequest,
@@ -29,7 +29,12 @@ from ge_api.services.repo_sources import (
     load_repo_source,
     read_manifest,
 )
-from ge_core.github_app import GithubAuthorizationFailed, GithubInstallationGone
+from ge_core.github_app import (
+    GithubAuthorizationFailed,
+    GithubInstallationGone,
+    check_install_state,
+    install_url,
+)
 
 router = APIRouter(prefix="/repo-sources", tags=["repo-sources"])
 
@@ -44,18 +49,9 @@ def _not_found(exc: RepoSourceNotFound) -> HTTPException:
     response_model=GithubInstallRead,
     summary="Where to install the platform's GitHub App",
 )
-async def github_install(
-    principal: CurrentUser, config: ApiConfig
-) -> GithubInstallRead:
-    """The App's install page; 503 when this deployment has no App."""
-    if not config.github_app_slug:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GitHub repositories are not configured on this deployment",
-        )
-    return GithubInstallRead(
-        install_url=f"https://github.com/apps/{config.github_app_slug}/installations/new"
-    )
+async def github_install(principal: CurrentUser, github: Github) -> GithubInstallRead:
+    """The App's install page, with a `state` only this caller can complete."""
+    return GithubInstallRead(install_url=install_url(github.config, principal.user_id))
 
 
 @router.post(
@@ -72,6 +68,7 @@ async def github_connect(
     """Exchanges the redirect's code, keeps the installation only if GitHub lists it
     for this user, and records the repositories they reach there."""
     try:
+        check_install_state(github.config, principal.user_id, body.state)
         installation, repositories = await connect_installation(
             session,
             principal,

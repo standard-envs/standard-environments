@@ -6,6 +6,7 @@ export const SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", audience: "all" },
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "spend-limit", label: "Spend limit", audience: "all" },
+  { id: "repositories", label: "Repositories", audience: "all" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
   { id: "people", label: "People", audience: "owner" },

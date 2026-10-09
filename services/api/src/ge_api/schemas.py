@@ -818,6 +818,8 @@ class GithubConnectRequest(BaseModel):
 
     installation_id: int = Field(gt=0)
     code: str = Field(min_length=1, max_length=200)
+    #: The `state` the caller's own install URL carried, returned by GitHub.
+    state: str = Field(min_length=1, max_length=200)
 
 
 class GithubRepositoryRead(BaseModel):

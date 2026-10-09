@@ -1,0 +1,106 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { apiUrl } from "@/data/test-support";
+
+import { Repositories } from "./repositories";
+
+const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
+
+function response(payload: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+}
+
+/** `RepoSourceRead` as `routers/repo_sources.py` returns it. */
+const sourceWire = {
+  source_id: SOURCE,
+  installation_id: 169715718,
+  github_repo_id: 747019986,
+  full_name: "davidbzyk/Ollama",
+  default_branch: "main",
+  manifest_path: "ge.toml",
+  created_at: "2026-10-09T18:00:00Z",
+};
+
+/** A fetch that answers by URL, recording every call. */
+function routes(table: Record<string, () => Response>) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${url}`;
+    const answer = table[key];
+    if (!answer) throw new Error(`unplanned ${key}`);
+    return answer();
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Repositories />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Repositories", () => {
+  it("lists connected repositories with what their ge.toml says", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ status: "invalid", commit: "871cadc", reason: "schema: Input should be 1" }),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(within(row).getByText("main")).toBeInTheDocument();
+    expect(await within(row).findByText("ge.toml is invalid")).toBeInTheDocument();
+    expect(within(row).getByText("schema: Input should be 1")).toBeInTheDocument();
+  });
+
+  it("sends Connect GitHub to the install URL the API signed", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources/github/install")}`]: () =>
+        response({ install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc" }),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
+
+    expect(assign).toHaveBeenCalledWith(
+      "https://github.com/apps/ge-dev/installations/new?state=1.abc",
+    );
+  });
+
+  it("removes a repository and refreshes the list", async () => {
+    let listed = [sourceWire];
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response(listed),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
+      [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () => {
+        listed = [];
+        return response(null, 204);
+      },
+    });
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+
+    expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+  });
+});

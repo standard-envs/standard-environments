@@ -4,6 +4,7 @@ platform's GitHub App, against bodies recorded from GitHub."""
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -75,6 +76,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
 
     config = GithubAppConfig(
         app_id=5254801,
+        slug="ge-dev-test",
         private_key=key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
@@ -93,11 +95,23 @@ def github(api_app):
     return api_app
 
 
-async def _connect(client) -> httpx.Response:
+async def _state(client, user: str = OWNER) -> str:
+    """The `state` the install URL carries for *user*."""
+    url = (
+        await client.get("/repo-sources/github/install", headers=as_user(user))
+    ).json()
+    return url["install_url"].split("state=", 1)[1]
+
+
+async def _connect(client, state: str | None = None) -> httpx.Response:
     """Run the post-install connect step as the owner."""
     return await client.post(
         "/repo-sources/github/connect",
-        json={"installation_id": INSTALLATION, "code": "code"},
+        json={
+            "installation_id": INSTALLATION,
+            "code": "code",
+            "state": state if state is not None else await _state(client),
+        },
         headers=as_user(OWNER),
     )
 
@@ -243,3 +257,35 @@ async def test_a_removed_installation_reads_as_disconnected(
     )
 
     assert read.json()["status"] == "disconnected"
+
+
+async def test_connect_needs_the_state_the_callers_own_install_url_carried(
+    client, session, users, github
+) -> None:
+    """A crafted callback link must not attach someone else's installation."""
+    await session.commit()
+
+    forged = await _connect(client, state="forged")
+    strangers = await _connect(client, state=await _state(client, STRANGER))
+
+    assert forged.status_code == 403, forged.text
+    assert strangers.status_code == 403, strangers.text
+
+
+async def test_an_old_grant_cannot_add_a_repository(
+    client, session, users, github
+) -> None:
+    """Access recorded at connect may have been revoked since, so it expires."""
+    from ge_api.db.tables import GithubInstallationGrant
+
+    await session.commit()
+    await _connect(client)
+    grant = await session.get(GithubInstallationGrant, (OWNER, INSTALLATION))
+    assert grant is not None
+    grant.verified_at = grant.verified_at - timedelta(hours=2)
+    await session.commit()
+
+    refused = await _add(client)
+
+    assert refused.status_code == 403, refused.text
+    assert "connect GitHub again" in refused.json()["detail"]

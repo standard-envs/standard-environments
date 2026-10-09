@@ -1,0 +1,116 @@
+/** Repositories connected through the platform's GitHub App, and their `ge.toml`. */
+import { z } from "zod";
+
+import { ApiRequestError, requestErrorDetail } from "./client";
+
+import { API_BASE_URL } from "@/lib/api-base";
+
+const repositorySchema = z.object({
+  github_repo_id: z.number().int(),
+  full_name: z.string(),
+  default_branch: z.string(),
+  private: z.boolean(),
+});
+
+const connectSchema = z.object({
+  installation_id: z.number().int(),
+  account_login: z.string(),
+  account_type: z.string(),
+  repositories: z.array(repositorySchema),
+});
+
+const sourceSchema = z.object({
+  source_id: z.string(),
+  installation_id: z.number().int(),
+  github_repo_id: z.number().int(),
+  full_name: z.string(),
+  default_branch: z.string(),
+  manifest_path: z.string(),
+  created_at: z.string(),
+});
+
+const manifestSchema = z.object({
+  status: z.enum(["found", "missing", "invalid", "disconnected"]),
+  commit: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+
+export type GithubRepository = z.infer<typeof repositorySchema>;
+export type GithubConnection = z.infer<typeof connectSchema>;
+export type RepoSource = z.infer<typeof sourceSchema>;
+export type RepoManifestStatus = z.infer<typeof manifestSchema>;
+
+/** One call to the API's repo-source routes, parsed by *schema*. */
+async function call<T>(
+  path: string,
+  schema: z.ZodType<T> | null,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}/repo-sources${path}`, init);
+  const payload: unknown =
+    response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Repository"),
+      response.status,
+    );
+  }
+  return (schema ? schema.parse(payload) : undefined) as T;
+}
+
+/** The App's install page; its `state` lets only this user finish the round trip. */
+export async function githubInstallUrl(): Promise<string> {
+  const { install_url } = await call("/github/install", z.object({ install_url: z.string() }));
+  return install_url;
+}
+
+/** Prove access to the installation GitHub returned to, listing its repositories. */
+export function connectGithub(input: {
+  readonly installationId: number;
+  readonly code: string;
+  readonly state: string;
+}): Promise<GithubConnection> {
+  return call("/github/connect", connectSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      installation_id: input.installationId,
+      code: input.code,
+      state: input.state,
+    }),
+  });
+}
+
+/** The caller's connected repositories, newest first. */
+export function fetchRepoSources(signal?: AbortSignal): Promise<RepoSource[]> {
+  return call("", z.array(sourceSchema), { signal });
+}
+
+/** Connect one repository from a connection's list. */
+export function addRepoSource(
+  installationId: number,
+  repository: GithubRepository,
+): Promise<RepoSource> {
+  return call("", sourceSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      installation_id: installationId,
+      github_repo_id: repository.github_repo_id,
+      full_name: repository.full_name,
+    }),
+  });
+}
+
+/** Forget a connected repository. */
+export function removeRepoSource(sourceId: string): Promise<void> {
+  return call(`/${sourceId}`, null, { method: "DELETE" });
+}
+
+/** Whether the repository's manifest is found, missing, invalid, or the App was removed. */
+export function fetchRepoManifest(
+  sourceId: string,
+  signal?: AbortSignal,
+): Promise<RepoManifestStatus> {
+  return call(`/${sourceId}/manifest`, manifestSchema, { signal });
+}

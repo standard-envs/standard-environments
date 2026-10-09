@@ -23,6 +23,7 @@ INSTALLATION = 169715718
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 CONFIG = GithubAppConfig(
     app_id=5254801,
+    slug="ge-dev-test",
     private_key=KEY.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -163,3 +164,16 @@ async def test_a_file_reads_whole_and_a_missing_or_oversized_one_is_refused() ->
         await present.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 4)
     with pytest.raises(GithubFileMissing):
         await absent.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 100)
+
+
+def test_an_install_state_holds_for_its_user_until_it_expires() -> None:
+    """The state binds the install round trip to one user for fifteen minutes."""
+    from ge_core.github_app import check_install_state, install_url
+
+    state = install_url(CONFIG, "dev-a", now=1_000_000).split("state=", 1)[1]
+
+    check_install_state(CONFIG, "dev-a", state, now=1_000_000 + 899)
+    with pytest.raises(GithubAuthorizationFailed, match="from this account"):
+        check_install_state(CONFIG, "dev-b", state, now=1_000_000)
+    with pytest.raises(GithubAuthorizationFailed, match="expired"):
+        check_install_state(CONFIG, "dev-a", state, now=1_000_000 + 901)

@@ -3,6 +3,9 @@ repository with a token minted per use. Shapes match the probe of 2026-10-09."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import time
 from dataclasses import dataclass
 
@@ -17,6 +20,8 @@ HEADERS = {
 }
 #: GitHub's largest page; a user's installation listed 85 repositories at 30 a page.
 PAGE_SIZE = 100
+#: How long an install URL's `state` stays good: the round trip through GitHub.
+STATE_SECONDS = 15 * 60
 
 
 class GithubAuthorizationFailed(ValueError):
@@ -36,6 +41,7 @@ class GithubAppConfig:
     """The App's identity, from `GE_API_GITHUB_APP_*`."""
 
     app_id: int
+    slug: str
     private_key: str
     client_id: str
     client_secret: str
@@ -77,6 +83,34 @@ def _repository(entry: dict) -> Repository:
     )
 
 
+def _state_mac(config: GithubAppConfig, user_id: str, expires: int) -> str:
+    """The MAC binding an install `state` to one user and its expiry."""
+    message = f"{user_id}\n{expires}".encode()
+    digest = hmac.new(config.client_secret.encode(), message, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def install_url(config: GithubAppConfig, user_id: str, now: float | None = None) -> str:
+    """The App's install page, with a `state` only *user_id* can complete in time."""
+    expires = int(time.time() if now is None else now) + STATE_SECONDS
+    state = f"{expires}.{_state_mac(config, user_id, expires)}"
+    return f"https://github.com/apps/{config.slug}/installations/new?state={state}"
+
+
+def check_install_state(
+    config: GithubAppConfig, user_id: str, state: str, now: float | None = None
+) -> None:
+    """Raise `GithubAuthorizationFailed` unless *state* came from *user_id*'s own
+    install URL and has not expired."""
+    expires, _, mac = state.partition(".")
+    if not expires.isdigit() or not hmac.compare_digest(
+        mac, _state_mac(config, user_id, int(expires))
+    ):
+        raise GithubAuthorizationFailed("start connecting GitHub from this account")
+    if int(expires) < int(time.time() if now is None else now):
+        raise GithubAuthorizationFailed("that GitHub sign-in expired; connect again")
+
+
 class GithubApp:
     """Calls GitHub as the App; holds no token between calls."""
 
@@ -84,6 +118,11 @@ class GithubApp:
         """Use *client* for every request, so tests and lanes choose the transport."""
         self._config = config
         self._client = client
+
+    @property
+    def config(self) -> GithubAppConfig:
+        """The App this client acts as."""
+        return self._config
 
     async def _paged(self, url: str, key: str, headers: dict[str, str]) -> list[dict]:
         """Every item of a paged GitHub list under *key*."""
