@@ -154,3 +154,22 @@ async def test_expiry_must_be_one_to_365_days(client, users, days):
     """A key that never expires, or lasts past a year, is refused."""
     response = await create(client, expires_in_days=days)
     assert response.status_code == 422
+
+
+async def test_a_lab_account_cannot_make_push_keys(client, users):
+    """`ge push` needs the contributor role, so a lab account gets no key for it."""
+    response = await create(client, user="dev-lab")
+    assert response.status_code == 403
+
+
+async def test_the_list_holds_live_keys_only(client, session, users):
+    """Revoked and expired keys leave the list, so it stays within the live cap."""
+    live = (await create(client, label="live")).json()["api_key"]["prefix"]
+    revoked = (await create(client, label="revoked")).json()["api_key"]["prefix"]
+    expired = (await create(client, label="expired")).json()["api_key"]["prefix"]
+    await client.delete(f"{KEYS}/{revoked}", headers=as_user("dev-contributor"))
+    row = await session.get(ApiKey, expired)
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await session.commit()
+    listed = (await client.get(KEYS, headers=as_user("dev-contributor"))).json()
+    assert [k["prefix"] for k in listed] == [live]

@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
-import { useIdentity } from "@/lib/identity";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
 /** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
 export function ApiKeys() {
   const { identity } = useIdentity();
+  const { canWrite } = capabilitiesFor(identity);
   const keys = useApiKeys(identity.userId);
   const create = useCreateApiKey(identity.userId);
   const revoke = useRevokeApiKey(identity.userId);
@@ -39,6 +40,8 @@ export function ApiKeys() {
         keys; do that here.
       </p>
 
+      {/* Keys exist for `ge push`, which only an account that can write may use. */}
+      {canWrite ? (
       <section className="surface-card space-y-3 p-4">
         <h2 className="text-[12.5px] font-medium">Create a key</h2>
         <div className="flex flex-wrap items-end gap-4 text-[12px]">
@@ -66,7 +69,8 @@ export function ApiKeys() {
           </label>
           <Button
             variant="primary"
-            disabled={!label.trim() || !validDays || create.isPending}
+            // One unacknowledged secret at a time: a second create would replace the first.
+            disabled={!label.trim() || !validDays || create.isPending || shownKey !== null}
             onClick={() => create.mutate(
               { label: label.trim(), expiresInDays: parsedDays },
               {
@@ -89,6 +93,7 @@ export function ApiKeys() {
           </div>
         ) : null}
       </section>
+      ) : null}
 
       <section className="surface-card space-y-2 p-4">
         <h2 className="text-[12.5px] font-medium">Your keys</h2>

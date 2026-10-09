@@ -172,6 +172,34 @@ describe("ApiKeys", () => {
     }
   });
 
+  it("holds the next create until the shown secret is dismissed", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockResolvedValue(response([LAPTOP]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("laptop"), "ci");
+    expect(screen.getByRole("button", { name: "Create key" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "I have copied it" }));
+    expect(screen.getByRole("button", { name: "Create key" })).toBeEnabled();
+  });
+
+  it("offers no key creation to an account that cannot push", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([])));
+    mount();
+
+    expect(await screen.findByText("No active keys.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create key" })).not.toBeInTheDocument();
+  });
+
   it("leaves an expired key out of the active list", async () => {
     const expired = { ...LAPTOP, prefix: "ffffffffffff", starts_with: "acme-key-ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));

@@ -41,6 +41,7 @@ from ge_api.db.tables import User, UserCredential
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
+    Contributor,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -785,6 +786,7 @@ async def create_api_key(
     services: CoreServices,
     body: ApiKeyCreate,
     durable_keys: DurableKeys,
+    _pusher: Contributor,
 ) -> ApiKeyCreated:
     """Browser session only (TM-01); capped per user, rate-limited, and audited."""
     if not durable_keys:

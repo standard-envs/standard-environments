@@ -188,10 +188,15 @@ def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
 
 
 async def list_own_keys(session: AsyncSession, user_id: str) -> list[ApiKey]:
-    """Every key *user_id* holds, newest first, revoked ones included."""
+    """*user_id*'s live keys, newest first; the live cap bounds the list."""
+    now = datetime.now(UTC)
     rows = await session.scalars(
         sa.select(ApiKey)
-        .where(ApiKey.user_id == user_id)
+        .where(
+            ApiKey.user_id == user_id,
+            ApiKey.revoked_at.is_(None),
+            sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+        )
         .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
     )
     return list(rows)
