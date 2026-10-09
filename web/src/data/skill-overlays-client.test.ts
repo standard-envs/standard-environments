@@ -84,6 +84,23 @@ describe("skill overlay upload", () => {
     );
   });
 
+  it("archives a script that starts with #! as executable, everything else 0644", async () => {
+    const files: PickedFile[] = [
+      { path: "review-tests/SKILL.md", file: new Blob(["# Tests\n"]) },
+      { path: "review-tests/scripts/check.sh", file: new Blob(["#!/bin/sh\nexit 0\n"]) },
+    ];
+
+    const raw = new Uint8Array(
+      await new Response(
+        (await packTarGz(files)).stream().pipeThrough(new DecompressionStream("gzip")),
+      ).arrayBuffer(),
+    );
+    const mode = (offset: number) => new TextDecoder().decode(raw.subarray(offset + 100, offset + 107));
+
+    expect(mode(0)).toBe("0000644");
+    expect(mode(1024)).toBe("0000755");
+  });
+
   it("refuses a folder name the server refuses, before uploading", () => {
     expect(() =>
       skillOverlayFiles(picked(["skills/a..b/SKILL.md", "skills/-x/SKILL.md"])),

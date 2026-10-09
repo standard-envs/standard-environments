@@ -356,11 +356,16 @@ function BenchmarkRunLauncherIntent({
     (hasSubscriptionTarget && subscriptionDefaultMaxConcurrency
       ? String(subscriptionDefaultMaxConcurrency)
       : "");
+  // A prompt comparison adds the image's-skills run, and each run needs one slot.
+  const comparedRuns =
+    skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1 ? 2 : comparedVersions;
   const maxConcurrencyRefusal =
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
       ? "Enter a positive whole number for the concurrency cap."
-      : null;
+      : maxConcurrency && comparedRuns > 1 && Number(maxConcurrency) < comparedRuns
+        ? `A cap of ${maxConcurrency} cannot be shared across the ${comparedRuns} compared versions; raise it.`
+        : null;
   // Only a gateway run gets a budgeted key, so only those launches show the limit.
   const gatewayLaunches = siblingRunGroups(targets).filter((group) =>
     targetsUseGateway(roster, group),
@@ -896,8 +901,8 @@ function BenchmarkRunLauncherIntent({
                 ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
                 : "Leave blank to start every trial at once."}
             </span>
-            {comparedVersions > 1 ? (
-              <span>{`The cap is shared across the ${comparedVersions} compared versions.`}</span>
+            {comparedRuns > 1 ? (
+              <span>{`The cap is shared across the ${comparedRuns} compared versions.`}</span>
             ) : null}
           </label>
           {gatewayLaunches > 0 ? (

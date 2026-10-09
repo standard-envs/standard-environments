@@ -120,7 +120,7 @@ function put(header: Uint8Array, offset: number, length: number, text: string) {
 }
 
 /** A ustar header for a regular file; a long path is split into prefix and name. */
-function tarHeader(path: string, size: number): Uint8Array<ArrayBuffer> {
+function tarHeader(path: string, size: number, executable: boolean): Uint8Array<ArrayBuffer> {
   const bytes = new TextEncoder().encode(path);
   let prefix = "";
   let name = path;
@@ -137,7 +137,7 @@ function tarHeader(path: string, size: number): Uint8Array<ArrayBuffer> {
   }
   const header = new Uint8Array(BLOCK);
   put(header, 0, 100, name);
-  put(header, 100, 8, "0000644\0");
+  put(header, 100, 8, executable ? "0000755\0" : "0000644\0");
   put(header, 108, 8, "0000000\0");
   put(header, 116, 8, "0000000\0");
   put(header, 124, 12, `${size.toString(8).padStart(11, "0")}\0`);
@@ -152,11 +152,13 @@ function tarHeader(path: string, size: number): Uint8Array<ArrayBuffer> {
   return header;
 }
 
-/** The files packed as a `.tar.gz`, in the given order. */
+/** The files packed as a `.tar.gz`, in the given order; a browser cannot read file
+ *  modes, so a file starting with `#!` is marked executable, as a skill script would be. */
 export async function packTarGz(files: readonly PickedFile[]): Promise<Blob> {
   const parts: BlobPart[] = [];
   for (const { path, file } of files) {
-    parts.push(tarHeader(path, file.size), file);
+    const executable = (await file.slice(0, 2).text()) === "#!";
+    parts.push(tarHeader(path, file.size, executable), file);
     const padding = (BLOCK - (file.size % BLOCK)) % BLOCK;
     if (padding) parts.push(new Uint8Array(padding));
   }

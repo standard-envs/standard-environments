@@ -1869,6 +1869,35 @@ describe("BenchmarkRunLauncher", () => {
     ).toBeInTheDocument();
   });
 
+  it("counts the image's-skills run in a prompt comparison's shared cap", async () => {
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+        label: "tighter security prompt",
+        folders: ["review-security"],
+        fileCount: 1,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue(comparisonOf(2));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }));
+
+    const cap = screen.getByRole("spinbutton", { name: /Max concurrent trials/ });
+    await user.clear(cap);
+    await user.type(cap, "1");
+
+    expect(screen.getByText(/cannot be shared across the 2 compared versions/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   /** Files as a folder picker reports them, each with its path under the picked folder. */
   function folderFiles(paths: readonly string[]): File[] {
     return paths.map((path) => {
