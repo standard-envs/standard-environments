@@ -12,10 +12,8 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class SkillOverlay(Base):
-    """One owner's uploaded skill folders, stored as a layer manifest in CAS.
-
-    Immutable: a run names the overlay by id and its folders by content digest.
-    """
+    """One owner's uploaded skill folders, an immutable layer manifest in CAS; a run
+    names the overlay by id and its folders by content digest."""
 
     __tablename__ = "skill_overlays"
     __table_args__ = (
