@@ -32,7 +32,7 @@ __all__ = [
     "RepoSourceNotFound",
     "RepoSourceRefused",
     "add_repo_source",
-    "connect_installation",
+    "connect_github",
     "delete_repo_source",
     "list_repo_sources",
     "load_repo_source",
@@ -52,33 +52,31 @@ class RepoSourceRefused(ValueError):
     """The caller has not proven access to that installation or repository."""
 
 
-async def connect_installation(
-    session: AsyncSession,
-    principal: Principal,
-    github: GithubApp,
-    *,
-    code: str,
-    installation_id: int,
-) -> tuple[Installation, list[Repository]]:
-    """Prove through GitHub that the caller may use *installation_id* and record which
-    repositories they reach there; a reconnect replaces the earlier grant."""
-    installation, repositories = await github.user_installation(code, installation_id)
-    values = {
-        "user_id": principal.user_id,
-        "installation_id": installation_id,
-        "account_login": installation.account_login,
-        "account_type": installation.account_type,
-        "repository_ids": [repo.github_repo_id for repo in repositories],
-        "verified_at": sa.func.now(),
-    }
-    statement = insert(GithubInstallationGrant).values(values)
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["user_id", "installation_id"],
-            set_={key: statement.excluded[key] for key in values if key != "user_id"},
+async def connect_github(
+    session: AsyncSession, principal: Principal, github: GithubApp, *, code: str
+) -> list[tuple[Installation, list[Repository]]]:
+    """Record a grant for every installation of the App the caller may use, with the
+    repositories they reach there; a reconnect replaces earlier grants."""
+    found = await github.user_installations(code)
+    for installation, repositories in found:
+        values = {
+            "user_id": principal.user_id,
+            "installation_id": installation.installation_id,
+            "account_login": installation.account_login,
+            "account_type": installation.account_type,
+            "repository_ids": [repo.github_repo_id for repo in repositories],
+            "verified_at": sa.func.now(),
+        }
+        statement = insert(GithubInstallationGrant).values(values)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["user_id", "installation_id"],
+                set_={
+                    key: statement.excluded[key] for key in values if key != "user_id"
+                },
+            )
         )
-    )
-    return installation, repositories
+    return found
 
 
 async def add_repo_source(

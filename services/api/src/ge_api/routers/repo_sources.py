@@ -13,8 +13,9 @@ from ge_api.deps import CurrentUser, DbSession, Github
 from ge_api.schemas import (
     GithubConnectRead,
     GithubConnectRequest,
-    GithubInstallRead,
+    GithubInstallationRead,
     GithubRepositoryRead,
+    GithubStartRead,
     RepoManifestRead,
     RepoSourceCreate,
     RepoSourceRead,
@@ -23,7 +24,7 @@ from ge_api.services.repo_sources import (
     RepoSourceNotFound,
     RepoSourceRefused,
     add_repo_source,
-    connect_installation,
+    connect_github,
     delete_repo_source,
     list_repo_sources,
     load_repo_source,
@@ -32,7 +33,9 @@ from ge_api.services.repo_sources import (
 from ge_core.github_app import (
     GithubAuthorizationFailed,
     GithubInstallationGone,
+    authorize_url,
     check_install_state,
+    install_state,
     install_url,
 )
 
@@ -45,19 +48,24 @@ def _not_found(exc: RepoSourceNotFound) -> HTTPException:
 
 
 @router.get(
-    "/github/install",
-    response_model=GithubInstallRead,
-    summary="Where to install the platform's GitHub App",
+    "/github/start",
+    response_model=GithubStartRead,
+    summary="Where to send the caller to connect GitHub",
 )
-async def github_install(principal: CurrentUser, github: Github) -> GithubInstallRead:
-    """The App's install page, with a `state` only this caller can complete."""
-    return GithubInstallRead(install_url=install_url(github.config, principal.user_id))
+async def github_start(principal: CurrentUser, github: Github) -> GithubStartRead:
+    """GitHub's sign-in (which returns whether or not the App is installed) and the
+    install page, both with a `state` only this caller can complete."""
+    state = install_state(github.config, principal.user_id)
+    return GithubStartRead(
+        authorize_url=authorize_url(github.config, state),
+        install_url=install_url(github.config, state),
+    )
 
 
 @router.post(
     "/github/connect",
     response_model=GithubConnectRead,
-    summary="Prove access to an App installation and list its repositories",
+    summary="Prove which App installations the caller may use",
 )
 async def github_connect(
     principal: CurrentUser,
@@ -65,27 +73,28 @@ async def github_connect(
     github: Github,
     body: GithubConnectRequest,
 ) -> GithubConnectRead:
-    """Exchanges the redirect's code, keeps the installation only if GitHub lists it
-    for this user, and records the repositories they reach there."""
+    """Exchanges GitHub's code and records a grant per installation GitHub lists for
+    this user, with the repositories they reach there."""
     try:
         check_install_state(github.config, principal.user_id, body.state)
-        installation, repositories = await connect_installation(
-            session,
-            principal,
-            github,
-            code=body.code,
-            installation_id=body.installation_id,
-        )
+        found = await connect_github(session, principal, github, code=body.code)
     except GithubAuthorizationFailed as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
     await session.commit()
     return GithubConnectRead(
-        installation_id=installation.installation_id,
-        account_login=installation.account_login,
-        account_type=installation.account_type,
-        repositories=[GithubRepositoryRead.model_validate(r) for r in repositories],
+        installations=[
+            GithubInstallationRead(
+                installation_id=installation.installation_id,
+                account_login=installation.account_login,
+                account_type=installation.account_type,
+                repositories=[
+                    GithubRepositoryRead.model_validate(r) for r in repositories
+                ],
+            )
+            for installation, repositories in found
+        ]
     )
 
 

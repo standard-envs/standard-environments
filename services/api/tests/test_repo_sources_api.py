@@ -96,11 +96,11 @@ def github(api_app):
 
 
 async def _state(client, user: str = OWNER) -> str:
-    """The `state` the install URL carries for *user*."""
-    url = (
-        await client.get("/repo-sources/github/install", headers=as_user(user))
+    """The `state` the start URLs carry for *user*."""
+    start = (
+        await client.get("/repo-sources/github/start", headers=as_user(user))
     ).json()
-    return url["install_url"].split("state=", 1)[1]
+    return start["authorize_url"].split("state=", 1)[1]
 
 
 async def _connect(client, state: str | None = None) -> httpx.Response:
@@ -108,7 +108,6 @@ async def _connect(client, state: str | None = None) -> httpx.Response:
     return await client.post(
         "/repo-sources/github/connect",
         json={
-            "installation_id": INSTALLATION,
             "code": "code",
             "state": state if state is not None else await _state(client),
         },
@@ -138,8 +137,11 @@ async def test_connect_lists_the_repositories_the_user_reaches(
     connected = await _connect(client)
 
     assert connected.status_code == 200, connected.text
-    body = connected.json()
-    assert (body["account_login"], body["account_type"]) == ("davidbzyk", "User")
+    [body] = connected.json()["installations"]
+    assert (body["installation_id"], body["account_login"]) == (
+        INSTALLATION,
+        "davidbzyk",
+    )
     assert [repo["full_name"] for repo in body["repositories"]] == [
         "davidbzyk/Ollama",
         "davidbzyk/py-trading-bot",

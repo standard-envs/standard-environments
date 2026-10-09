@@ -12,12 +12,16 @@ const repositorySchema = z.object({
   private: z.boolean(),
 });
 
-const connectSchema = z.object({
+const installationSchema = z.object({
   installation_id: z.number().int(),
   account_login: z.string(),
   account_type: z.string(),
   repositories: z.array(repositorySchema),
 });
+
+const connectSchema = z.object({ installations: z.array(installationSchema) });
+
+const startSchema = z.object({ authorize_url: z.string(), install_url: z.string() });
 
 const sourceSchema = z.object({
   source_id: z.string(),
@@ -36,7 +40,9 @@ const manifestSchema = z.object({
 });
 
 export type GithubRepository = z.infer<typeof repositorySchema>;
+export type GithubInstallation = z.infer<typeof installationSchema>;
 export type GithubConnection = z.infer<typeof connectSchema>;
+export type GithubStart = z.infer<typeof startSchema>;
 export type RepoSource = z.infer<typeof sourceSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
 
@@ -58,26 +64,21 @@ async function call<T>(
   return (schema ? schema.parse(payload) : undefined) as T;
 }
 
-/** The App's install page; its `state` lets only this user finish the round trip. */
-export async function githubInstallUrl(): Promise<string> {
-  const { install_url } = await call("/github/install", z.object({ install_url: z.string() }));
-  return install_url;
+/** GitHub's sign-in and the App's install page; their `state` lets only this user
+ *  finish the round trip. */
+export function githubStart(): Promise<GithubStart> {
+  return call("/github/start", startSchema);
 }
 
-/** Prove access to the installation GitHub returned to, listing its repositories. */
+/** Prove which App installations the user may use, listing their repositories. */
 export function connectGithub(input: {
-  readonly installationId: number;
   readonly code: string;
   readonly state: string;
 }): Promise<GithubConnection> {
   return call("/github/connect", connectSchema, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      installation_id: input.installationId,
-      code: input.code,
-      state: input.state,
-    }),
+    body: JSON.stringify({ code: input.code, state: input.state }),
   });
 }
 

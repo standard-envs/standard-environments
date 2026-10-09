@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
   fetchRepoSources,
-  githubInstallUrl,
+  githubStart,
   removeRepoSource,
   type RepoSource,
 } from "@/data/repo-sources-client";
@@ -67,18 +67,18 @@ export function Repositories() {
   const sources = useQuery({ queryKey: ["repo-sources"], queryFn: ({ signal }) => fetchRepoSources(signal) });
   const [error, setError] = useState<string | null>(null);
 
-  /** Send the browser to the App's install page with a fresh `state`. */
+  /** Send the browser to GitHub's sign-in, which returns installed or not. */
   async function connect() {
     setError(null);
     try {
-      window.location.assign(await githubInstallUrl());
+      window.location.assign((await githubStart()).authorize_url);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "GitHub is not available");
     }
   }
 
   return (
-    <div className="space-y-3">
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-prose text-[12.5px] text-muted">
         Connect a repository through the platform&apos;s GitHub App. The platform reads it with a
         short-lived token for that repository alone; a <code>ge.toml</code> at its root says how to

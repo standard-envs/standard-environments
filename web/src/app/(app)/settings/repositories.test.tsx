@@ -65,13 +65,16 @@ describe("Repositories", () => {
     expect(within(row).getByText("schema: Input should be 1")).toBeInTheDocument();
   });
 
-  it("sends Connect GitHub to the install URL the API signed", async () => {
+  it("sends Connect GitHub to the sign-in URL the API signed", async () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
       [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/install")}`]: () =>
-        response({ install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc" }),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+        response({
+          authorize_url: "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
+          install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc",
+        }),
     });
     const user = userEvent.setup();
     mount();
@@ -80,7 +83,7 @@ describe("Repositories", () => {
     await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
 
     expect(assign).toHaveBeenCalledWith(
-      "https://github.com/apps/ge-dev/installations/new?state=1.abc",
+      "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
     );
   });
 

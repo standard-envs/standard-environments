@@ -7958,7 +7958,47 @@
         "type": "object"
       },
       "GithubConnectRead": {
-        "description": "The installation the caller proved access to, and what they reach in it.",
+        "description": "Every installation of the App the caller may use; empty until it is installed.",
+        "properties": {
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationRead"
+            },
+            "title": "Installations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installations"
+        ],
+        "title": "GithubConnectRead",
+        "type": "object"
+      },
+      "GithubConnectRequest": {
+        "description": "What GitHub's post-install redirect carried back.",
+        "properties": {
+          "code": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "title": "GithubConnectRequest",
+        "type": "object"
+      },
+      "GithubInstallationRead": {
+        "description": "One installation the caller proved access to, and what they reach in it.",
         "properties": {
           "account_login": {
             "title": "Account Login",
@@ -7986,43 +8026,7 @@
           "account_type",
           "repositories"
         ],
-        "title": "GithubConnectRead",
-        "type": "object"
-      },
-      "GithubConnectRequest": {
-        "description": "What GitHub's post-install redirect carried back.",
-        "properties": {
-          "code": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Code",
-            "type": "string"
-          },
-          "installation_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Installation Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "installation_id",
-          "code"
-        ],
-        "title": "GithubConnectRequest",
-        "type": "object"
-      },
-      "GithubInstallRead": {
-        "description": "Where to send a user to install the platform's GitHub App.",
-        "properties": {
-          "install_url": {
-            "title": "Install Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "install_url"
-        ],
-        "title": "GithubInstallRead",
+        "title": "GithubInstallationRead",
         "type": "object"
       },
       "GithubRepositoryRead": {
@@ -8052,6 +8056,25 @@
           "private"
         ],
         "title": "GithubRepositoryRead",
+        "type": "object"
+      },
+      "GithubStartRead": {
+        "description": "Where to send a user: GitHub's sign-in, or the App's install page; both carry a\n`state` only this caller can complete.",
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          },
+          "install_url": {
+            "title": "Install Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url",
+          "install_url"
+        ],
+        "title": "GithubStartRead",
         "type": "object"
       },
       "GradingRetryRead": {
@@ -24075,7 +24098,7 @@
     },
     "/repo-sources/github/connect": {
       "post": {
-        "description": "Exchanges the redirect's code, keeps the installation only if GitHub lists it\nfor this user, and records the repositories they reach there.",
+        "description": "Exchanges GitHub's code and records a grant per installation GitHub lists for\nthis user, with the repositories they reach there.",
         "operationId": "githubConnect",
         "requestBody": {
           "content": {
@@ -24109,29 +24132,29 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Prove access to an App installation and list its repositories",
+        "summary": "Prove which App installations the caller may use",
         "tags": [
           "repo-sources"
         ]
       }
     },
-    "/repo-sources/github/install": {
+    "/repo-sources/github/start": {
       "get": {
-        "description": "The App's install page; 503 when this deployment has no App.",
-        "operationId": "githubInstall",
+        "description": "GitHub's sign-in (which returns whether or not the App is installed) and the\ninstall page, both with a `state` only this caller can complete.",
+        "operationId": "githubStart",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GithubInstallRead"
+                  "$ref": "#/components/schemas/GithubStartRead"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Where to install the platform's GitHub App",
+        "summary": "Where to send the caller to connect GitHub",
         "tags": [
           "repo-sources"
         ]

@@ -80,20 +80,19 @@ USER_FLOW = {
 }
 
 
-async def test_a_user_installation_lists_every_page_and_revokes_the_user_token() -> (
-    None
-):
+async def test_user_installations_list_every_page_and_revoke_the_user_token() -> None:
     """GitHub returned 85 repositories 30 at a time; every page is read."""
     seen: list[httpx.Request] = []
 
-    installation, repositories = await github(USER_FLOW, seen).user_installation(
-        "code", INSTALLATION
+    [(installation, repositories)] = await github(USER_FLOW, seen).user_installations(
+        "code"
     )
 
-    assert (installation.account_login, installation.account_type) == (
+    assert (installation.installation_id, installation.account_login) == (
+        INSTALLATION,
         "davidbzyk",
-        "User",
     )
+    assert installation.account_type == "User"
     assert [repo.full_name for repo in repositories] == [
         "davidbzyk/Ollama",
         "davidbzyk/py-trading-bot",
@@ -107,15 +106,17 @@ async def test_a_bad_code_is_refused_though_github_answers_200() -> None:
     routes = {"POST /login/oauth/access_token": (200, recorded("oauth_bad_code"))}
 
     with pytest.raises(GithubAuthorizationFailed, match="incorrect or expired"):
-        await github(routes, []).user_installation("bad", INSTALLATION)
+        await github(routes, []).user_installations("bad")
 
 
-async def test_an_installation_the_user_cannot_use_is_refused_and_revoked() -> None:
-    """The installation id comes from a redirect anyone can forge."""
+async def test_a_user_without_the_app_installed_has_no_installations() -> None:
+    """Signing in before installing lists nothing, and still revokes the token."""
     seen: list[httpx.Request] = []
+    routes = USER_FLOW | {
+        "GET /user/installations": (200, {"total_count": 0, "installations": []})
+    }
 
-    with pytest.raises(GithubAuthorizationFailed, match="cannot use that installation"):
-        await github(USER_FLOW, seen).user_installation("code", 1)
+    assert await github(routes, seen).user_installations("code") == []
     assert seen[-1].method == "DELETE"
 
 
@@ -167,11 +168,20 @@ async def test_a_file_reads_whole_and_a_missing_or_oversized_one_is_refused() ->
 
 
 def test_an_install_state_holds_for_its_user_until_it_expires() -> None:
-    """The state binds the install round trip to one user for fifteen minutes."""
-    from ge_core.github_app import check_install_state, install_url
+    """The state binds the round trip through GitHub to one user for fifteen minutes."""
+    from ge_core.github_app import (
+        authorize_url,
+        check_install_state,
+        install_state,
+        install_url,
+    )
 
-    state = install_url(CONFIG, "dev-a", now=1_000_000).split("state=", 1)[1]
+    state = install_state(CONFIG, "dev-a", now=1_000_000)
 
+    assert authorize_url(CONFIG, state).endswith(f"client_id=Iv23liTEST&state={state}")
+    assert install_url(CONFIG, state).endswith(
+        f"/ge-dev-test/installations/new?state={state}"
+    )
     check_install_state(CONFIG, "dev-a", state, now=1_000_000 + 899)
     with pytest.raises(GithubAuthorizationFailed, match="from this account"):
         check_install_state(CONFIG, "dev-b", state, now=1_000_000)

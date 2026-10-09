@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import time
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
 import httpx
 import jwt
@@ -90,10 +91,22 @@ def _state_mac(config: GithubAppConfig, user_id: str, expires: int) -> str:
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
-def install_url(config: GithubAppConfig, user_id: str, now: float | None = None) -> str:
-    """The App's install page, with a `state` only *user_id* can complete in time."""
+def install_state(
+    config: GithubAppConfig, user_id: str, now: float | None = None
+) -> str:
+    """A `state` only *user_id* can complete, for the round trip through GitHub."""
     expires = int(time.time() if now is None else now) + STATE_SECONDS
-    state = f"{expires}.{_state_mac(config, user_id, expires)}"
+    return f"{expires}.{_state_mac(config, user_id, expires)}"
+
+
+def authorize_url(config: GithubAppConfig, state: str) -> str:
+    """GitHub's sign-in for this App; it returns to the callback installed or not."""
+    query = urlencode({"client_id": config.client_id, "state": state})
+    return f"https://github.com/login/oauth/authorize?{query}"
+
+
+def install_url(config: GithubAppConfig, state: str) -> str:
+    """The App's install page; a fresh install returns to the callback."""
     return f"https://github.com/apps/{config.slug}/installations/new?state={state}"
 
 
@@ -139,11 +152,11 @@ class GithubApp:
                 return items
             page += 1
 
-    async def user_installation(
-        self, code: str, installation_id: int
-    ) -> tuple[Installation, list[Repository]]:
-        """The installation and its repositories when the user behind *code* may use
-        it, else `GithubAuthorizationFailed`; the user's token is revoked either way."""
+    async def user_installations(
+        self, code: str
+    ) -> list[tuple[Installation, list[Repository]]]:
+        """Every installation of this App the user behind *code* may use, with the
+        repositories they reach in each; the user's token is revoked either way."""
         exchanged = await self._client.post(
             OAUTH_TOKEN_URL,
             headers={"Accept": "application/json"},
@@ -161,31 +174,25 @@ class GithubApp:
                 body.get("error_description") or "GitHub refused the sign-in code"
             )
         user = {**HEADERS, "Authorization": f"Bearer {body['access_token']}"}
+        found: list[tuple[Installation, list[Repository]]] = []
         try:
-            installations = await self._paged(
+            for row in await self._paged(
                 f"{API}/user/installations", "installations", user
-            )
-            found = next(
-                (row for row in installations if int(row["id"]) == installation_id),
-                None,
-            )
-            if found is None:
-                raise GithubAuthorizationFailed(
-                    "this GitHub account cannot use that installation"
+            ):
+                repositories = await self._paged(
+                    f"{API}/user/installations/{row['id']}/repositories",
+                    "repositories",
+                    user,
                 )
-            repositories = await self._paged(
-                f"{API}/user/installations/{installation_id}/repositories",
-                "repositories",
-                user,
-            )
+                installation = Installation(
+                    installation_id=int(row["id"]),
+                    account_login=str(row["account"]["login"]),
+                    account_type=str(row["account"]["type"]),
+                )
+                found.append((installation, [_repository(r) for r in repositories]))
         finally:
             await self._revoke(body["access_token"])
-        installation = Installation(
-            installation_id=installation_id,
-            account_login=str(found["account"]["login"]),
-            account_type=str(found["account"]["type"]),
-        )
-        return installation, [_repository(entry) for entry in repositories]
+        return found
 
     async def _revoke(self, user_token: str) -> None:
         """Revoke the user's token; nothing keeps it past the installation check."""

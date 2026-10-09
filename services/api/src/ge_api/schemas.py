@@ -807,18 +807,19 @@ class SkillOverlayRead(BaseModel):
     created_at: datetime
 
 
-class GithubInstallRead(BaseModel):
-    """Where to send a user to install the platform's GitHub App."""
+class GithubStartRead(BaseModel):
+    """Where to send a user: GitHub's sign-in, or the App's install page; both carry a
+    `state` only this caller can complete."""
 
+    authorize_url: str
     install_url: str
 
 
 class GithubConnectRequest(BaseModel):
     """What GitHub's post-install redirect carried back."""
 
-    installation_id: int = Field(gt=0)
     code: str = Field(min_length=1, max_length=200)
-    #: The `state` the caller's own install URL carried, returned by GitHub.
+    #: The `state` the caller's own start URL carried, returned by GitHub.
     state: str = Field(min_length=1, max_length=200)
 
 
@@ -833,13 +834,19 @@ class GithubRepositoryRead(BaseModel):
     private: bool
 
 
-class GithubConnectRead(BaseModel):
-    """The installation the caller proved access to, and what they reach in it."""
+class GithubInstallationRead(BaseModel):
+    """One installation the caller proved access to, and what they reach in it."""
 
     installation_id: int
     account_login: str
     account_type: str
     repositories: list[GithubRepositoryRead]
+
+
+class GithubConnectRead(BaseModel):
+    """Every installation of the App the caller may use; empty until it is installed."""
+
+    installations: list[GithubInstallationRead]
 
 
 class RepoSourceCreate(BaseModel):
