@@ -11,6 +11,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 export const SKILL_FILE = "SKILL.md";
 /** Mirrors `ge_core.bundle.MAX_SKILL_OVERLAY_BYTES`, the server's cap on an overlay. */
 const MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024;
+const OVER_LIMIT = "The skill folders are over the 64 MiB upload limit.";
 /** One plain folder name, as `ge_core.bundle.is_skill_folder` accepts it. */
 const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -105,7 +106,7 @@ export function skillOverlayFiles(
   if (missing.length > 0)
     throw new Error(`No ${SKILL_FILE} in: ${missing.sort().join(", ")}`);
   if (kept.reduce((total, { file }) => total + file.size, 0) > MAX_SKILL_OVERLAY_BYTES)
-    throw new Error("The skill folders are over the 64 MiB upload limit.");
+    throw new Error(OVER_LIMIT);
   return (
     kept
       .map(({ parts, file }) => ({ path: parts.join("/"), file }))
@@ -179,6 +180,8 @@ export async function uploadSkillOverlay(input: {
   readonly label?: string;
 }): Promise<SkillOverlay> {
   const body = await packTarGz(skillOverlayFiles(input.picked));
+  // Headers and padding can take a packed body past the cap its files fit under.
+  if (body.size > MAX_SKILL_OVERLAY_BYTES) throw new Error(OVER_LIMIT);
   const query = input.label ? `?label=${encodeURIComponent(input.label)}` : "";
   const response = await fetch(`${API_BASE_URL}/skill-overlays${query}`, {
     method: "POST",

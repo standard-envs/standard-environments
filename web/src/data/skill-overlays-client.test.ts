@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   packTarGz,
   skillOverlayFiles,
+  uploadSkillOverlay,
   type PickedFile,
 } from "./skill-overlays-client";
 
@@ -110,6 +111,23 @@ describe("skill overlay upload", () => {
       ]),
     ).toThrow("over the 64 MiB upload limit");
   });
+
+  it("refuses a packed archive past the wire cap though its files fit", async () => {
+    // 4,999 incompressible 13,414-byte files sit about 50 KB under 64 MiB; their
+    // compressed tar headers and gzip framing add more than that.
+    const picked: PickedFile[] = [{ path: "skills/many/SKILL.md", file: new Blob(["# s\n"]) }];
+    for (let index = 0; index < 4_999; index += 1) {
+      const bytes = crypto.getRandomValues(new Uint8Array(13_414));
+      picked.push({ path: `skills/many/references/${index}.bin`, file: new Blob([bytes]) });
+    }
+    const send = vi.spyOn(globalThis, "fetch");
+
+    await expect(uploadSkillOverlay({ picked })).rejects.toThrow(
+      "over the 64 MiB upload limit",
+    );
+    expect(send).not.toHaveBeenCalled();
+    send.mockRestore();
+  }, 60_000);
 
   it("refuses a folder name the server refuses, before uploading", () => {
     expect(() =>
