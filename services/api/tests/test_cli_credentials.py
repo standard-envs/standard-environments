@@ -842,11 +842,14 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
     loaded: list = []
 
     class Session:
+        """The one task `job-submit` reads, and nothing else."""
+
         async def scalars(self, statement):
             """The submitted task has no generated-origin row."""
             return []
 
         async def get(self, _model, _id):
+            """The task row `job-submit` names."""
             return SimpleNamespace(
                 task_id=task_id,
                 qualified_name="acme/widget",
@@ -857,13 +860,16 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
 
     @asynccontextmanager
     async def fake_scope():
+        """A session scope over the stub session."""
         yield Session()
 
     async def fake_submit(session, task, **kwargs):
+        """Record what the launch was asked to freeze."""
         captured.update(kwargs)
         return SimpleNamespace(job_id=uuid4(), estimated_usd=0.0, env=[])
 
     async def fake_load(session, principal, wanted):
+        """The caller's overlay, recording who asked for which."""
         loaded.append((principal.user_id, wanted))
         return SimpleNamespace(
             overlay_id=wanted,
