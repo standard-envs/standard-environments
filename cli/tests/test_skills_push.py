@@ -167,3 +167,21 @@ def test_compressible_skills_past_the_unpacked_cap_are_refused_locally(
     assert result.exit_code == 2
     assert "over the upload limit" in result.output
     assert seen == []
+
+
+def test_a_server_refusal_exits_2_with_the_servers_reason(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """A refused upload is reported with the server's detail, never as a success."""
+    skills = make_skills(tmp_path / "skills")
+    mock_platform(
+        monkeypatch,
+        lambda _: httpx.Response(422, json={"detail": "no SKILL.md in: review-tests"}),
+    )
+
+    result = runner.invoke(app, ["skills", "push", str(skills)])
+
+    assert result.exit_code == 2
+    assert "upload refused: no SKILL.md in: review-tests" in result.output

@@ -549,6 +549,7 @@ function BenchmarkRunLauncherIntent({
     const launches = configuredGroups.map((configured, index) =>
       runFor(configured!, groups[index] ?? []),
     );
+    /** *run* with the chosen skill overlay's id, or unchanged for the image's skills. */
     const overlaid = (run: SubmitRunGroupInput["run"]) =>
       skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : run;
     // A prompt comparison runs one version twice: the image's skills, then the overlay.
