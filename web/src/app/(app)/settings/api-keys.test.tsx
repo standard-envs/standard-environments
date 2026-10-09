@@ -124,6 +124,8 @@ describe("ApiKeys", () => {
     expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
     await vi.waitFor(() => expect(screen.queryByText("ge-sk-0123456789ab.SECRET")).not.toBeInTheDocument());
+    // The revoked row leaves at once too, so it cannot be revoked a second time.
+    expect(screen.queryByRole("button", { name: "Revoke laptop" })).not.toBeInTheDocument();
   });
 
   it("shows the new key even when the name is edited while it is being created", async () => {

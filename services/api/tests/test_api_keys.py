@@ -401,3 +401,48 @@ async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
             )
         )
     assert revoked == 0
+
+
+async def test_concurrent_creates_never_pass_the_live_key_cap(isolated_engine):
+    """Five creates racing at 9 live keys: the per-user lock lets one through."""
+    from ge_api.services.api_keys import (
+        MAX_ACTIVE_KEYS,
+        ApiKeyLimited,
+        issue_own_key,
+    )
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    old = datetime.now(UTC) - timedelta(days=2)
+    async with sessions() as session, session.begin():
+        for n in range(MAX_ACTIVE_KEYS - 1):
+            session.add(
+                ApiKey(
+                    prefix=f"{n:012x}",
+                    user_id="alice",
+                    salt="s",
+                    key_hash="h",
+                    created_at=old,
+                )
+            )
+
+    async def create() -> bool:
+        """One Settings create in its own transaction; False when the cap refuses it."""
+        async with sessions() as session, session.begin():
+            try:
+                await issue_own_key(
+                    session, "alice", key_prefix="ge-sk-", label="x", expires_in_days=90
+                )
+            except ApiKeyLimited:
+                return False
+            await asyncio.sleep(0.2)  # hold the transaction so the others overlap it
+            return True
+
+    assert sum(await asyncio.gather(*(create() for _ in range(5)))) == 1
+    async with sessions() as session:
+        live = await session.scalar(
+            sa.select(sa.func.count()).where(
+                ApiKey.user_id == "alice", ApiKey.revoked_at.is_(None)
+            )
+        )
+    assert live == MAX_ACTIVE_KEYS

@@ -13,14 +13,8 @@ check is `user_id` equality with no `is_admin` branch, and `CredentialForbidden`
 is a 403 rather than a 404 -- an admin who reaches for someone else's
 credential gets told no, not told it does not exist.
 
-**No route returns a stored secret.** Not for the owner, not for an admin,
-not behind a flag. `UserCredentialRead` has no field that could carry one, and
-the only code path that resolves a stored credential's plaintext is
-`resolve_for_run`, which belongs to the run launcher and returns an injectable
-`CredentialMaterial` rather than a string. A credential that can render into a
-page is a credential that ends up in a screenshot. The one exception is
-`POST /settings/api-keys`, which returns a new `ge` CLI key once, at issuance:
-only its salted hash is stored, so it can never be read back.
+**No route returns a stored secret**: plaintext resolves only via `resolve_for_run`;
+`POST /settings/api-keys` shows a new CLI key once and stores only its hash.
 """
 
 from __future__ import annotations

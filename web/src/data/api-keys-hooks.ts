@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createApiKey, fetchApiKeys, revokeApiKey } from "./api-keys-client";
+import { type ApiKey, createApiKey, fetchApiKeys, revokeApiKey } from "./api-keys-client";
 
 export const apiKeyKeys = {
   own: (userId: string) => ["api-keys", userId] as const,
@@ -30,7 +30,10 @@ export function useRevokeApiKey(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (prefix: string) => revokeApiKey(prefix),
-    // Not awaited, as for create: the page clears a revoked key's secret without waiting on the list.
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) }); },
+    // The row leaves the cache at once; the refresh is not awaited, as for create.
+    onSuccess: (_done, prefix) => {
+      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => keys?.filter((key) => key.prefix !== prefix));
+      void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
+    },
   });
 }
