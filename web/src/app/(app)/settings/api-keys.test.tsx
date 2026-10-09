@@ -107,6 +107,25 @@ describe("ApiKeys", () => {
     expect(screen.queryByText("ge-sk-0123456789ab.SECRET")).not.toBeInTheDocument();
   });
 
+  it("drops a revoked key's secret before the list refresh answers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockResolvedValueOnce(response([LAPTOP]))
+      .mockResolvedValueOnce({ ok: true, status: 204, json: async () => null } as Response)
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Revoke laptop" }));
+    await vi.waitFor(() => expect(screen.queryByText("ge-sk-0123456789ab.SECRET")).not.toBeInTheDocument());
+  });
+
   it("shows the new key even when the name is edited while it is being created", async () => {
     let answer!: (value: Response) => void;
     const fetchMock = vi

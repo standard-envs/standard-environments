@@ -30,6 +30,7 @@ export function useRevokeApiKey(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (prefix: string) => revokeApiKey(prefix),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) }),
+    // Not awaited, as for create: the page clears a revoked key's secret without waiting on the list.
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) }); },
   });
 }
