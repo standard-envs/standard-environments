@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import bundle_path
+from ge_core.bundle import bundle_path, skill_reference
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
     SOURCE_PATH_PLACEHOLDER,
@@ -718,3 +718,93 @@ async def test_a_grader_reads_a_legacy_source_from_the_batch_bucket(
 
     assert done.status is RunStatus.SUCCEEDED
     assert await tree_cas.exists(done.output_digest)
+
+
+async def _overlay_manifest(
+    tmp_path: Path, *, declared: bool
+) -> tuple[LocalNamedObjectStore, LocalFileStorage, LocalFileStorage, PhaseManifest]:
+    """An agent manifest whose agent names one folder of a stored skill overlay."""
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    overlay = tmp_path / "overlay" / "review-security"
+    overlay.mkdir(parents=True)
+    (overlay / "SKILL.md").write_text("# Security reviewer, edited\n")
+    stored = await task_cas.put_dir_layered(tmp_path / "overlay")
+    config = dict(manifest.harbor_job_config)
+    config["agents"] = [
+        {
+            "name": "oracle",
+            "skills": [skill_reference(stored.digest, "review-security")],
+        }
+    ]
+    manifest = manifest.model_copy(
+        update={
+            "harbor_job_config": config,
+            "skill_overlay_digests": [stored.digest] if declared else [],
+        }
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    return named, batch_cas, task_cas, manifest
+
+
+async def test_a_skill_overlay_is_written_to_disk_and_handed_to_harbor(
+    tmp_path: Path,
+) -> None:
+    """Skill overlays (2026-10-08): the agent's overlay entry reaches Harbor as the
+    folder the VM materialised, holding the uploaded files."""
+    named, batch_cas, task_cas, manifest = await _overlay_manifest(
+        tmp_path, declared=True
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(_fake_harbor(tmp_path)),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        stage=lambda _images: None,
+    )
+
+    restored = tmp_path / "restored"
+    await batch_cas.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
+    )
+    folder = (
+        bundle_path(tmp_path / "work" / "bundles", manifest.skill_overlay_digests[0])
+        / "review-security"
+    )
+    assert result["config"]["agents"][0]["skills"] == [str(folder)]
+    assert (folder / "SKILL.md").read_text() == "# Security reviewer, edited\n"
+
+
+async def test_a_skill_overlay_the_manifest_does_not_declare_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Only overlays the control plane declared are fetched, as for task digests."""
+    named, batch_cas, task_cas, manifest = await _overlay_manifest(
+        tmp_path, declared=False
+    )
+
+    with pytest.raises(PhaseSetupError, match="undeclared skill overlay"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            batch_cas=batch_cas,
+            task_cas_for=lambda _loc: task_cas,
+            work=tmp_path / "work",
+            secret=None,
+            harbor_bin=str(_fake_harbor(tmp_path)),
+            poll_seconds=0.05,
+            collect_image_digests=lambda _dir, _refs: {},
+            stage=lambda _images: None,
+        )

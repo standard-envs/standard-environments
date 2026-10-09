@@ -93,6 +93,10 @@ from ge_api.services.sandbox import (
     SandboxPreflightPending,
     resolve_run_group_sandboxes,
 )
+from ge_api.services.skill_overlays import (
+    SkillOverlayNotFound,
+    launch_overlay_record,
+)
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -212,6 +216,10 @@ def _http_refusals(prefix: str = "") -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}no credential {exc}"
         ) from exc
+    except SkillOverlayNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}{exc}"
+        ) from exc
 
 
 async def _preflight_lane(
@@ -231,8 +239,9 @@ async def _check_launch(
     principal: Principal,
     services: Services,
     run: RunGroupLaunchRequest,
-) -> None:
-    """A launch's own refusals that reach nothing outside this request."""
+) -> dict[str, Any] | None:
+    """A launch's own refusals that reach nothing outside this request; returns the
+    overlay record it would freeze, None for the image's own skills."""
     if run.gateway == "litellm" and services.gateway_route_lifecycle is None:
         raise JobSubmissionRefused("LiteLLM gateway is not configured")
     for credential_id in (run.credential_id, run.judge_credential_id):
@@ -240,6 +249,7 @@ async def _check_launch(
             await read_credential(
                 session, credential_id=credential_id, user_id=principal.user_id
             )
+    return await launch_overlay_record(session, principal, run.skill_overlay_id)
 
 
 async def _resolve_sandboxes(
@@ -305,6 +315,9 @@ async def _fan_out_group(
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
+    skill_overlay = await launch_overlay_record(
+        session, principal, launch.skill_overlay_id
+    )
     jobs = []
     try:
         continuations = await read_task_continuations(
@@ -378,6 +391,7 @@ async def _fan_out_group(
             continue_until_budget=launch.continue_until_budget,
             compaction=launch.compaction,
             max_spend_per_run_usd=launch.max_spend_per_run_usd,
+            skill_overlay=skill_overlay,
         )
         jobs.append(job)
     group = await finalize_run_group(
@@ -559,6 +573,7 @@ async def create_run_group_comparison(
             refusal=RunGroupRefused,
         )
         frozen: list[dict[str, str]] = []
+        tested: list[tuple[dict[str, str], str | None]] = []
         identities: set[str] = set()
         for index, sibling in enumerate(siblings, start=1):
             harnesses = [target.harness for target in sibling.run.targets or ()]
@@ -575,7 +590,7 @@ async def create_run_group_comparison(
                     enabled=enabled,
                     refusal=RunGroupRefused,
                 )
-                await _check_launch(session, principal, services, sibling.run)
+                overlay = await _check_launch(session, principal, services, sibling.run)
             identity = json.dumps(
                 [
                     sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
@@ -588,11 +603,15 @@ async def create_run_group_comparison(
                     f"compared version {index} is identical to an earlier one"
                 )
             identities.add(identity)
-            if versions in frozen:
+            # A prompt A/B keeps the releases and changes the skills it injects, which a
+            # launch names by digest: two uploads of one folder are the same skills.
+            under_test = (versions, overlay["manifest_digest"] if overlay else None)
+            if under_test in tested:
                 raise RunGroupRefused(
                     f"compared version {index} runs the same harness releases "
-                    "as an earlier one"
+                    "and skills as an earlier one"
                 )
+            tested.append(under_test)
             frozen.append(versions)
         await _preflight_lane(session, services, siblings[0].run)
         # One preflight for the request: a credential shared by versions is probed once.

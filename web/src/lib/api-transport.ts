@@ -137,19 +137,26 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** `POST /bundles` uploads one identity may have in flight here; more get a 429 to retry. */
+/** Routes whose POST streams an archive into one of the API's eight readers
+ *  (`store_streamed_bundle`): task bundles, skill overlays and round analyses. */
+const ARCHIVE_UPLOADS = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/];
+
+/** Archive uploads one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
 /** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
 const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** Runs *forward* holding an upload slot when the request is a bundle upload, else directly. */
+/** Runs *forward* holding an upload slot when the request is an archive upload, else directly. */
 async function withUploadSlot(
   request: Request, path: string[], identity: string, forward: () => Promise<Response>,
 ): Promise<Response> {
-  // Only bundle ingest holds one of the API's few upload readers; other mutations pass.
-  if (!(request.method === "POST" && path.length === 1 && path[0] === "bundles")) return forward();
+  // Only archive ingest holds one of the API's few upload readers; other mutations pass.
+  const route = path.join("/");
+  if (!(request.method === "POST" && ARCHIVE_UPLOADS.some((upload) => upload.test(route)))) {
+    return forward();
+  }
   const active = uploadsInFlight.get(identity) ?? 0;
   if (active >= MAX_UPLOADS_PER_IDENTITY || uploadsTotal >= MAX_UPLOADS_TOTAL) {
     return Response.json({ detail: "Too many uploads in flight; retry shortly" }, {

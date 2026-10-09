@@ -32,7 +32,7 @@ from ge_core.adapters.gcp_batch_runner import (
     preflight_reasons,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import task_reference
+from ge_core.bundle import skill_reference, task_reference
 from ge_core.config import GcpBatchSettings, Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -392,6 +392,43 @@ async def test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest(
     assert staged[0].task_archive_digests == staged[1].task_archive_digests == [DIGEST]
 
 
+async def test_the_agent_manifest_declares_the_skill_overlays_its_agents_name(
+    tmp_path: Path,
+) -> None:
+    """Skill overlays (2026-10-08): the VM fetches only declared overlays, so both
+    phases list the overlay: the grader's regrade re-resolves the agent's skills."""
+    overlay = "sha256:" + "d" * 64
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec.harbor_job_config["agents"] = [
+        {
+            "name": "codex",
+            "skills": [
+                skill_reference(overlay, "review-security"),
+                skill_reference(overlay, "review-tests"),
+            ],
+        }
+    ]
+    spec.harbor_job_config["skill_overlay"] = {
+        "overlay_id": "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+        "manifest_digest": overlay,
+        "folders": ["review-security", "review-tests"],
+        "label": None,
+    }
+    await h.launch(spec)
+
+    agent, grader = [
+        PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        )
+        for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
+    ]
+    assert agent.skill_overlay_digests == [overlay]
+    # Harbor's regrade re-resolves the source trial's skill paths on the grader VM.
+    assert grader.skill_overlay_digests == [overlay]
+    assert "agents" not in grader.harbor_job_config
+
+
 async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     tmp_path: Path,
 ) -> None:
@@ -521,6 +558,43 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     assert grader.model_route is None
     with pytest.raises(FileNotFoundError):
         await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+
+
+async def test_a_regrade_only_submit_declares_the_overlay_its_source_ran(
+    tmp_path: Path,
+) -> None:
+    """Skill overlays (2026-10-08): a regrade replacement keeps the source's frozen
+    record, and the grader VM needs that overlay where the source trial recorded it."""
+    overlay = "sha256:" + "d" * 64
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+                    }
+                ],
+                "skill_overlay": {
+                    "overlay_id": "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+                    "manifest_digest": overlay,
+                    "folders": ["review-security"],
+                    "label": None,
+                },
+            }
+        }
+    )
+
+    await h.runner.submit(spec)
+
+    grader = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader.skill_overlay_digests == [overlay]
 
 
 async def test_grading_only_regrade_refuses_a_platform_image_collision(

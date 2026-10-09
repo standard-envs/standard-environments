@@ -25,7 +25,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from ge_core import build_info
-from ge_core.bundle import task_reference_digest
+from ge_core.bundle import skill_reference_digests, task_reference_digest
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -2391,6 +2391,7 @@ class GcpBatchRunner:
                 phase=phase,
                 harbor_job_config=config,
                 task_archive_digests=digests,
+                skill_overlay_digests=skill_reference_digests(config),
                 task_cas=self._task_cas,
                 tree_cas=self._task_cas,
                 extra_env=dict(spec.extra_env),
@@ -2502,6 +2503,7 @@ class GcpBatchRunner:
             phase=BatchPhase.GRADER,
             harbor_job_config=config,
             task_archive_digests=digests,
+            skill_overlay_digests=skill_reference_digests(config),
             task_cas=self._task_cas,
             tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,

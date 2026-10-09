@@ -6,6 +6,7 @@ import type {
   SelfHostedReasoning,
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
+import { skillOverlayName } from "@/data/run-skill-overlay";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -121,6 +122,11 @@ export function runContinuationLabel(run: Run): string | null {
   return parts.join(" · ");
 }
 
+/** "prompts: <overlay>" when the run injected uploaded skills, else null. */
+export function runSkillOverlayLabel(run: Run): string | null {
+  return run.skillOverlay ? `prompts: ${skillOverlayName(run.skillOverlay)}` : null;
+}
+
 export function CompletedRunsTable({
   runs,
   ariaLabel,
@@ -205,6 +211,7 @@ export function CompletedRunsTable({
                   {runContinuationLabel(run) ? (
                     <div>{runContinuationLabel(run)}</div>
                   ) : null}
+                  {runSkillOverlayLabel(run) ? <div>{runSkillOverlayLabel(run)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>

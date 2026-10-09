@@ -56,6 +56,7 @@ import {
   useRunGroups,
 } from "@/data/run-groups-hooks";
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
+import { skillOverlayName } from "@/data/run-skill-overlay";
 
 export function RunGroupsTable({
   devUserId,
@@ -792,10 +793,20 @@ function GroupRow({
               // Siblings of one version comparison carry the same short tag.
               <span
                 className="text-[10.5px] text-faint"
-                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare harness versions`}
+                title={`Launched with the other groups tagged comparison ${group.comparisonId.slice(0, 8)} to compare them`}
               >
                 comparison {group.comparisonId.slice(0, 8)}
               </span>
+            ) : null}
+            {group.skillOverlay ? (
+              <span
+                className="text-[10.5px] text-faint"
+                title={`Uploaded skills replaced ${group.skillOverlay.folders.join(", ")} in each task image`}
+              >
+                prompts: {skillOverlayName(group.skillOverlay)}
+              </span>
+            ) : group.comparisonId ? (
+              <span className="text-[10.5px] text-faint">prompts: image&apos;s skills</span>
             ) : null}
             {group.targets.map((target) => (
               <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>

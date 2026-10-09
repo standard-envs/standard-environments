@@ -256,6 +256,60 @@ def test_a_reasoning_effort_kwarg_rides_beside_the_admitted_route(
         )
 
 
+def test_injected_skills_ride_beside_the_admitted_route(tmp_path: Path) -> None:
+    """Skill overlays (2026-10-08): `agents[].skills` replaces prompts in the image,
+    not the model the route admitted, so an overlay run on a route still renders."""
+    observed = datetime.now(UTC)
+    route = ModelRoute(
+        route_id=uuid4(),
+        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=uuid4(),
+        credential_source=CredentialSource.BYO_API_KEY,
+        endpoint="https://snapshot.openrouter.example/api/v1",
+        catalog_observed_at=observed,
+        fresh_until=observed + timedelta(minutes=5),
+        targets=(
+            ModelRouteTarget(
+                ordinal=0,
+                harness="codex",
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    observed_at=observed,
+                ),
+            ),
+        ),
+        total_estimated_usd=Decimal("0.3"),
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url="https://snapshot.openrouter.example/api/v1",
+        ),
+    )
+    entry = {
+        "name": "codex",
+        "model_name": "openrouter/openai/gpt-4.1",
+        "skills": [
+            str(tmp_path / "bundles" / f"sha256-{'d' * 64}" / "review-security")
+        ],
+    }
+    spec = _spec(
+        harbor_job_config={"agents": [entry]},
+        credential=env_for(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-v1-runner-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        ),
+        model_route=route,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    assert runner._render_config(spec)["agents"] == [entry]
+
+
 def _unrouted_spec(entry: dict) -> object:
     return _spec(harbor_job_config={"agents": [entry]})
 

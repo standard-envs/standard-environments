@@ -705,6 +705,8 @@ class JobSubmitRequest(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Execution site. Omitted means the worker's own default lane.
     sandbox: SandboxSelection | None = None
+    #: Skill folders every agent runs with in place of the task image's own.
+    skill_overlay_id: UUID | None = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -790,6 +792,29 @@ class RunGroupAutomaticRetryPolicyRead(BaseModel):
     spend_ceiling_usd: Decimal = Field(ge=0, allow_inf_nan=False)
 
 
+class SkillOverlayRead(BaseModel):
+    """Uploaded skill folders a run may inject in place of its task image's own."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    overlay_id: UUID
+    label: str | None = None
+    folders: list[str]
+    file_count: int = Field(ge=1)
+    unpacked_bytes: int = Field(ge=0)
+    manifest_digest: str
+    created_at: datetime
+
+
+class RunSkillOverlayRead(BaseModel):
+    """The skill overlay a run injected, as its job config froze it at launch."""
+
+    overlay_id: UUID
+    label: str | None = None
+    folders: list[str]
+    manifest_digest: str
+
+
 class RunGroupLaunchRequest(BaseModel):
     """One exact run intent applied to every selected task."""
 
@@ -825,6 +850,8 @@ class RunGroupLaunchRequest(BaseModel):
     max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
+    #: Skill folders every agent runs with in place of the task image's own.
+    skill_overlay_id: UUID | None = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
@@ -1091,6 +1118,8 @@ class RunGroupRead(BaseModel):
     environment: str
     root_error: str | None = None
     targets: list[RunGroupTargetRead]
+    #: The skill overlay every child injects; None runs the image's own skills.
+    skill_overlay: RunSkillOverlayRead | None = None
     children: list[RunGroupChildRead]
     progress: RunGroupProgressRead
     attempts: RunGroupAttemptsRead
@@ -3143,6 +3172,8 @@ class RunRead(BaseModel):
     model_parallel_slots: int | None = None
     #: Set when the run asked to continue until budget; None is single-turn.
     continuation: RunContinuationRead | None = None
+    #: Set when the run injected uploaded skills; None ran the image's own.
+    skill_overlay: RunSkillOverlayRead | None = None
 
     submitted_by: str | None = None
     submitted_at: datetime | None = None

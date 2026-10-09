@@ -315,7 +315,46 @@ it("tags a group launched as part of a version comparison (code review, PR 499)"
 
   expect(await screen.findByText("comparison 5b1d3c9e")).toHaveAttribute(
     "title",
-    "Launched with the other groups tagged comparison 5b1d3c9e to compare harness versions",
+    "Launched with the other groups tagged comparison 5b1d3c9e to compare them",
+  );
+});
+
+it("names the prompts each sibling of a prompt comparison ran", async () => {
+  const comparison_id = "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f";
+  const targets = [{ harness: "codex", model_name: "openai/gpt-5.4-mini" }];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+          groupWire({ comparison_id, targets }),
+          groupWire({
+            group_id: "6c2e4d0f-9a3b-4d8c-8f2e-3b4c5d6e7f80",
+            comparison_id,
+            targets,
+            skill_overlay: {
+              overlay_id: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+              label: "tighter security prompt",
+              folders: ["review-orchestrator", "review-security"],
+              manifest_digest: `sha256:${"d".repeat(64)}`,
+            },
+          }),
+          ],
+          total: 2,
+          limit: 50,
+          offset: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("prompts: image's skills")).toBeInTheDocument();
+  expect(screen.getByText("prompts: tighter security prompt")).toHaveAttribute(
+    "title",
+    "Uploaded skills replaced review-orchestrator, review-security in each task image",
   );
 });
 

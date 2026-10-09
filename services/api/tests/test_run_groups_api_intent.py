@@ -2187,7 +2187,7 @@ async def test_a_comparison_must_change_a_harness_release(
 
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == (
-        "compared version 2 runs the same harness releases as an earlier one"
+        "compared version 2 runs the same harness releases and skills as an earlier one"
     )
     assert await _group_count(session) == 0
 

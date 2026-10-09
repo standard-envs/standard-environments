@@ -4,6 +4,7 @@ import type { Run } from "@/data/runs-client";
 
 import {
   runContinuationLabel,
+  runSkillOverlayLabel,
   runSamplingLabel,
   runModelLabel,
   runReasoningLabel,
@@ -178,5 +179,24 @@ describe("runContinuationLabel", () => {
         run({ continuation: { applied: [], unsupported: ["opencode"] } }),
       ),
     ).toBe("continuation unsupported: opencode");
+  });
+});
+
+
+describe("runSkillOverlayLabel", () => {
+  it("names the uploaded skills a run injected, and nothing for the image's own", () => {
+    expect(runSkillOverlayLabel(run())).toBeNull();
+    expect(
+      runSkillOverlayLabel(
+        run({
+          skillOverlay: {
+            overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+            label: null,
+            folders: ["review-security"],
+            manifestDigest: `sha256:${"d".repeat(64)}`,
+          },
+        }),
+      ),
+    ).toBe("prompts: review-security");
   });
 });

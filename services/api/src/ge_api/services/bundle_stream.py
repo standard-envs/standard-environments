@@ -284,10 +284,12 @@ def _bundle_prefix(entries: dict[str, LayerEntry], entry_file: str) -> str:
     raise UploadRefused(f"bundle has no {entry_file} at its root")
 
 
-def _rooted(entries: dict[str, LayerEntry], entry_file: str) -> tuple[LayerEntry, ...]:
+def _rooted(
+    entries: dict[str, LayerEntry], entry_file: str | None
+) -> tuple[LayerEntry, ...]:
     """Entries under the bundle root, re-rooted, with every parent directory
-    present, as the written tree would list them."""
-    prefix = _bundle_prefix(entries, entry_file)
+    present, as the written tree would list them; no entry file keeps the root."""
+    prefix = "" if entry_file is None else _bundle_prefix(entries, entry_file)
     rooted: dict[str, LayerEntry] = {}
     for path, entry in entries.items():
         if not path.startswith(prefix) or path == prefix.rstrip("/"):
@@ -300,8 +302,8 @@ def _rooted(entries: dict[str, LayerEntry], entry_file: str) -> tuple[LayerEntry
             rooted.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    top = rooted.get(entry_file)
-    if top is None or top.directory:
+    top = None if entry_file is None else rooted.get(entry_file)
+    if entry_file is not None and (top is None or top.directory):
         raise UploadRefused(f"bundle has no {entry_file} at its root")
     return tuple(sorted(rooted.values(), key=lambda entry: entry.path))
 
@@ -312,10 +314,10 @@ async def store_streamed_bundle(
     *,
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
-    entry_file: str = "task.toml",
+    entry_file: str | None = "task.toml",
 ) -> StreamedBundle:
-    """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits;
-    return its layer manifest."""
+    """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
+    (None keeps the archive's own root); return its layer manifest."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()

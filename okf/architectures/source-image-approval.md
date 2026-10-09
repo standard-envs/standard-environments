@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - supply-chain
-timestamp: "2026-10-05T12:41:25Z"
+timestamp: "2026-10-09T00:55:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -17,10 +17,10 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
 verified:
-  by: "claude/owner-trusted-private-tasks"
-  at: "2026-10-08T19:20:00Z"
-  method: "Owner trust (2026-10-08): read the opening paragraph against owner_trust.trust_task and owner_trusted_tasks and the sandbox union; test_owner_trust.py covers before/after trust, exact digest and each refusal. The rest of the note was not re-read. Earlier: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped private-source admission update: read the changed opening paragraph against sandbox._approved_sources and runtime_validated_tasks; direct/group receipt regressions failed before and pass after. Source pin and network approval remain required. No live GCP acceptance is claimed. Earlier evidence: Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
-  details: "Owner trust (2026-10-08): the opening paragraph gains the author's trust receipt for contributed private versions, and says its gate document is an unverified attestation. Earlier: Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
+  by: "claude/skill-overlays"
+  at: "2026-10-09T00:55:00Z"
+  method: "Skill overlays (2026-10-08): read that sentence against PhaseManifest in gcp_batch/manifest.py and the agent manifest gcp_batch_runner writes; the rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read the opening paragraph against owner_trust.trust_task and owner_trusted_tasks and the sandbox union; test_owner_trust.py covers before/after trust, exact digest and each refusal. The rest of the note was not re-read. Earlier: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped private-source admission update: read the changed opening paragraph against sandbox._approved_sources and runtime_validated_tasks; direct/group receipt regressions failed before and pass after. Source pin and network approval remain required. No live GCP acceptance is claimed. Earlier evidence: Latest #678 review: read this note against approved_source_images and its shared Dockerfile parsers; offline approval now reads the explicit build policy and refuses leading RUN network flags other than none before builder allocation. Shell arguments, heredoc bodies and allowlist controls remain supported. The prior manifest, runner and backfill evidence below was not rerun. Moved from docs/source-image-approval.md (2026-10-03). Read against source_approval.py in full (digest pattern, exact match of declared and required aliases, BUILDKIT_SYNTAX, ONBUILD and remote ADD refusals, mirror digest check, the DENY-all source policy with CONVERT rules), manifest.py (source_build_protocol default 3) and runner.py (protocol 3 required for source tasks, source-image-approvals.json written). The readiness-sweep and backfill paragraphs were carried over without a re-read of dataset_images.py."
+  details: "Skill overlays (2026-10-08): the phase manifest sentence now names skill_overlay_digests among what it freezes. Earlier: Owner trust (2026-10-08): the opening paragraph gains the author's trust receipt for contributed private versions, and says its gate document is an unverified attestation. Earlier: Review fix (2026-10-03): covers the path this note had under docs/, so ge-okf impact maps a file re-created there to this note. Docs folded into okf (2026-10-03): the legacy page becomes this note; text unchanged apart from the title."
   status: pass
 stale_after: "2027-03-30T00:00:00Z"
 related:
@@ -76,7 +76,8 @@ only when it preserves the approved digest; foreign targets or unavailable diges
 are refused before allocation. Placement and grader relocation preserve the
 frozen reference. There is no mutable-tag fallback or source catalog lookup.
 
-The phase manifest freezes task archive digests and selected image references.
+The phase manifest freezes task archive digests, the skill overlays its agent injects
+(`skill_overlay_digests`), and selected image references.
 The VM validates those mappings against each materialized task before staging
 images. Its output includes `source-image-approvals.json`; build JSONL receipts
 include approved dependency images and resulting local image identities.

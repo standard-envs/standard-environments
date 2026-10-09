@@ -240,6 +240,29 @@ describe("API-key bridge (TM-01)", () => {
     }
   });
 
+  it("holds every streamed-archive upload in the same slots as a bundle", async () => {
+    const holds: Array<() => void> = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await new Promise<void>((resolve) => holds.push(resolve));
+      return new Response("{}", { status: 201 });
+    });
+    const upload = (path: string[]) => forwardApiKeyRequest(
+      new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+        method: "POST", headers: { authorization: "Bearer ge-sk-0123456789ab.secret" }, body: "x",
+      }),
+      path, configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    const first = upload(["skill-overlays"]);
+    const second = upload(["rounds", "4f0c", "analyses"]);
+    await vi.waitFor(() => expect(holds).toHaveLength(2));
+
+    expect((await upload(["bundles"])).status).toBe(429);
+    expect((await upload(["skill-overlays"])).status).toBe(429);
+    holds.forEach((release) => release());
+    expect((await first).status).toBe(201);
+    expect((await second).status).toBe(201);
+  });
+
   it("caps one key's uploads in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
