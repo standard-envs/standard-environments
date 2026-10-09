@@ -69,7 +69,7 @@ async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown>
   return payload;
 }
 
-/** The caller's own keys, revoked and expired ones included. */
+/** The caller's live keys: the API leaves out revoked and expired ones. */
 export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
   return z.array(apiKeyWireSchema).parse(await apiKeysRequest("", { signal })).map(fromWire);
 }
