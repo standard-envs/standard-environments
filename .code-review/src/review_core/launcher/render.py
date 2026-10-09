@@ -38,11 +38,8 @@ def prompt_extras(
     method: str | None = None,
     prior_review: str | None = None,
 ) -> list[str]:
-    """The optional prompt lines, in the words the orchestrator skill passes on to reviewers.
-
-    `method` is the arm's own way of gathering context (the `method` of its provider row).
-    `prior_review` is a file listing this pull request's earlier findings and how each ended.
-    """
+    """The optional prompt lines the orchestrator passes on to reviewers; `method` is the arm's
+    way of gathering context, `prior_review` the file of this pull request's earlier findings."""
     lines = []
     if slice_paths is not None:
         paths = [safe_relpath(p) for p in slice_paths]

@@ -196,6 +196,8 @@ def render(threads: list[Thread]) -> str:
         "",
     ]
     text, shown = "\n".join(head), 0
+    # Open findings first, so a cut drops only settled ones; newest first within each.
+    threads = [t for t in threads if t.state == "open"] + [t for t in threads if t.state != "open"]
     for i, t in enumerate(threads, start=1):
         # The path is the pull request's to choose: one line, shown as code.
         place = f"`{t.file}`:{t.start}" if t.start == t.end else f"`{t.file}`:{t.start}-{t.end}"
