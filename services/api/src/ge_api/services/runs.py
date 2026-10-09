@@ -419,7 +419,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_load_settings=load_settings,
         model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
-        skill_overlay=skill_overlay_read(job.harbor_job_config),
+        # The overlay is owner-only, so its record is too.
+        skill_overlay=skill_overlay_read(job.harbor_job_config) if owns else None,
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
