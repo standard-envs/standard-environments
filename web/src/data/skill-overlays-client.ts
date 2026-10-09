@@ -58,9 +58,8 @@ export interface PickedFile {
   readonly file: Blob;
 }
 
-/** The files an overlay uploads, each under its skill folder: the picked folder's
- *  child folders, or the folder itself when it holds a SKILL.md. Hidden files and
- *  the compiled Python a local run leaves are skipped, as `ge skills push` does. */
+/** The picked folder's skill folders (or the folder itself when it holds a SKILL.md),
+ *  minus hidden files and compiled Python, as `ge skills push` packs them. */
 export function skillOverlayFiles(
   picked: readonly PickedFile[],
 ): readonly PickedFile[] {

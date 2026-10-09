@@ -602,7 +602,7 @@ def _safe_options(
     ):
         return None
     for name, default in _AGENT_CONTROL_DEFAULTS.items():
-        # Skills are identity, not a control: `_skill_overlay` reads them.
+        # `_skill_overlay` turns skills into identity, so they skip this check.
         if name in agent and name != "skills":
             value = agent[name]
             if type(value) is not type(default) or value != default:
