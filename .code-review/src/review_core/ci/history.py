@@ -15,11 +15,12 @@ from review_core.ci.github import _MARKER, API, BOT, _request
 
 MAX_REPLY = 600  # characters of one reply
 MAX_FILE = 40_000  # characters of the whole file
+MAX_PAGES = 20  # of 100 threads each; GitHub lists the oldest first
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 QUERY = """
-query($owner: String!, $name: String!, $pr: Int!) {
+query($owner: String!, $name: String!, $pr: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-    reviewThreads(first: 100) { nodes {
+    reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes {
       isResolved isOutdated path line startLine originalLine originalStartLine
       comments(first: 20) { nodes {
         author { login } authorAssociation body createdAt originalCommit { oid }
@@ -57,10 +58,25 @@ class Thread:
 
 
 def fetch(request: Callable, repo: str, pr: int, token: str, api: str = API) -> dict:
-    """The pull request's review threads as GitHub's GraphQL API answers."""
+    """Every page of the pull request's review threads, as one GraphQL-shaped answer; a page
+    GitHub refuses is returned as is, so its errors are seen."""
     owner, name = repo.split("/", 1)
-    body = {"query": QUERY, "variables": {"owner": owner, "name": name, "pr": pr}}
-    return request("POST", f"{api}/graphql", token, body)
+    nodes: list[dict] = []
+    after = None
+    for _ in range(MAX_PAGES):
+        variables = {"owner": owner, "name": name, "pr": pr, "after": after}
+        response = request(
+            "POST", f"{api}/graphql", token, {"query": QUERY, "variables": variables}
+        )
+        if response.get("errors"):
+            return response
+        nodes += thread_nodes(response)
+        pr_node = ((response.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
+        info = (pr_node.get("reviewThreads") or {}).get("pageInfo") or {}
+        if not info.get("hasNextPage") or not info.get("endCursor"):
+            break
+        after = info["endCursor"]
+    return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": nodes}}}}}
 
 
 def open_count(request: Callable, repo: str, pr: int, token: str, bot: str = BOT,
