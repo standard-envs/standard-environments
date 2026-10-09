@@ -412,7 +412,7 @@ class _CappedSink(io.BytesIO):
 def pack(task_dir: Path) -> bytes:
     """Harbor's publishable files as a deterministic .tar.gz, owner and times zeroed."""
     # harbor is a pinned dependency of ge-core, which the CLI depends on, so it is
-    # always importable here (review note, PR 785).
+    # always importable here (review note).
     from harbor.publisher.packager import Packager
 
     root = task_dir.resolve()

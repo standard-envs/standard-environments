@@ -320,7 +320,7 @@ the shared initiate-login URL with one developer's localhost address.
    prefix is refused with 403, so a leaked key cannot make or revoke keys. A user
    holds at most 10 live keys (409 past that) and makes at most 5 an hour (429).
    Every Settings key expires: 90 days unless the user picks 1 to 365 (422
-   outside that), never "never" (owner, 2026-10-09). The operator CLI keeps its
+   outside that), never "never". The operator CLI keeps its
    own optional expiry above. Like that CLI, the create route refuses with 409
    on a `dev_header` deployment, whose backend never reads stored keys. Only an
    account that can push (contributor, or an admin) may create one (403 for a lab

@@ -1,0 +1,106 @@
+---
+type: adr
+title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, ten live keys per user, every key expiring within a year (90 days unless chosen); the API also caps each user at two uploads at once, per process, which is the whole service while it runs as one process."
+resource: "services/api/src/ge_api/services/api_keys.py"
+tags:
+  - adr
+  - identity
+  - security
+  - api-keys
+timestamp: "2026-10-09T21:30:00Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/api_keys.py"
+  - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/schemas.py"
+  - "web/src/app/(app)/settings/api-keys.tsx"
+  - "web/src/lib/api-transport.ts"
+  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - "packages/ge-core/src/ge_core/adapters/factory.py"
+  - "infra/main-vm/compose.yaml"
+verified:
+  by: "claude/self-service-api-keys"
+  at: "2026-10-09T21:30:00Z"
+  method: "Written with PR 791: each decision read against the code that enforces it (ApiKeyCreate, create_api_key with durable_keys_accepted and Contributor, issue_own_key's advisory lock and caps, list_own_keys, deps.upload_slot, the bridge's isUpload and body cap) and the tests that pin it in test_api_keys_self_service.py, test_api_keys.py, test_upload_slots.py, api-keys.test.tsx and api-transport.test.ts."
+  details: "New ADR recording the self-service key decisions previously carried in code comments."
+  status: pass
+related:
+  - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/runbooks/workos-identity-lifecycle.md"
+  - "okf/architectures/security-threat-model.md"
+  - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  - "okf/adrs/adr-0011-main-vm-hosting.md"
+depends_on:
+  - "okf/runbooks/workos-auth-foundation.md"
+---
+
+# ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role
+
+## Status
+
+Accepted.
+
+## Date
+
+2026-10-09
+
+## Context
+
+The `ge` CLI (`ge auth`, `ge push`) authenticates with an API key. Until PR 791 only an
+operator could issue one, with `ge-ingest users api-key issue` on the host. Users need to
+make, see and revoke their own keys, and a key can do much of what its owner can, so a key
+made too freely is the easiest way into an account. Three facts bound the design:
+
+- WorkOS access tokens carry `sub`, `sid`, `iat` and `exp` only (`oidc_identity.py` requires
+  exactly those). `iat` is when the token was last refreshed, not when the user signed in, so
+  the API cannot tell a fresh sign-in from a long-lived or replayed session.
+- The `dev_header` identity backend (local development) keeps its own guessable
+  `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).
+- Uploads stream into one of eight bundle readers per API process (`bundle_stream._READERS`),
+  and production runs one uvicorn process (`infra/main-vm/compose.yaml`).
+
+## Decision
+
+1. **Browser session only.** The Settings key routes refuse any request whose bearer carries
+   the key prefix (403, `deps.require_session`), so a leaked key cannot make or revoke keys.
+2. **Every key expires.** A Settings key lasts 90 days unless the user picks 1 to 365;
+   "never", 0 and anything past a year are refused (422). The operator CLI keeps its own
+   optional expiry, and keys already issued keep theirs.
+3. **OIDC deployments only.** On a `dev_header` deployment the create route refuses with 409,
+   because that backend would never accept the key. The operator CLI already refused there.
+4. **Push-capable roles only.** Creating a key needs the role `ge push` needs (contributor, or an
+   admin); a lab account gets 403 and the page hides the create form. Listing and revoking
+   stay open to every role, so anyone can revoke a key an operator issued them.
+5. **Ten live keys, five an hour.** Counted under a per-user advisory lock, so concurrent
+   creates cannot pass either limit (409 for the live cap, 429 for the rate). The list shows
+   live keys only, so the cap bounds it; every create and revoke stays in `api_key_events`.
+6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
+   every streaming upload route (bundles, skill overlays, round analyses, Skill2Env sources),
+   whatever key or session the user presents. The web bridge keeps its own per-bearer and
+   total counts in front of it. The count lives in the API process, as the readers it protects
+   do; that is service-wide only while the API runs as one process.
+
+## Alternatives considered
+
+- **Fresh sign-in before issuance** (step-up: send the user back through WorkOS and accept the
+  create only within minutes of it). This is the real answer to a replayed session minting a
+  key. Deferred: the token has no `auth_time`, so the bridge would first have to record when
+  each user last signed in. Decision 2 bounds the damage meanwhile: a replayed session can
+  mint at most a key that dies within a year.
+- **Accept stored keys on `dev_header`** by wrapping that backend in `ApiKeyIdentity`. Refused:
+  its guessable `<prefix><user>` keys share the prefix and would be routed to the stored-key
+  table, where they fail.
+- **Shared upload-slot state** (a database or Redis lease per upload). Not needed while the API
+  is one process; adding a second process means moving both the slots and the readers to
+  shared state.
+
+## Consequences
+
+- A key on a laptop stops working within a year at most, and users make a new one in Settings.
+- Local `dev_header` stacks cannot make Settings keys; the dev backend's own keys serve there.
+- A second API process or replica, by workers or by scaling, must first move upload slots and
+  bundle readers to shared state, or each process grants its own two slots per user.
+- Step-up sign-in stays open; when WorkOS exposes `auth_time`, or the bridge records sign-in
+  time, it can replace decision 2's bound.

@@ -140,7 +140,7 @@ async def test_a_dev_header_deployment_refuses_to_issue_keys(client, users):
 async def test_a_key_expires_after_90_days_unless_told_otherwise(
     client, session, users
 ):
-    """No expiry given means 90 days; the owner chose expiry over never."""
+    """No expiry given means 90 days, never no expiry."""
     response = await create(client)
     assert response.status_code == 201
     prefix = response.json()["api_key"]["prefix"]

@@ -15,7 +15,7 @@ export function ApiKeys() {
   const create = useCreateApiKey(identity.userId);
   const revoke = useRevokeApiKey(identity.userId);
   const [label, setLabel] = useState("");
-  // Every key expires: 90 days unless chosen, a year at most.
+  // Every key expires: 90 days unless chosen, a year at most (ADR-0013).
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
   const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
