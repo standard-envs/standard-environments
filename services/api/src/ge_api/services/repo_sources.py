@@ -1,0 +1,190 @@
+"""Repositories users connect through the platform's GitHub App, and their manifests."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import GithubInstallationGrant, RepoSource
+from ge_core.github_app import (
+    GithubApp,
+    GithubFileMissing,
+    GithubInstallationGone,
+    Installation,
+    Repository,
+)
+from ge_core.ports.identity import Principal
+from ge_core.repo_manifest import (
+    MAX_MANIFEST_BYTES,
+    ManifestInvalid,
+    RepoManifest,
+    parse_manifest,
+)
+
+__all__ = [
+    "ManifestReport",
+    "RepoSourceNotFound",
+    "RepoSourceRefused",
+    "add_repo_source",
+    "connect_installation",
+    "delete_repo_source",
+    "list_repo_sources",
+    "load_repo_source",
+    "read_manifest",
+]
+
+
+class RepoSourceNotFound(LookupError):
+    """No source by that id that the caller may read."""
+
+
+class RepoSourceRefused(ValueError):
+    """The caller has not proven access to that installation or repository."""
+
+
+async def connect_installation(
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp,
+    *,
+    code: str,
+    installation_id: int,
+) -> tuple[Installation, list[Repository]]:
+    """Prove through GitHub that the caller may use *installation_id* and record which
+    repositories they reach there; a reconnect replaces the earlier grant."""
+    installation, repositories = await github.user_installation(code, installation_id)
+    values = {
+        "user_id": principal.user_id,
+        "installation_id": installation_id,
+        "account_login": installation.account_login,
+        "account_type": installation.account_type,
+        "repository_ids": [repo.github_repo_id for repo in repositories],
+        "verified_at": sa.func.now(),
+    }
+    statement = insert(GithubInstallationGrant).values(values)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["user_id", "installation_id"],
+            set_={key: statement.excluded[key] for key in values if key != "user_id"},
+        )
+    )
+    return installation, repositories
+
+
+async def add_repo_source(
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp,
+    *,
+    installation_id: int,
+    github_repo_id: int,
+    full_name: str,
+    manifest_path: str,
+) -> RepoSource:
+    """Record a repository the caller's grant reaches, checked against GitHub by id."""
+    grant = await session.get(
+        GithubInstallationGrant, (principal.user_id, installation_id)
+    )
+    if grant is None or github_repo_id not in grant.repository_ids:
+        raise RepoSourceRefused(
+            "connect GitHub again: that repository is not one you reach there"
+        )
+    token = await github.installation_token(installation_id, github_repo_id)
+    repository = await github.repository(token, full_name)
+    if repository.github_repo_id != github_repo_id:
+        raise RepoSourceRefused(f"{full_name} is not repository {github_repo_id}")
+    existing = await session.scalar(
+        sa.select(RepoSource).where(
+            RepoSource.owner_id == principal.user_id,
+            RepoSource.github_repo_id == github_repo_id,
+        )
+    )
+    if existing is not None:
+        return existing
+    row = RepoSource(
+        owner_id=principal.user_id,
+        installation_id=installation_id,
+        github_repo_id=github_repo_id,
+        full_name=repository.full_name,
+        default_branch=repository.default_branch,
+        manifest_path=manifest_path,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def load_repo_source(
+    session: AsyncSession, principal: Principal, source_id: UUID
+) -> RepoSource:
+    """The source if the caller owns it or is an admin; anyone else gets not found."""
+    query = sa.select(RepoSource).where(RepoSource.source_id == source_id)
+    if not principal.is_admin:
+        query = query.where(RepoSource.owner_id == principal.user_id)
+    row = await session.scalar(query)
+    if row is None:
+        raise RepoSourceNotFound(f"no repository source {source_id}")
+    return row
+
+
+async def list_repo_sources(
+    session: AsyncSession, principal: Principal
+) -> list[RepoSource]:
+    """The caller's own sources, newest first."""
+    return list(
+        await session.scalars(
+            sa.select(RepoSource)
+            .where(RepoSource.owner_id == principal.user_id)
+            .order_by(RepoSource.created_at.desc())
+        )
+    )
+
+
+async def delete_repo_source(
+    session: AsyncSession, principal: Principal, source_id: UUID
+) -> None:
+    """Forget a source; the App installation on GitHub is the user's to remove."""
+    await session.delete(await load_repo_source(session, principal, source_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestReport:
+    """What the manifest at a commit says, or why it cannot be read."""
+
+    status: Literal["found", "missing", "invalid", "disconnected"]
+    commit: str | None = None
+    reason: str | None = None
+    manifest: RepoManifest | None = None
+
+
+async def read_manifest(
+    source: RepoSource, github: GithubApp, *, ref: str | None = None
+) -> ManifestReport:
+    """The source's manifest at *ref* (its default branch when None)."""
+    try:
+        token = await github.installation_token(
+            source.installation_id, source.github_repo_id
+        )
+    except GithubInstallationGone as exc:
+        return ManifestReport(status="disconnected", reason=str(exc))
+    commit = await github.head_commit(
+        token, source.full_name, ref or source.default_branch
+    )
+    try:
+        raw = await github.read_file(
+            token, source.full_name, source.manifest_path, commit, MAX_MANIFEST_BYTES
+        )
+    except GithubFileMissing as exc:
+        return ManifestReport(status="missing", commit=commit, reason=str(exc))
+    except ValueError as exc:
+        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
+    try:
+        manifest = parse_manifest(raw)
+    except ManifestInvalid as exc:
+        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
+    return ManifestReport(status="found", commit=commit, manifest=manifest)

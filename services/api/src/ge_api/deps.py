@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Final, cast
 
+import httpx
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +55,7 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.config import Settings, get_settings
+from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
     build_harness_registry,
@@ -447,6 +449,40 @@ def get_workos_invitations(request: Request) -> WorkOSInvitations:
 
 
 Invitations = Annotated[WorkOSInvitations, Depends(get_workos_invitations)]
+
+
+def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:
+    """The GitHub App from `GE_API_GITHUB_APP_*`, or None when any part is unset."""
+    key, secret = settings.github_app_private_key, settings.github_app_client_secret
+    if not (
+        settings.github_app_id and settings.github_app_client_id and key and secret
+    ):
+        return None
+    return GithubAppConfig(
+        app_id=settings.github_app_id,
+        private_key=key.get_secret_value(),
+        client_id=settings.github_app_client_id,
+        client_secret=secret.get_secret_value(),
+    )
+
+
+async def get_github_app(request: Request) -> AsyncIterator[GithubApp]:
+    """A GitHub App client for this request; 503 when the deployment has no App."""
+    injected = getattr(request.app.state, "github_app", None)
+    if injected is not None:
+        yield cast(GithubApp, injected)
+        return
+    config = github_app_config(get_api_config(request))
+    if config is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub repositories are not configured on this deployment",
+        )
+    async with httpx.AsyncClient(timeout=30) as client:
+        yield GithubApp(config, client)
+
+
+Github = Annotated[GithubApp, Depends(get_github_app)]
 
 
 Reviewer = Annotated[Principal, Depends(require_capability(Capability.CAN_REVIEW))]

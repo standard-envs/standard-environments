@@ -1,0 +1,223 @@
+"""The platform's GitHub App: proving a user may use an installation, and reading a
+repository with a token minted per use. Shapes match the probe of 2026-10-09."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import httpx
+import jwt
+
+API = "https://api.github.com"
+OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
+HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+}
+#: GitHub's largest page; a user's installation listed 85 repositories at 30 a page.
+PAGE_SIZE = 100
+
+
+class GithubAuthorizationFailed(ValueError):
+    """The install code was bad or expired, or the user cannot use that installation."""
+
+
+class GithubInstallationGone(LookupError):
+    """The App is no longer installed where the source was connected."""
+
+
+class GithubFileMissing(LookupError):
+    """The file is not in the repository at that ref."""
+
+
+@dataclass(frozen=True, slots=True)
+class GithubAppConfig:
+    """The App's identity, from `GE_API_GITHUB_APP_*`."""
+
+    app_id: int
+    private_key: str
+    client_id: str
+    client_secret: str
+
+
+@dataclass(frozen=True, slots=True)
+class Installation:
+    """Where the App is installed: a user or an organization account."""
+
+    installation_id: int
+    account_login: str
+    account_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class Repository:
+    """One repository an installation reaches."""
+
+    github_repo_id: int
+    full_name: str
+    default_branch: str
+    private: bool
+
+
+def app_jwt(config: GithubAppConfig, now: float | None = None) -> str:
+    """The App's own RS256 token: issued a minute back for clock skew, valid nine."""
+    issued = int(time.time() if now is None else now) - 60
+    claims = {"iat": issued, "exp": issued + 600, "iss": str(config.app_id)}
+    return jwt.encode(claims, config.private_key, algorithm="RS256")
+
+
+def _repository(entry: dict) -> Repository:
+    """A repository from GitHub's JSON."""
+    return Repository(
+        github_repo_id=int(entry["id"]),
+        full_name=str(entry["full_name"]),
+        default_branch=str(entry["default_branch"]),
+        private=bool(entry["private"]),
+    )
+
+
+class GithubApp:
+    """Calls GitHub as the App; holds no token between calls."""
+
+    def __init__(self, config: GithubAppConfig, client: httpx.AsyncClient) -> None:
+        """Use *client* for every request, so tests and lanes choose the transport."""
+        self._config = config
+        self._client = client
+
+    async def _paged(self, url: str, key: str, headers: dict[str, str]) -> list[dict]:
+        """Every item of a paged GitHub list under *key*."""
+        items: list[dict] = []
+        page = 1
+        while True:
+            response = await self._client.get(
+                url, headers=headers, params={"per_page": PAGE_SIZE, "page": page}
+            )
+            response.raise_for_status()
+            body = response.json()
+            items.extend(body[key])
+            if not body[key] or len(items) >= int(body["total_count"]):
+                return items
+            page += 1
+
+    async def user_installation(
+        self, code: str, installation_id: int
+    ) -> tuple[Installation, list[Repository]]:
+        """The installation and its repositories when the user behind *code* may use
+        it, else `GithubAuthorizationFailed`; the user's token is revoked either way."""
+        exchanged = await self._client.post(
+            OAUTH_TOKEN_URL,
+            headers={"Accept": "application/json"},
+            data={
+                "client_id": self._config.client_id,
+                "client_secret": self._config.client_secret,
+                "code": code,
+            },
+        )
+        exchanged.raise_for_status()
+        body = exchanged.json()
+        # GitHub answers a bad or expired code with 200 and an `error` field.
+        if "access_token" not in body:
+            raise GithubAuthorizationFailed(
+                body.get("error_description") or "GitHub refused the sign-in code"
+            )
+        user = {**HEADERS, "Authorization": f"Bearer {body['access_token']}"}
+        try:
+            installations = await self._paged(
+                f"{API}/user/installations", "installations", user
+            )
+            found = next(
+                (row for row in installations if int(row["id"]) == installation_id),
+                None,
+            )
+            if found is None:
+                raise GithubAuthorizationFailed(
+                    "this GitHub account cannot use that installation"
+                )
+            repositories = await self._paged(
+                f"{API}/user/installations/{installation_id}/repositories",
+                "repositories",
+                user,
+            )
+        finally:
+            await self._revoke(body["access_token"])
+        installation = Installation(
+            installation_id=installation_id,
+            account_login=str(found["account"]["login"]),
+            account_type=str(found["account"]["type"]),
+        )
+        return installation, [_repository(entry) for entry in repositories]
+
+    async def _revoke(self, user_token: str) -> None:
+        """Revoke the user's token; nothing keeps it past the installation check."""
+        await self._client.request(
+            "DELETE",
+            f"{API}/applications/{self._config.client_id}/token",
+            auth=(self._config.client_id, self._config.client_secret),
+            headers=HEADERS,
+            json={"access_token": user_token},
+        )
+
+    async def installation_token(
+        self, installation_id: int, github_repo_id: int
+    ) -> str:
+        """A token for one repository with `contents: read`, minted for this use."""
+        response = await self._client.post(
+            f"{API}/app/installations/{installation_id}/access_tokens",
+            headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
+            json={
+                "repository_ids": [github_repo_id],
+                "permissions": {"contents": "read"},
+            },
+        )
+        if response.status_code == 404:
+            raise GithubInstallationGone(
+                f"the GitHub App is no longer installed ({installation_id})"
+            )
+        response.raise_for_status()
+        return str(response.json()["token"])
+
+    async def repository(self, token: str, full_name: str) -> Repository:
+        """*full_name* as the token sees it, so its id can be checked."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        return _repository(response.json())
+
+    async def head_commit(self, token: str, full_name: str, ref: str) -> str:
+        """The commit sha *ref* names in *full_name*."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/commits/{ref}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        return str(response.json()["sha"])
+
+    async def read_file(
+        self, token: str, full_name: str, path: str, ref: str, max_bytes: int
+    ) -> bytes:
+        """*path*'s bytes at *ref*, `GithubFileMissing` when absent; a file over
+        *max_bytes* raises ValueError rather than being read whole."""
+        async with self._client.stream(
+            "GET",
+            f"{API}/repos/{full_name}/contents/{path}",
+            headers={
+                **HEADERS,
+                "Accept": "application/vnd.github.raw+json",
+                "Authorization": f"Bearer {token}",
+            },
+            params={"ref": ref},
+        ) as response:
+            if response.status_code == 404:
+                raise GithubFileMissing(f"{path} is not in {full_name} at {ref}")
+            response.raise_for_status()
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ValueError(f"{path} is over {max_bytes} bytes")
+                chunks.append(chunk)
+        return b"".join(chunks)

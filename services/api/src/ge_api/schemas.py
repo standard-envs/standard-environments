@@ -111,6 +111,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
+from ge_core.repo_manifest import relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -804,6 +805,73 @@ class SkillOverlayRead(BaseModel):
     unpacked_bytes: int = Field(ge=0)
     manifest_digest: str
     created_at: datetime
+
+
+class GithubInstallRead(BaseModel):
+    """Where to send a user to install the platform's GitHub App."""
+
+    install_url: str
+
+
+class GithubConnectRequest(BaseModel):
+    """What GitHub's post-install redirect carried back."""
+
+    installation_id: int = Field(gt=0)
+    code: str = Field(min_length=1, max_length=200)
+
+
+class GithubRepositoryRead(BaseModel):
+    """A repository the caller reaches through an installation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    github_repo_id: int
+    full_name: str
+    default_branch: str
+    private: bool
+
+
+class GithubConnectRead(BaseModel):
+    """The installation the caller proved access to, and what they reach in it."""
+
+    installation_id: int
+    account_login: str
+    account_type: str
+    repositories: list[GithubRepositoryRead]
+
+
+class RepoSourceCreate(BaseModel):
+    """Connect one repository the caller's grant reaches."""
+
+    installation_id: int = Field(gt=0)
+    github_repo_id: int = Field(gt=0)
+    full_name: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    manifest_path: str = Field(default="ge.toml", min_length=1, max_length=255)
+
+    _manifest_path = field_validator("manifest_path")(relative_repo_path)
+
+
+class RepoSourceRead(BaseModel):
+    """A connected repository."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source_id: UUID
+    installation_id: int
+    github_repo_id: int
+    full_name: str
+    default_branch: str
+    manifest_path: str
+    created_at: datetime
+
+
+class RepoManifestRead(BaseModel):
+    """A source's `ge.toml` at a commit, or why it could not be read."""
+
+    status: Literal["found", "missing", "invalid", "disconnected"]
+    commit: str | None = None
+    reason: str | None = None
+    manifest: dict[str, Any] | None = None
 
 
 class RunSkillOverlayRead(BaseModel):

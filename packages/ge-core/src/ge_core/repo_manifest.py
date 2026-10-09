@@ -1,0 +1,88 @@
+"""`ge.toml`: what a connected repository declares so the platform can build its evals,
+read the same way by the API and by a lane's regeneration job."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import PurePosixPath
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+#: Where a repository keeps its manifest unless its source names another path.
+DEFAULT_MANIFEST_PATH = "ge.toml"
+#: A manifest larger than this is refused unread.
+MAX_MANIFEST_BYTES = 64 * 1024
+
+
+class ManifestInvalid(ValueError):
+    """The manifest is not TOML, or does not describe a v1 repository."""
+
+
+def relative_repo_path(value: str) -> str:
+    """*value* as a relative path inside the repository, or ValueError."""
+    path = PurePosixPath(value)
+    if not value or path.is_absolute() or ".." in path.parts:
+        raise ValueError("must be a relative path inside the repository")
+    return value
+
+
+class Generate(BaseModel):
+    """The command that writes the task tree, and the folder it writes it to."""
+
+    command: list[str] = Field(min_length=1)
+    output: str
+
+    _output = field_validator("output")(relative_repo_path)
+
+
+class Image(BaseModel):
+    """One image the tasks run in, built from the repository."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    dockerfile: str
+    context: str = "."
+
+    _paths = field_validator("dockerfile", "context")(relative_repo_path)
+
+
+class Arm(BaseModel):
+    """One arm of the evals; a heavy arm needs more than a lane VM holds by default."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    weight: Literal["light", "heavy"] = "light"
+
+
+class Pipeline(BaseModel):
+    """The command that prints the pipeline digest; regeneration runs when it moves."""
+
+    digest_command: list[str] = Field(min_length=1)
+
+
+class RepoManifest(BaseModel):
+    """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest
+    still reads on an older platform."""
+
+    schema_version: Literal[1] = Field(alias="schema")
+    generate: Generate
+    pipeline: Pipeline
+    images: list[Image] = Field(default_factory=list)
+    arms: list[Arm] = Field(default_factory=list)
+
+
+def parse_manifest(raw: bytes) -> RepoManifest:
+    """The manifest in *raw*, or `ManifestInvalid` naming what is wrong."""
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ManifestInvalid(f"the manifest is over {MAX_MANIFEST_BYTES} bytes")
+    try:
+        document = tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ManifestInvalid(f"not TOML: {exc}") from None
+    try:
+        return RepoManifest.model_validate(document)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            for error in exc.errors()
+        )
+        raise ManifestInvalid(problems) from None

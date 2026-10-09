@@ -1,0 +1,165 @@
+"""The GitHub App client against bodies recorded from GitHub on 2026-10-09."""
+
+import json
+from pathlib import Path
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from ge_core.github_app import (
+    GithubApp,
+    GithubAppConfig,
+    GithubAuthorizationFailed,
+    GithubFileMissing,
+    GithubInstallationGone,
+    app_jwt,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "github-app-2026-10-09"
+INSTALLATION = 169715718
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+CONFIG = GithubAppConfig(
+    app_id=5254801,
+    private_key=KEY.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode(),
+    client_id="Iv23liTEST",
+    client_secret="secret",
+)
+
+
+def recorded(name: str) -> dict:
+    """One recorded GitHub body."""
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def github(routes: dict, seen: list[httpx.Request]) -> GithubApp:
+    """A client whose transport answers each `METHOD path[?page=N]` from *routes*."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """The recorded response for this request, 500 for anything unplanned."""
+        seen.append(request)
+        page = request.url.params.get("page")
+        key = f"{request.method} {request.url.path}" + (f"?page={page}" if page else "")
+        status, body = routes.get(key, routes.get(key.split("?")[0], (500, {})))
+        if isinstance(body, bytes):
+            return httpx.Response(status, content=body)
+        return httpx.Response(status, json=body)
+
+    return GithubApp(CONFIG, httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+
+
+def test_the_app_jwt_is_rs256_issued_by_the_app_and_short_lived() -> None:
+    """GitHub accepts an App JWT for at most ten minutes."""
+    token = app_jwt(CONFIG, now=1_000_000)
+
+    claims = jwt.decode(
+        token, KEY.public_key(), algorithms=["RS256"], options={"verify_exp": False}
+    )
+    assert claims == {"iat": 999_940, "exp": 1_000_540, "iss": "5254801"}
+
+
+USER_FLOW = {
+    "POST /login/oauth/access_token": (200, recorded("oauth_access_token")),
+    "GET /user/installations": (200, recorded("user_installations")),
+    f"GET /user/installations/{INSTALLATION}/repositories?page=1": (
+        200,
+        recorded("user_installation_repositories_page1"),
+    ),
+    f"GET /user/installations/{INSTALLATION}/repositories?page=2": (
+        200,
+        recorded("user_installation_repositories_page2"),
+    ),
+    "DELETE /applications/Iv23liTEST/token": (204, {}),
+}
+
+
+async def test_a_user_installation_lists_every_page_and_revokes_the_user_token() -> (
+    None
+):
+    """GitHub returned 85 repositories 30 at a time; every page is read."""
+    seen: list[httpx.Request] = []
+
+    installation, repositories = await github(USER_FLOW, seen).user_installation(
+        "code", INSTALLATION
+    )
+
+    assert (installation.account_login, installation.account_type) == (
+        "davidbzyk",
+        "User",
+    )
+    assert [repo.full_name for repo in repositories] == [
+        "davidbzyk/Ollama",
+        "davidbzyk/py-trading-bot",
+        "davidbzyk/evaluation-guidebook",
+    ]
+    assert seen[-1].method == "DELETE"
+
+
+async def test_a_bad_code_is_refused_though_github_answers_200() -> None:
+    """GitHub answers a bad or expired code with 200 and an `error` field."""
+    routes = {"POST /login/oauth/access_token": (200, recorded("oauth_bad_code"))}
+
+    with pytest.raises(GithubAuthorizationFailed, match="incorrect or expired"):
+        await github(routes, []).user_installation("bad", INSTALLATION)
+
+
+async def test_an_installation_the_user_cannot_use_is_refused_and_revoked() -> None:
+    """The installation id comes from a redirect anyone can forge."""
+    seen: list[httpx.Request] = []
+
+    with pytest.raises(GithubAuthorizationFailed, match="cannot use that installation"):
+        await github(USER_FLOW, seen).user_installation("code", 1)
+    assert seen[-1].method == "DELETE"
+
+
+async def test_a_token_is_scoped_to_one_repository_and_read_only() -> None:
+    """Each use mints its own token for one repository's contents."""
+    seen: list[httpx.Request] = []
+    routes = {
+        f"POST /app/installations/{INSTALLATION}/access_tokens": (
+            201,
+            recorded("installation_access_token"),
+        )
+    }
+
+    await github(routes, seen).installation_token(INSTALLATION, 747019986)
+
+    assert json.loads(seen[0].content) == {
+        "repository_ids": [747019986],
+        "permissions": {"contents": "read"},
+    }
+    assert seen[0].headers["Authorization"].startswith("Bearer ey")
+
+
+async def test_a_removed_installation_reads_as_gone() -> None:
+    """GitHub answers 404 when the App was uninstalled."""
+    routes = {
+        "POST /app/installations/1/access_tokens": (
+            404,
+            recorded("installation_not_found"),
+        )
+    }
+
+    with pytest.raises(GithubInstallationGone):
+        await github(routes, []).installation_token(1, 747019986)
+
+
+async def test_a_file_reads_whole_and_a_missing_or_oversized_one_is_refused() -> None:
+    """The manifest read: present, absent (404) or past its cap."""
+    path = "GET /repos/davidbzyk/Ollama/contents/ge.toml"
+    present = github({path: (200, b"schema = 1\n")}, [])
+    absent = github({path: (404, recorded("contents_not_found"))}, [])
+
+    assert await present.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 100) == (
+        b"schema = 1\n"
+    )
+    with pytest.raises(ValueError, match="over 4 bytes"):
+        await present.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 4)
+    with pytest.raises(GithubFileMissing):
+        await absent.read_file("t", "davidbzyk/Ollama", "ge.toml", "main", 100)
