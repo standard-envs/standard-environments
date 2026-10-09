@@ -199,7 +199,7 @@ def _outcome(run, head: str, still_open: int | None = 0) -> list[str]:
         lines += ["", "Earlier findings could not be read, so some may still be open."]
     elif still_open:
         noun = "finding is" if still_open == 1 else "findings are"
-        lines += ["", f"{still_open} earlier {noun} still open; see their threads above."]
+        lines += ["", f"{still_open} earlier {noun} still open; see the earlier reviews above."]
     unfinished = [r.reviewer for r in run.envelope.reviewers if r.outcome not in SUCCESS_OUTCOMES]
     if unfinished:
         lines += ["", f"Not every reviewer finished: {', '.join(unfinished)}."]
@@ -425,13 +425,17 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
         url = f"{api}/repos/{repo}/pulls/{pr}/comments"
         # Inline comments and review bodies (off-diff findings) both carry markers; only the
         # bot's own count, so a marker pasted by anyone else suppresses nothing.
-        found = [*_pages(request, url, token),
-                 *_pages(request, f"{api}/repos/{repo}/pulls/{pr}/reviews", token)]  # fmt: skip
+        comments = _pages(request, url, token)
+        reviews = _pages(request, f"{api}/repos/{repo}/pulls/{pr}/reviews", token)
+        found = [*comments, *reviews]
         ours = [c for c in found if (c.get("user") or {}).get("login") == bot]
         posted = posted_fingerprints([c.get("body", "") for c in ours])
-        from review_core.ci.history import open_count  # history imports this module
+        from review_core.ci.history import body_threads, open_count  # history imports this module
 
+        # Findings left in a review body have no thread to resolve; they count as open too.
         still_open = open_count(request, repo, pr, token, bot, api)
+        if still_open is not None:
+            still_open += len(body_threads(reviews, bot))
     payload = review_payload(doc, diff, head=head, repo=repo, title=title, posted=posted,
                              base=base)  # fmt: skip
     summary = render_summary(doc, head=head, repo=repo, change_summary=change_summary,
