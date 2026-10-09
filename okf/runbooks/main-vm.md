@@ -408,7 +408,7 @@ it until the pre-U9 tree copy in the two-vm-gcp-batch note has run, when it beco
 not enable conversion. Conversion reuses the ordinary Batch runner image and account;
 a Codex image, phase images and phase accounts are optional overrides. Live GCP
 isolation acceptance remains required and pending.
-See [Skill2Env](../architectures/skill2env.md) and
+See [Skill2Env](../architectures/skill2env-authoring.md) and
 [its runtime setup](../../infra/gcpbatch/skill2env-runtime.md).
 
 ## Beast's dataset worker

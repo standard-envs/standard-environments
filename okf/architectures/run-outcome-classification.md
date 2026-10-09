@@ -452,7 +452,7 @@ and audit tombstones. Active regrades, retained replacement trials, pending
 analyses, recoverable group results and public canonical scores prevent deletion.
 Admission and confirmed deletion hold the same retained source job; waiting
 admissions recheck purged state before accepting dependent work. See
-[Skill2Env portfolio API](skill2env.md#portfolio-api).
+[Skill2Env portfolio API](skill2env-authoring.md#portfolio-api).
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the

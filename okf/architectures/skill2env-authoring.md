@@ -29,8 +29,8 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   by: codex/skill2env-docs-consolidation
-  at: '2026-10-09T19:25:47.726206+00:00'
-  method: 'Scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
+  at: '2026-10-09T20:44:11.278535+00:00'
+  method: 'Canonical filename and project artifact contract: checked incoming links and metadata, and read task_config.py plus the project authoring prompt. Supplied projects retain post-solver project.tar through verifier.collect; extraction is required inside the separate grader. Original impact behavior is unchanged. This scope does not re-verify other retained passages. Earlier scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
   status: pass
 stale_after: '2027-01-01'
 related:
@@ -406,7 +406,12 @@ task/
 The creator places the project in the environment build context and writes the
 Dockerfile to copy it into the solver's workspace and install its dependencies.
 The grader gets the retained solver outputs through Harbor's artifact contract;
-private answers stay in the grader. Conversion creates these files once. Later
+private answers stay in the grader. For a supplied project, GE injects
+`verifier.collect` after the solver to write `/workspace/output/project.tar` with a
+top-level `project/` directory. The task declares `/workspace/output` as an artifact
+instead of the live checkout. The grader must extract the archive inside its own container
+with Python `tarfile` and `filter="data"`, never on the execution host.
+Conversion creates these files once. Later
 trials execute the retained task version rather than regenerate it. Private saving
 permits shared starting files in the agent and grader contexts. The grading-copy
 check remains part of requested validation; saving grants no grading approval.

@@ -725,7 +725,7 @@ spend and the purge audit remain. Ordinary readers cannot open purged trials; ad
 operation never deletes shared CAS objects or task bundles directly. A purged
 CLI import cannot resolve its public snapshot or retained private original; the
 projected-transcript reads reject its tombstone before reading cached text. The content sweep reclaims only unreferenced CAS content. See
-[Skill2Env portfolio API](skill2env.md#portfolio-api).
+[Skill2Env portfolio API](skill2env-authoring.md#portfolio-api).
 
 ## Admission reads the small files, never the bundle (2026-09-29)
 

@@ -4,7 +4,7 @@ Skill2Env converts an external agent skill into a Harbor task: an instruction,
 project or other working environment, verifier, rubric, and reference solution.
 Harbor then runs an agent against that task and grades its output.
 
-The [OKF walkthrough](../../../../../../okf/architectures/skill2env.md#what-the-tool-does)
+The [OKF walkthrough](../../../../../../okf/architectures/skill2env-authoring.md#what-the-tool-does)
 explains the inputs, Dockerfile authoring, validation and saved portfolio task.
 The app accepts a public GitHub project at an exact commit.
 
@@ -16,7 +16,7 @@ describes the generation pipeline, Oracle/NOP controls, and manually reviewed S2
 
 
 Implementation, lifecycle, API, security, operator configuration and all dated
-validation evidence live in the [single OKF specification](../../../../../../okf/architectures/skill2env.md).
+validation evidence live in the [single OKF specification](../../../../../../okf/architectures/skill2env-authoring.md).
 
 ## Using the app
 
@@ -50,7 +50,7 @@ Dockerfile on demand; separate creator images and phase accounts are optional
 overrides. Existing run isolation remains enforced. The local results
 below do not prove the hosted worker works. Browser conversion and portfolio
 import have been exercised separately. See the
-[architecture and enablement requirements](../../../../../../okf/architectures/skill2env.md).
+[architecture and enablement requirements](../../../../../../okf/architectures/skill2env-authoring.md).
 
 ### Use a real project
 
@@ -72,7 +72,7 @@ same request key; changing a commit requires a new request. A partial project
 section requires a repository URL instead of silently dropping the other fields.
 
 The world and separate grader recipes are authored for the selected task and
-built on the execution host. See [project packaging](../../../../../../okf/architectures/skill2env.md#inputs-and-pinned-projects)
+built on the execution host. See [project packaging](../../../../../../okf/architectures/skill2env-authoring.md#inputs-and-pinned-projects)
 for acquisition limits, Git preservation, receipts and artifact capture.
 
 ### Local conversion
@@ -91,7 +91,7 @@ GE_SKILL2ENV__MEMORY_MB=4096
 The local execution host builds `_upstream/generator.Dockerfile` with the bundled
 Codex pin and npm lockfile through GE's source builder. An existing immutable
 `GE_SKILL2ENV__CODEX_IMAGE` is an optional override. Reuse the
-[`GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`](../../../../../../okf/architectures/skill2env.md#local-conversion-lifecycle)
+[`GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`](../../../../../../okf/architectures/skill2env-authoring.md#local-conversion-lifecycle)
 digest locally. Startup tests native command isolation before mounting a usable
 login. The worker must include the registered `skill2env_generate` kind if its
 kind list is explicitly configured. Restart the local API and worker after
@@ -267,7 +267,7 @@ or forking invalidates earlier receipts. Publishing requires separate approval.
 ## Validation evidence
 
 Creation, Oracle/NOP controls, real solver execution, manual repairs and hosted
-acceptance are separate results. The [dated evidence](../../../../../../okf/architectures/skill2env.md#local-validation-evidence)
+acceptance are separate results. The [dated evidence](../../../../../../okf/architectures/skill2env-authoring.md#local-validation-evidence)
 records the original tasks, revisions, scores and failures. Hosted conversion and
 solver acceptance remain pending. A repaired grader replay does not establish
 a fresh automatic full-score conversion.

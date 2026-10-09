@@ -14,7 +14,6 @@ sources:
   - resource: "https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/ad30107c31c06aec8a7d5636e0d1058118604e6f/SPEC.md"
   - resource: "packages/ge-okf/src/ge_okf/models.py"
   - resource: "packages/ge-okf/src/ge_okf/validator.py"
-  - resource: "packages/ge-okf/src/ge_okf/impact.py"
 generated:
   by: "process:okf-protocol-sync"
   at: "2026-10-04T18:48:48Z"
@@ -22,7 +21,7 @@ verified:
   by: "claude/okf-expiry-warns"
   at: "2026-10-04T18:48:48Z"
   details: "Expiry warns (2026-10-04): attestation only, and the note's clock moves because its resource models.py changed. The change is one condition in FreshnessReport.overall_status; no frontmatter field, type or validation rule changed, and this note makes no statement about freshness severity or status. Earlier: OKF sweep (2026-10-02): type unknown-value rule scoped to the ge-graph profile (VAL-S02), status list extended with superseded and archived, and the coverage-check CI claim now names the pre-push gate and the dispatch-only lint job."
-  method: "Overlapping-note consolidation (2026-10-09): read only the impact-check paragraph against check_impact and its deletion/surviving-update regressions. The positive case failed before the fix while unchanged-survivor refusal passed. A mixed deleted/retained coverage control fails with the deletion guard removed; all 54 impact cases pass with the guard intact. No frontmatter schema or unrelated passage is re-verified. Earlier: Expiry warns (2026-10-04): read the models.py diff and searched this note for freshness, severity, overall_status and expiry: the only stale_after mentions are this note's own field and the field template, and neither describes what a passed date does. No other passage re-read. Earlier: OKF sweep (2026-10-02): read the field template and coverage-check passages against validator.py (VAL-S02, VAL-S07 branch), models.py OKFStatus and ci.yml triggers. Earlier: automated-schema-check"
+  method: "Expiry warns (2026-10-04): read the models.py diff and searched this note for freshness, severity, overall_status and expiry: the only stale_after mentions are this note's own field and the field template, and neither describes what a passed date does. No other passage re-read. Earlier: OKF sweep (2026-10-02): read the field template and coverage-check passages against validator.py (VAL-S02, VAL-S07 branch), models.py OKFStatus and ci.yml triggers. Earlier: automated-schema-check"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -153,10 +152,6 @@ concept to change in the same diff. Coverage is evaluated in both the merge-base
 and current trees, so deleting a concept or removing coverage without a changed
 replacement concept cannot silently weaken governance for a changed source. A
 concept move or explicit governance transfer is accepted when a newly changed
-concept retains coverage for that source. Overlapping concepts can also be
-consolidated when every removed covering concept is deleted and a changed surviving
-concept still covers the source. An unchanged survivor or coverage removed from a
-retained concept still fails unless coverage moves to a newly covering, changed
-concept. The pre-push gate runs the check through
+concept retains coverage for that source. The pre-push gate runs the check through
 `make contracts`, and the `lint` job in `ci.yml` runs it on dispatch only. It exits `1` for missing concept updates and `2`
 for invalid coverage or Git configuration.
