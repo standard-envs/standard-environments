@@ -6,8 +6,7 @@ Harbor then runs an agent against that task and grades its output.
 
 The [OKF walkthrough](../../../../../../okf/architectures/skill2env.md#what-the-tool-does)
 explains the inputs, Dockerfile authoring, validation and saved portfolio task.
-The app accepts a public GitHub project at an exact commit. The standalone local
-plugin accepts a local checkout at a commit, including projects unavailable publicly.
+The app accepts a public GitHub project at an exact commit.
 
 The converter is based on [NVIDIA Research's Skill2Env](https://github.com/NVlabs/Skill2Env),
 pinned to `3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91`. NVIDIA's Apache-2.0 license
@@ -91,8 +90,9 @@ GE_SKILL2ENV__MEMORY_MB=4096
 
 The local execution host builds `_upstream/generator.Dockerfile` with the bundled
 Codex pin and npm lockfile through GE's source builder. An existing immutable
-`GE_SKILL2ENV__CODEX_IMAGE` is an optional override. Stage GE's trusted egress
-sidecar locally. Startup tests native command isolation before mounting a usable
+`GE_SKILL2ENV__CODEX_IMAGE` is an optional override. Reuse the
+[`GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`](../../../../../../okf/architectures/skill2env.md#local-conversion-lifecycle)
+digest locally. Startup tests native command isolation before mounting a usable
 login. The worker must include the registered `skill2env_generate` kind if its
 kind list is explicitly configured. Restart the local API and worker after
 changing their configuration. No cloud identities or cloud resources are needed.

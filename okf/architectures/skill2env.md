@@ -598,8 +598,10 @@ validation results are bounded to 64 KiB before JSON/schema parsing.
 ## Local conversion lifecycle
 
 The explicit Docker backend is confined to an enabled local development deployment
-with local storage and a pinned trusted egress sidecar. Creator and packaging run
-in separate processes with a durable job journal. The helper uses pin-specific
+with local storage. It reuses the existing trusted sidecar named by
+`GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`, which must be staged locally as
+`<repository>@sha256:<64 lowercase hex digits>`. It needs no cloud resources.
+Creator and packaging run in separate processes with a durable job journal. The helper uses pin-specific
 aliases and `linux/amd64`, including on ARM64 Docker; task and authoring images keep
 normal Docker platform selection. A trusted process-local Harbor context supplies
 the sidecar pin and is restored afterward. The default authoring recipe builds on
@@ -800,7 +802,7 @@ working storage. Server configuration supplies defaults and upload size.
 
 For an already configured GCP/GCS deployment, enable conversion with
 `GE_SKILL2ENV__ENABLED=true` and restart its API/worker normally. Generation and
-packaging default to the configured ordinary Batch runner image and account.
+packaging default to the ordinary `GE_GCPBATCH__RUNNER_IMAGE` and configured account.
 No separate creator-image deployment, phase accounts or Terraform resources are
 required. Optional existing phase image/account overrides retain converter
 entrypoint/publication checks; email syntax checks do not verify IAM. Isolation
