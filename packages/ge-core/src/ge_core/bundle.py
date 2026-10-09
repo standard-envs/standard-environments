@@ -384,7 +384,7 @@ _SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 def is_skill_folder(name: str) -> bool:
     """Whether *name* is one plain folder name a skill overlay may hold."""
-    return _SKILL_FOLDER.match(name) is not None and ".." not in name
+    return _SKILL_FOLDER.fullmatch(name) is not None and ".." not in name
 
 
 def skill_reference(overlay_digest: str, folder: str) -> str:

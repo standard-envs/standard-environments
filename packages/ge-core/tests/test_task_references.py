@@ -8,6 +8,7 @@ import pytest
 
 from ge_core.bundle import (
     bundle_path,
+    is_skill_folder,
     materialised_skill_parts,
     resolve_task_path,
     resolve_task_references,
@@ -207,3 +208,11 @@ def test_a_regrade_config_names_its_overlay_through_the_frozen_record() -> None:
         {"agents": [{"skills": [skill_reference(OTHER, "a")]}], "skill_overlay": record}
     ) == [OTHER]
     assert skill_reference_digests({"skill_overlay": {"manifest_digest": "nope"}}) == []
+
+
+def test_a_skill_folder_name_is_one_plain_name_with_nothing_after_it() -> None:
+    """A trailing newline would become part of a Harbor skill path."""
+    assert is_skill_folder("review-security")
+    assert not is_skill_folder("review-security\n")
+    assert not is_skill_folder("a..b")
+    assert not is_skill_folder(".hidden")
