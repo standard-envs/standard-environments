@@ -150,6 +150,7 @@ def changed_since(repo_dir: Path, head: str) -> Callable[[str, str], bool]:
     repository (force-pushed away) counts as changed, as GitHub outdates its threads."""
 
     def changed(commit: str, path: str) -> bool:
+        """True when `path` differs between `commit` and `head`, or `commit` is unknown."""
         if not commit:
             return True
         done = subprocess.run(["git", "-C", str(repo_dir), "diff", "--quiet", commit, head,
@@ -161,9 +162,8 @@ def changed_since(repo_dir: Path, head: str) -> Callable[[str, str], bool]:
 
 def body_threads(reviews: list[dict], bot: str = BOT,
                  changed: Callable[[str, str], bool] | None = None) -> list[Thread]:  # fmt: skip
-    """Findings this action posted in its review bodies (those it could not place on the diff),
-    newest first. With no thread to resolve, each is open until `changed` says its file moved
-    since the commit it was raised on, which makes it outdated."""
+    """This action's review-body findings (off the diff), newest first; each is open until
+    `changed` says its file moved since the commit it was raised on, then outdated."""
     found = []
     for review in reviews:
         if _login((review.get("user") or {}).get("login", "")) != _login(bot):
