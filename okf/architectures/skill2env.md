@@ -30,7 +30,7 @@ sources:
 verified:
   by: codex/skill2env-docs-consolidation
   at: '2026-10-09T19:25:47.726206+00:00'
-  method: 'Scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
+  method: 'Scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
   status: pass
 stale_after: '2027-01-01'
 related:
@@ -272,7 +272,7 @@ or other starting material, an assignment, and a grader. GE adapts
 license and attribution.
 
 Local Docker conversions and real solver trials have been exercised; the
-[README's dated evidence](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
+[dated local validation evidence](#local-validation-evidence)
 records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
@@ -361,10 +361,9 @@ copies the admitted target to host output only after checking its full tree budg
 A fetch or temporary checkout exceeding the tmpfs cap fails before planning.
 Missing commits also fail visibly.
 Existing requests without a project retain planner-selected starting material.
-The separate local plugin uses `--project <checkout>` and `--revision <commit>`;
-it resolves a local Git revision, archives tracked files and excludes working
-tree edits. The app does not yet upload local project archives or authenticate
-private GitHub repositories.
+The standalone CLI disables local generation; use My Tasks with GE's configured
+disposable VM runner. The app does not yet upload local project archives or
+authenticate private GitHub repositories.
 
 ## How a conversion becomes a task
 
@@ -379,8 +378,9 @@ private GitHub repositories.
    reference solution. The creator assists with these definitions; the owner
    can inspect and edit them. Neither task image is a platform runner image.
 4. **Save the private draft.** GE checks the file layout and Harbor schema, pins
-   image dependencies and retains the exact bytes. Creation does not build or
-   run the task, require an Oracle/NOP score, or claim runtime validation.
+   image dependencies, builds the world and runs its offline, credential-free
+   identity/project probe before retaining the exact bytes. Grader builds and
+   Oracle/NOP trials remain deferred; creation does not claim runtime validation.
 5. **Choose a trial.** The owner can run the task or add it to a private custom
    benchmark. The selected Docker or GCP runner builds both task images on
    demand. Explicit revalidation runs Oracle/NOP; a solver trial uses the
@@ -813,6 +813,10 @@ cannot launch hosted conversions.
 existing pinned phase images; those images must start
 `ge_core.plugins.skill2env.runtime`. The worker supplies the ordinary runner's
 converter bootstrap when no override is set.
+
+`GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and
+`GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` may select existing phase accounts.
+Both default to `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` when unset.
 
 `GE_SKILL2ENV__GENERATION_ALLOWED_HOSTS` defaults to `chatgpt.com`,
 `auth.openai.com`, `api.openai.com`, `github.com`, `raw.githubusercontent.com`,
