@@ -119,6 +119,9 @@ async def own_overlay_like(
 ) -> UUID | None:
     """The caller's overlay with *record*'s content: the recorded one when they may
     load it, else their newest upload of the same digest; None when they have none."""
+    # Review note (PR 792): an admin may load any overlay, so the recorded row wins for
+    # them. A launch injects by manifest digest, so their own same-digest copy would run
+    # byte-identical prompts; only the recorded row id would differ.
     try:
         recorded = UUID(str(record.get("overlay_id")))
         return (await load_skill_overlay(session, principal, recorded)).overlay_id
