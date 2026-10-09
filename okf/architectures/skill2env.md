@@ -809,6 +809,19 @@ Batch network/subnetwork, immutable sidecar, registry login, shared CAS, signed
 image preparation and worker-bound admission. Direct unbound runner factories
 cannot launch hosted conversions.
 
+`GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` may select
+existing pinned phase images; those images must start
+`ge_core.plugins.skill2env.runtime`. The worker supplies the ordinary runner's
+converter bootstrap when no override is set.
+
+`GE_SKILL2ENV__GENERATION_ALLOWED_HOSTS` defaults to `chatgpt.com`,
+`auth.openai.com`, `api.openai.com`, `github.com`, `raw.githubusercontent.com`,
+`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `docs.python.org` and
+`developer.nvidia.com`. `GE_SKILL2ENV__BUILD_ALLOWED_HOSTS` combines GE's Docker
+Hub transport hosts with Debian/Ubuntu package hosts, PyPI, npm and
+`snapshot.debian.org`. Settings accept JSON host arrays; `[]` keeps that phase
+offline. Additional public documentation hosts need an operator-reviewed entry.
+
 Defaults are four parallel creators, eight VM CPUs, 16 GiB RAM and a 24-hour
 deadline. Each creator receives proportional CPU/RAM and a 512-process cap.
 The shared memory calculation reserves 2 GiB for host/Docker plus two 256 MiB
