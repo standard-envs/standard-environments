@@ -64,7 +64,8 @@ rm -f "$prior_file"
 if [ -n "${CR_PRIOR_REVIEW:-}" ]; then
   cp "$CR_PRIOR_REVIEW" "$prior_file"
 elif [ -z "${CR_DRY_RUN:-}" ]; then
-  history=("${py[@]}" -m review_core.ci.history --repo "$CR_REPO" --pr "$CR_PR" --out "$prior_file")
+  history=("${py[@]}" -m review_core.ci.history --repo "$CR_REPO" --pr "$CR_PR" --out "$prior_file"
+           --repo-dir "$repo" --head "$CR_HEAD")
   if [ -n "${CR_BOT:-}" ]; then history+=(--bot "$CR_BOT"); fi
   (cd "$here" && "${history[@]}") || true
 fi

@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -143,9 +145,25 @@ def our_threads(nodes: list[dict], bot: str = BOT) -> list[Thread]:
     return sorted(found, key=lambda t: t.raised_at, reverse=True)
 
 
-def body_threads(reviews: list[dict], bot: str = BOT) -> list[Thread]:
+def changed_since(repo_dir: Path, head: str) -> Callable[[str, str], bool]:
+    """Whether a file differs between a commit and `head`; a commit no longer in the
+    repository (force-pushed away) counts as changed, as GitHub outdates its threads."""
+
+    def changed(commit: str, path: str) -> bool:
+        if not commit:
+            return True
+        done = subprocess.run(["git", "-C", str(repo_dir), "diff", "--quiet", commit, head,
+                               "--", path], capture_output=True)  # fmt: skip
+        return done.returncode != 0
+
+    return changed
+
+
+def body_threads(reviews: list[dict], bot: str = BOT,
+                 changed: Callable[[str, str], bool] | None = None) -> list[Thread]:  # fmt: skip
     """Findings this action posted in its review bodies (those it could not place on the diff),
-    newest first. They have no thread to resolve, so each stands as open."""
+    newest first. With no thread to resolve, each is open until `changed` says its file moved
+    since the commit it was raised on, which makes it outdated."""
     found = []
     for review in reviews:
         if _login((review.get("user") or {}).get("login", "")) != _login(bot):
@@ -154,11 +172,14 @@ def body_threads(reviews: list[dict], bot: str = BOT) -> list[Thread]:
             link, badge, title = _LINK.search(block), _BADGE.search(block), _TITLE.search(block)
             if not (_MARKER.search(block) and link):
                 continue
+            path = urllib.parse.unquote(link.group(1))  # the permalink encodes the path
+            commit = review.get("commit_id") or ""
+            stale = changed is not None and changed(commit, path)
             found.append(Thread(
-                file=_plain(link.group(1)).replace("`", "'"), start=int(link.group(2)),
+                file=_plain(path).replace("`", "'"), start=int(link.group(2)),
                 end=int(link.group(3)), severity=badge.group(1) if badge else "",
-                title=_plain(title.group(1) if title else ""), state="open",
-                raised_on=(review.get("commit_id") or "")[:7],
+                title=_plain(title.group(1) if title else ""),
+                state="outdated" if stale else "open", raised_on=commit[:7],
                 raised_at=review.get("submitted_at") or "", replies=(), in_body=True,
             ))  # fmt: skip
     return sorted(found, key=lambda t: t.raised_at, reverse=True)
@@ -198,6 +219,8 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
     p.add_argument("--pr", type=int, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--bot", default=BOT, help="login the reviews are posted as")
+    p.add_argument("--repo-dir", type=Path, help="checkout, to outdate body findings")
+    p.add_argument("--head", help="commit under review, with --repo-dir")
     args = p.parse_args(argv)
     try:
         response = fetch(request, args.repo, args.pr, os.environ.get("GITHUB_TOKEN", ""))
@@ -215,7 +238,8 @@ def main(argv: list[str] | None = None, *, request: Callable = _request) -> int:
     except Exception as exc:  # noqa: BLE001 - the threads are still worth passing on
         print(f"review bodies not read: {exc}", file=sys.stderr)
         reviews = []
-    threads = sorted([*threads, *body_threads(reviews, args.bot)],
+    changed = changed_since(args.repo_dir, args.head) if args.repo_dir and args.head else None
+    threads = sorted([*threads, *body_threads(reviews, args.bot, changed)],
                      key=lambda t: t.raised_at, reverse=True)  # fmt: skip
     if threads:
         args.out.write_text(render(threads), encoding="utf-8")

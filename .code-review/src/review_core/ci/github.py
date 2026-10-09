@@ -414,7 +414,8 @@ def _pages(request: Callable, url: str, token: str, limit: int = 50) -> list[dic
 def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summary: str | None,
             token: str, dry_run: Path | None = None, request: Callable = _request,
             api: str = API, secrets: list[str] = (), title: str = TITLE,
-            bot: str = BOT, base: str | None = None) -> None:  # fmt: skip
+            bot: str = BOT, base: str | None = None,
+            repo_dir: Path | None = None) -> None:  # fmt: skip
     """Post the review and create or edit the summary comment; with dry_run, write them instead.
 
     Raises CredentialInOutput, before any call, when the text holds one of `secrets`.
@@ -430,12 +431,14 @@ def publish(doc: dict, diff: str, *, head: str, repo: str, pr: int, change_summa
         found = [*comments, *reviews]
         ours = [c for c in found if (c.get("user") or {}).get("login") == bot]
         posted = posted_fingerprints([c.get("body", "") for c in ours])
-        from review_core.ci.history import body_threads, open_count  # history imports this module
+        from review_core.ci.history import body_threads, changed_since, open_count  # imports us
 
-        # Findings left in a review body have no thread to resolve; they count as open too.
+        # Findings left in a review body have no thread; they count as open until their file
+        # changes since the commit they were raised on (see `changed_since`).
         still_open = open_count(request, repo, pr, token, bot, api)
         if still_open is not None:
-            still_open += len(body_threads(reviews, bot))
+            changed = changed_since(repo_dir, head) if repo_dir else None
+            still_open += sum(t.state == "open" for t in body_threads(reviews, bot, changed))
     payload = review_payload(doc, diff, head=head, repo=repo, title=title, posted=posted,
                              base=base)  # fmt: skip
     summary = render_summary(doc, head=head, repo=repo, change_summary=change_summary,
@@ -527,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
         publish(doc, pr_diff(args.repo_dir, args.base, args.head), head=args.head,
                 repo=args.repo, pr=args.pr, change_summary=summary, token=token,
                 dry_run=args.dry_run, secrets=secrets, title=args.title,
-                bot=args.bot, base=args.base)  # fmt: skip
+                bot=args.bot, base=args.base, repo_dir=args.repo_dir)  # fmt: skip
     except CredentialInOutput as exc:
         print(f"code-review: {exc}; nothing was posted", file=sys.stderr)
         return 3
