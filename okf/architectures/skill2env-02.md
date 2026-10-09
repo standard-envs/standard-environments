@@ -7,9 +7,9 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/plugins/skill2env/sources.py"
 verified:
-  by: "claude/skill2env-allowlist-row"
-  at: "2026-10-06T00:24:05Z"
-  method: "Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the intake's SCRATCH row and its own regressions; no sentence names the row's function. Earlier: No host state (2026-10-05): read the added paragraph against sources.intake_root and _intake_directory, contracts.MAX_SOURCE_BYTES, control_plane_allowlist.toml and infra/main-vm/compose.yaml; the rest of the note is unchanged. Earlier: Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
+  by: "claude/code-review-history"
+  at: "2026-10-09T20:40:10Z"
+  method: "Attestation only (code-review run-folder row, 2026-10-09): control_plane_allowlist.toml gains one [[outside]] row for .code-review/src/review_core/launcher/run.py, which names /tmp only to refuse it as the review's run folder; searched the body for code-review, code review, /tmp, temp folder and outside rows: no sentence names this file or row (skill2env-02's one 'code review' hit is an unrelated restack passage). Earlier: Attestation only (allow-list row name, 2026-10-06): control_plane_allowlist.toml's row for skill2env/local_runtime.py names _run_phase, the function that calls materialise_bundle, where it named run_phase; searched the body for run_phase, allow-list, control-plane and materialis: hits only on the intake's SCRATCH row and its own regressions; no sentence names the row's function. Earlier: No host state (2026-10-05): read the added paragraph against sources.intake_root and _intake_directory, contracts.MAX_SOURCE_BYTES, control_plane_allowlist.toml and infra/main-vm/compose.yaml; the rest of the note is unchanged. Earlier: Read sources.py against this note on the merged upstream base; fresh regressions and real-input checks are recorded below. Hosted generation acceptance remains deferred."
   status: pass
 stale_after: "2027-01-01"
 related:
