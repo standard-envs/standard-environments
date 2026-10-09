@@ -156,6 +156,7 @@ concept move or explicit governance transfer is accepted when a newly changed
 concept retains coverage for that source. Overlapping concepts can also be
 consolidated when every removed covering concept is deleted and a changed surviving
 concept still covers the source. An unchanged survivor or coverage removed from a
-retained concept still fails. The pre-push gate runs the check through
+retained concept still fails unless coverage moves to a newly covering, changed
+concept. The pre-push gate runs the check through
 `make contracts`, and the `lint` job in `ci.yml` runs it on dispatch only. It exits `1` for missing concept updates and `2`
 for invalid coverage or Git configuration.
