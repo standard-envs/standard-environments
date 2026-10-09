@@ -1939,6 +1939,35 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByText(/Replaces review-security/)).toBeInTheDocument();
   });
 
+  it("holds the compare choice still while an upload is in flight", async () => {
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([
+      {
+        overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+        label: "tighter security prompt",
+        folders: ["review-security"],
+        fileCount: 1,
+        manifestDigest: `sha256:${"d".repeat(64)}`,
+        createdAt: "2026-10-08T20:00:00Z",
+      },
+    ]);
+    vi.spyOn(skillOverlaysApi, "uploadSkillOverlay").mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Prompts" }),
+      await screen.findByRole("option", { name: /tighter security prompt/ }),
+    );
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-security/SKILL.md"]),
+    );
+
+    expect(
+      screen.getByRole("checkbox", { name: "Also run the image's own skills to compare" }),
+    ).toBeDisabled();
+  });
+
   it("shows why an upload was refused and keeps the image's skills", async () => {
     vi.spyOn(skillOverlaysApi, "uploadSkillOverlay").mockRejectedValue(
       new Error("No SKILL.md in: review-tests"),

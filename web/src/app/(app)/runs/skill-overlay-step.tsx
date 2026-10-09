@@ -103,7 +103,8 @@ export function SkillOverlayStep({
             type="checkbox"
             aria-label="Also run the image's own skills to compare"
             checked={compare}
-            disabled={disabled}
+            // An upload's completion writes back the choice it started with.
+            disabled={disabled || uploading}
             onChange={(event) => onChange({ overlayId, compare: event.target.checked })}
           />
           Also run the image&apos;s own skills to compare
