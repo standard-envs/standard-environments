@@ -487,3 +487,9 @@ path = "cli/src/ge_cli/main.py"
 names = ["tempfile"]
 uses = 1
 reason = "the ge CLI on a task author's machine: one quality check's Harbor jobs folder, in the caller's TMPDIR, removed when the check returns"
+
+[[outside]]
+path = ".code-review/src/review_core/launcher/run.py"
+names = ["/tmp"]
+uses = 3
+reason = "CI review tool on the GitHub Actions runner: the Codex sandbox opt-out for /tmp it names, never a write (vendored by #787; refresh by its installer)"
