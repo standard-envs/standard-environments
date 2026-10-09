@@ -84,6 +84,12 @@ describe("skill overlay upload", () => {
     );
   });
 
+  it("refuses a folder name the server refuses, before uploading", () => {
+    expect(() =>
+      skillOverlayFiles(picked(["skills/a..b/SKILL.md", "skills/-x/SKILL.md"])),
+    ).toThrow("Not a skill folder name: -x, a..b");
+  });
+
   it("packs a tar.gz the server's reader lists file by file", async () => {
     const long = `review-language/references/${"a".repeat(90)}.md`;
     const files = picked(["review-security/SKILL.md", long]);

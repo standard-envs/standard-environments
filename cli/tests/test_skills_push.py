@@ -132,3 +132,20 @@ def test_what_the_server_would_refuse_fails_before_any_request(
     assert "not a skill folder name" in results[1].output
     assert "holds no folder" in results[2].output
     assert seen == []
+
+
+def test_an_overlay_over_the_servers_cap_is_refused_before_any_request(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """The server refuses an overlay body past its own cap, smaller than a task's."""
+    skills = make_skills(tmp_path / "skills")
+    monkeypatch.setattr("ge_cli._push.MAX_SKILL_OVERLAY_BYTES", 64)
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+
+    result = runner.invoke(app, ["skills", "push", str(skills)])
+
+    assert result.exit_code == 2
+    assert "the packed skills is over the upload limit" in result.output
+    assert seen == []

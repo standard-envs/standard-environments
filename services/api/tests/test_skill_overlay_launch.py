@@ -473,3 +473,27 @@ async def test_completing_another_users_overlay_round_uses_the_callers_copy(
     replayed = await _replayed_launch(session, caller, source, progress)  # type: ignore[arg-type]
 
     assert replayed.skill_overlay_id == mine.overlay_id
+
+
+async def test_a_comparison_of_two_uploads_of_the_same_skills_is_refused(
+    client, session, users
+) -> None:
+    """Two uploads of one folder are two ids with one digest, and a launch injects by
+    digest, so comparing them would run the same prompts twice."""
+    first = await _overlay(session)
+    second = await _overlay(session)
+    request = await _launch_request(session)
+
+    refused = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "same-skills",
+            {"skill_overlay_id": str(first.overlay_id)},
+            {"skill_overlay_id": str(second.overlay_id)},
+        ),
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "same harness releases and skills" in refused.json()["detail"]

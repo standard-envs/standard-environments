@@ -376,6 +376,8 @@ def resolve_task_references(
 SKILL_OVERLAY_CONFIG_KEY = "skill_overlay"
 #: Harbor injects a folder only when it holds this file (`harbor/skills.py`).
 SKILL_FILE = "SKILL.md"
+#: An overlay's cap, packed or unpacked; a code-review plugin's nine folders are 2 MiB.
+MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024
 #: One plain folder name of a skill overlay: no separators, no leading dot.
 _SKILL_FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
@@ -426,6 +428,9 @@ def skill_reference_digests(config: Mapping[str, object]) -> list[str]:
 def materialised_skill_parts(path: str) -> tuple[str, str] | None:
     """The overlay digest and folder of a skill path a host materialised, read
     from its `bundle_path` directory name; None for any other path."""
+    # Review note (PR 792): only a launch's `overlay_skills` writes agents' skills, and
+    # the directory is named by its content's digest. Lanes place it under different
+    # roots (the VM's WORK_DIR, a host's bundle root), so a root check breaks parity.
     candidate = Path(path)
     match = _BUNDLE_DIR.match(candidate.parent.name)
     if match is None or not is_skill_folder(candidate.name):

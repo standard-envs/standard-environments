@@ -27,6 +27,7 @@ from ge_core.bundle import (
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
+    MAX_SKILL_OVERLAY_BYTES,
     SKILL_FILE,
     is_skill_folder,
 )
@@ -385,10 +386,18 @@ def _toml_secrets(data: bytes) -> list[str]:
 class _CappedSink(io.BytesIO):
     """A buffer that refuses the write that would take it past the upload limit."""
 
+    def __init__(self, limit: int | None = None, packed: str = "task") -> None:
+        """Cap the buffer at *limit* bytes (a task's cap when None); *packed* names what
+        the refusal is about."""
+        super().__init__()
+        self._limit = limit
+        self._packed = packed
+
     def write(self, data: Any) -> int:
         """Append *data*, or raise `PushRefused` before exceeding the limit."""
-        if self.tell() + len(data) > MAX_BUNDLE_BYTES:
-            raise PushRefused("the packed task is over the upload limit")
+        limit = MAX_BUNDLE_BYTES if self._limit is None else self._limit
+        if self.tell() + len(data) > limit:
+            raise PushRefused(f"the packed {self._packed} is over the upload limit")
         return super().write(data)
 
 
@@ -460,7 +469,7 @@ def _skill_files(folder: Path) -> list[Path]:
 
 def pack_skills(skills_dir: Path) -> bytes:
     """Each skill folder under its own name, as a deterministic .tar.gz."""
-    sink = _CappedSink()
+    sink = _CappedSink(MAX_SKILL_OVERLAY_BYTES, "skills")
     with (
         gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as archive,

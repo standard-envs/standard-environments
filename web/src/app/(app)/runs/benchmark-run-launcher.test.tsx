@@ -1869,6 +1869,63 @@ describe("BenchmarkRunLauncher", () => {
     ).toBeInTheDocument();
   });
 
+  /** Files as a folder picker reports them, each with its path under the picked folder. */
+  function folderFiles(paths: readonly string[]): File[] {
+    return paths.map((path) => {
+      const file = new File([`# ${path}\n`], path.split("/").pop()!);
+      Object.defineProperty(file, "webkitRelativePath", { value: path });
+      return file;
+    });
+  }
+
+  it("uploads a picked skills folder and selects the stored overlay", async () => {
+    const overlay = {
+      overlayId: "5a0c1b7e-2f4d-4e8a-9b61-3c2d1e0f9a87",
+      label: "skills",
+      folders: ["review-security"],
+      fileCount: 1,
+      manifestDigest: `sha256:${"e".repeat(64)}`,
+      createdAt: "2026-10-09T10:00:00Z",
+    };
+    const upload = vi
+      .spyOn(skillOverlaysApi, "uploadSkillOverlay")
+      .mockImplementation(async () => {
+        vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([overlay]);
+        return overlay;
+      });
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-security/SKILL.md"]),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Prompts" })).toHaveValue(overlay.overlayId),
+    );
+    const [input] = upload.mock.calls[0]!;
+    expect(input.label).toBe("skills");
+    expect(input.picked.map(({ path }) => path)).toEqual(["skills/review-security/SKILL.md"]);
+    expect(screen.getByText(/Replaces review-security/)).toBeInTheDocument();
+  });
+
+  it("shows why an upload was refused and keeps the image's skills", async () => {
+    vi.spyOn(skillOverlaysApi, "uploadSkillOverlay").mockRejectedValue(
+      new Error("No SKILL.md in: review-tests"),
+    );
+    const user = userEvent.setup();
+    await pickGatewayTarget(user);
+
+    await user.upload(
+      screen.getByLabelText("Upload a skills folder"),
+      folderFiles(["skills/review-tests/notes.md"]),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("No SKILL.md in: review-tests");
+    expect(screen.getByRole("combobox", { name: "Prompts" })).toHaveValue("");
+  });
+
   it("submits untouched unloaded Studio settings with unknown lanes for worker auto-load", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{

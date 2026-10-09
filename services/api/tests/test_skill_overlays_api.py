@@ -126,3 +126,21 @@ async def test_an_upload_past_the_byte_cap_is_refused_before_it_lands(
 
     assert refused.status_code == 413, refused.text
     assert listed.json() == []
+
+
+async def test_overlay_reads_are_never_shared_between_users_by_a_cache(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Each caller reads only their own overlays, so a shared cache must not reuse
+    one user's list or overlay for another."""
+    await session.commit()
+    created = await _upload(client, _skills(tmp_path / "skills"))
+    overlay_id = created.json()["overlay_id"]
+
+    listed = await client.get("/skill-overlays", headers=as_user(OWNER))
+    one = await client.get(f"/skill-overlays/{overlay_id}", headers=as_user(OWNER))
+
+    for response in (listed, one):
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["vary"].lower() == "x-dev-user"

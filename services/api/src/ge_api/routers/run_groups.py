@@ -239,8 +239,9 @@ async def _check_launch(
     principal: Principal,
     services: Services,
     run: RunGroupLaunchRequest,
-) -> None:
-    """A launch's own refusals that reach nothing outside this request."""
+) -> dict[str, Any] | None:
+    """A launch's own refusals that reach nothing outside this request; returns the
+    overlay record it would freeze, None for the image's own skills."""
     if run.gateway == "litellm" and services.gateway_route_lifecycle is None:
         raise JobSubmissionRefused("LiteLLM gateway is not configured")
     for credential_id in (run.credential_id, run.judge_credential_id):
@@ -248,7 +249,7 @@ async def _check_launch(
             await read_credential(
                 session, credential_id=credential_id, user_id=principal.user_id
             )
-    await launch_overlay_record(session, principal, run.skill_overlay_id)
+    return await launch_overlay_record(session, principal, run.skill_overlay_id)
 
 
 async def _resolve_sandboxes(
@@ -572,7 +573,7 @@ async def create_run_group_comparison(
             refusal=RunGroupRefused,
         )
         frozen: list[dict[str, str]] = []
-        tested: list[tuple[dict[str, str], UUID | None]] = []
+        tested: list[tuple[dict[str, str], str | None]] = []
         identities: set[str] = set()
         for index, sibling in enumerate(siblings, start=1):
             harnesses = [target.harness for target in sibling.run.targets or ()]
@@ -589,7 +590,7 @@ async def create_run_group_comparison(
                     enabled=enabled,
                     refusal=RunGroupRefused,
                 )
-                await _check_launch(session, principal, services, sibling.run)
+                overlay = await _check_launch(session, principal, services, sibling.run)
             identity = json.dumps(
                 [
                     sibling.run.model_dump(mode="json", exclude={"harness_versions"}),
@@ -602,8 +603,9 @@ async def create_run_group_comparison(
                     f"compared version {index} is identical to an earlier one"
                 )
             identities.add(identity)
-            # A prompt A/B keeps the releases and changes the skills it injects.
-            under_test = (versions, sibling.run.skill_overlay_id)
+            # A prompt A/B keeps the releases and changes the skills it injects, which a
+            # launch names by digest: two uploads of one folder are the same skills.
+            under_test = (versions, overlay["manifest_digest"] if overlay else None)
             if under_test in tested:
                 raise RunGroupRefused(
                     f"compared version {index} runs the same harness releases "

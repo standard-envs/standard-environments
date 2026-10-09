@@ -9,6 +9,8 @@ import { API_BASE_URL } from "@/lib/api-base";
 
 /** Harbor injects a folder only when it holds this file. */
 export const SKILL_FILE = "SKILL.md";
+/** One plain folder name, as `ge_core.bundle.is_skill_folder` accepts it. */
+const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface SkillOverlay {
   readonly overlayId: string;
@@ -84,6 +86,11 @@ export function skillOverlayFiles(
         !parts[parts.length - 1]!.endsWith(".pyc"),
     );
   const folders = new Set(kept.map(({ parts }) => parts[0]!));
+  const unnamed = [...folders].filter(
+    (folder) => !SKILL_FOLDER.test(folder) || folder.includes(".."),
+  );
+  if (unnamed.length > 0)
+    throw new Error(`Not a skill folder name: ${unnamed.sort().join(", ")}`);
   const missing = [...folders].filter(
     (folder) =>
       !kept.some(

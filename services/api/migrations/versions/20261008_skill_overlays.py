@@ -45,6 +45,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             f"manifest_digest IS NULL OR manifest_digest ~ '{_DIGEST}'",
+            # Review note (PR 792): the metadata's naming convention prefixes this, so the
+            # live name is ck_skill_overlays_manifest_digest_format, as the ORM's; the
+            # full name here would be prefixed twice.
             name="manifest_digest_format",
         ),
     )
