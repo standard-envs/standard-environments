@@ -101,6 +101,16 @@ describe("skill overlay upload", () => {
     expect(mode(1024)).toBe("0000755");
   });
 
+  it("refuses an overlay past the server's 64 MiB cap before packing it", () => {
+    const big = new Blob([new Uint8Array(64 * 1024 * 1024)]);
+    expect(() =>
+      skillOverlayFiles([
+        { path: "skills/review-security/SKILL.md", file: new Blob(["# s\n"]) },
+        { path: "skills/review-security/references/big.bin", file: big },
+      ]),
+    ).toThrow("over the 64 MiB upload limit");
+  });
+
   it("refuses a folder name the server refuses, before uploading", () => {
     expect(() =>
       skillOverlayFiles(picked(["skills/a..b/SKILL.md", "skills/-x/SKILL.md"])),

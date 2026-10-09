@@ -9,6 +9,8 @@ import { API_BASE_URL } from "@/lib/api-base";
 
 /** Harbor injects a folder only when it holds this file. */
 export const SKILL_FILE = "SKILL.md";
+/** Mirrors `ge_core.bundle.MAX_SKILL_OVERLAY_BYTES`, the server's cap on an overlay. */
+const MAX_SKILL_OVERLAY_BYTES = 64 * 1024 * 1024;
 /** One plain folder name, as `ge_core.bundle.is_skill_folder` accepts it. */
 const SKILL_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -102,6 +104,8 @@ export function skillOverlayFiles(
     throw new Error(`The folder holds no skill folder with a ${SKILL_FILE}.`);
   if (missing.length > 0)
     throw new Error(`No ${SKILL_FILE} in: ${missing.sort().join(", ")}`);
+  if (kept.reduce((total, { file }) => total + file.size, 0) > MAX_SKILL_OVERLAY_BYTES)
+    throw new Error("The skill folders are over the 64 MiB upload limit.");
   return (
     kept
       .map(({ parts, file }) => ({ path: parts.join("/"), file }))
