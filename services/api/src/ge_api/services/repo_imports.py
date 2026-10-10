@@ -46,6 +46,7 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
@@ -230,6 +231,9 @@ async def import_task(
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
+        # Review note (PR 804): a mode-only change reuses the earlier version, since
+        # Harbor's content digest hashes paths and bytes, not modes; `POST /bundles`
+        # shares that identity, so it is a platform rule, not an import one.
         result = await index_prepared_bundle(session, principal, prepared)
     except httpx.HTTPStatusError as exc:
         if _retryable(exc.response):
@@ -262,7 +266,11 @@ async def import_task(
     if listing.evidence is None:
         row.reason = f"no {imported.gate_evidence} in the folder"
     receipt = await session.get(TaskOwnerTrust, result.task.task_id)
-    if not row.trusted and receipt is not None:
+    if result.task.state is ReviewState.ACCEPTED:
+        # Admission runs an accepted version on review alone; it never needs a receipt.
+        row.trusted = True
+        row.reason = "accepted after review, so it runs without a gate result"
+    elif not row.trusted and receipt is not None:
         # The version is identical, so an earlier receipt still admits its runs.
         row.trusted = True
         row.reason = (

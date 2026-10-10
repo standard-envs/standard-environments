@@ -891,6 +891,31 @@ async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
     assert "nop did not score 0.0" in second["tasks"][0]["reason"]
 
 
+async def test_an_accepted_version_is_trusted_without_a_receipt(
+    client, session, users, repo
+) -> None:
+    """A folder whose bytes are an accepted version runs; the import says so."""
+    from ge_core.models.review import ReviewState
+
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    task.state = ReviewState.ACCEPTED
+    await session.commit()
+    (repo.folders["evals/tasks/beta"] / "gate.json").write_text(json.dumps(GATE))
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert again["task_id"] == beta["task_id"]
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "accepted after review, so it runs without a gate result",
+    )
+
+
 async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
     client, session, users, repo
 ) -> None:
