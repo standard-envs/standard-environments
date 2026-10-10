@@ -470,3 +470,30 @@ async def test_adding_again_with_a_new_manifest_path_stores_it(
 
     assert again.json()["source_id"] == first["source_id"]
     assert again.json()["manifest_path"] == "config/ge.toml"
+
+
+async def test_a_failed_token_revocation_fails_the_connect(
+    client, session, users, api_app
+) -> None:
+    """The user token must not outlive the check, so a refused revoke is a 502."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {"DELETE /applications/Iv23liTEST/token": (500, {})}
+    )
+
+    connected = await _connect(client)
+
+    assert connected.status_code == 502, connected.text
+
+
+async def test_the_source_list_is_bounded(client, session, users, github) -> None:
+    """Like the overlay list: newest first, `limit` capped at 200."""
+    await session.commit()
+    await _connect(client)
+    await _add(client)
+
+    one = await client.get("/repo-sources?limit=1", headers=as_user(OWNER))
+    too_many = await client.get("/repo-sources?limit=201", headers=as_user(OWNER))
+
+    assert len(one.json()) == 1
+    assert too_many.status_code == 422

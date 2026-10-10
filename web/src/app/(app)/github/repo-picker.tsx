@@ -115,6 +115,16 @@ export function RepoPicker({
           </ul>
         </section>
       ))}
+      {connection.installations.length > 0 ? (
+        <div className="flex items-center gap-3">
+          <Button size="sm" variant="ghost" onClick={() => void install()}>
+            Add repositories on GitHub
+          </Button>
+          <span className="text-[11.5px] text-faint">
+            Then connect GitHub again to see them here.
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

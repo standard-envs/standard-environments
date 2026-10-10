@@ -14,6 +14,8 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 
+import { useIdentity } from "@/lib/identity";
+
 import {
   GITHUB_CONNECTION_ACK,
   GITHUB_CONNECTION_MESSAGE,
@@ -31,8 +33,9 @@ const MANIFEST_TEXT = {
 /** One connected repository with its manifest status at the default branch. */
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
+  const { identity } = useIdentity();
   const manifest = useQuery({
-    queryKey: ["repo-manifest", source.source_id],
+    queryKey: ["repo-manifest", identity.userId, source.source_id],
     queryFn: ({ signal }) => fetchRepoManifest(source.source_id, signal),
   });
   const remove = useMutation({
@@ -74,27 +77,34 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
 /** Settings → Repositories: connect GitHub repositories through the platform's App. */
 export function Repositories() {
   const queryClient = useQueryClient();
-  const sources = useQuery({ queryKey: ["repo-sources"], queryFn: ({ signal }) => fetchRepoSources(signal) });
+  const { identity } = useIdentity();
+  const userId = identity.userId;
+  const sources = useQuery({
+    queryKey: ["repo-sources", userId],
+    queryFn: ({ signal }) => fetchRepoSources(signal),
+  });
   const [error, setError] = useState<string | null>(null);
-  const [connection, setConnection] = useState<GithubConnection | null>(null);
+  // Held per user, so switching identity never shows another account's repositories.
+  const [received, setReceived] = useState<{ userId: string; value: GithubConnection } | null>(null);
+  const connection = received?.userId === userId ? received.value : null;
 
   useEffect(() => {
     /** Take the connection the callback popup posts; anything else is ignored. */
-    function received(event: MessageEvent) {
+    function receive(event: MessageEvent) {
       if (event.origin !== window.location.origin) return;
       const data = event.data as { type?: unknown; connection?: unknown } | null;
       if (data?.type !== GITHUB_CONNECTION_MESSAGE) return;
       const parsed = parseGithubConnection(data.connection);
       if (!parsed) return;
-      setConnection(parsed);
+      setReceived({ userId, value: parsed });
       (event.source as Window | null)?.postMessage(
         { type: GITHUB_CONNECTION_ACK },
         window.location.origin,
       );
     }
-    window.addEventListener("message", received);
-    return () => window.removeEventListener("message", received);
-  }, []);
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [userId]);
 
   /** Open GitHub's sign-in in a popup (a full redirect when blocked); it returns
    *  whether or not the App is installed. */

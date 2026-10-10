@@ -1,4 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "@testing-library/react";
+import * as identityStore from "@/lib/identity-store";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -240,5 +242,60 @@ describe("Repositories", () => {
 
     expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+  });
+
+  it("offers GitHub's install page beside the list, to add repositories or accounts", async () => {
+    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    mount();
+    await screen.findByText("No repositories connected yet.");
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              { installation_id: 169715718, account_login: "davidbzyk", account_type: "User", repositories: [] },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("button", { name: "Add repositories on GitHub" })).toBeInTheDocument();
+  });
+
+  it("drops another account's connection when the identity switches", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.contributor);
+    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    mount();
+    await screen.findByText("No repositories connected yet.");
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: true },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await screen.findByText("davidbzyk/Ollama");
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+
+    expect(screen.queryByText("davidbzyk/Ollama")).toBeNull();
+    act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
   });
 });

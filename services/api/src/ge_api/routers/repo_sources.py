@@ -147,10 +147,12 @@ async def create_repo_source(
     "", response_model=list[RepoSourceRead], summary="The caller's repositories"
 )
 async def list_sources(
-    principal: CurrentUser, session: DbSession
+    principal: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[RepoSourceRead]:
-    """Only the caller's own, newest first."""
-    rows = await list_repo_sources(session, principal)
+    """Only the caller's own, newest *limit* first."""
+    rows = await list_repo_sources(session, principal, limit=limit)
     return [RepoSourceRead.model_validate(row) for row in rows]
 
 

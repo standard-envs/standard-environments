@@ -158,14 +158,15 @@ async def load_repo_source(
 
 
 async def list_repo_sources(
-    session: AsyncSession, principal: Principal
+    session: AsyncSession, principal: Principal, *, limit: int
 ) -> list[RepoSource]:
-    """The caller's own sources, newest first."""
+    """The caller's newest *limit* sources."""
     return list(
         await session.scalars(
             sa.select(RepoSource)
             .where(RepoSource.owner_id == principal.user_id)
-            .order_by(RepoSource.created_at.desc())
+            .order_by(RepoSource.created_at.desc(), RepoSource.source_id.desc())
+            .limit(limit)
         )
     )
 

@@ -203,14 +203,16 @@ class GithubApp:
         return found
 
     async def _revoke(self, user_token: str) -> None:
-        """Revoke the user's token; nothing keeps it past the installation check."""
-        await self._client.request(
+        """Revoke the user's token; nothing keeps it past the installation check, so a
+        refused revoke raises rather than leaving it live."""
+        response = await self._client.request(
             "DELETE",
             f"{API}/applications/{self._config.client_id}/token",
             auth=(self._config.client_id, self._config.client_secret),
             headers=HEADERS,
             json={"access_token": user_token},
         )
+        response.raise_for_status()
 
     async def installation_token(
         self, installation_id: int, github_repo_id: int
