@@ -97,6 +97,7 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  /** Retained generation output keeps its authoring state in the task list. */
   it("lists retained Skill2Env drafts as tasks with their actual state", async () => {
     const page = taskPage(0, "Skill2Env python-dotenv review");
     mockTaskLists(() => ({

@@ -107,6 +107,7 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("uncategorized")).not.toBeInTheDocument();
   });
 
+  /** The public catalog never requests the owner's private collections. */
   it("keeps private collections out of the public benchmark library", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const privateList = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
