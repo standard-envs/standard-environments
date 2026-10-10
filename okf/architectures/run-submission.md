@@ -7,6 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-10T13:50:46.220869+00:00"
 status: stable
 verified:
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:44:58Z"
+    method: "Attestation only: the schema head moved to the orgs migration and tables/__init__ registers Org and OrgMember; run submission tables, routes and file locations are unchanged."
+    status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
     details: "Attestation only (repo imports, 2026-10-10): services/api/openapi.json adds the repository import and benchmark routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to 6a36865f45b6 for repo_imports, repo_import_tasks and repo_benchmarks; db/tables/__init__.py exports RepoImport, RepoImportTask and RepoBenchmark; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."

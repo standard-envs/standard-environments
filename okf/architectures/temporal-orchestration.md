@@ -18,6 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/task-orgs"
+    at: "2026-10-10T23:45:35Z"
+    method: "Attestation only: run-submission.md gained a verification stamp for the orgs migration; no run-submission claim this note relies on changed, and task orgs add no workflow, queue or worker activity."
+    status: pass
   - by: "claude/repo-evals-import"
     at: "2026-10-10T17:40:00Z"
     details: "Repo imports (2026-10-10): the control queue's worker now also serves RepoImportWorkflow, started by POST /repo-sources/{id}/imports; the paragraph on the kinds of work names it. Earlier: Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
