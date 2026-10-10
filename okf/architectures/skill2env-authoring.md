@@ -29,8 +29,8 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: claude/security-gaps
-    at: '2026-10-10T22:30:05Z'
-    method: 'Attestation only, for threat-model rows TM-28 and TM-29. Read mint_task_from_revision (review.py), which Skill2Env generation calls (skill2env.py:547): it versions only when the base task contributor matches the draft contributor, so the task-name takeover in TM-28 does not reach Skill2Env-generated versions. Read the control worker in ge_worker/main.py: it registers no Skill2Env workflow, so TM-29 (imports sharing its slots) does not involve Skill2Env. No sentence in this note changes.'
+    at: '2026-10-10T22:47:12Z'
+    method: 'Attestation only, for threat-model rows TM-28 and TM-29. Skill2Env generation (skill2env.py:547) calls mint_task_from_revision with base_task=None and no draft base, so it takes the new-task branch (review.py:483-490), which refuses any org/name already in use; TM-28 cannot supersede through it. The control worker in ge_worker/main.py registers no Skill2Env workflow, so TM-29 does not involve it. No sentence in this note changes.'
     status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"

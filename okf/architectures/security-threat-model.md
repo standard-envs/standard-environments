@@ -41,6 +41,18 @@ sources:
     resource: "packages/ge-core/src/ge_core/config.py"
   - id: implementation-cloud-sql
     resource: "infra/control-plane/modules/cloud-sql/main.tf"
+  - id: implementation-bundle-indexer
+    resource: "services/api/src/ge_api/services/bundles.py"
+  - id: implementation-task-listing
+    resource: "services/api/src/ge_api/routers/tasks.py"
+  - id: implementation-forks
+    resource: "services/api/src/ge_api/services/forks.py"
+  - id: implementation-worker-construction
+    resource: "services/worker/src/ge_worker/main.py"
+  - id: implementation-repo-import-activities
+    resource: "services/worker/src/ge_worker/repo_imports.py"
+  - id: implementation-repo-import-workflow
+    resource: "services/worker/src/ge_worker/workflows/repo_import.py"
   - id: owasp-threat-modeling
     resource: "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
   - id: nist-data-centric-threat-modeling
@@ -58,7 +70,7 @@ generated:
   at: "2026-10-05T17:41:55Z"
 verified:
   - by: "claude/security-gaps"
-    at: "2026-10-10T22:30:05Z"
+    at: "2026-10-10T22:47:12Z"
     details: "Threat register: adds TM-28 (task-name takeover through push and import) and TM-29 (imports sharing the control worker's activity slots), both raised by Codex on PR 804, which has merged."
     method: "Read index_prepared_bundle's version allocation and supersede, the task list's superseded filter, the fork occupied-name guard and the control worker's construction in ge_worker/main.py; the rest of the note was not re-read."
     status: pass
@@ -397,7 +409,7 @@ short for open Critical and High items.
 | TM-27 | Information disclosure (phase separation) | On the GCP lane one trusted runner receives a per-job `SecretPayload` containing both roles. A compromised runner can therefore read both; contributed agent code must not cross the container boundary to reach the runner environment, metadata identity, or Docker host. | Implemented: `LocalHarborRunner._credential_channels` injects disjoint agent and verifier environments; the GCP metadata guard blocks bridged containers; task Compose refuses host namespaces, privileges, capabilities beyond Docker's default set, devices, and host paths including the Docker socket, and its networking stays on bridges the guard filters. Its YAML loader extends `SafeLoader` with only Compose value constructors and rejects Python object/function construction. Tests cover role-channel projection, metadata isolation, and host-control refusal. Evaluation backfill keeps GCP runs submitted before the 2026-09-22 isolation boundary unresolved. | 1 | 4 | 4 Low | **Monitor and harden**: retain the container-boundary tests and consider one GCP secret per phase as defense in depth. Owner: Runtime. Review by 2026-12-18. |
 | TM-24 | Dependency/control bypass | A review or local hook is bypassed, tests are scoped incorrectly, generated artifacts drift, or a documented mitigation is not present in the deployed revision. | Pull-request review, impacted-surface checks, OKF validation, dependency policy. | 3 | 4 | 12 High | **Mitigate**: protected required CI on canonical commit, deployment provenance, control tests, exception ledger with expiry. Owner: Engineering. Review by 2026-10-17. |
 | TM-28 | Tampering / denial of service (task identity) | A contributor indexes a bundle whose `task.toml` names another user's `org/name`, by `ge push` (`POST /bundles`) or a repository import. `index_prepared_bundle` gives it the next version and supersedes the incumbent (`bundles.py:784`) with no owner check, and the default task list hides superseded versions (`routers/tasks.py:221`, `:304`); the new version is private to its author, so the original disappears from listings for everyone else. An import writes a repository's every folder in one request, and a catalog task folder copied without renaming does this by accident. | Partial: forks refuse an occupied name (`forks.py:249`); pushes and imports do not. Only invited contributors can index. | 2 | 4 | 8 Medium | **Mitigate**: in `index_prepared_bundle`, refuse a new version of an `org/name` whose first version another user contributed. Anchor on the first version, not the newest, so a takeover that already happened cannot lock out the original author, and list existing mixed-owner families for repair when the guard lands. A new refusal, so it waits for the principal's yes. Owner: Authoring. Review by 2026-11-10. |
-| TM-29 | Denial of service (control worker) | Repository imports: `repo_import_task` runs on the control queue's worker beside job dispatch, cancellation, admission and housekeeping (`ge_worker/main.py`, `_worker`), which sets no `max_concurrent_activities` and so shares the Temporal SDK default of 100 slots. A folder activity may run 15 minutes and holds a database transaction across its GitHub reads, so about 100 concurrent imports across all users would delay dispatch and cancellation for every tenant. | One running import per repository; each import reads one folder at a time. | 1 | 3 | 3 Low | **Mitigate when imports grow**: a separate import task queue or worker with a capped slot count, and a per-user limit on running imports. Adds infrastructure, so it waits for the principal's yes. Owner: Platform. Review by 2026-12-10. |
+| TM-29 | Denial of service (control worker) | Repository imports: `repo_import_task` runs on the control queue's worker beside job dispatch, cancellation, admission and housekeeping (`ge_worker/main.py`, `_worker`), which sets no `max_concurrent_activities` and so shares the Temporal SDK default of 100 slots. A folder activity may run 15 minutes and holds a database transaction across its GitHub reads, so about 100 concurrent imports across all users would delay dispatch and cancellation for every tenant. | One running import per repository; each import reads one folder at a time. | 1 | 3 | 3 Low | **Mitigate when imports grow**: a dedicated import task queue, with `RepoImportWorkflow` routing its activities to it and a worker polling only that queue with a capped slot count, plus a per-user limit on running imports. A capped worker on the shared control queue is not enough: any worker on a queue can be handed any task registered there. Adds infrastructure, so it waits for the principal's yes. Owner: Platform. Review by 2026-12-10. |
 
 ## Required security invariants and tests
 
