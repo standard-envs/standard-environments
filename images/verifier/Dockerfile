@@ -9,9 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.1 -- what changed from 0.4.0: RewardKit at fork 056edc7f (harbor-patches#27),
-#   so a failed Claude CLI judge reports its stdout envelope's `result` (for example
-#   "Prompt is too long") instead of the first 200 characters of that JSON.
+# TAG 0.4.1 -- RewardKit at fork 056edc7f (harbor-patches#27): a failed Claude CLI
+#   judge reports its stdout envelope's `result`, not that JSON's first 200 characters.
 #
 # TAG 0.4.0 -- what changed from 0.3.0 (ticket 138.D):
 #   * RewardKit comes from the fork ge-core pins, not from PyPI. 0.3.0 installed
