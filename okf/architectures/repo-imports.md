@@ -1,0 +1,63 @@
+---
+type: architecture
+title: "Repository imports: a repository's committed evals as tasks and a benchmark"
+description: "Stage 3a of repositories as task sources: importing a connected repository's committed eval tasks at its newest commit into private versions, trusted on each folder's gate result, and held by a repository benchmark."
+status: draft
+tags: [repo-sources, github, authoring, custom-benchmarks]
+sources:
+  - resource: "services/api/src/ge_api/services/repo_imports.py"
+  - resource: "packages/ge-core/src/ge_core/repo_tasks.py"
+  - resource: "services/worker/src/ge_worker/workflows/repo_import.py"
+verified:
+  by: "claude/repo-evals-import"
+  at: "2026-10-10T20:30:00Z"
+  method: "Written with the code. The GitHub calls were built against live responses recorded on 2026-10-10 (recursive commit tree, one folder's tree, unknown tree 422, unknown blob 404, tarball size); the flow was walked in a browser on worktree servers with a local Temporal and the worktree worker: Create benchmark from davidbzyk/code_review_private imported all 16 folders at 1a49895 (126 MB) through RepoImportWorkflow, and a second import reused all 16 without reading GitHub."
+  status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/repo-sources.md"
+  - "okf/datasets/custom-benchmarks.md"
+depends_on:
+  - "okf/architectures/repo-sources.md"
+covers:
+  - "packages/ge-core/src/ge_core/repo_tasks.py"
+  - "packages/ge-core/tests/test_repo_tasks.py"
+  - "services/api/src/ge_api/services/repo_imports.py"
+  - "services/api/migrations/versions/20261010_repo_imports.py"
+  - "services/api/tests/test_repo_imports_api.py"
+  - "services/worker/src/ge_worker/repo_imports.py"
+  - "services/worker/src/ge_worker/workflows/repo_import.py"
+  - "services/worker/tests/test_repo_import_workflow.py"
+  - "web/src/components/repo-imports.tsx"
+  - "web/src/components/repo-imports.test.tsx"
+---
+
+An import reads the eval tasks a connected repository already commits, at the newest commit of its default branch, into the owner's private versions. Nothing in the repository runs: its own CI regenerates and checks the tasks, and the platform only reads what is committed. There is no commit picker; backing out is done by making an earlier import current.
+
+## Finding the tasks
+
+`POST /repo-sources/{id}/imports` reads the source's `ge.toml` at the default branch's newest commit with `read_manifest`, so a removed App, lost access or an invalid manifest refuses the import with 409. With a manifest, `[generate] output` names the folder of tasks; without one, the folder is `evals`. One recursive tree listing of the commit (`GET /repos/{full_name}/git/trees/{sha}?recursive=1`) finds every folder under it holding a `task.toml` (`task_folders`); a `task.toml` inside another task's folder belongs to that task. A listing GitHub truncates is refused rather than read in part. No folder found is a 409.
+
+The commit tarball was probed and not used: it was 151 MB for `code_review_private`, most of it outside the task folders.
+
+## Reading the folders
+
+Each folder becomes one `repo_import_tasks` row with its git tree sha. A folder whose path and tree sha match a finished row of an earlier import of the same source is marked done at once, on that row's version and trust, and GitHub is not read for it. The route commits the rows, then starts `RepoImportWorkflow` on the deployment's control queue. If Temporal cannot start it, the route marks the import failed and answers 503, which frees the source's one running slot (a partial unique index).
+
+The workflow runs `repo_import_pending`, then `repo_import_task` once per pending folder, then `repo_import_finish`. Each folder runs in its own transaction on the worker (`RepoImportActivities`). The activity mints an installation token, checks the owner's access with `can_read` and lists the folder's tree. It then streams each regular file's blob (`GET /repos/{full_name}/git/blobs/{sha}`, raw) through `packed`, which writes the `.tar.gz` that `store_streamed_bundle` reads, so no file is held whole. A file whose length differs from its tree entry is refused. `index_prepared_bundle` indexes the bundle as the owner, the same path `POST /bundles` takes. A version the import created is set private, since a dev-header deployment defaults new versions to public and an import belongs in My tasks.
+
+A refusal (GitHub 4xx, a missing blob, a bundle the server refuses, lost access) is recorded on the folder's row and not retried. Anything else retries the activity up to three times; the read is idempotent because the store is content-addressed and versions are identified by digest. A folder still pending when the workflow ends is marked failed with a reason saying to import again. An import with any failed folder ends failed.
+
+## Trust
+
+Each folder's gate result file (`[gate] evidence` in `ge.toml`, `gate.json` by default) stays out of the version, so re-running the gate makes no new version. When present it is read (64 KiB at most) and passed to `trust_task`, the same check `ge push --trust` meets: nop scoring 0.0, oracle 1.0, the server's schema check and approved source images. The folder's row records whether the version is trusted, and the reason when it is not; without the file the reason is "no gate.json in the folder". `ge task validate <folder> --json` prints the document the file holds.
+
+## The repository benchmark
+
+`PUT /repo-sources/{id}/benchmark` makes one of the owner's live custom benchmarks the repository's own (`repo_benchmarks`: one benchmark per repository and one repository per benchmark). It takes the newest finished import's versions at once. Each import that finishes with no failed folder moves the benchmark to its versions, by folder path, through `replace_owned_tasks`; a failed import leaves the benchmark where it was. `POST /repo-sources/{id}/imports/{import_id}/current` moves it to an earlier finished import to back out, and the next import returns it to the newest commit. An archived benchmark keeps what it held. Source reads carry `benchmark_id` and `current_import_id`.
+
+## Where it shows
+
+Create benchmark on My tasks has a Repository choice listing the caller's connected repositories that have no benchmark yet; creating with one links it and starts the first import. The benchmark page shows the repository, an Import newest commit button, and every import with its commit, how many folders were read and trusted, the folders to look at with their reasons, and Make current. Settings › Repositories shows each source's newest import with Import evals, for using the versions as one-off tasks without a benchmark. A running import is reread every two seconds while the page is visible.
+
+Not yet: a webhook or pipeline-digest trigger (stage 3b), and running a repository's generator on the platform for a repository whose CI does not commit its tasks.

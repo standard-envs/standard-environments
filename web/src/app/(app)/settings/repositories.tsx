@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
+import { RepoImportCell } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
@@ -26,7 +27,7 @@ import {
 
 const MANIFEST_TEXT = {
   found: "ge.toml found",
-  missing: "no ge.toml yet",
+  missing: "no ge.toml: evals/ is read",
   invalid: "ge.toml is invalid",
   disconnected: "App removed on GitHub",
   "no-access": "you no longer have access on GitHub",
@@ -80,6 +81,9 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
         ) : (
           <span className="text-faint">reading…</span>
         )}
+      </td>
+      <td className="px-3 py-1.5">
+        <RepoImportCell source={source} />
       </td>
       <td className="px-3 py-1.5 text-right">
         <Button
@@ -155,8 +159,10 @@ export function Repositories() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-prose text-[12.5px] text-muted">
         Connect a repository through the platform&apos;s GitHub App. The
-        platform reads it with a short-lived token for that repository alone; a{" "}
-        <code>ge.toml</code> at its root says how to build its evals.
+        platform reads it with a short-lived token for that repository alone.
+        Import evals reads every folder holding a <code>task.toml</code> under{" "}
+        <code>evals/</code>, or under the folder a <code>ge.toml</code> at its
+        root names, into your tasks.
       </p>
       <Button onClick={() => void connect()}>Connect GitHub</Button>
       {error ? (
@@ -180,12 +186,13 @@ export function Repositories() {
         />
       ) : null}
       {sources.data && sources.data.length > 0 ? (
-        <table className="w-full max-w-3xl text-left">
+        <table className="w-full max-w-4xl text-left">
           <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">
             <tr>
               <th className="px-3 py-2 font-medium">Repository</th>
               <th className="px-3 py-2 font-medium">Branch</th>
               <th className="px-3 py-2 font-medium">Manifest</th>
+              <th className="px-3 py-2 font-medium">Evals</th>
               <th className="px-3 py-2" />
             </tr>
           </thead>

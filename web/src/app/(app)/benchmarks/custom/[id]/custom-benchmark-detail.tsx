@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
+import { RepoBenchmarkPanel } from "@/components/repo-imports";
 import { StateChip } from "@/components/state-chip";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -265,6 +266,12 @@ function CustomBenchmarkDetailView({
               ) : null}
             </dl>
           )}
+
+          <RepoBenchmarkPanel
+            benchmarkId={benchmarkId}
+            canWrite={editable}
+            onMembersMoved={() => void refresh()}
+          />
 
           <div
             role="tablist"

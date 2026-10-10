@@ -15,9 +15,11 @@ from ge_api.db.tables import GithubInstallationGrant, RepoSource
 
 # Review note (PR 797): no port here, like credentials.py and workos_http.py; the
 # concrete client is injected per request through `deps.Github`, which tests replace.
+from ge_api.settings import ApiSettings
 from ge_core.github_app import (
     Connection,
     GithubApp,
+    GithubAppConfig,
     GithubFileMissing,
     GithubInstallationGone,
     GithubRepositoryUnavailable,
@@ -244,3 +246,18 @@ async def read_manifest(
     except ManifestInvalid as exc:
         return ManifestReport(status="invalid", commit=commit, reason=str(exc))
     return ManifestReport(status="found", commit=commit, manifest=manifest)
+
+
+def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:
+    """The GitHub App from `GE_API_GITHUB_APP_*`, or None when any part is unset."""
+    key, secret = settings.github_app_private_key, settings.github_app_client_secret
+    slug, client_id = settings.github_app_slug, settings.github_app_client_id
+    if not (settings.github_app_id and slug and client_id and key and secret):
+        return None
+    return GithubAppConfig(
+        app_id=settings.github_app_id,
+        slug=slug,
+        private_key=key.get_secret_value(),
+        client_id=client_id,
+        client_secret=secret.get_secret_value(),
+    )

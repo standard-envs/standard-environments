@@ -1,0 +1,417 @@
+"""Imports of a connected repository's committed eval tasks: found at its default
+branch's newest commit, read one folder at a time into the owner's private versions,
+trusted on each folder's gate result, and held by the repository's benchmark."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from uuid import UUID
+
+import httpx
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    RepoBenchmark,
+    RepoImport,
+    RepoImportTask,
+    RepoSource,
+    Task,
+)
+from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.bundles import (
+    BundleError,
+    index_prepared_bundle,
+    prepare_stored_bundle,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+    load_owned,
+    replace_owned_tasks,
+    require_live,
+)
+from ge_api.services.owner_trust import TrustRefused, trust_task
+from ge_api.services.repo_sources import load_repo_source, read_manifest
+from ge_api.services.visibility import set_visibility
+from ge_core.bundle import LegacyTarballBundle
+from ge_core.github_app import (
+    GithubApp,
+    GithubFileMissing,
+    GithubInstallationGone,
+    GithubRepositoryUnavailable,
+    TreeEntry,
+)
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
+from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_TASKS_ROOT
+from ge_core.repo_tasks import folder_files, packed, task_folders
+from ge_core.storage_stream import TooLarge
+
+#: A gate result larger than this is not read.
+MAX_EVIDENCE_BYTES = 64 * 1024
+#: What a folder the workflow never finished says, so the next import retries it.
+UNREAD = "this folder could not be read; import again to retry it"
+
+
+class RepoImportRefused(ValueError):
+    """The import cannot start or change: no access, nothing found, or a conflict."""
+
+
+class RepoImportNotFound(LookupError):
+    """No import by that id under that repository."""
+
+
+class TaskImportRefused(ValueError):
+    """One folder cannot become a version; its row records why and it is not retried."""
+
+
+async def start_import(
+    session: AsyncSession, principal: Principal, source_id: UUID, github: GithubApp
+) -> RepoImport:
+    """Record an import of the default branch's newest commit, one row per task folder;
+    a folder whose git tree an earlier import already read keeps that version."""
+    source = await load_repo_source(session, principal, source_id)
+    report = await read_manifest(session, source, github)
+    if report.status in ("disconnected", "no-access", "invalid"):
+        raise RepoImportRefused(report.reason or report.status)
+    if report.commit is None:
+        raise RepoImportRefused(f"{source.full_name} has no commit to import")
+    manifest = report.manifest
+    root = manifest.generate.output if manifest else DEFAULT_TASKS_ROOT
+    token = await github.installation_token(
+        source.installation_id, source.github_repo_id
+    )
+    try:
+        tree = await github.tree(token, source.full_name, report.commit)
+    except (GithubFileMissing, ValueError) as exc:
+        raise RepoImportRefused(str(exc)) from exc
+    folders = task_folders(tree, root)
+    if not folders:
+        raise RepoImportRefused(
+            f"no folder under {root}/ holds a task.toml at {report.commit[:7]}"
+        )
+    earlier = {
+        (row.path, row.tree_sha): row
+        for row in await session.scalars(
+            sa.select(RepoImportTask)
+            .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+            .where(
+                RepoImport.source_id == source.source_id,
+                RepoImportTask.state == "done",
+            )
+            .order_by(RepoImport.created_at)
+        )
+    }
+    imported = RepoImport(
+        source_id=source.source_id,
+        commit_sha=report.commit,
+        # The clock, not the transaction's `now()`: imports order by when each began.
+        created_at=datetime.now(UTC),
+        gate_evidence=manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE,
+    )
+    try:
+        async with session.begin_nested():
+            session.add(imported)
+            await session.flush()
+    except sa.exc.IntegrityError as exc:
+        raise RepoImportRefused(
+            "an import of this repository is already running"
+        ) from exc
+    for folder in folders:
+        prior = earlier.get((folder.path, folder.tree_sha))
+        session.add(
+            RepoImportTask(
+                import_id=imported.import_id,
+                path=folder.path,
+                tree_sha=folder.tree_sha,
+                state="done" if prior else "pending",
+                task_id=prior.task_id if prior else None,
+                trusted=prior.trusted if prior else False,
+                reason=prior.reason if prior else None,
+            )
+        )
+    await session.flush()
+    return imported
+
+
+async def pending_paths(session: AsyncSession, import_id: UUID) -> list[str]:
+    """The folders of a running import still to read, by path."""
+    return list(
+        await session.scalars(
+            sa.select(RepoImportTask.path)
+            .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+            .where(
+                RepoImportTask.import_id == import_id,
+                RepoImportTask.state == "pending",
+                RepoImport.state == "running",
+            )
+            .order_by(RepoImportTask.path)
+        )
+    )
+
+
+async def import_task(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    github: GithubApp,
+    import_id: UUID,
+    path: str,
+) -> None:
+    """Read one pending folder at its import's commit into the owner's private versions
+    and trust it on its gate result; `TaskImportRefused` when it cannot become one."""
+    row = await session.get(RepoImportTask, (import_id, path), with_for_update=True)
+    if row is None or row.state != "pending":
+        return
+    imported = await session.get_one(RepoImport, import_id)
+    source = await session.get_one(RepoSource, imported.source_id)
+    principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+    try:
+        token = await github.installation_token(
+            source.installation_id, source.github_repo_id
+        )
+        if not await github.can_read(token, source.full_name, source.github_user_id):
+            raise TaskImportRefused(
+                f"the owner no longer has access to {source.full_name} on GitHub"
+            )
+        listing = folder_files(
+            await github.tree(token, source.full_name, row.tree_sha),
+            imported.gate_evidence,
+        )
+
+        def read(entry: TreeEntry) -> AsyncIterator[bytes]:
+            """Stream one file of the folder from GitHub."""
+            return github.blob(token, source.full_name, entry.sha)
+
+        streamed = await store_streamed_bundle(storage, packed(listing.files, read))
+        prepared = await prepare_stored_bundle(
+            storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+        )
+        result = await index_prepared_bundle(session, principal, prepared)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code >= 500:
+            raise
+        raise TaskImportRefused(
+            f"GitHub answered {exc.response.status_code} for {path}"
+        ) from exc
+    except (
+        GithubInstallationGone,
+        GithubRepositoryUnavailable,
+        GithubFileMissing,
+        UploadRefused,
+        BundleError,
+        LegacyTarballBundle,
+        TooLarge,
+        ValueError,
+    ) as exc:
+        raise TaskImportRefused(str(exc)) from exc
+    if result.created and result.task.visibility is not TaskVisibility.PRIVATE:
+        # Dev-header deployments default new versions to public; imports are My tasks.
+        await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
+    row.state = "done"
+    row.task_id = result.task.task_id
+    row.trusted, row.reason = await _trust(
+        session, storage, github, token, source, result.task, listing.evidence
+    )
+    if listing.evidence is None:
+        row.reason = f"no {imported.gate_evidence} in the folder"
+    await session.flush()
+
+
+async def _trust(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    github: GithubApp,
+    token: str,
+    source: RepoSource,
+    task: Task,
+    evidence: TreeEntry | None,
+) -> tuple[bool, str | None]:
+    """Trust *task* on the folder's gate result: (trusted, why not)."""
+    if evidence is None:
+        return False, None
+    if evidence.size > MAX_EVIDENCE_BYTES:
+        return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+    raw = bytearray()
+    async for chunk in github.blob(token, source.full_name, evidence.sha):
+        raw += chunk
+        if len(raw) > MAX_EVIDENCE_BYTES:
+            return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return False, f"{evidence.path} is not JSON"
+    if not isinstance(document, dict):
+        return False, f"{evidence.path} is not a gate result object"
+    principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+    try:
+        await trust_task(session, storage, task, principal, document)
+    except TrustRefused as exc:
+        return False, str(exc)
+    return True, None
+
+
+async def fail_task(
+    session: AsyncSession, import_id: UUID, path: str, reason: str
+) -> None:
+    """Record why one pending folder did not become a version."""
+    row = await session.get(RepoImportTask, (import_id, path), with_for_update=True)
+    if row is not None and row.state == "pending":
+        row.state = "failed"
+        row.reason = reason
+        await session.flush()
+
+
+async def finish_import(session: AsyncSession, import_id: UUID) -> None:
+    """Close a running import; a whole one moves its repository's benchmark to it."""
+    imported = await session.get(RepoImport, import_id, with_for_update=True)
+    if imported is None or imported.state != "running":
+        return
+    rows = list(
+        await session.scalars(
+            sa.select(RepoImportTask).where(RepoImportTask.import_id == import_id)
+        )
+    )
+    for row in rows:
+        if row.state == "pending":
+            row.state, row.reason = "failed", UNREAD
+    failed = sum(row.state == "failed" for row in rows)
+    imported.state = "failed" if failed else "done"
+    imported.reason = f"{failed} of {len(rows)} task folders failed" if failed else None
+    imported.finished_at = datetime.now(UTC)
+    await session.flush()
+    if failed:
+        return
+    link = await session.scalar(
+        sa.select(RepoBenchmark)
+        .where(RepoBenchmark.source_id == imported.source_id)
+        .with_for_update()
+    )
+    if link is not None:
+        try:
+            await _hold(session, link, imported)
+        except RepoImportRefused:
+            # An archived benchmark keeps what it held; the import still finished.
+            return
+
+
+async def _hold(
+    session: AsyncSession, link: RepoBenchmark, imported: RepoImport
+) -> None:
+    """Make the benchmark's members exactly this import's versions, by folder path."""
+    source = await session.get_one(RepoSource, imported.source_id)
+    rows = await session.execute(
+        sa.select(Task.task_id, Task.digest)
+        .join(RepoImportTask, RepoImportTask.task_id == Task.task_id)
+        .where(
+            RepoImportTask.import_id == imported.import_id,
+            Task.contributor_id == source.owner_id,
+        )
+        .order_by(RepoImportTask.path)
+    )
+    references: Sequence[tuple[UUID, str]] = list(dict.fromkeys(rows.tuples()))
+    principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+    try:
+        await replace_owned_tasks(session, principal, link.benchmark_id, references)
+    except (CustomBenchmarkConflict, CustomBenchmarkInvalid) as exc:
+        raise RepoImportRefused(str(exc)) from exc
+    link.import_id = imported.import_id
+    await session.flush()
+
+
+async def make_current(
+    session: AsyncSession, principal: Principal, source_id: UUID, import_id: UUID
+) -> RepoBenchmark:
+    """Move the repository's benchmark to an earlier finished import, to back out."""
+    source = await load_repo_source(session, principal, source_id)
+    imported = await session.get(RepoImport, import_id)
+    if imported is None or imported.source_id != source.source_id:
+        raise RepoImportNotFound(f"no import {import_id} of this repository")
+    if imported.state != "done":
+        raise RepoImportRefused("only a finished import can be made current")
+    link = await session.scalar(
+        sa.select(RepoBenchmark)
+        .where(RepoBenchmark.source_id == source.source_id)
+        .with_for_update()
+    )
+    if link is None:
+        raise RepoImportRefused("this repository has no benchmark")
+    await _hold(session, link, imported)
+    return link
+
+
+async def link_benchmark(
+    session: AsyncSession, principal: Principal, source_id: UUID, benchmark_id: UUID
+) -> RepoBenchmark:
+    """Make a benchmark the repository's own, holding its newest finished import."""
+    source = await load_repo_source(session, principal, source_id)
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    require_live(benchmark)
+    if benchmark.owner_id != source.owner_id:
+        raise RepoImportRefused("the benchmark and the repository have other owners")
+    existing = await session.scalar(
+        sa.select(RepoBenchmark).where(
+            sa.or_(
+                RepoBenchmark.source_id == source.source_id,
+                RepoBenchmark.benchmark_id == benchmark_id,
+            )
+        )
+    )
+    if existing is not None:
+        if (existing.source_id, existing.benchmark_id) == (
+            source.source_id,
+            benchmark_id,
+        ):
+            return existing
+        raise RepoImportRefused(
+            "the repository or the benchmark already belongs to another pair"
+        )
+    link = RepoBenchmark(benchmark_id=benchmark_id, source_id=source.source_id)
+    session.add(link)
+    await session.flush()
+    latest = await session.scalar(
+        sa.select(RepoImport)
+        .where(RepoImport.source_id == source.source_id, RepoImport.state == "done")
+        .order_by(RepoImport.created_at.desc())
+        .limit(1)
+    )
+    if latest is not None:
+        await _hold(session, link, latest)
+    return link
+
+
+async def list_imports(
+    session: AsyncSession, principal: Principal, source_id: UUID, limit: int
+) -> list[tuple[RepoImport, list[RepoImportTask]]]:
+    """The repository's newest imports, each with its folders by path."""
+    source = await load_repo_source(session, principal, source_id)
+    imports = list(
+        await session.scalars(
+            sa.select(RepoImport)
+            .where(RepoImport.source_id == source.source_id)
+            .order_by(RepoImport.created_at.desc())
+            .limit(limit)
+        )
+    )
+    rows = await session.scalars(
+        sa.select(RepoImportTask)
+        .where(RepoImportTask.import_id.in_([item.import_id for item in imports]))
+        .order_by(RepoImportTask.path)
+    )
+    by_import: dict[UUID, list[RepoImportTask]] = {}
+    for row in rows:
+        by_import.setdefault(row.import_id, []).append(row)
+    return [(item, by_import.get(item.import_id, [])) for item in imports]
+
+
+async def benchmark_links(
+    session: AsyncSession, source_ids: Sequence[UUID]
+) -> dict[UUID, RepoBenchmark]:
+    """Each source's benchmark link, for the sources that have one."""
+    links = await session.scalars(
+        sa.select(RepoBenchmark).where(RepoBenchmark.source_id.in_(source_ids))
+    )
+    return {link.source_id: link for link in links}

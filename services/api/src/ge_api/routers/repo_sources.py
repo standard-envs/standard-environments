@@ -9,16 +9,34 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ge_api.deps import CurrentUser, DbSession, Github
+from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, RepoSource
+from ge_api.deps import CurrentUser, DbSession, Github, ImportStarter
 from ge_api.schemas import (
     GithubConnectRead,
     GithubConnectRequest,
     GithubInstallationRead,
     GithubRepositoryRead,
     GithubStartRead,
+    RepoBenchmarkLink,
+    RepoBenchmarkRead,
+    RepoImportRead,
+    RepoImportTaskRead,
     RepoManifestRead,
     RepoSourceCreate,
     RepoSourceRead,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+)
+from ge_api.services.repo_imports import (
+    RepoImportNotFound,
+    RepoImportRefused,
+    benchmark_links,
+    link_benchmark,
+    list_imports,
+    make_current,
+    start_import,
 )
 from ge_api.services.repo_sources import (
     RepoSourceNotFound,
@@ -33,6 +51,7 @@ from ge_api.services.repo_sources import (
 from ge_core.github_app import (
     GithubAuthorizationFailed,
     GithubInstallationGone,
+    GithubRepositoryUnavailable,
     authorize_url,
     check_install_state,
     install_state,
@@ -45,6 +64,30 @@ router = APIRouter(prefix="/repo-sources", tags=["repo-sources"])
 def _not_found(exc: RepoSourceNotFound) -> HTTPException:
     """A 404 carrying the service's message."""
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+def _source_read(row: RepoSource, link: RepoBenchmark | None) -> RepoSourceRead:
+    """The source with the benchmark it keeps, if any."""
+    return RepoSourceRead.model_validate(row).model_copy(
+        update={
+            "benchmark_id": link.benchmark_id if link else None,
+            "current_import_id": link.import_id if link else None,
+        }
+    )
+
+
+def _import_read(item: RepoImport, tasks: list[RepoImportTask]) -> RepoImportRead:
+    """One import with its task folders."""
+    return RepoImportRead(
+        import_id=item.import_id,
+        source_id=item.source_id,
+        commit_sha=item.commit_sha,
+        state=item.state,
+        reason=item.reason,
+        created_at=item.created_at,
+        finished_at=item.finished_at,
+        tasks=[RepoImportTaskRead.model_validate(row) for row in tasks],
+    )
 
 
 def _github_failed(exc: httpx.HTTPError) -> HTTPException:
@@ -153,7 +196,8 @@ async def list_sources(
 ) -> list[RepoSourceRead]:
     """Only the caller's own, newest *limit* first."""
     rows = await list_repo_sources(session, principal, limit=limit)
-    return [RepoSourceRead.model_validate(row) for row in rows]
+    links = await benchmark_links(session, [row.source_id for row in rows])
+    return [_source_read(row, links.get(row.source_id)) for row in rows]
 
 
 @router.get(
@@ -164,11 +208,11 @@ async def read_source(
 ) -> RepoSourceRead:
     """The source to its owner or an admin; anyone else gets 404."""
     try:
-        return RepoSourceRead.model_validate(
-            await load_repo_source(session, principal, source_id)
-        )
+        row = await load_repo_source(session, principal, source_id)
     except RepoSourceNotFound as exc:
         raise _not_found(exc) from exc
+    links = await benchmark_links(session, [row.source_id])
+    return _source_read(row, links.get(row.source_id))
 
 
 @router.delete(
@@ -220,3 +264,103 @@ async def read_source_manifest(
         full_name=source.full_name,
         default_branch=source.default_branch,
     )
+
+
+@router.post(
+    "/{source_id}/imports",
+    response_model=RepoImportRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Import the default branch's committed eval tasks",
+)
+async def create_import(
+    principal: CurrentUser,
+    session: DbSession,
+    github: Github,
+    start: ImportStarter,
+    source_id: UUID,
+) -> RepoImportRead:
+    """Always the newest commit; the task folders are read after this returns."""
+    try:
+        item = await start_import(session, principal, source_id, github)
+    except RepoSourceNotFound as exc:
+        raise _not_found(exc) from exc
+    except (
+        RepoImportRefused,
+        GithubInstallationGone,
+        GithubRepositoryUnavailable,
+    ) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
+    await session.commit()
+    imports = await list_imports(session, principal, source_id, limit=1)
+    try:
+        await start(item.import_id)
+    except Exception as exc:
+        # Nothing will read the folders, so the import must not hold the running slot.
+        item.state, item.reason = "failed", "the import could not be started"
+        await session.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail=item.reason
+        ) from exc
+    return _import_read(*imports[0])
+
+
+@router.get(
+    "/{source_id}/imports",
+    response_model=list[RepoImportRead],
+    summary="The repository's newest imports",
+)
+async def read_imports(
+    principal: CurrentUser,
+    session: DbSession,
+    source_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> list[RepoImportRead]:
+    """Newest first, each with its task folders."""
+    try:
+        imports = await list_imports(session, principal, source_id, limit)
+    except RepoSourceNotFound as exc:
+        raise _not_found(exc) from exc
+    return [_import_read(item, tasks) for item, tasks in imports]
+
+
+@router.post(
+    "/{source_id}/imports/{import_id}/current",
+    response_model=RepoBenchmarkRead,
+    summary="Move the repository's benchmark to a finished import",
+)
+async def make_import_current(
+    principal: CurrentUser, session: DbSession, source_id: UUID, import_id: UUID
+) -> RepoBenchmarkRead:
+    """Backs out to an earlier commit; the next import returns to the newest."""
+    try:
+        link = await make_current(session, principal, source_id, import_id)
+    except (RepoSourceNotFound, RepoImportNotFound) as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RepoImportRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await session.commit()
+    return RepoBenchmarkRead.model_validate(link)
+
+
+@router.put(
+    "/{source_id}/benchmark",
+    response_model=RepoBenchmarkRead,
+    summary="Keep a custom benchmark on this repository's imports",
+)
+async def put_benchmark(
+    principal: CurrentUser,
+    session: DbSession,
+    source_id: UUID,
+    body: RepoBenchmarkLink,
+) -> RepoBenchmarkRead:
+    """The benchmark takes the newest finished import now, and each later one."""
+    try:
+        link = await link_benchmark(session, principal, source_id, body.benchmark_id)
+    except (RepoSourceNotFound, CustomBenchmarkNotFound) as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (RepoImportRefused, CustomBenchmarkConflict) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await session.commit()
+    return RepoBenchmarkRead.model_validate(link)

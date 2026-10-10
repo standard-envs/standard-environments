@@ -28,6 +28,7 @@ from ge_api.db.session import (
     set_dispatcher_waker,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.temporal_control import (
@@ -47,6 +48,7 @@ from ge_worker.activities import (
 )
 from ge_worker.control_lease import ControlLease, acquire_control_lease
 from ge_worker.instance_lock import acquire_instance_locks
+from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_schedules
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
@@ -56,6 +58,7 @@ from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
+from ge_worker.workflows.repo_import import RepoImportWorkflow
 
 logger = logging.getLogger("ge_worker")
 
@@ -117,8 +120,11 @@ async def run() -> None:
                 settings, temporal, get_settings().runner_work_dir
             ),
         )
+        imports = RepoImportActivities(
+            sessionmaker, services.storage, github_app_config(get_api_settings())
+        )
         workers = [
-            _worker(client, scope, queue, activities, settings)
+            _worker(client, scope, queue, activities, settings, imports.all())
             for scope, queue in queues.items()
         ]
         if "control" in queues:
@@ -226,6 +232,7 @@ def _worker(
     queue: str,
     activities: JobActivities,
     settings: WorkerSettings,
+    extra_control: Sequence[Callable[..., Any]] = (),
 ) -> Worker:
     job, control = split_activities(activities.all())
     # A stop lets a launch or build in flight finish; a poll loop is cancelled after.
@@ -234,8 +241,8 @@ def _worker(
         return Worker(
             client,
             task_queue=queue,
-            workflows=[JobDispatcherWorkflow, HousekeepingWorkflow],
-            activities=control,
+            workflows=[JobDispatcherWorkflow, HousekeepingWorkflow, RepoImportWorkflow],
+            activities=[*control, *extra_control],
             graceful_shutdown_timeout=grace,
         )
     return Worker(

@@ -1,0 +1,258 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  fetchRepoImports,
+  fetchRepoSources,
+  makeImportCurrent,
+  startRepoImport,
+  type RepoImport,
+  type RepoSource,
+} from "@/data/repo-sources-client";
+import { useIdentity } from "@/lib/identity";
+import { formatRelative } from "@/lib/utils";
+
+/** How often a running import is reread until its folders are all read. */
+const RUNNING_POLL_MS = 2_000;
+
+export const repoImportKeys = {
+  sources: (userId: string) => ["repo-sources", userId] as const,
+  imports: (userId: string, sourceId: string) =>
+    ["repo-sources", userId, sourceId, "imports"] as const,
+};
+
+/** "12 of 16 read · 11 trusted", or the import's own reason when it failed. */
+export function importSummary(item: RepoImport): string {
+  const read = item.tasks.filter((task) => task.state === "done").length;
+  const trusted = item.tasks.filter((task) => task.trusted).length;
+  const counts = `${read} of ${item.tasks.length} read · ${trusted} trusted`;
+  return item.state === "failed" && item.reason ? `${counts} · ${item.reason}` : counts;
+}
+
+/** A source's imports, reread while the newest is still running. */
+export function useRepoImports(sourceId: string) {
+  const { identity } = useIdentity();
+  return useQuery({
+    queryKey: repoImportKeys.imports(identity.userId, sourceId),
+    queryFn: ({ signal }) => fetchRepoImports(sourceId, signal),
+    refetchInterval: (query) =>
+      query.state.data?.[0]?.state === "running" ? RUNNING_POLL_MS : false,
+  });
+}
+
+/** Starts an import of the newest commit; the list rereads so its progress shows. */
+export function useStartImport(sourceId: string) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  return useMutation({
+    mutationFn: () => startRepoImport(sourceId),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: repoImportKeys.imports(identity.userId, sourceId),
+      }),
+  });
+}
+
+/** The newest import in one line, with Import evals: the path to one-off tasks. */
+export function RepoImportCell({ source }: { readonly source: RepoSource }) {
+  const imports = useRepoImports(source.source_id);
+  const start = useStartImport(source.source_id);
+  const newest = imports.data?.[0];
+  const running = newest?.state === "running";
+  return (
+    <div className="grid gap-1 text-[11.5px]">
+      {newest ? (
+        <span title={`commit ${newest.commit_sha}`}>
+          <span className="font-mono">{newest.commit_sha.slice(0, 7)}</span>{" "}
+          <span className={newest.state === "failed" ? "text-warn" : "text-muted"}>
+            {newest.state === "running" ? "importing · " : ""}
+            {importSummary(newest)}
+          </span>
+        </span>
+      ) : imports.data ? (
+        <span className="text-faint">not imported yet</span>
+      ) : null}
+      <div>
+        <Button
+          variant="default"
+          size="sm"
+          disabled={start.isPending || running}
+          onClick={() => start.mutate()}
+        >
+          {running ? "Importing…" : "Import evals"}
+        </Button>
+      </div>
+      {start.error ? (
+        <p role="alert" className="text-[11px] text-warn">
+          {start.error.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** A repository benchmark's source: its current commit, Import, and every import
+ *  with Make current to back out. Renders nothing for a benchmark without a source. */
+export function RepoBenchmarkPanel({
+  benchmarkId,
+  canWrite,
+  onMembersMoved,
+}: {
+  readonly benchmarkId: string;
+  readonly canWrite: boolean;
+  readonly onMembersMoved: () => void;
+}) {
+  const { identity } = useIdentity();
+  const sources = useQuery({
+    queryKey: repoImportKeys.sources(identity.userId),
+    queryFn: ({ signal }) => fetchRepoSources(signal),
+  });
+  const source = sources.data?.find((item) => item.benchmark_id === benchmarkId);
+  if (!source) return null;
+  return (
+    <RepoBenchmarkSource
+      source={source}
+      canWrite={canWrite}
+      onMembersMoved={onMembersMoved}
+    />
+  );
+}
+
+function RepoBenchmarkSource({
+  source,
+  canWrite,
+  onMembersMoved,
+}: {
+  readonly source: RepoSource;
+  readonly canWrite: boolean;
+  readonly onMembersMoved: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  const imports = useRepoImports(source.source_id);
+  const start = useStartImport(source.source_id);
+  const current = useMutation({
+    mutationFn: (importId: string) => makeImportCurrent(source.source_id, importId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
+      onMembersMoved();
+    },
+  });
+  const newest = imports.data?.[0];
+  const running = newest?.state === "running";
+  // A finished import moved the members on the server; reread them once it lands.
+  const watched = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (running) watched.current = newest?.import_id;
+    else if (newest && watched.current === newest.import_id) {
+      watched.current = undefined;
+      void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
+      onMembersMoved();
+    }
+  }, [running, newest, queryClient, identity.userId, onMembersMoved]);
+
+  return (
+    <section
+      aria-label="Repository source"
+      className="grid gap-2 border-b border-border-soft px-4 py-3 text-[11.5px]"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="section-label">Repository</span>
+        <span className="font-mono">{source.full_name}</span>
+        <span className="font-mono text-faint">{source.default_branch}</span>
+        {canWrite ? (
+          <Button
+            size="sm"
+            variant="default"
+            disabled={start.isPending || running}
+            onClick={() => start.mutate()}
+          >
+            {running ? "Importing…" : "Import newest commit"}
+          </Button>
+        ) : null}
+      </div>
+      {start.error ? (
+        <p role="alert" className="text-[11px] text-warn">
+          {start.error.message}
+        </p>
+      ) : null}
+      {current.error ? (
+        <p role="alert" className="text-[11px] text-warn">
+          {current.error.message}
+        </p>
+      ) : null}
+      {imports.data && imports.data.length > 0 ? (
+        <table aria-label="Imports" className="w-full max-w-3xl text-left">
+          <thead className="text-[10.5px] text-faint">
+            <tr>
+              <th className="py-1 pr-3 font-medium">Commit</th>
+              <th className="py-1 pr-3 font-medium">Imported</th>
+              <th className="py-1 pr-3 font-medium">Tasks</th>
+              <th className="py-1" />
+            </tr>
+          </thead>
+          <tbody>
+            {imports.data.map((item) => {
+              const isCurrent = item.import_id === source.current_import_id;
+              return (
+                <tr key={item.import_id} className="border-t border-border-soft align-top">
+                  <td className="py-1 pr-3 font-mono" title={item.commit_sha}>
+                    {item.commit_sha.slice(0, 7)}
+                    {isCurrent ? <span className="ml-2 text-accent">current</span> : null}
+                  </td>
+                  <td className="py-1 pr-3 text-muted">{formatRelative(item.created_at)}</td>
+                  <td
+                    className={
+                      item.state === "failed" ? "py-1 pr-3 text-warn" : "py-1 pr-3 text-muted"
+                    }
+                  >
+                    {item.state === "running" ? "importing · " : ""}
+                    {importSummary(item)}
+                    <ImportFolders item={item} />
+                  </td>
+                  <td className="py-1 text-right">
+                    {canWrite && item.state === "done" && !isCurrent ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={current.isPending}
+                        onClick={() => current.mutate(item.import_id)}
+                      >
+                        Make current
+                      </Button>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : imports.data ? (
+        <p className="text-faint">Not imported yet.</p>
+      ) : null}
+    </section>
+  );
+}
+
+/** The folders that failed or were not trusted, each with its reason. */
+function ImportFolders({ item }: { readonly item: RepoImport }) {
+  const notable = item.tasks.filter((task) => task.state === "failed" || !task.trusted);
+  if (item.state === "running" || notable.length === 0) return null;
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer text-faint">
+        {notable.length} folder{notable.length === 1 ? "" : "s"} to look at
+      </summary>
+      <ul className="mt-1 grid gap-0.5 font-mono text-[10.5px]">
+        {notable.map((task) => (
+          <li key={task.path}>
+            {task.path}: {task.reason ?? (task.state === "failed" ? "failed" : "not trusted")}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}

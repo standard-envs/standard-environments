@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
+import { repoImportKeys } from "@/components/repo-imports";
 import { StateChip } from "@/components/state-chip";
 import { Skill2EnvSection } from "@/components/skill2env-section";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -21,6 +22,11 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
+import {
+  fetchRepoSources,
+  linkRepoBenchmark,
+  startRepoImport,
+} from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -80,6 +86,13 @@ function IdentityTasksPage({
     useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
   const [benchmarkBusy, setBenchmarkBusy] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState<string>();
+  // A repository fills the benchmark from its committed evals instead of forks.
+  const [benchmarkRepo, setBenchmarkRepo] = useState("");
+  const repoSources = useQuery({
+    queryKey: repoImportKeys.sources(identity.userId),
+    queryFn: ({ signal }) => fetchRepoSources(signal),
+    enabled: benchmarkOpen,
+  });
   // One create at a time: each navigates when it lands, so two would race.
   const creatingAny = isCreating || benchmarkBusy;
 
@@ -93,6 +106,12 @@ function IdentityTasksPage({
     setBenchmarkError(undefined);
     try {
       const created = await createCustomBenchmark(fields, controller.signal);
+      if (benchmarkRepo) {
+        await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
+        // The page shows an import that could not start, with its reason.
+        await startRepoImport(benchmarkRepo).catch(() => undefined);
+        void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
+      }
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
       if (!controller.signal.aborted) router.push(`/benchmarks/custom/${created.benchmarkId}`);
     } catch (error) {
@@ -238,8 +257,32 @@ function IdentityTasksPage({
           className="surface-card mb-4 grid max-w-xl gap-3 p-4"
         >
           <p className="font-mono text-[11px] text-muted">
-            A private benchmark you fill by forking tasks from any benchmark.
+            A private benchmark you fill by forking tasks from any benchmark, or from a
+            connected repository&apos;s committed evals.
           </p>
+          <label className="grid gap-1 text-[11.5px]">
+            <span className="section-label">repository</span>
+            <select
+              aria-label="Repository"
+              className="input max-w-xs"
+              value={benchmarkRepo}
+              disabled={creatingAny}
+              onChange={(event) => setBenchmarkRepo(event.target.value)}
+            >
+              <option value="">None: fill it by forking</option>
+              {(repoSources.data ?? [])
+                .filter((source) => source.benchmark_id === null)
+                .map((source) => (
+                  <option key={source.source_id} value={source.source_id}>
+                    {source.full_name}
+                  </option>
+                ))}
+            </select>
+            <span className="font-mono text-[10.5px] text-faint">
+              Its evals are imported at the newest commit and kept current; connect
+              repositories in Settings › Repositories.
+            </span>
+          </label>
           <CustomBenchmarkForm
             value={benchmarkFields}
             onChange={setBenchmarkFields}

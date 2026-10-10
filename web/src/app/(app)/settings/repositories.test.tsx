@@ -29,13 +29,40 @@ const sourceWire = {
   default_branch: "main",
   manifest_path: "ge.toml",
   created_at: "2026-10-09T18:00:00Z",
+  benchmark_id: null,
+  current_import_id: null,
 };
+
+/** `RepoImportRead` as `routers/repo_sources.py` returns it. */
+function importWire(state: "running" | "done", read: number) {
+  return {
+    import_id: "5d1e2f3a-0b4c-4d5e-8f60-718293a4b5c6",
+    source_id: SOURCE,
+    commit_sha: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+    state,
+    reason: null,
+    created_at: "2026-10-10T18:00:00Z",
+    finished_at: state === "done" ? "2026-10-10T18:01:00Z" : null,
+    tasks: ["alpha", "beta"].map((name, index) => ({
+      path: `evals/tasks/${name}`,
+      state: index < read ? "done" : "pending",
+      task_id: index < read ? `0000000${index}-0000-4000-8000-000000000000` : null,
+      trusted: index === 0 && index < read,
+      reason: index === 1 && index < read ? "no gate.json in the folder" : null,
+    })),
+  };
+}
 
 /** A fetch that answers by URL, recording every call. */
 function routes(table: Record<string, () => Response>) {
+  // Each row reads its imports; a test that is not about them sees none yet.
+  const planned: Record<string, () => Response> = {
+    [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    ...table,
+  };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    const answer = table[key];
+    const answer = planned[key];
     if (!answer) throw new Error(`unplanned ${key}`);
     return answer();
   });
@@ -60,6 +87,43 @@ afterEach(() => {
 });
 
 describe("Repositories", () => {
+  it("imports a repository's evals and shows each read and trusted folder", async () => {
+    let imported = false;
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "missing",
+          commit: null,
+          reason: "ge.toml is not in davidbzyk/Ollama",
+          manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () =>
+        response(imported ? [importWire("done", 2)] : []),
+      [`POST ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => {
+        imported = true;
+        return response(importWire("running", 0), 202);
+      },
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("no ge.toml: evals/ is read")).toBeInTheDocument();
+    expect(await within(row).findByText("not imported yet")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Import evals" }));
+
+    expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          url === apiUrl(`/repo-sources/${SOURCE}/imports`) && init?.method === "POST",
+      ),
+    ).toBe(true);
+  });
+
   it("says when GitHub no longer lets the owner read the repository", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
@@ -572,7 +636,7 @@ describe("Repositories", () => {
         }),
     });
     mount();
-    await screen.findByText("no ge.toml yet");
+    await screen.findByText("no ge.toml: evals/ is read");
 
     await vi.waitFor(() =>
       expect(

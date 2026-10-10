@@ -876,6 +876,51 @@ class RepoSourceRead(BaseModel):
     default_branch: str
     manifest_path: str
     created_at: datetime
+    #: The custom benchmark this repository keeps on its current import, if any.
+    benchmark_id: UUID | None = None
+    current_import_id: UUID | None = None
+
+
+class RepoImportTaskRead(BaseModel):
+    """One task folder of an import and the private version it became."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str
+    state: Literal["pending", "done", "failed"]
+    task_id: UUID | None
+    trusted: bool
+    #: Why the folder failed, or why its version is not trusted.
+    reason: str | None
+
+
+class RepoImportRead(BaseModel):
+    """One import of a repository's committed eval tasks at one commit."""
+
+    import_id: UUID
+    source_id: UUID
+    commit_sha: str
+    state: Literal["running", "done", "failed"]
+    reason: str | None
+    created_at: datetime
+    finished_at: datetime | None
+    tasks: list[RepoImportTaskRead]
+
+
+class RepoBenchmarkLink(BaseModel):
+    """The caller's custom benchmark to keep on this repository's imports."""
+
+    benchmark_id: UUID
+
+
+class RepoBenchmarkRead(BaseModel):
+    """A repository's benchmark and the import it holds."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    benchmark_id: UUID
+    source_id: UUID
+    import_id: UUID | None
 
 
 class RepoManifestRead(BaseModel):

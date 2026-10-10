@@ -478,3 +478,17 @@ async def append_owned_tasks(
         additions.append(by_id[task_id])
     await _append_members(session, benchmark, additions)
     return benchmark
+
+
+async def replace_owned_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    references: Sequence[tuple[UUID, str]],
+) -> CustomBenchmark:
+    """Make the members exactly these owner versions, in this order."""
+    benchmark = await append_owned_tasks(session, principal, benchmark_id, references)
+    await _rewrite_members(
+        session, benchmark_id, [task_id for task_id, _ in references]
+    )
+    return benchmark

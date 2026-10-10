@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:20:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
+  by: "claude/repo-evals-import"
+  at: "2026-10-10T20:30:00Z"
+  details: "Repo imports (2026-10-10): the control queue's worker now also serves RepoImportWorkflow, started by POST /repo-sources/{id}/imports; the paragraph on the kinds of work names it. Earlier: Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
+  method: "Repo imports (2026-10-10): read 'One server, three kinds of work' against worker main.py and temporal_control.start_repo_import and added the lines; the rest was not re-read. Earlier: Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -49,7 +49,9 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 `image_build`) runs as one `JobWorkflow` with id `job-<job_id>`. A singleton
 `JobDispatcherWorkflow` per deployment (id `job-dispatcher.<deployment>`) starts those workflows, delivers
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
-(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules. The
+(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules.
+The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import-<import_id>`), which the API
+starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`). The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
 on the dataset task queue, shared by every deployment on the namespace. A

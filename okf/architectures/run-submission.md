@@ -7,10 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-10T13:50:46.220869+00:00"
 status: stable
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:15:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  by: "claude/repo-evals-import"
+  at: "2026-10-10T20:30:00Z"
+  details: "Attestation only (repo imports, 2026-10-10): services/api/openapi.json adds the repository import and benchmark routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to 6a36865f45b6 for repo_imports, repo_import_tasks and repo_benchmarks; db/tables/__init__.py exports RepoImport, RepoImportTask and RepoBenchmark; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Repo imports (2026-10-10): searched the body for openapi, Alembic and schema-head claims, the table registry and repo sources; its one schema head is named as superseded. Not re-read otherwise. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
   status: pass
 covers:
   - "services/api/src/ge_api/services/skill_overlays.py"

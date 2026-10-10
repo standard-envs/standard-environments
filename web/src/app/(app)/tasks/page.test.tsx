@@ -8,6 +8,7 @@ import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -288,6 +289,63 @@ describe("TasksPage", () => {
     );
     expect(routerPush).toHaveBeenCalledWith(
       "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+  });
+
+  it("creates a benchmark from a repository, keeps it on its imports and imports", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
+      {
+        source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
+        installation_id: 169715718,
+        github_repo_id: 747019986,
+        full_name: "davidbzyk/code_review",
+        default_branch: "main",
+        manifest_path: "ge.toml",
+        created_at: "2026-10-09T18:00:00Z",
+        benchmark_id: null,
+        current_import_id: null,
+      },
+    ]);
+    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: "5d0c1e2f-0000-4000-8000-00000000c0de",
+      source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
+      import_id: null,
+    });
+    const start = vi
+      .spyOn(repoSourcesApi, "startRepoImport")
+      .mockRejectedValue(new Error("an import of this repository is already running"));
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Repository" }),
+      "davidbzyk/code_review",
+    );
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Code review");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(link).toHaveBeenCalledWith(
+      "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
+      "5d0c1e2f-0000-4000-8000-00000000c0de",
+    );
+    expect(start).toHaveBeenCalledWith("9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11");
+    // An import that could not start still opens the benchmark, which shows why.
+    await vi.waitFor(() =>
+      expect(routerPush).toHaveBeenCalledWith(
+        "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
+      ),
     );
   });
 
