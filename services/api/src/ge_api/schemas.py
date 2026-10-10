@@ -111,7 +111,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, relative_repo_path
+from ge_core.repo_manifest import relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -854,11 +854,14 @@ class RepoSourceCreate(BaseModel):
 
     installation_id: int = Field(gt=0)
     github_repo_id: int = Field(gt=0)
-    manifest_path: str = Field(
-        default=DEFAULT_MANIFEST_PATH, min_length=1, max_length=255
-    )
+    #: None keeps a re-added source's stored path; a new source gets `ge.toml`.
+    manifest_path: str | None = Field(default=None, min_length=1, max_length=255)
 
-    _manifest_path = field_validator("manifest_path")(relative_repo_path)
+    @field_validator("manifest_path")
+    @classmethod
+    def _relative_manifest_path(cls, value: str | None) -> str | None:
+        """A relative path inside the repository, when one is given."""
+        return None if value is None else relative_repo_path(value)
 
 
 class RepoSourceRead(BaseModel):
@@ -882,6 +885,9 @@ class RepoManifestRead(BaseModel):
     commit: str | None = None
     reason: str | None = None
     manifest: dict[str, Any] | None = None
+    #: The source's name and branch as now stored, refreshed when GitHub moved them.
+    full_name: str
+    default_branch: str
 
 
 class RunSkillOverlayRead(BaseModel):

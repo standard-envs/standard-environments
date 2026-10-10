@@ -17,6 +17,14 @@ export const GITHUB_CONNECTION_ACK = "ge-github-connection-ack";
 /** The popup window's name, so a second click reuses it. */
 export const GITHUB_POPUP = "ge-github";
 
+/** The key a connected source is known by: its installation and repository. */
+export function sourceKey(
+  installationId: number,
+  githubRepoId: number,
+): string {
+  return `${installationId}:${githubRepoId}`;
+}
+
 /** Open *url* in the GitHub popup; false when the browser blocked it. */
 export function openGithubPopup(url: string): boolean {
   const popup = window.open(url, GITHUB_POPUP, "popup,width=720,height=780");
@@ -29,18 +37,19 @@ export function openGithubPopup(url: string): boolean {
  *  offer when the App is on no account the user uses. */
 export function RepoPicker({
   connection,
-  connectedIds,
+  connectedKeys,
   onAdded,
 }: {
   readonly connection: GithubConnection;
-  /** Repositories already connected, so a removed one can be connected again. */
-  readonly connectedIds?: ReadonlySet<number>;
+  /** `installation:repository` pairs already connected; a reinstall's new installation
+   *  id does not match, so Connect stays open to refresh the source. */
+  readonly connectedKeys?: ReadonlySet<string>;
   readonly onAdded?: () => void;
 }) {
-  const [added, setAdded] = useState<ReadonlySet<number>>(new Set());
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const connected = connectedIds ?? added;
+  const connected = connectedKeys ?? added;
 
   /** Connect one listed repository of an installation, once per click. */
   async function add(installationId: number, repository: GithubRepository) {
@@ -49,10 +58,16 @@ export function RepoPicker({
     setPending((previous) => new Set(previous).add(id));
     try {
       await addRepoSource(installationId, repository);
-      setAdded((previous) => new Set(previous).add(id));
+      setAdded((previous) =>
+        new Set(previous).add(sourceKey(installationId, id)),
+      );
       onAdded?.();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not connect that repository");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not connect that repository",
+      );
     } finally {
       setPending((previous) => {
         const next = new Set(previous);
@@ -69,13 +84,19 @@ export function RepoPicker({
       const { install_url } = await githubStart();
       if (!openGithubPopup(install_url)) window.location.assign(install_url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "GitHub is not available");
+      setError(
+        cause instanceof Error ? cause.message : "GitHub is not available",
+      );
     }
   }
 
   return (
     <div className="space-y-3">
-      {error ? <p role="alert" className="text-[12px] text-warn">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="text-[12px] text-warn">
+          {error}
+        </p>
+      ) : null}
       {connection.installations.length === 0 ? (
         <div className="space-y-2">
           <p className="text-[12.5px] text-muted">
@@ -97,18 +118,42 @@ export function RepoPicker({
               >
                 <span className="font-mono text-[11.5px]">
                   {repository.full_name}
-                  {repository.private ? <span className="ml-2 text-faint">private</span> : null}
+                  {repository.private ? (
+                    <span className="ml-2 text-faint">private</span>
+                  ) : null}
                 </span>
                 <Button
                   size="sm"
-                  variant={connected.has(repository.github_repo_id) ? "ghost" : "default"}
-                  disabled={
-                    connected.has(repository.github_repo_id) ||
-                    pending.has(repository.github_repo_id)
+                  variant={
+                    connected.has(
+                      sourceKey(
+                        installation.installation_id,
+                        repository.github_repo_id,
+                      ),
+                    )
+                      ? "ghost"
+                      : "default"
                   }
-                  onClick={() => void add(installation.installation_id, repository)}
+                  disabled={
+                    connected.has(
+                      sourceKey(
+                        installation.installation_id,
+                        repository.github_repo_id,
+                      ),
+                    ) || pending.has(repository.github_repo_id)
+                  }
+                  onClick={() =>
+                    void add(installation.installation_id, repository)
+                  }
                 >
-                  {connected.has(repository.github_repo_id) ? "Connected" : "Connect"}
+                  {connected.has(
+                    sourceKey(
+                      installation.installation_id,
+                      repository.github_repo_id,
+                    ),
+                  )
+                    ? "Connected"
+                    : "Connect"}
                 </Button>
               </li>
             ))}

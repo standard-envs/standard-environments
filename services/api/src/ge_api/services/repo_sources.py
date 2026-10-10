@@ -24,6 +24,7 @@ from ge_core.github_app import (
 )
 from ge_core.ports.identity import Principal
 from ge_core.repo_manifest import (
+    DEFAULT_MANIFEST_PATH,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
@@ -100,7 +101,7 @@ async def add_repo_source(
     *,
     installation_id: int,
     github_repo_id: int,
-    manifest_path: str,
+    manifest_path: str | None,
 ) -> RepoSource:
     """Record, or refresh, a repository the caller's grant reaches, read from GitHub by
     id so a reinstall or rename updates the existing row."""
@@ -132,22 +133,17 @@ async def add_repo_source(
         "full_name": repository.full_name,
         "default_branch": repository.default_branch,
         "github_user_id": grant.github_user_id,
-        "manifest_path": manifest_path,
+        "manifest_path": manifest_path or DEFAULT_MANIFEST_PATH,
     }
+    # A re-add that names no path keeps the stored one.
+    refreshed = ["installation_id", "full_name", "default_branch", "github_user_id"]
+    if manifest_path is not None:
+        refreshed.append("manifest_path")
     statement = insert(RepoSource).values(values)
     source_id = await session.scalar(
         statement.on_conflict_do_update(
             index_elements=["owner_id", "github_repo_id"],
-            set_={
-                key: statement.excluded[key]
-                for key in (
-                    "installation_id",
-                    "full_name",
-                    "default_branch",
-                    "github_user_id",
-                    "manifest_path",
-                )
-            },
+            set_={key: statement.excluded[key] for key in refreshed},
         ).returning(RepoSource.source_id)
     )
     row = await session.get(RepoSource, source_id, populate_existing=True)

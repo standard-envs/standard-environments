@@ -13,7 +13,11 @@ const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
 /** A fetch Response with this JSON payload and status. */
 function response(payload: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  } as Response;
 }
 
 /** `RepoSourceRead` as `routers/repo_sources.py` returns it. */
@@ -41,7 +45,9 @@ function routes(table: Record<string, () => Response>) {
 
 /** Render Repositories under a fresh QueryClient. */
 function mount() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <Repositories />
@@ -56,39 +62,57 @@ afterEach(() => {
 describe("Repositories", () => {
   it("says when GitHub no longer lets the owner read the repository", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({
           status: "no-access",
           commit: null,
-          reason: "the owner no longer has access to davidbzyk/Ollama on GitHub",
+          reason:
+            "the owner no longer has access to davidbzyk/Ollama on GitHub",
           manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
         }),
     });
 
     mount();
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
-    expect(await within(row).findByText("you no longer have access on GitHub")).toBeInTheDocument();
+    expect(
+      await within(row).findByText("you no longer have access on GitHub"),
+    ).toBeInTheDocument();
   });
 
   it("lists connected repositories with what their ge.toml says", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
-        response({ status: "invalid", commit: "871cadc", reason: "schema: Input should be 1" }),
+        response({
+          status: "invalid",
+          commit: "871cadc",
+          reason: "schema: Input should be 1",
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
     });
 
     mount();
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     expect(within(row).getByText("main")).toBeInTheDocument();
-    expect(await within(row).findByText("ge.toml is invalid")).toBeInTheDocument();
-    expect(within(row).getByText("schema: Input should be 1")).toBeInTheDocument();
+    expect(
+      await within(row).findByText("ge.toml is invalid"),
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByText("schema: Input should be 1"),
+    ).toBeInTheDocument();
   });
 
   const startWire = {
-    authorize_url: "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
+    authorize_url:
+      "https://github.com/login/oauth/authorize?client_id=Iv23li&state=1.abc",
     install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc",
   };
 
@@ -99,36 +123,51 @@ describe("Repositories", () => {
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+        response(startWire),
     });
     const user = userEvent.setup();
     mount();
 
-    expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No repositories connected yet."),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
 
-    expect(open).toHaveBeenCalledWith(startWire.authorize_url, "ge-github", expect.stringContaining("popup"));
+    expect(open).toHaveBeenCalledWith(
+      startWire.authorize_url,
+      "ge-github",
+      expect.stringContaining("popup"),
+    );
     expect(assign).not.toHaveBeenCalled();
   });
 
   it("falls back to a full redirect when the popup is blocked", async () => {
     const assign = vi.fn();
-    vi.stubGlobal("open", vi.fn(() => null));
+    vi.stubGlobal(
+      "open",
+      vi.fn(() => null),
+    );
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+        response(startWire),
     });
     const user = userEvent.setup();
     mount();
 
-    await user.click(await screen.findByRole("button", { name: "Connect GitHub" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Connect GitHub" }),
+    );
 
     expect(assign).toHaveBeenCalledWith(startWire.authorize_url);
   });
 
   it("shows the picker for a connection its own popup posts, and ignores other origins", async () => {
-    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+    });
     mount();
     await screen.findByText("No repositories connected yet.");
     const connection = {
@@ -138,7 +177,12 @@ describe("Repositories", () => {
           account_login: "davidbzyk",
           account_type: "User",
           repositories: [
-            { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+            {
+              github_repo_id: 747019986,
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+              private: false,
+            },
           ],
         },
       ],
@@ -171,7 +215,8 @@ describe("Repositories", () => {
       },
     });
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST") return new Promise<Response>((resolve) => (resolveAdd = resolve));
+      if (init?.method === "POST")
+        return new Promise<Response>((resolve) => (resolveAdd = resolve));
       return response([]);
     });
     const user = userEvent.setup();
@@ -191,7 +236,12 @@ describe("Repositories", () => {
                 account_login: "davidbzyk",
                 account_type: "User",
                 repositories: [
-                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+                  {
+                    github_repo_id: 747019986,
+                    full_name: "davidbzyk/Ollama",
+                    default_branch: "main",
+                    private: false,
+                  },
                 ],
               },
             ],
@@ -204,16 +254,28 @@ describe("Repositories", () => {
     await user.click(connect);
     await user.click(connect);
 
-    expect(popup.postMessage).toHaveBeenCalledWith({ type: "ge-github-connection-ack" }, window.location.origin);
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(popup.postMessage).toHaveBeenCalledWith(
+      { type: "ge-github-connection-ack" },
+      window.location.origin,
+    );
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(1);
     resolveAdd(response({ ...sourceWire }, 201));
   });
 
   it("marks repositories that are already connected", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
-        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
+        response({
+          status: "missing",
+          commit: "871cadc",
+          reason: "ge.toml is not in",
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
     });
     mount();
     await screen.findByText("main");
@@ -230,7 +292,12 @@ describe("Repositories", () => {
                 account_login: "davidbzyk",
                 account_type: "User",
                 repositories: [
-                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+                  {
+                    github_repo_id: 747019986,
+                    full_name: "davidbzyk/Ollama",
+                    default_branch: "main",
+                    private: false,
+                  },
                 ],
               },
             ],
@@ -239,7 +306,9 @@ describe("Repositories", () => {
       }),
     );
 
-    expect(await screen.findByRole("button", { name: "Connected" })).toBeDisabled();
+    expect(
+      await screen.findByRole("button", { name: "Connected" }),
+    ).toBeDisabled();
   });
 
   it("removes a repository and refreshes the list", async () => {
@@ -247,7 +316,13 @@ describe("Repositories", () => {
     const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response(listed),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
-        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
+        response({
+          status: "missing",
+          commit: "871cadc",
+          reason: "ge.toml is not in",
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
       [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () => {
         listed = [];
         return response(null, 204);
@@ -258,12 +333,18 @@ describe("Repositories", () => {
 
     await user.click(await screen.findByRole("button", { name: "Remove" }));
 
-    expect(await screen.findByText("No repositories connected yet.")).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+    expect(
+      await screen.findByText("No repositories connected yet."),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
+    ).toBe(true);
   });
 
   it("offers GitHub's install page beside the list, to add repositories or accounts", async () => {
-    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+    });
     mount();
     await screen.findByText("No repositories connected yet.");
 
@@ -274,19 +355,28 @@ describe("Repositories", () => {
           type: "ge-github-connection",
           connection: {
             installations: [
-              { installation_id: 169715718, account_login: "davidbzyk", account_type: "User", repositories: [] },
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [],
+              },
             ],
           },
         },
       }),
     );
 
-    expect(await screen.findByRole("button", { name: "Add repositories on GitHub" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Add repositories on GitHub" }),
+    ).toBeInTheDocument();
   });
 
   it("drops another account's connection when the identity switches", async () => {
     identityStore.setIdentity(identityStore.PRESETS.contributor);
-    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+    });
     mount();
     await screen.findByText("No repositories connected yet.");
     window.dispatchEvent(
@@ -301,7 +391,12 @@ describe("Repositories", () => {
                 account_login: "davidbzyk",
                 account_type: "User",
                 repositories: [
-                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: true },
+                  {
+                    github_repo_id: 747019986,
+                    full_name: "davidbzyk/Ollama",
+                    default_branch: "main",
+                    private: true,
+                  },
                 ],
               },
             ],
@@ -325,23 +420,44 @@ describe("Repositories", () => {
       full_name: `davidbzyk/repo-${index}`,
     }));
     const fetchMock = vi.fn(async (url: string) =>
-      url.includes("/manifest") ? response({ status: "missing", commit: null, reason: "no ge.toml" }) : response(many),
+      url.includes("/manifest")
+        ? response({
+            status: "missing",
+            commit: null,
+            reason: "no ge.toml",
+            full_name: "davidbzyk/Ollama",
+            default_branch: "main",
+          })
+        : response(many),
     );
     vi.stubGlobal("fetch", fetchMock);
     mount();
 
     expect(
-      await screen.findByText("Showing the newest 200 repositories; remove some to see older ones."),
+      await screen.findByText(
+        "Showing the newest 200 repositories; remove some to see older ones.",
+      ),
     ).toBeInTheDocument();
-    expect(fetchMock.mock.calls[0][0]).toBe(`${apiUrl("/repo-sources")}?limit=200`);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      `${apiUrl("/repo-sources")}?limit=200`,
+    );
   });
 
   it("says why a removal failed instead of doing nothing", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
-        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in", manifest: null }),
-      [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () => response({ detail: "database unavailable" }, 503),
+        response({
+          status: "missing",
+          commit: "871cadc",
+          reason: "ge.toml is not in",
+          manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () =>
+        response({ detail: "database unavailable" }, 503),
     });
     const user = userEvent.setup();
     mount();
@@ -349,6 +465,82 @@ describe("Repositories", () => {
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     await user.click(within(row).getByRole("button", { name: "Remove" }));
 
-    expect(await within(row).findByRole("alert")).toHaveTextContent("database unavailable");
+    expect(await within(row).findByRole("alert")).toHaveTextContent(
+      "database unavailable",
+    );
+  });
+
+  it("offers Connect again for a repository whose App was reinstalled", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([{ ...sourceWire, installation_id: 1 }]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "disconnected",
+          commit: null,
+          reason: "App removed",
+          manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+    });
+    mount();
+    await screen.findByText("App removed on GitHub");
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  {
+                    github_repo_id: 747019986,
+                    full_name: "davidbzyk/Ollama",
+                    default_branch: "main",
+                    private: false,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Connect" }),
+    ).toBeEnabled();
+  });
+
+  it("refreshes the list when a manifest read finds the repository renamed", async () => {
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
+        response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "missing",
+          commit: "871cadc",
+          reason: "no ge.toml",
+          manifest: null,
+          full_name: "davidbzyk/ollama-v2",
+          default_branch: "trunk",
+        }),
+    });
+    mount();
+    await screen.findByText("no ge.toml yet");
+
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(
+          ([url]) => url === `${apiUrl("/repo-sources")}?limit=200`,
+        ),
+      ).toHaveLength(2),
+    );
   });
 });

@@ -37,6 +37,8 @@ const manifestSchema = z.object({
   status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
   commit: z.string().nullable(),
   reason: z.string().nullable(),
+  full_name: z.string(),
+  default_branch: z.string(),
 });
 
 export type GithubRepository = z.infer<typeof repositorySchema>;

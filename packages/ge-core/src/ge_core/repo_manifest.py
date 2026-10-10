@@ -21,8 +21,14 @@ class ManifestInvalid(ValueError):
 
 def relative_repo_path(value: str) -> str:
     """*value* as a relative path inside the repository, or ValueError."""
-    # The same rule as the `manifest_path_relative` CHECK: no leading slash, no "..".
-    if not value or PurePosixPath(value).is_absolute() or ".." in value:
+    # The `manifest_path_relative` CHECK's rule (no leading slash, no ".."), and no NUL,
+    # which no repository path holds and Postgres text refuses.
+    if (
+        not value
+        or PurePosixPath(value).is_absolute()
+        or ".." in value
+        or "\x00" in value
+    ):
         raise ValueError("must be a relative path inside the repository")
     return value
 

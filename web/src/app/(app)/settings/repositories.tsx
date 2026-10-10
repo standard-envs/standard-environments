@@ -22,6 +22,7 @@ import {
   GITHUB_CONNECTION_MESSAGE,
   openGithubPopup,
   RepoPicker,
+  sourceKey,
 } from "../github/repo-picker";
 
 const MANIFEST_TEXT = {
@@ -42,20 +43,37 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     queryKey: ["repo-manifest", identity.userId, source.source_id],
     queryFn: ({ signal }) => fetchRepoManifest(source.source_id, signal),
   });
+  const refreshed = manifest.data;
+  const moved =
+    refreshed !== undefined &&
+    (refreshed.full_name !== source.full_name ||
+      refreshed.default_branch !== source.default_branch);
+  useEffect(() => {
+    // The read stored a rename or new branch; reload the list so the row shows it.
+    if (moved)
+      void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });
+  }, [moved, queryClient]);
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
   });
   return (
     <tr className="border-b border-border-soft align-top">
-      <td className="px-3 py-1.5 font-mono text-[11.5px]">{source.full_name}</td>
-      <td className="px-3 py-1.5 font-mono text-[11px] text-muted">{source.default_branch}</td>
+      <td className="px-3 py-1.5 font-mono text-[11.5px]">
+        {source.full_name}
+      </td>
+      <td className="px-3 py-1.5 font-mono text-[11px] text-muted">
+        {source.default_branch}
+      </td>
       <td className="px-3 py-1.5 text-[11.5px]">
         {manifest.data ? (
           <span title={manifest.data.reason ?? undefined}>
             {MANIFEST_TEXT[manifest.data.status]}
             {manifest.data.reason && manifest.data.status === "invalid" ? (
-              <span className="block font-mono text-[10.5px] text-warn">{manifest.data.reason}</span>
+              <span className="block font-mono text-[10.5px] text-warn">
+                {manifest.data.reason}
+              </span>
             ) : null}
           </span>
         ) : manifest.error ? (
@@ -74,7 +92,9 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
           Remove
         </Button>
         {remove.error ? (
-          <p role="alert" className="text-[11px] text-warn">{remove.error.message}</p>
+          <p role="alert" className="text-[11px] text-warn">
+            {remove.error.message}
+          </p>
         ) : null}
       </td>
     </tr>
@@ -92,14 +112,20 @@ export function Repositories() {
   });
   const [error, setError] = useState<string | null>(null);
   // Held per user, so switching identity never shows another account's repositories.
-  const [received, setReceived] = useState<{ userId: string; value: GithubConnection } | null>(null);
+  const [received, setReceived] = useState<{
+    userId: string;
+    value: GithubConnection;
+  } | null>(null);
   const connection = received?.userId === userId ? received.value : null;
 
   useEffect(() => {
     /** Take the connection the callback popup posts; anything else is ignored. */
     function receive(event: MessageEvent) {
       if (event.origin !== window.location.origin) return;
-      const data = event.data as { type?: unknown; connection?: unknown } | null;
+      const data = event.data as {
+        type?: unknown;
+        connection?: unknown;
+      } | null;
       if (data?.type !== GITHUB_CONNECTION_MESSAGE) return;
       const parsed = parseGithubConnection(data.connection);
       if (!parsed) return;
@@ -119,26 +145,41 @@ export function Repositories() {
     setError(null);
     try {
       const { authorize_url } = await githubStart();
-      if (!openGithubPopup(authorize_url)) window.location.assign(authorize_url);
+      if (!openGithubPopup(authorize_url))
+        window.location.assign(authorize_url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "GitHub is not available");
+      setError(
+        cause instanceof Error ? cause.message : "GitHub is not available",
+      );
     }
   }
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-prose text-[12.5px] text-muted">
-        Connect a repository through the platform&apos;s GitHub App. The platform reads it with a
-        short-lived token for that repository alone; a <code>ge.toml</code> at its root says how to
-        build its evals.
+        Connect a repository through the platform&apos;s GitHub App. The
+        platform reads it with a short-lived token for that repository alone; a{" "}
+        <code>ge.toml</code> at its root says how to build its evals.
       </p>
       <Button onClick={() => void connect()}>Connect GitHub</Button>
-      {error ? <p role="alert" className="text-[12px] text-warn">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="text-[12px] text-warn">
+          {error}
+        </p>
+      ) : null}
       {connection ? (
         <RepoPicker
           connection={connection}
-          connectedIds={new Set((sources.data ?? []).map((source) => source.github_repo_id))}
-          onAdded={() => void queryClient.invalidateQueries({ queryKey: ["repo-sources"] })}
+          connectedKeys={
+            new Set(
+              (sources.data ?? []).map((source) =>
+                sourceKey(source.installation_id, source.github_repo_id),
+              ),
+            )
+          }
+          onAdded={() =>
+            void queryClient.invalidateQueries({ queryKey: ["repo-sources"] })
+          }
         />
       ) : null}
       {sources.data && sources.data.length > 0 ? (
@@ -164,9 +205,13 @@ export function Repositories() {
         </p>
       ) : null}
       {sources.data && sources.data.length > 0 ? null : sources.data ? (
-        <p className="font-mono text-[11px] text-faint">No repositories connected yet.</p>
+        <p className="font-mono text-[11px] text-faint">
+          No repositories connected yet.
+        </p>
       ) : sources.error ? (
-        <p role="alert" className="text-[12px] text-warn">{sources.error.message}</p>
+        <p role="alert" className="text-[12px] text-warn">
+          {sources.error.message}
+        </p>
       ) : null}
     </div>
   );

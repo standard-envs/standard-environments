@@ -11320,6 +11320,14 @@
             ],
             "title": "Commit"
           },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
           "manifest": {
             "anyOf": [
               {
@@ -11356,7 +11364,9 @@
           }
         },
         "required": [
-          "status"
+          "status",
+          "full_name",
+          "default_branch"
         ],
         "title": "RepoManifestRead",
         "type": "object"
@@ -11375,11 +11385,17 @@
             "type": "integer"
           },
           "manifest_path": {
-            "default": "ge.toml",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Manifest Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
           }
         },
         "required": [

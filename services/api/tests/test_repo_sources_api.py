@@ -611,3 +611,64 @@ async def test_a_user_removed_after_connecting_cannot_add_the_repository(
     assert refused.status_code == 403, refused.text
     assert "ollama-v2" not in refused.text
     assert listed.json() == []
+
+
+async def test_a_manifest_path_with_a_nul_byte_is_bad_input(
+    client, session, users, github
+) -> None:
+    """Postgres text cannot hold NUL, so the request rule refuses it: 422, not 500."""
+    await session.commit()
+    await _connect(client)
+
+    refused = await _add(client, manifest_path="ge\x00.toml")
+
+    assert refused.status_code == 422, refused.text
+
+
+async def test_adding_again_without_a_path_keeps_the_one_stored(
+    client, session, users, github
+) -> None:
+    """The picker sends no path, so it must not reset one set through the API."""
+    await session.commit()
+    await _connect(client)
+    await _add(client, manifest_path="config/ge.toml")
+
+    again = await _add(client)
+
+    assert again.json()["manifest_path"] == "config/ge.toml"
+
+
+async def test_a_manifest_read_names_the_repository_as_now_stored(
+    client, session, users, api_app
+) -> None:
+    """After a rename the read says the new name, so the page can refresh its row."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+    api_app.state.github_app = github_app(
+        {
+            f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/collaborators/davidbzyk/permission": (
+                200,
+                recorded("collaborator_permission_admin"),
+            ),
+            "GET /repos/davidbzyk/ollama-v2/commits/trunk": (
+                200,
+                recorded("commit_head"),
+            ),
+            "GET /repos/davidbzyk/ollama-v2/contents/ge.toml": (
+                404,
+                recorded("contents_not_found"),
+            ),
+        }
+    )
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert (read.json()["full_name"], read.json()["default_branch"]) == (
+        "davidbzyk/ollama-v2",
+        "trunk",
+    )
