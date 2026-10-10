@@ -98,7 +98,9 @@ run "main_vm_security_contract" {
       ])
       && alltrue([
         for binding in google_storage_bucket_iam_member.cas_staging_delete :
-        binding.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/staging/\")"
+        binding.role == "roles/storage.objectUser"
+        && binding.bucket == "${var.project_id}-cas"
+        && binding.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/staging/\")"
       ])
     )
     error_message = "Uploads delete their staging copy, so both CAS accounts may delete under staging/ and nowhere else."
