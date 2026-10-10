@@ -138,7 +138,7 @@ page's `#`, Runs and move/remove controls), so only the rendering is shared. The
 checkbox now sits inside the Task cell on both pages; the custom page's separate
 checkbox column is gone. A row whose task read carries `run_readiness` with
 `runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox
-with the reason as its title, on both pages; a row already selected can still be
+with the reason as its title, on both pages; the header select-all skips such rows, and a row already selected can still be
 unticked. A task read without the field (the API before `run_readiness`) shows
 nothing extra. A whole-benchmark selection on the dataset page cannot see the
 readiness of rows off the page, so the launch stays the authority there. My tasks
