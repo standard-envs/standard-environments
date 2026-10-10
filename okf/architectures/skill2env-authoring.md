@@ -588,7 +588,9 @@ no Docker socket, cloud credentials or host namespace.
 On root phase hosts, creators run as UID/GID 65532. Private mounts are handed
 to that identity without following links or changing modes; non-root hosts keep
 their original ownership. Startup failures retain bounded fake-login sandbox
-diagnostics. Capability drops and credential-read restrictions remain enforced.
+diagnostics. A failed ownership handoff removes the temporary home and leaves
+the cache empty so a later attempt prepares it again. Capability drops and
+credential-read restrictions remain enforced.
 
 The creator uses GE's packet-filtered public-host proxy; private IPv4/IPv6,
 metadata and direct socket bypass are denied. Generation/build host lists use the

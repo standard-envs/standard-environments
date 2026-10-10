@@ -217,3 +217,28 @@ def test_root_project_mount_ownership_precedes_acquisition(tmp_path, monkeypatch
         )
     finally:
         runner.close()
+
+
+def test_shared_home_retries_after_ownership_failure(tmp_path, monkeypatch):
+    """An unsuccessful ownership handoff cannot cache an unusable private home."""
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}")
+    runner = generator.ContainerizedCodexRunner(auth_json=auth)
+    attempts = []
+
+    def prepare(path):
+        """Fail the first ownership attempt and accept the replacement home."""
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise PermissionError("ownership failed")
+
+    monkeypatch.setattr(generator, "_prepare_container_mounts", prepare)
+    with pytest.raises(PermissionError, match="ownership failed"):
+        runner._ensure_shared_codex_home()
+    assert runner._shared_codex_home is None
+    home = runner._ensure_shared_codex_home()
+    assert len(attempts) == 2
+    assert home == attempts[1]
+    assert not attempts[0].exists()
+    assert runner._ensure_shared_codex_home() == home
+    assert len(attempts) == 2

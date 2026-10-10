@@ -433,12 +433,17 @@ class ContainerizedCodexRunner:
         """Keep private CLI state beside the job-owned native credential file."""
         with self._shared_home_lock:
             if self._shared_codex_home is None:
-                self._shared_codex_home = Path(
+                home = Path(
                     tempfile.mkdtemp(
                         prefix="skill2env-codex-home-", dir=self.auth_json.parent
                     )
                 )
-                _prepare_container_mounts(self._shared_codex_home)
+                try:
+                    _prepare_container_mounts(home)
+                except OSError:
+                    shutil.rmtree(home)
+                    raise
+                self._shared_codex_home = home
             return self._shared_codex_home
 
     async def _network_command(self, *args: str, timeout: float = 120) -> str:

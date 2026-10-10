@@ -27,7 +27,7 @@ sources:
 verified:
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:46:52.719966+00:00"
-    method: "Scoped credential transport: read the added paragraph against _job_request, _load_secret_from_env and read_secret_version. Agent, grader and regrade use the common request builder. The legacy payload reader remains for rollout compatibility; no other security assertion is re-verified."
+    method: "Scoped credential transport: read the added paragraph against _job_request, _load_secret_from_env and read_secret_version. Agent, grader and regrade use the common request builder. The legacy payload reader remains for rollout compatibility. Review correction: read invariant 5 against the three output-prefix grants and test_run_bucket_access.py; corrected its outdated jobs-only statement. No other security assertion is re-verified."
     status: pass
   - by: "claude/judge-error-messages"
     at: "2026-10-09T20:17:20Z"
@@ -247,7 +247,8 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    internet access still work.
 5. **A VM token cannot delete or alter a stored run tree under `sha256/`; `jobs/` is mutable shared scratch (454)**: `infra/gcpbatch/main.tf` grants the
    runner identity `objectViewer` on the bucket, `objectCreator` only under `sha256/` (trees are
-   uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under `jobs/`,
+   uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under
+   `jobs/`, `skill2env/generation/` and `skill2env/validation/`,
    the live scratch it does rewrite (`live/harbor.log.tail`, `live/<trial>/meta.json`,
    `done.json`). Reading is unconditional because GCS evaluates `objects.list` on the bucket, and
    `LiveRelayPush._highest_sequence` lists `jobs/<job>/<phase>/live/<trial>/batches/` to resume
@@ -258,8 +259,8 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    `jobs/` is shared scratch: one runner identity serves every VM, so IAM cannot keep one job's
    token out of another job's `jobs/` objects; invariant 4 is what keeps that token with the
    runner. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
-   conditional one is not built from the prefix table, or if any prefix but `jobs/` carries a
-   role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
+   conditional one is not built from the prefix table, or if any prefix outside those three
+   output prefixes carries a role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
 
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is

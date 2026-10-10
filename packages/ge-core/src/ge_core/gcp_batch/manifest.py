@@ -24,7 +24,7 @@ from ge_core.ports.runner import RunStatus
 TASK_PATH_SCHEME = "cas:"
 #: Placeholder for the grader's regrade source: the agent phase's output tree.
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
-#: Env var Batch injects from Secret Manager; carries a `SecretPayload` JSON.
+#: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
