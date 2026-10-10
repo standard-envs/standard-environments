@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -377,6 +378,18 @@ class TemporalDatasetWorkflowClient:
             detail = str(_classified_cause(exc))[:300]
             raise ImagePublishError("registry_unreachable", detail) from exc
         return {str(reference) for reference in dead}
+
+    async def start_repo_import(self, import_id: UUID) -> None:
+        """Start reading an import's task folders on the control queue; starting the
+        same import twice joins the first run."""
+        client = await self._client()
+        with suppress(WorkflowAlreadyStartedError):
+            await client.start_workflow(
+                "RepoImportWorkflow",
+                str(import_id),
+                id=f"repo-import-{import_id}",
+                task_queue=self._settings.control_task_queue,
+            )
 
     async def wake_dispatcher(self) -> None:
         """Ask the job dispatcher for a pass now (a row was added or changed)."""

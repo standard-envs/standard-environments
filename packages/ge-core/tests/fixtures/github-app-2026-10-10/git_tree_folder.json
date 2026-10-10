@@ -1,0 +1,169 @@
+{
+  "sha": "59f7c1ff7633c04b8c5551a237899b17afae23ff",
+  "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/59f7c1ff7633c04b8c5551a237899b17afae23ff",
+  "tree": [
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6808f1660b85752a8b3405ec1503063990732505",
+      "size": 2143,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/6808f1660b85752a8b3405ec1503063990732505"
+    },
+    {
+      "path": "environment",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "f90a817ccc3b970f7a56275786e31b90836adcf6",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/f90a817ccc3b970f7a56275786e31b90836adcf6"
+    },
+    {
+      "path": "environment/Dockerfile",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8b163a3a482d288d4b664fadb984a1f33145e357",
+      "size": 1357,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/8b163a3a482d288d4b664fadb984a1f33145e357"
+    },
+    {
+      "path": "environment/repo.tar.gz",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "08ac15a2a22c580ed0f075a80c5fa7abc84ef340",
+      "size": 177025,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/08ac15a2a22c580ed0f075a80c5fa7abc84ef340"
+    },
+    {
+      "path": "instruction.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "feeb24717d4cd6f655ed98040030609c370f415e",
+      "size": 1590,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/feeb24717d4cd6f655ed98040030609c370f415e"
+    },
+    {
+      "path": "solution",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "053fd18d5fb432f86144e87d4ea742176aa342cd",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/053fd18d5fb432f86144e87d4ea742176aa342cd"
+    },
+    {
+      "path": "solution/findings.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c76041ff3fb907745e08552a10cda1963e2659b5",
+      "size": 2516,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/c76041ff3fb907745e08552a10cda1963e2659b5"
+    },
+    {
+      "path": "solution/solve.sh",
+      "mode": "100755",
+      "type": "blob",
+      "sha": "b7a2fe33bb86c7fe4ee67e75adc180c6e168e07f",
+      "size": 254,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/b7a2fe33bb86c7fe4ee67e75adc180c6e168e07f"
+    },
+    {
+      "path": "task.toml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "fddeb3d96a74ea79c44d11298e2bef40419f3fb0",
+      "size": 3974,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/fddeb3d96a74ea79c44d11298e2bef40419f3fb0"
+    },
+    {
+      "path": "tests",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "0bd63e27b54d6af10a38b59ab17ffaa6ac29fe19",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/0bd63e27b54d6af10a38b59ab17ffaa6ac29fe19"
+    },
+    {
+      "path": "tests/Dockerfile",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "37292487f10b0c71c4fee1bc4f0d8354a105eef1",
+      "size": 1635,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/37292487f10b0c71c4fee1bc4f0d8354a105eef1"
+    },
+    {
+      "path": "tests/finish.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c18c553ce3adef6033810e05f2a9b175d6d6fcf1",
+      "size": 4280,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/c18c553ce3adef6033810e05f2a9b175d6d6fcf1"
+    },
+    {
+      "path": "tests/judge_prelude.sh",
+      "mode": "100755",
+      "type": "blob",
+      "sha": "d7483e349b21e2d9910e2c5ddf87c927b49037a5",
+      "size": 4010,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/d7483e349b21e2d9910e2c5ddf87c927b49037a5"
+    },
+    {
+      "path": "tests/rubric",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a21f3a88f034115afe7d87525106cbe76807b8c8",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/a21f3a88f034115afe7d87525106cbe76807b8c8"
+    },
+    {
+      "path": "tests/rubric/recall",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7239b654d2cb48d6e324c21d23db6bb1287acb5e",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/7239b654d2cb48d6e324c21d23db6bb1287acb5e"
+    },
+    {
+      "path": "tests/rubric/recall/judge.toml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "794c2667eccd804cb726e06f6b289c1cc67399c6",
+      "size": 1476,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/794c2667eccd804cb726e06f6b289c1cc67399c6"
+    },
+    {
+      "path": "tests/rubric/recall/prompt.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c279d4c7b29262b2b4ec18aea234d62084d63d81",
+      "size": 1030,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/c279d4c7b29262b2b4ec18aea234d62084d63d81"
+    },
+    {
+      "path": "tests/test.sh",
+      "mode": "100755",
+      "type": "blob",
+      "sha": "73f6a029ef33c638019e67d4260c4c7ea87e4efc",
+      "size": 1934,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/73f6a029ef33c638019e67d4260c4c7ea87e4efc"
+    },
+    {
+      "path": "tests/vendor",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "53e2b95272d23640b7a001737f20115d2d3a2500",
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/trees/53e2b95272d23640b7a001737f20115d2d3a2500"
+    },
+    {
+      "path": "tests/vendor/harbor_rewardkit-0.1.8-py3-none-any.whl",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b996847ac7056590ba33e4b9ec88770d9a95dc10",
+      "size": 56361,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/b996847ac7056590ba33e4b9ec88770d9a95dc10"
+    },
+    {
+      "path": "tests/vendor/install_agy.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7507b59f88fbf14e50d4a253bfaffb77a66aa16d",
+      "size": 777,
+      "url": "https://api.github.com/repos/davidbzyk/code_review_private/git/blobs/7507b59f88fbf14e50d4a253bfaffb77a66aa16d"
+    }
+  ],
+  "truncated": false
+}

@@ -1,0 +1,753 @@
+"""Repository imports (stage 3a): committed eval tasks read into private versions and a
+benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import pytest
+import sqlalchemy as sa
+from test_owner_trust import GATE, PINNED
+from test_repo_sources_api import (
+    OWNER,
+    PERMISSION,
+    STRANGER,
+    VALID_MANIFEST,
+    _add,
+    _connect,
+    github_app,
+    recorded,
+)
+
+from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.services.bundles import archive_dir
+from ge_api.services.repo_imports import (
+    MAX_EVIDENCE_BYTES,
+    UNREAD,
+    TaskImportRefused,
+    _retryable,
+    abandon_import,
+    fail_task,
+    finish_import,
+    import_task,
+    pending_paths,
+)
+from ge_api.testing import as_user, write_bundle
+
+REPO = "/repos/davidbzyk/Ollama"
+ADMIN = "dev-admin"
+LAB = "dev-lab"
+COMMIT = recorded("commit_head")["sha"]
+
+
+def task_folder(root: Path, name: str, *, gate: dict | None = GATE) -> Path:
+    """An on-demand task folder named *name*, with its gate result unless None."""
+    write_bundle(root, name=f"acme/{name}", canary=False)
+    with (root / "task.toml").open("a") as toml:
+        toml.write(
+            '\n[metadata.ge]\nimage_policy = "on_demand"\n'
+            '[metadata.ge.build_network]\nmode = "none"\n'
+            f'[metadata.ge.source_images]\n"python:3.12-slim" = "{PINNED}"\n'
+        )
+    if gate is not None:
+        (root / "gate.json").write_text(json.dumps(gate))
+    return root
+
+
+class FakeRepo:
+    """GitHub's tree and blob routes for folders at `COMMIT`, counting blob reads."""
+
+    def __init__(self, folders: dict[str, Path]) -> None:
+        """Serve *folders* (repository path to local folder)."""
+        self.folders = folders
+        self.blob_reads = 0
+
+    @staticmethod
+    def _blob_sha(data: bytes) -> str:
+        """Git's object id for a blob."""
+        return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+    def _entry(self, path: str, file: Path | None) -> dict:
+        """One entry as GitHub lists it: blobs carry a size, trees do not."""
+        if file is None:
+            return {"path": path, "mode": "040000", "type": "tree", "sha": "t" + path}
+        if file.is_symlink():
+            target = str(file.readlink()).encode()
+            return {
+                "path": path,
+                "mode": "120000",
+                "type": "blob",
+                "sha": self._blob_sha(target),
+                "size": len(target),
+            }
+        data = file.read_bytes()
+        return {
+            "path": path,
+            "mode": "100755" if file.stat().st_mode & 0o100 else "100644",
+            "type": "blob",
+            "sha": self._blob_sha(data),
+            "size": len(data),
+        }
+
+    def _listing(self, local: Path) -> list[dict]:
+        """A folder's recursive entries, relative to it."""
+        return [
+            self._entry(
+                item.relative_to(local).as_posix(),
+                item if item.is_file() or item.is_symlink() else None,
+            )
+            for item in sorted(local.rglob("*"))
+        ]
+
+    def tree_sha(self, path: str) -> str:
+        """The folder's tree sha, which moves when any of its files does."""
+        digest = hashlib.sha1()
+        for item in self._listing(self.folders[path]):
+            digest.update(f"{item['path']} {item['sha']}\n".encode())
+        return digest.hexdigest()
+
+    def routes(self) -> dict:
+        """Every route the import reads, in the recorded body shape."""
+        commit_tree: list[dict] = []
+        routes: dict = {}
+        for path, local in self.folders.items():
+            parts = path.split("/")
+            for depth in range(1, len(parts)):
+                ancestor = "/".join(parts[:depth])
+                commit_tree.append(self._entry(ancestor, None))
+            folder = {**self._entry(path, None), "sha": self.tree_sha(path)}
+            listing = self._listing(local)
+            commit_tree += [folder] + [
+                {**item, "path": f"{path}/{item['path']}"} for item in listing
+            ]
+            routes[f"GET {REPO}/git/trees/{folder['sha']}"] = (
+                200,
+                {"sha": folder["sha"], "tree": listing, "truncated": False},
+            )
+            for item in listing:
+                if item["type"] == "blob" and item["mode"] != "120000":
+                    data = (local / item["path"]).read_bytes()
+                    routes[f"GET {REPO}/git/blobs/{item['sha']}"] = (200, data)
+        routes[f"GET {REPO}/git/trees/{COMMIT}"] = (
+            200,
+            {"sha": COMMIT, "tree": commit_tree, "truncated": False},
+        )
+        return routes
+
+
+@pytest.fixture
+def repo(api_app, session, bundle_storage, tmp_path):
+    """Two task folders under `evals/tasks`, read by an inline stand-in workflow."""
+    fake = FakeRepo(
+        {
+            "evals/tasks/alpha": task_folder(tmp_path / "alpha", "alpha"),
+            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta", gate=None),
+        }
+    )
+
+    def install(overrides: dict | None = None) -> None:
+        """Point the app and the stand-in at the repository as it is now."""
+        github = github_app({**fake.routes(), **(overrides or {})})
+        transport = github._client._transport  # type: ignore[attr-defined]
+        handler = transport.handler
+
+        def counting(request):
+            """Count blob reads, then answer as recorded."""
+            fake.blob_reads += "/git/blobs/" in request.url.path
+            return handler(request)
+
+        transport.handler = counting
+        api_app.state.github_app = github
+
+        async def start(import_id: UUID) -> None:
+            """What `RepoImportWorkflow` does, one folder per savepoint."""
+            for path in await pending_paths(session, import_id):
+                try:
+                    async with session.begin_nested():
+                        await import_task(
+                            session, bundle_storage, github, import_id, path
+                        )
+                except TaskImportRefused as exc:
+                    await fail_task(session, import_id, path, str(exc))
+            await finish_import(session, import_id)
+            await session.commit()
+
+        api_app.state.repo_import_starter = start
+
+    fake.install = install  # type: ignore[attr-defined]
+    install()
+    return fake
+
+
+async def _source(client) -> str:
+    """Connect and add the repository as the owner; its source id."""
+    assert (await _connect(client)).status_code == 200
+    added = await _add(client)
+    assert added.status_code == 201, added.text
+    return added.json()["source_id"]
+
+
+async def _import(client, source_id: str, user: str = OWNER):
+    """Start an import as *user*."""
+    return await client.post(
+        f"/repo-sources/{source_id}/imports", headers=as_user(user)
+    )
+
+
+async def _imports(client, source_id: str) -> list[dict]:
+    """The repository's imports, newest first."""
+    response = await client.get(
+        f"/repo-sources/{source_id}/imports", headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_an_import_reads_each_folder_and_trusts_on_its_gate_result(
+    client, session, users, repo
+) -> None:
+    """Both folders become the owner's private versions; the gated one is trusted."""
+    source_id = await _source(client)
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+    assert started.json()["commit_sha"] == COMMIT
+
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "done"
+    alpha, beta = done["tasks"]
+    assert (alpha["path"], alpha["state"], alpha["trusted"]) == (
+        "evals/tasks/alpha",
+        "done",
+        True,
+    )
+    assert (beta["trusted"], beta["reason"]) == (False, "no gate.json in the folder")
+    tasks = {
+        task.task_id: task
+        for task in await session.scalars(
+            sa.select(Task).where(
+                Task.task_id.in_([UUID(alpha["task_id"]), UUID(beta["task_id"])])
+            )
+        )
+    }
+    assert {task.contributor_id for task in tasks.values()} == {OWNER}
+    assert {task.visibility.value for task in tasks.values()} == {"private"}
+    assert await session.get(TaskOwnerTrust, UUID(alpha["task_id"])) is not None
+
+
+async def test_a_new_gate_result_alone_keeps_the_version(
+    client, session, users, repo
+) -> None:
+    """The gate result stays out of the version, so re-running the gate makes none."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    gate = repo.folders["evals/tasks/alpha"] / "gate.json"
+    gate.write_text(json.dumps({**GATE, "checked_at": "2026-10-10T12:00:00+00:00"}))
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["tasks"][0]["task_id"] == first["tasks"][0]["task_id"]
+    assert second["tasks"][0]["trusted"] is True
+
+
+async def test_a_failing_gate_result_imports_the_version_untrusted(
+    client, session, users, repo, tmp_path
+) -> None:
+    """The server's own trust check decides; its reason is shown on the folder."""
+    shutil.copy(
+        task_folder(tmp_path / "bad", "alpha", gate={**GATE, "nop_reward": 1.0})
+        / "gate.json",
+        repo.folders["evals/tasks/alpha"] / "gate.json",
+    )
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert alpha["state"] == "done" and alpha["trusted"] is False
+    assert "nop did not score 0.0" in alpha["reason"]
+
+
+async def test_an_unchanged_folder_is_reused_without_reading_github_again(
+    client, session, users, repo
+) -> None:
+    """A second import of the same trees keeps each version and reads no blob."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    reads = repo.blob_reads
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["state"] == "done"
+    assert [row["task_id"] for row in second["tasks"]] == [
+        row["task_id"] for row in first["tasks"]
+    ]
+    assert repo.blob_reads == reads
+
+
+async def test_a_folder_whose_bytes_differ_from_its_tree_fails_the_import(
+    client, session, users, repo
+) -> None:
+    """GitHub serving other bytes than the tree says is recorded, never stored."""
+    source_id = await _source(client)
+    listing = repo.routes()[f"GET {REPO}/git/trees/{repo.tree_sha('evals/tasks/beta')}"]
+    task_toml = next(e for e in listing[1]["tree"] if e["path"] == "task.toml")
+    repo.install({f"GET {REPO}/git/blobs/{task_toml['sha']}": (200, b"short")})
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "failed"
+    assert done["reason"] == "1 of 2 task folders failed"
+    beta = done["tasks"][1]
+    assert beta["state"] == "failed" and "not the" in beta["reason"]
+    assert beta["task_id"] is None
+
+
+async def test_an_import_needs_task_folders_access_and_no_running_one(
+    client, session, users, repo, api_app
+) -> None:
+    """No `task.toml` under `evals/`, lost access, or one already running: 409."""
+    source_id = await _source(client)
+    repo.install(
+        {f"GET {REPO}/git/trees/{COMMIT}": (200, {"tree": [], "truncated": False})}
+    )
+    empty = await _import(client, source_id)
+    assert empty.status_code == 409
+    assert empty.json()["detail"].startswith("no folder under evals/ holds a task.toml")
+
+    repo.install({PERMISSION: (200, recorded("collaborator_permission_none"))})
+    assert (await _import(client, source_id)).status_code == 409
+
+    async def never(import_id: UUID) -> None:
+        """A workflow that has not started reading yet."""
+
+    repo.install()
+    api_app.state.repo_import_starter = never
+    assert (await _import(client, source_id)).status_code == 202
+    again = await _import(client, source_id)
+    assert again.status_code == 409
+    assert again.json()["detail"] == "an import of this repository is already running"
+
+
+async def test_an_import_that_cannot_start_frees_the_repository(
+    client, session, users, repo, api_app
+) -> None:
+    """When the workflow cannot start, the import fails so the next one may run."""
+    source_id = await _source(client)
+
+    async def down(import_id: UUID) -> None:
+        """Temporal unreachable."""
+        raise ConnectionError("Temporal failed its health check")
+
+    api_app.state.repo_import_starter = down
+    assert (await _import(client, source_id)).status_code == 503
+    [failed] = await _imports(client, source_id)
+    assert (failed["state"], failed["reason"]) == (
+        "failed",
+        "the import could not be started",
+    )
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+
+
+async def test_an_import_finished_before_its_start_answered_stays_done(
+    client, session, users, repo, api_app
+) -> None:
+    """A lost start acknowledgement never fails an import the worker already closed."""
+    source_id = await _source(client)
+
+    async def lost(import_id: UUID) -> None:
+        """Temporal ran the workflow to the end; only its answer to the API was lost."""
+        await session.execute(
+            sa.update(RepoImport)
+            .where(RepoImport.import_id == import_id)
+            .values(state="done", finished_at=sa.func.now())
+            .execution_options(synchronize_session=False)
+        )
+        raise ConnectionError("the start's answer was lost")
+
+    api_app.state.repo_import_starter = lost
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    assert (done["state"], done["reason"]) == ("done", None)
+
+
+async def test_imports_are_the_owners_alone(client, session, users, repo) -> None:
+    """Another user can neither start nor read the owner's imports."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id, user=STRANGER)).status_code == 404
+    read = await client.get(
+        f"/repo-sources/{source_id}/imports", headers=as_user(STRANGER)
+    )
+    assert read.status_code == 404
+
+
+async def _never(import_id: UUID) -> None:
+    """A workflow that has not started reading yet."""
+
+
+async def test_imports_need_the_contributor_role(client, session, users, repo) -> None:
+    """A lab user cannot import, back out or link: an import writes versions."""
+    source_id = await _source(client)
+    headers = as_user(LAB)
+    assert (await _import(client, source_id, user=LAB)).status_code == 403
+    current = await client.post(
+        f"/repo-sources/{source_id}/imports/{UUID(int=1)}/current", headers=headers
+    )
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": str(UUID(int=1))},
+        headers=headers,
+    )
+    assert (current.status_code, linked.status_code) == (403, 403)
+
+
+async def test_a_gate_result_its_tree_says_is_too_big_is_never_read(
+    client, session, users, repo
+) -> None:
+    """A gate file too big by its tree size is never read; the version is untrusted."""
+    gate = repo.folders["evals/tasks/alpha"] / "gate.json"
+    gate.write_text(json.dumps({**GATE, "padding": "x" * MAX_EVIDENCE_BYTES}))
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == f"gate.json is over {MAX_EVIDENCE_BYTES} bytes"
+
+
+async def test_a_gate_result_streaming_past_the_cap_is_cut_off(
+    client, session, users, repo
+) -> None:
+    """A blob longer than its tree entry stops being read at the cap."""
+    gate = (repo.folders["evals/tasks/alpha"] / "gate.json").read_bytes()
+    sha = FakeRepo._blob_sha(gate)
+    oversized = b"x" * (MAX_EVIDENCE_BYTES + 1)
+    repo.install({f"GET {REPO}/git/blobs/{sha}": (200, oversized)})
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == f"gate.json is over {MAX_EVIDENCE_BYTES} bytes"
+
+
+async def test_a_gate_result_github_will_not_serve_leaves_the_version_untrusted(
+    client, session, users, repo
+) -> None:
+    """A 4xx reading gate.json is the folder's reason, not a retried, unread folder."""
+    gate = (repo.folders["evals/tasks/alpha"] / "gate.json").read_bytes()
+    sha = FakeRepo._blob_sha(gate)
+    repo.install({f"GET {REPO}/git/blobs/{sha}": (403, {"message": "Forbidden"})})
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == "GitHub answered 403 for gate.json"
+
+
+async def test_a_gate_result_that_is_not_json_is_named(
+    client, session, users, repo
+) -> None:
+    """A malformed gate.json leaves the version untrusted with that reason."""
+    (repo.folders["evals/tasks/alpha"] / "gate.json").write_text("{not json")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    assert done["tasks"][0]["reason"] == "gate.json is not JSON"
+
+
+async def test_a_gate_result_that_is_not_an_object_is_named(
+    client, session, users, repo
+) -> None:
+    """Valid JSON that is not a gate result leaves the version untrusted, not failed."""
+    (repo.folders["evals/tasks/alpha"] / "gate.json").write_text("[0.0, 1.0]")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == "gate.json is not a gate result object"
+
+
+async def test_a_rate_limited_folder_is_retried_not_refused(
+    client, session, users, repo, bundle_storage, api_app
+) -> None:
+    """GitHub's 429 raises for the workflow to retry instead of failing the folder."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    listing = repo.routes()[
+        f"GET {REPO}/git/trees/{repo.tree_sha('evals/tasks/alpha')}"
+    ]
+    blob = next(e for e in listing[1]["tree"] if e["path"] == "task.toml")
+    github = github_app(
+        {
+            **repo.routes(),
+            f"GET {REPO}/git/blobs/{blob['sha']}": (429, {"message": "slow"}),
+        }
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await import_task(
+            session,
+            bundle_storage,
+            github,
+            UUID(running["import_id"]),
+            "evals/tasks/alpha",
+        )
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "retried"),
+    [
+        (403, {"x-ratelimit-remaining": "0"}, True),
+        (403, {"x-ratelimit-remaining": "12"}, False),
+        (429, {}, True),
+        (502, {}, True),
+        (404, {}, False),
+        (403, {"x-ratelimit-remaining": "40", "retry-after": "60"}, True),
+    ],
+)
+def test_github_rate_limits_and_outages_are_retried(status, headers, retried) -> None:
+    """GitHub's primary limit is a 403 with no requests left; only that 403 retries."""
+    assert _retryable(httpx.Response(status, headers=headers)) is retried
+
+
+async def test_a_failed_import_reads_no_more_folders(
+    client, session, users, repo, bundle_storage, api_app
+) -> None:
+    """A workflow Temporal started although the API failed its import writes nothing."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    imported = await session.get_one(RepoImport, UUID(running["import_id"]))
+    await abandon_import(session, imported)
+    await session.commit()
+    before = await session.scalar(sa.select(sa.func.count()).select_from(Task))
+    await import_task(
+        session,
+        bundle_storage,
+        api_app.state.github_app,
+        imported.import_id,
+        "evals/tasks/alpha",
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == before
+    [failed] = await _imports(client, source_id)
+    assert {(task["state"], task["reason"]) for task in failed["tasks"]} == {
+        ("failed", UNREAD)
+    }
+
+
+async def test_bytes_another_user_owns_fail_the_folder(
+    client, session, users, repo
+) -> None:
+    """A folder identical to another author's version is refused, not pointed at."""
+    beta = repo.folders["evals/tasks/beta"]
+    uploaded = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(beta), "application/gzip")},
+        headers=as_user(STRANGER),
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta_row = done["tasks"][1]
+    assert (beta_row["state"], beta_row["task_id"]) == ("failed", None)
+    assert beta_row["reason"] == "another user already owns this exact task version"
+
+
+async def test_a_folder_with_a_link_is_refused(client, session, users, repo) -> None:
+    """A symlink would be missing from the version the gate vouched for."""
+    (repo.folders["evals/tasks/beta"] / "shortcut").symlink_to("task.toml")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta = done["tasks"][1]
+    assert beta["state"] == "failed"
+    assert beta["reason"] == "links and submodules cannot be imported: shortcut"
+
+
+async def test_access_lost_mid_import_fails_the_folders(
+    client, session, users, repo, api_app
+) -> None:
+    """Each folder rechecks the owner's access; losing it fails the rest."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    repo.install({PERMISSION: (200, recorded("collaborator_permission_none"))})
+    [running] = await _imports(client, source_id)
+    await api_app.state.repo_import_starter(UUID(running["import_id"]))
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "failed"
+    assert {row["reason"] for row in done["tasks"]} == {
+        "the owner no longer has access to davidbzyk/Ollama on GitHub"
+    }
+
+
+async def test_finishing_marks_unread_folders_failed(
+    client, session, users, repo, api_app
+) -> None:
+    """A workflow that ended early leaves no folder pending and frees the slot."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    await finish_import(session, UUID(running["import_id"]))
+    imported = await session.get(RepoImport, UUID(running["import_id"]))
+    assert imported is not None and imported.state == "failed"
+    rows = await session.scalars(
+        sa.select(RepoImportTask).where(RepoImportTask.import_id == imported.import_id)
+    )
+    assert {(row.state, row.reason) for row in rows} == {("failed", UNREAD)}
+
+
+async def test_a_manifest_names_where_the_tasks_are(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """`[generate] output` decides the folder; tasks elsewhere are not imported."""
+    fake = FakeRepo(
+        {
+            "build/tasks/alpha": task_folder(tmp_path / "alpha", "alpha"),
+            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta"),
+        }
+    )
+    github = github_app(
+        {**fake.routes(), f"GET {REPO}/contents/ge.toml": (200, VALID_MANIFEST)}
+    )
+    api_app.state.github_app = github
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+    assert [row["path"] for row in started.json()["tasks"]] == ["build/tasks/alpha"]
+
+
+async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
+    client, session, users, repo
+) -> None:
+    """A folder kept whole but judged by another gate file is read again."""
+    alpha = repo.folders["evals/tasks/alpha"]
+    (alpha / "gate-next.json").write_text(json.dumps({**GATE, "nop_reward": 1.0}))
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    manifest = VALID_MANIFEST.replace(b'output = "build/tasks"', b'output = "evals"')
+    repo.install(
+        {
+            f"GET {REPO}/contents/ge.toml": (
+                200,
+                manifest + b'[gate]\nevidence = "gate-next.json"\n',
+            )
+        }
+    )
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert first["tasks"][0]["trusted"] is True
+    # Read again under the new file: its refusal is reported beside the kept receipt.
+    assert second["tasks"][0]["reason"].startswith(
+        "trusted by an earlier gate result; this commit's was refused: "
+    )
+    assert "nop did not score 0.0" in second["tasks"][0]["reason"]
+
+
+async def test_an_accepted_version_is_trusted_without_a_receipt(
+    client, session, users, repo
+) -> None:
+    """A folder whose bytes are an accepted version runs; the import says so."""
+    from ge_core.models.review import ReviewState
+
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    task.state = ReviewState.ACCEPTED
+    await session.commit()
+    (repo.folders["evals/tasks/beta"] / "gate.json").write_text(json.dumps(GATE))
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert again["task_id"] == beta["task_id"]
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "accepted after review, so it runs without a gate result",
+    )
+
+
+async def test_a_reused_folder_reports_trust_granted_since(
+    client, session, users, repo
+) -> None:
+    """An unchanged folder is not reread, but its trust is: acceptance shows at once."""
+    from ge_core.models.review import ReviewState
+
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    assert beta["trusted"] is False
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    task.state = ReviewState.ACCEPTED
+    await session.commit()
+    reads = repo.blob_reads
+    assert (await _import(client, source_id)).status_code == 202
+    assert repo.blob_reads == reads
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "accepted after review, so it runs without a gate result",
+    )
+
+
+async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
+    client, session, users, repo
+) -> None:
+    """A version an earlier gate result trusted still runs; the folder says why."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    gate = repo.folders["evals/tasks/alpha"] / "gate.json"
+    gate.write_text(json.dumps({**GATE, "nop_reward": 1.0}))
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["tasks"][0]["task_id"] == first["tasks"][0]["task_id"]
+    assert second["tasks"][0]["trusted"] is True
+    assert second["tasks"][0]["reason"].startswith(
+        "trusted by an earlier gate result; this commit's was refused: "
+    )
+
+
+async def test_an_import_running_past_an_hour_is_superseded(
+    client, session, users, repo, api_app
+) -> None:
+    """A running import whose workflow never started stops holding the repository."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [orphan] = await _imports(client, source_id)
+    row = await session.get(RepoImport, UUID(orphan["import_id"]))
+    assert row is not None
+    row.created_at = row.created_at - timedelta(hours=2)
+    await session.commit()
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    _, old = await _imports(client, source_id)
+    assert (old["state"], old["reason"]) == (
+        "failed",
+        "superseded: it was still running an hour after it started",
+    )
+    assert {(task["state"], task["reason"]) for task in old["tasks"]} == {
+        ("failed", UNREAD)
+    }
