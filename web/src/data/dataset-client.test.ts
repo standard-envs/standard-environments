@@ -986,6 +986,26 @@ describe("fetchCorpusTaskPage", () => {
     });
   });
 
+  it("maps the API's run readiness and leaves it off when the API sends none", async () => {
+    const readiness = {
+      runnable: false,
+      admission: "needs_trust",
+      reason: "Trust it first.",
+      trustable: true,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(taskPageWire(2, [taskWire({ run_readiness: readiness }), taskWire()])),
+      ),
+    );
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items[0]?.runReadiness).toEqual(readiness);
+    expect(page.items[1]).not.toHaveProperty("runReadiness");
+  });
+
   it("refuses a page that does not answer the requested window", async () => {
     vi.stubGlobal(
       "fetch",

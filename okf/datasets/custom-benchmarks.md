@@ -8,7 +8,7 @@ tags:
   - custom-benchmark
   - fork
   - privacy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-10T22:40:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -18,10 +18,10 @@ sources:
   - "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - "services/api/migrations/versions/20260930_custom_benchmarks.py"
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:15:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  by: "claude/task-set-table"
+  at: "2026-10-10T22:40:00Z"
+  details: "Shared task table (2026-10-10): the Benchmark tasks and /benchmarks/custom/{id} bullets say both pages render rows through TaskSetTable and show the run_readiness chip. Earlier: Attestation only (repo sources, 2026-10-10): schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Read the Where it shows bullets for Benchmark tasks and /benchmarks/custom/{id} against benchmark-detail.tsx, custom-benchmark-detail.tsx and components/task-set-table.tsx. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
   status: pass
 stale_after: "2027-09-30"
 related:
@@ -187,7 +187,8 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 
 ## Where it shows
 
-- **Benchmark tasks**: every row has Fork, and "Fork selected (n)" sits with the
+- **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
+  `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
   from `GET /datasets/{id}/tasks`, in the publication's corpus order, forking a
   task held at two ordinals once, and closing the dialog aborts that walk. Close
@@ -205,7 +206,9 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
 - **Benchmarks**: the public catalog only; private collections are neither fetched
   nor displayed here. They remain available under My tasks.
-- **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
+- **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
+  `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
+  the reason and cannot be ticked) with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
   and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is

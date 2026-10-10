@@ -186,6 +186,31 @@ it("removes a task only after confirming, then saves without it", async () => {
   );
 });
 
+it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
+  const blocked = member(1);
+  serve([
+    {
+      ...blocked,
+      task: {
+        ...blocked.task,
+        runReadiness: {
+          runnable: false,
+          admission: "needs_review",
+          reason: "Not accepted yet.",
+          trustable: false,
+        },
+      },
+    },
+    member(2),
+  ]);
+
+  renderDetail();
+  const box = await screen.findByRole("checkbox", { name: "Select Task 1" });
+  expect(box).toBeDisabled();
+  expect(box).toHaveAttribute("title", "Not accepted yet.");
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+});
+
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
   const user = userEvent.setup();

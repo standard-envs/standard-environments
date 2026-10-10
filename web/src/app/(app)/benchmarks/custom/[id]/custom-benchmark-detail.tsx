@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
-import { StateChip } from "@/components/state-chip";
+import { capabilityColumn, domainColumn, TaskSetTable } from "@/components/task-set-table";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -476,6 +476,10 @@ function MemberTable({
     );
   }
 
+  const pageRows = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).flatMap((id, offset) => {
+    const member = byId.get(id);
+    return member ? [{ task: member.task, runCount: member.runCount, index: pageStart + offset }] : [];
+  });
   const allSelected = selected.size === order.length;
   const overLimit = !allSelected && selected.size > MAX_SUBSET_TASKS;
   const launchable = selected.size > 0 && !dirty && !overLimit;
@@ -545,118 +549,88 @@ function MemberTable({
 
       {/* A launch captured this selection; nothing in the table moves until it lands. */}
       <fieldset disabled={launching} className="contents">
-        <table aria-label="Benchmark tasks" className="w-full border-collapse text-[12.5px]">
-          <thead>
-            <tr className="border-b border-border-soft text-left">
-              <th className="section-label px-3.5 py-2 font-semibold">
-                {editable ? (
-                  <input
-                    type="checkbox"
-                    aria-label="Select every task"
-                    checked={allSelected}
-                    onChange={() => setSelected(allSelected ? new Set() : new Set(order))}
-                  />
-                ) : null}
-              </th>
-              {["#", "Task", "Domain", "Capability", "Runs", ""].map((heading, index) => (
-                <th key={heading || `actions-${index}`} className="section-label px-3.5 py-2 font-semibold">
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).map((id, offset) => {
-              const index = pageStart + offset;
-              const member = byId.get(id);
-              if (!member) return null;
-              const { task } = member;
-              return (
-                <tr key={id} className="border-b border-border-soft hover:bg-elev">
-                  <td className="px-3.5 py-2.5">
-                    {editable ? (
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${task.title}`}
-                        checked={selected.has(id)}
-                        disabled={
-                          !selected.has(id) &&
-                          selected.size >= MAX_SUBSET_TASKS &&
-                          selected.size + 1 < order.length
-                        }
-                        onChange={() => toggle(id)}
-                      />
-                    ) : null}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">{index + 1}</td>
-                  <td className="px-3.5 py-2.5">
-                    <Link href={`/tasks/${task.id}`} className="block">
-                      <span className="font-mono text-[12px] text-faint">{task.org}/</span>
-                      <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
-                      <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
-                      <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
-                        {task.title}
-                        <StateChip state={task.state} provenance={task.provenance} />
-                      </div>
-                    </Link>
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.domain ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.category ?? <span className="text-faint">—</span>}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11.5px]">{member.runCount}</td>
-                  <td className="px-3.5 py-2.5">
-                    {editable ? (
-                      confirmRemove === id ? (
-                        <span className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-muted">Remove?</span>
-                          <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(id)}>
-                            Remove {task.name}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
-                            Keep
-                          </Button>
-                        </span>
-                      ) : (
-                        <span className="flex gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Move ${task.name} up`}
-                            disabled={saving || index === 0}
-                            onClick={() => move(index, -1)}
-                          >
-                            ↑
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Move ${task.name} down`}
-                            disabled={saving || index === order.length - 1}
-                            onClick={() => move(index, 1)}
-                          >
-                            ↓
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Remove ${task.name}`}
-                            disabled={saving}
-                            onClick={() => setConfirmRemove(id)}
-                          >
-                            ×
-                          </Button>
-                        </span>
-                      )
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <TaskSetTable
+          rows={pageRows}
+          taskHref={(task) => `/tasks/${task.id}`}
+          selection={
+            editable
+              ? {
+                  isSelected: (id) => selected.has(id),
+                  isDisabled: (id) =>
+                    !selected.has(id) &&
+                    selected.size >= MAX_SUBSET_TASKS &&
+                    selected.size + 1 < order.length,
+                  onToggle: toggle,
+                  header: {
+                    label: "Select every task",
+                    checked: allSelected,
+                    onToggle: () => setSelected(allSelected ? new Set() : new Set(order)),
+                  },
+                }
+              : undefined
+          }
+          leadingColumns={[
+            {
+              heading: "#",
+              cell: ({ index }) => index + 1,
+              cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
+            },
+          ]}
+          columns={[
+            domainColumn(),
+            capabilityColumn(),
+            {
+              heading: "Runs",
+              cell: ({ runCount }) => runCount,
+              cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
+            },
+          ]}
+          actions={({ task, index }) =>
+            editable ? (
+              confirmRemove === task.id ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-[11px] text-muted">Remove?</span>
+                  <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
+                    Remove {task.name}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(null)}>
+                    Keep
+                  </Button>
+                </span>
+              ) : (
+                <span className="flex gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Move ${task.name} up`}
+                    disabled={saving || index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    ↑
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Move ${task.name} down`}
+                    disabled={saving || index === order.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    ↓
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove ${task.name}`}
+                    disabled={saving}
+                    onClick={() => setConfirmRemove(task.id)}
+                  >
+                    ×
+                  </Button>
+                </span>
+              )
+            ) : null
+          }
+        />
         {order.length > MEMBER_PAGE_SIZE ? (
           <nav
             aria-label="Benchmark task pages"

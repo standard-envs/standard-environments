@@ -1,0 +1,175 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  capabilityColumn,
+  domainColumn,
+  TaskRowActions,
+  TaskSetTable,
+  type TaskSetSelection,
+} from "@/components/task-set-table";
+import type { CorpusTask, RunReadiness } from "@/data/dataset-client";
+
+/** A corpus row with the readiness the case needs. */
+function task(index: number, runReadiness?: RunReadiness): CorpusTask {
+  return {
+    id: `0000000${index}-ccea-4887-b7f7-d8e53cd0d2f3`,
+    org: "acme",
+    name: `task-${index}`,
+    title: `Task ${index}`,
+    domain: "finance",
+    category: null,
+    difficulty: null,
+    state: "accepted",
+    version: 1,
+    digest: `sha256:${String(index).repeat(64).slice(0, 64)}`,
+    tags: [],
+    appSlugs: [],
+    createdAt: "2026-08-21T12:00:00Z",
+    provenance: "benchmark_reference",
+    ...(runReadiness ? { runReadiness } : {}),
+  };
+}
+
+const BLOCKED: RunReadiness = {
+  runnable: false,
+  admission: "needs_trust",
+  reason: "Trust this version with ge push --trust.",
+  trustable: true,
+};
+
+/** A selection over a set of ids that records toggles and refuses at `cap`. */
+function selectionOver(
+  picked: Set<string>,
+  cap = Infinity,
+  onToggle = vi.fn(),
+): TaskSetSelection {
+  return {
+    isSelected: (id) => picked.has(id),
+    isDisabled: (id) => !picked.has(id) && picked.size >= cap,
+    onToggle,
+    header: { label: "Select all", checked: false, onToggle: vi.fn() },
+  };
+}
+
+function renderTable(
+  tasks: readonly CorpusTask[],
+  selection?: TaskSetSelection,
+  extra: { canWrite?: boolean; onFork?: (task: CorpusTask) => void } = {},
+) {
+  return render(
+    <TaskSetTable
+      rows={tasks.map((row) => ({ task: row }))}
+      taskHref={(row) => `/tasks/${row.id}/inspect`}
+      selection={selection}
+      columns={[domainColumn(), capabilityColumn()]}
+      actions={({ task: row }) => (
+        <TaskRowActions
+          task={row}
+          canWrite={extra.canWrite ?? false}
+          onFork={extra.onFork ?? vi.fn()}
+        />
+      )}
+      expansion={({ task: row }) => (row.name === "task-1" ? <p>expanded one</p> : null)}
+    />,
+  );
+}
+
+describe("TaskSetTable", () => {
+  it("renders the shared columns and an em dash for a missing value", () => {
+    renderTable([task(1)]);
+    for (const name of ["Task", "Domain", "Capability"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeVisible();
+    }
+    const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(cells[1]).toHaveTextContent("finance");
+    expect(cells[2]).toHaveTextContent("—");
+  });
+
+  it("links each task to the page's href and draws the expansion under its row", () => {
+    renderTable([task(1), task(2)]);
+    expect(screen.getByRole("link", { name: /task-1/ })).toHaveAttribute(
+      "href",
+      `/tasks/${task(1).id}/inspect`,
+    );
+    expect(screen.getByText("expanded one").closest("td")).toHaveAttribute("colspan", "4");
+  });
+
+  it("renders no checkbox column without a selection", () => {
+    renderTable([task(1)]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("reports toggles and disables unselected rows at the cap, never selected ones", async () => {
+    const onToggle = vi.fn();
+    const picked = new Set([task(1).id]);
+    renderTable([task(1), task(2)], selectionOver(picked, 1, onToggle));
+    const first = screen.getByRole("checkbox", { name: "Select Task 1" });
+    expect(first).toBeChecked();
+    expect(first).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeDisabled();
+    await userEvent.click(first);
+    expect(onToggle).toHaveBeenCalledWith(task(1).id);
+  });
+
+  it("drives the header checkbox from the page's header state", async () => {
+    const onToggle = vi.fn();
+    const selection = selectionOver(new Set());
+    renderTable([task(1)], {
+      ...selection,
+      header: { label: "Select all tasks on this page", checked: false, indeterminate: true, title: "why", onToggle },
+    });
+    const header = screen.getByRole("checkbox", { name: "Select all tasks on this page" });
+    expect((header as HTMLInputElement).indeterminate).toBe(true);
+    expect(header).toHaveAttribute("title", "why");
+    await userEvent.click(header);
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("shows Inspect and Run always, and Fork only with write capability", async () => {
+    const onFork = vi.fn();
+    const { unmount } = renderTable([task(1)], undefined, { canWrite: false, onFork });
+    expect(screen.getByRole("button", { name: "Inspect" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Run" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Fork/ })).toBeNull();
+    unmount();
+    renderTable([task(1)], undefined, { canWrite: true, onFork });
+    await userEvent.click(screen.getByRole("button", { name: "Fork acme/task-1" }));
+    expect(onFork).toHaveBeenCalledWith(expect.objectContaining({ id: task(1).id }));
+  });
+
+  describe("readiness", () => {
+    it("adds nothing when the API reports none", () => {
+      renderTable([task(1)], selectionOver(new Set()));
+      expect(screen.queryByText(/not runnable/)).toBeNull();
+      expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+    });
+
+    it("adds nothing for a runnable task", () => {
+      const ready: RunReadiness = { runnable: true, admission: "accepted", reason: null, trustable: false };
+      renderTable([task(1, ready)], selectionOver(new Set()));
+      expect(screen.queryByText(/not runnable/)).toBeNull();
+      expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+    });
+
+    it("shows the reason and disables the checkbox of a blocked task", () => {
+      renderTable([task(1, BLOCKED), task(2)], selectionOver(new Set()));
+      const blocked = screen.getByRole("checkbox", { name: "Select Task 1" });
+      expect(blocked).toBeDisabled();
+      expect(blocked).toHaveAttribute("title", BLOCKED.reason);
+      expect(screen.getByText(`not runnable: ${BLOCKED.reason}`)).toBeVisible();
+      expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+    });
+
+    it("falls back to the admission name when the reason is missing", () => {
+      renderTable([task(1, { ...BLOCKED, reason: null })], selectionOver(new Set()));
+      expect(screen.getByText("not runnable: needs_trust")).toBeVisible();
+    });
+
+    it("lets an already selected blocked row be unticked", () => {
+      renderTable([task(1, BLOCKED)], selectionOver(new Set([task(1).id])));
+      expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
+    });
+  });
+});

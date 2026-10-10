@@ -506,6 +506,13 @@ const taxonomyAssignmentWireSchema = z.object({
  * `TaskSummary` for the flat contributor table; `dataset-client.ts` keeps the
  * tags, difficulty, and digests that a dataset listing shows.
  */
+const runReadinessWireSchema = z.object({
+  runnable: z.boolean(),
+  admission: z.string(),
+  reason: z.string().nullish(),
+  trustable: z.boolean().default(false),
+});
+
 export const taskReadWireSchema = z.object({
   task_id: z.string().uuid(),
   org: z.string().min(1),
@@ -546,6 +553,8 @@ export const taskReadWireSchema = z.object({
   has_structured_prompt: z.boolean(),
   has_golden_trajectory: z.boolean(),
   app_slugs: z.array(z.string()),
+  /** Absent until the API reports a pre-run check (`RunReadinessRead`). */
+  run_readiness: runReadinessWireSchema.nullish(),
   created_at: z.string().datetime({ offset: true }),
   superseded_by_task_id: z.string().uuid().nullable(),
 });

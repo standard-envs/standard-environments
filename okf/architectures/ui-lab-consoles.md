@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-10-08T18:54:43Z"
+timestamp: "2026-10-10T22:40:00Z"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -19,10 +19,10 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
 verified:
-  by: "claude/owner-trusted-private-tasks"
-  at: "2026-10-08T19:20:00Z"
-  details: "Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
-  method: "Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
+  by: "claude/task-set-table"
+  at: "2026-10-10T22:40:00Z"
+  details: "Shared task table (2026-10-10): section 6 says the dataset and custom benchmark pages render their task rows through one TaskSetTable component, and what its readiness chip does. Earlier: Owner trust (2026-10-08): the My tasks paragraph names ge push uploads and the author-only trust route, with no page control. Earlier: Attestation only (round analyses, 2026-10-08): this branch adds the round_analyses table and migration d7a3f19c2e40, analysis read schemas and latest_analysis_id on leaderboard rows, registers the round-analyses router, and makes task_tree's manifest reader shared without changing the task routes' behavior or messages; nothing this note describes changed. Earlier: OKF sweep (2026-10-02): Rewrote the workbench, app selector and dataset console descriptions and the header diagram to match the pages: schema-driven form with a read-only task.toml preview and server-side preview validation, a plain-textarea instruction editor, server-derived image digest with a domain filter, Dataset imports in Settings, and RouteStub catalog and review pages. Review fix (2026-10-03, round 4): the validation bullet says Save changes checks the last returned preview and does not wait for one in flight."
+  method: "Read section 6 and the Benchmark discovery filters paragraph against components/task-set-table.tsx, benchmark-detail.tsx and custom-benchmark-detail.tsx. The rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read the My tasks paragraph against routers/tasks.create_trust and cli/src/ge_cli/main.push; web/ was not changed. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: OKF sweep (2026-10-02): read the header diagram and the first three console sections against harbor-authoring-editor.tsx, app-selector.tsx, modules/instruction-editor/module.tsx, settings/dataset-imports.tsx, settings-sections.ts, catalog/page.tsx, review/page.tsx and services/image_spec.py. Review fix (2026-10-03, round 4): read it against the preview effect and the Save changes button in harbor-authoring-editor.tsx. Earlier: Store nothing, layer 4 (SN-U9, 2026-10-02): routers/tasks.py only dropped the bundle_root argument to submit_task_job; re-read the task console sections, nothing this note documents changed. Attestation only."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -128,6 +128,21 @@ forks only, adds to one of the caller's benchmarks, or creates one with a
 prefilled taxonomy form (`okf/datasets/custom-benchmarks.md`). My tasks no longer
 forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
+
+The dataset benchmark page and the custom benchmark page render their task rows
+through one component, `components/task-set-table.tsx` (`TaskSetTable`); the
+Inspect, Run and Fork buttons are its `TaskRowActions`. Each page still loads its
+own rows from its own route and owns its selection, cap, launcher and extra
+columns (the dataset page's graded-run toggle and metadata columns, the custom
+page's `#`, Runs and move/remove controls), so only the rendering is shared. The
+checkbox now sits inside the Task cell on both pages; the custom page's separate
+checkbox column is gone. A row whose task read carries `run_readiness` with
+`runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox
+with the reason as its title, on both pages; a row already selected can still be
+unticked. A task read without the field (the API before `run_readiness`) shows
+nothing extra. A whole-benchmark selection on the dataset page cannot see the
+readiness of rows off the page, so the launch stays the authority there. My tasks
+and Forks do not use the table yet.
 
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.

@@ -290,6 +290,32 @@ afterEach(() => {
 });
 
 describe("BenchmarkDetail", () => {
+  it("blocks selecting a task the API reports as unrunnable, with its reason", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [
+        {
+          ...task(1),
+          runReadiness: {
+            runnable: false,
+            admission: "needs_trust",
+            reason: "Needs a trust receipt.",
+            trustable: true,
+          },
+        },
+        task(2),
+      ],
+      total: 2,
+      limit: 50,
+      offset: 0,
+    });
+    renderDetail(APEX_AGENTS_ID);
+    const blocked = await screen.findByRole("checkbox", { name: "Select Task 1" });
+    expect(blocked).toBeDisabled();
+    expect(blocked).toHaveAttribute("title", "Needs a trust receipt.");
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+  });
+
   it("keeps optional metadata available without crowding the default table", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({

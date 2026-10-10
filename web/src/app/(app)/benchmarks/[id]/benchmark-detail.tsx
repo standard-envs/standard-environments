@@ -4,7 +4,13 @@ import Link from "next/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
-import { StateChip } from "@/components/state-chip";
+import {
+  capabilityColumn,
+  domainColumn,
+  TaskRowActions,
+  TaskSetTable,
+  type TaskSetColumn,
+} from "@/components/task-set-table";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -209,7 +215,8 @@ function BenchmarkDetailForDataset({
     setLauncherOpenedFor(launcherKey);
   }
 
-  const pageTaskIds = page?.items.map((task) => task.id) ?? [];
+  const rows = page?.items.map((task) => ({ task })) ?? [];
+  const pageTaskIds = rows.map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
       const count = runCounts.get(qualifiedTaskName(task));
@@ -579,195 +586,63 @@ function BenchmarkDetailForDataset({
         <>
           {/* A launch captured this selection; nothing in the table moves until it lands. */}
           <fieldset disabled={launching} className="contents">
-            <table
-              aria-label="Benchmark tasks"
-              className="w-full border-collapse text-[12.5px]"
-            >
-              <thead>
-                <tr className="border-b border-border-soft text-left">
-                  {["Task", "Domain", "Capability", "Graded runs", ...(showMetadata ? ["Difficulty", "Apps", "Digest"] : []), ""].map(
-                    (heading, index) => (
-                      <th
-                        key={heading || `actions-${index}`}
-                        className="section-label px-3.5 py-2 font-semibold"
-                      >
-                        {index === 0 ? (
-                          <label className="flex items-center gap-2">
-                            <input
-                              ref={(input) => {
-                                if (input) {
-                                  input.indeterminate = pageSomeSelected;
-                                }
-                              }}
-                              type="checkbox"
-                              aria-label="Select all tasks on this page"
-                              checked={pageAllSelected}
-                              disabled={headerDisabled}
-                              aria-disabled={headerDisabled}
-                              title={headerTitle}
-                              onChange={toggleCurrentPageSelection}
-                            />
-                            {heading}
-                          </label>
-                        ) : heading}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {page?.items.map((task) => (
-                  <Fragment key={task.id}>
-                  <tr className="border-b border-border-soft hover:bg-elev">
-                    <td className="px-3.5 py-2.5">
-                      <div className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          aria-label={`Select ${task.title}`}
-                          checked={
-                            wholeBenchmarkSelected || selectedTaskIds.has(task.id)
-                          }
-                          disabled={
-                            wholeBenchmarkSelected ||
-                            (!selectedTaskIds.has(task.id) &&
-                              selectedTaskIds.size >= MAX_SUBSET_TASKS)
-                          }
-                          onChange={() => toggleTaskSelection(task.id)}
-                        />
-                        <Link href={`/tasks/${task.id}/inspect`} className="block">
-                          <span className="font-mono text-[12px] text-faint">
-                            {task.org}/
-                          </span>
-                          <span className="font-mono text-[12.5px] font-medium">
-                            {task.name}
-                          </span>
-                          <span className="ml-2 font-mono text-[10.5px] text-faint">
-                            v{task.version}
-                          </span>
-                          <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
-                            {task.title}
-                            <StateChip
-                              state={task.state}
-                              provenance={task.provenance}
-                            />
-                          </div>
-                        </Link>
-                      </div>
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                      {task.domain ?? <span className="text-faint">—</span>}
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                      {task.category ?? <span className="text-faint">—</span>}
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
-                      {(() => {
-                        const qualified = qualifiedTaskName(task);
-                        const count = runCounts.get(qualified);
-                        const expanded = runExpansion.has(task.id);
-                        if (count === undefined) {
-                          return expanded ? (
-                            <button
-                              type="button"
-                              className="text-left underline decoration-dotted"
-                              aria-expanded
-                              onClick={() => toggleTaskRuns(task.id)}
-                            >
-                              Hide graded runs
-                            </button>
-                          ) : <span className="text-faint">—</span>;
-                        }
-                        if (count === 0) {
-                          return expanded ? (
-                            <button
-                              type="button"
-                              className="text-left underline decoration-dotted"
-                              aria-expanded
-                              onClick={() => toggleTaskRuns(task.id)}
-                            >
-                              Hide graded runs
-                            </button>
-                          ) : <span className="text-faint">0 graded runs</span>;
-                        }
-                        return (
-                          <button
-                            type="button"
-                            className="text-left underline decoration-dotted"
-                            aria-expanded={expanded}
-                            onClick={() => toggleTaskRuns(task.id)}
-                          >
-                            {count} graded {count === 1 ? "run" : "runs"}
-                          </button>
-                        );
-                      })()}
-                    </td>
-                    {showMetadata ? <>
-                    <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                      {task.difficulty ?? <span className="text-faint">—</span>}
-                    </td>
-                    <td className="px-3.5 py-2.5">
-                      <span className="flex flex-wrap gap-1">
-                        {task.appSlugs.length === 0 ? (
-                          <span className="font-mono text-[11px] text-faint">—</span>
-                        ) : (
-                          task.appSlugs.map((slug) => <Chip key={slug}>{slug}</Chip>)
-                        )}
-                      </span>
-                    </td>
-                    <td
-                      className="px-3.5 py-2.5 font-mono text-[11px] text-faint"
-                      title={task.digest}
-                    >
-                      {task.digest.slice(0, 13)}…
-                    </td>
-                    </> : null}
-                    <td className="px-3.5 py-2.5">
-                      <span className="flex gap-1.5">
-                        <Link href={`/tasks/${task.id}/inspect`}>
-                          <Button size="sm">Inspect</Button>
-                        </Link>
-                        <Link href={`/tasks/${task.id}`}>
-                          <Button size="sm" variant="ghost">
-                            Run
-                          </Button>
-                        </Link>
-                        {capabilities.canWrite ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={`Fork ${task.org}/${task.name}`}
-                            onClick={() =>
-                              setForking({ count: 1, resolve: async () => [task] })
-                            }
-                          >
-                            Fork
-                          </Button>
-                        ) : null}
-                      </span>
-                    </td>
-                  </tr>
-                  {runExpansion.has(task.id) ? (
-                    <tr className="border-b border-border-soft bg-elev/50">
-                      <td colSpan={showMetadata ? 8 : 5} className="px-3.5 py-2">
-                        <TaskRunExpansion
-                          key={`${identity.userId}:${runExpansion.get(task.id)}`}
-                          taskId={task.id}
-                          devUserId={identity.userId}
-                          batchResult={pageBatchTaskIds.includes(task.id) ? {
-                            page: batchRuns.data?.get(task.id),
-                            unavailable: batchRuns.data === null,
-                            error: batchRuns.error,
-                            isFetching: batchRuns.isFetching,
-                          } : undefined}
-                        />
-                      </td>
-                    </tr>
-                  ) : null}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+            <TaskSetTable
+              rows={rows}
+              taskHref={(task) => `/tasks/${task.id}/inspect`}
+              selection={{
+                isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
+                isDisabled: (id) =>
+                  wholeBenchmarkSelected ||
+                  (!selectedTaskIds.has(id) && selectedTaskIds.size >= MAX_SUBSET_TASKS),
+                onToggle: toggleTaskSelection,
+                header: {
+                  label: "Select all tasks on this page",
+                  checked: pageAllSelected,
+                  indeterminate: pageSomeSelected,
+                  disabled: headerDisabled,
+                  title: headerTitle,
+                  onToggle: toggleCurrentPageSelection,
+                },
+              }}
+              columns={[
+                domainColumn(),
+                capabilityColumn(),
+                {
+                  heading: "Graded runs",
+                  cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
+                  cell: ({ task }) => (
+                    <GradedRunsToggle
+                      count={runCounts.get(qualifiedTaskName(task))}
+                      expanded={runExpansion.has(task.id)}
+                      onToggle={() => toggleTaskRuns(task.id)}
+                    />
+                  ),
+                },
+                ...(showMetadata ? metadataColumns : []),
+              ]}
+              actions={({ task }) => (
+                <TaskRowActions
+                  task={task}
+                  canWrite={capabilities.canWrite}
+                  onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
+                />
+              )}
+              expansion={({ task }) =>
+                runExpansion.has(task.id) ? (
+                  <TaskRunExpansion
+                    key={`${identity.userId}:${runExpansion.get(task.id)}`}
+                    taskId={task.id}
+                    devUserId={identity.userId}
+                    batchResult={pageBatchTaskIds.includes(task.id) ? {
+                      page: batchRuns.data?.get(task.id),
+                      unavailable: batchRuns.data === null,
+                      error: batchRuns.error,
+                      isFetching: batchRuns.isFetching,
+                    } : undefined}
+                  />
+                ) : null
+              }
+            />
           </fieldset>
 
           <nav
@@ -842,6 +717,58 @@ function BenchmarkDetailForDataset({
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const BATCH_GRADED_RUN_PAGE_SIZE = 5;
+
+/** The Difficulty, Apps and Digest columns behind "Show task metadata". */
+const metadataColumns: readonly TaskSetColumn<{ task: CorpusTask }>[] = [
+  { heading: "Difficulty", cell: ({ task }) => task.difficulty ?? <span className="text-faint">—</span>, cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px] text-muted" },
+  {
+    heading: "Apps",
+    cellClassName: "px-3.5 py-2.5",
+    cell: ({ task }) => (
+      <span className="flex flex-wrap gap-1">
+        {task.appSlugs.length === 0 ? (
+          <span className="font-mono text-[11px] text-faint">—</span>
+        ) : (
+          task.appSlugs.map((slug) => <Chip key={slug}>{slug}</Chip>)
+        )}
+      </span>
+    ),
+  },
+  {
+    heading: "Digest",
+    cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
+    cellTitle: ({ task }) => task.digest,
+    cell: ({ task }) => <>{task.digest.slice(0, 13)}…</>,
+  },
+];
+
+/** A task's graded-run count as the toggle for its expansion; unknown counts show a dash. */
+function GradedRunsToggle({
+  count,
+  expanded,
+  onToggle,
+}: {
+  count: number | undefined;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (count === undefined || count === 0) {
+    return expanded ? (
+      <button type="button" className="text-left underline decoration-dotted" aria-expanded onClick={onToggle}>
+        Hide graded runs
+      </button>
+    ) : count === 0 ? (
+      <span className="text-faint">0 graded runs</span>
+    ) : (
+      <span className="text-faint">—</span>
+    );
+  }
+  return (
+    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} onClick={onToggle}>
+      {count} graded {count === 1 ? "run" : "runs"}
+    </button>
+  );
+}
 
 function TaskRunExpansion({
   taskId,
