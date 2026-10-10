@@ -14,6 +14,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -623,13 +624,10 @@ def push(
                     login,
                     http,
                     task_dir,
-                    trust,
-                    judge,
-                    judge_model,
-                    judge_effort,
-                    judge_env_file,
-                    allow,
-                    user,
+                    trust=trust,
+                    judge=_Judge(judge, judge_model, judge_effort, judge_env_file),
+                    allow=allow,
+                    user=user,
                 )
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
@@ -639,15 +637,23 @@ def push(
         raise typer.Exit(code=1)
 
 
+@dataclass(frozen=True)
+class _Judge:
+    """The oracle rung's judge as `ge push --trust` names it, passed as one value."""
+
+    judge: str | None
+    model: str | None
+    effort: str | None
+    env_file: Path | None
+
+
 def _push_one(
     login: _push.Login,
     http: httpx.Client,
     task_dir: Path,
+    *,
     trust: bool,
-    judge: str | None,
-    judge_model: str | None,
-    judge_effort: str | None,
-    judge_env_file: Path | None,
+    judge: _Judge,
     allow: list[str],
     user: str,
 ) -> None:
@@ -676,10 +682,10 @@ def _push_one(
     if trust:
         nop, oracle, checked_at = _gate.run_ladder(
             task_dir,
-            judge=judge,
-            model=judge_model,
-            effort=judge_effort,
-            judge_env_file=judge_env_file,
+            judge=judge.judge,
+            model=judge.model,
+            effort=judge.effort,
+            judge_env_file=judge.env_file,
         )
         for rung in (nop, oracle):
             typer.echo(f"  {_rung_line(rung)}")

@@ -1267,3 +1267,24 @@ def test_secure_gate_asks_for_a_judge_when_only_an_effort_is_given(
         _harbor.secure_gate_run(
             task_dir=tmp_path, rung=GateRung.ORACLE, jobs_dir=tmp_path, effort="low"
         )
+
+
+def test_secure_gate_refuses_an_effort_outside_the_judges_vocabulary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unlisted effort is refused by the registry rule before Harbor launches."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    launched: list[object] = []
+    monkeypatch.setattr(subprocess, "run", lambda *args, **_kw: launched.append(args))
+    with pytest.raises(
+        ValueError, match="unsupported judge selectors: AGY_MODEL_EFFORT"
+    ):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path,
+            rung=GateRung.ORACLE,
+            jobs_dir=tmp_path,
+            judge="agy",
+            model="gemini-3.6-flash",
+            effort="extreme",
+        )
+    assert launched == []
