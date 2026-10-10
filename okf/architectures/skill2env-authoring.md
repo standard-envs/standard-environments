@@ -28,6 +28,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: claude/security-gaps
+    at: '2026-10-10T22:30:00Z'
+    method: 'Attestation only: security-threat-model.md gained register rows TM-28 and TM-29 on task-name takeover and import worker slots; searched this note for TM- and threat and it cites neither, so nothing here changed.'
+    status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"
     method: "Scoped diagnostics follow-up: read generate_candidates exception, cleanup and inventory paths against native-login masking. Read native failure extraction and creator wrapping against private-source regressions: host logs contain only trusted code/type, numeric HTTP status and fixed classification; arbitrary exception and transcript text is excluded. Candidate reason codes stay generic. No other passage re-verified and no successful hosted creation claimed."
