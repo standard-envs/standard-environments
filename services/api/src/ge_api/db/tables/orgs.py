@@ -18,8 +18,10 @@ class Org(Base):
 
     name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     display_name: Mapped[str | None] = mapped_column(sa.Text)
-    #: A GitHub Organization login; every user whose grant names it is a member.
+    #: The linked GitHub Organization's login, for display; membership keys on the id.
     github_login: Mapped[str | None] = mapped_column(sa.Text)
+    #: The App installation on that Organization; logins can be renamed and reused.
+    github_installation_id: Mapped[int | None] = mapped_column(sa.BigInteger)
     created_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
     )

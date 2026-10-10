@@ -873,6 +873,15 @@ async def create_or_resume_fork_draft(
         )
     ):
         raise AuthoringConflict("task identity is unavailable for fork authoring")
+    refusal = await org_refusal(
+        session,
+        principal.user_id,
+        resolved_org,
+        resolved_name,
+        fork=parent.org == resolved_org,
+    )
+    if refusal is not None:
+        raise AuthoringConflict(refusal)
     existing = await session.scalar(existing_query)
     if existing is not None:
         if existing.forked_from_digest != parent_digest:

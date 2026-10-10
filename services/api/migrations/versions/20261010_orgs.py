@@ -16,6 +16,7 @@ def upgrade() -> None:
         sa.Column("name", sa.Text(), primary_key=True),
         sa.Column("display_name", sa.Text(), nullable=True),
         sa.Column("github_login", sa.Text(), nullable=True),
+        sa.Column("github_installation_id", sa.BigInteger(), nullable=True),
         sa.Column(
             "created_by",
             sa.Text(),

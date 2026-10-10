@@ -493,7 +493,7 @@ async def mint_task_from_revision(
             draft.contributor_id,
             draft.org,
             draft.name,
-            fork=fork_parent is not None,
+            fork=fork_parent is not None and fork_parent.org == draft.org,
         ):
             raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
         version = 1

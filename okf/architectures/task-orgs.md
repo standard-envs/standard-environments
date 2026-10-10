@@ -54,7 +54,7 @@ For an existing `org/name`:
 
 For a new name:
 
-- A fork is never refused here. It keeps its parent's org and never declares one, and forks already refuse an occupied name, so they cannot supersede anyone.
+- A fork that keeps its parent's org is never refused here, since forks already refuse an occupied name and so cannot supersede anyone. A fork into another org, like the benchmark fork button's caller-owned `org = user_id` or a fork draft's chosen org, follows the new-name rules below. Otherwise a stranger could plant a task in someone else's unclaimed org and block its claim. `fork_task` passes the org reason through as `ForkRefused`.
 - In an org with no `orgs` row, the writer claims it and becomes its owner. A writer cannot claim an org that already holds other authors' tasks unless they contributed one of those tasks themselves, so no backfill is needed.
 - In a claimed org, an admin or a member may publish.
 
@@ -65,9 +65,9 @@ Edit drafts of an existing task keep their own rule (`may_edit`): an edit share 
 A user is a member of an org through either of these:
 
 - an `org_members` row (`owner` or `member`)
-- an installation grant (`github_installation_grants`, written by `connect_github`) on the GitHub Organization in the org's `github_login`, matched case-insensitively
+- an installation grant (`github_installation_grants`, written by `connect_github`) on the org's linked App installation (`github_installation_id`), verified within `GITHUB_MEMBERSHIP_LIFETIME` (30 days)
 
-GitHub lists only installations the user can reach, so connecting GitHub under Settings › Repositories is proof of GitHub org membership. A reconnect refreshes it.
+GitHub lists only installations the user can reach, so connecting GitHub under Settings › Repositories proves GitHub org membership, and a reconnect refreshes it. The link keys on the installation id, not the login. Logins can be renamed and reused, and a new org under an old login gets a different installation. Someone who leaves the GitHub org stops counting once their grant is 30 days old.
 
 ## Settings › Organizations
 
@@ -75,8 +75,8 @@ GitHub lists only installations the user can reach, so connecting GitHub under S
 
 - `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name.
 - `POST /orgs` claims an unused name. A taken name is a 409.
-- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case.
+- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. That is accepted: owners are invited contributors (ADR-0010), and an added member is listed anyway.
 - `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
-- `PUT /orgs/{org}/github` links a GitHub Organization in the owner's own grants, or unlinks with null.
+- `PUT /orgs/{org}/github` links a GitHub Organization from the owner's own recent grants, storing its login for display and its installation id, or unlinks with null.
 
 The section lists each connected GitHub Organization not yet linked, with "Create org from" it. That claims the lower-cased login and links it in one step. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.

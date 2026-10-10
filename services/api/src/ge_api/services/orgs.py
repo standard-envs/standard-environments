@@ -6,6 +6,7 @@ A leaf module: callers raise their own identity error from `org_refusal`'s reaso
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -31,6 +32,9 @@ __all__ = [
 
 #: The roles `Principal.is_admin` treats as operators.
 ADMIN_ROLES = (Role.ADMIN, Role.DEV)
+
+#: How long a GitHub grant proves org membership; reconnecting GitHub refreshes it.
+GITHUB_MEMBERSHIP_LIFETIME = timedelta(days=30)
 
 
 class OrgNotFound(LookupError):
@@ -77,13 +81,20 @@ async def _is_admin(session: AsyncSession, user_id: str) -> bool:
     return role in ADMIN_ROLES
 
 
-def _github_member_clause(user_id: str) -> sa.ColumnElement[bool]:
-    """True for an org whose linked GitHub Organization appears in the user's grants."""
-    return sa.exists().where(
-        GithubInstallationGrant.user_id == user_id,
+def _fresh_github_grant() -> sa.ColumnElement[bool]:
+    """A recent grant on the org's linked installation, which is on an Organization."""
+    return sa.and_(
+        GithubInstallationGrant.installation_id == Org.github_installation_id,
         GithubInstallationGrant.account_type == "Organization",
-        sa.func.lower(GithubInstallationGrant.account_login)
-        == sa.func.lower(Org.github_login),
+        GithubInstallationGrant.verified_at
+        > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
+    )
+
+
+def _github_member_clause(user_id: str) -> sa.ColumnElement[bool]:
+    """True for an org whose linked installation the user holds a recent grant on."""
+    return sa.exists().where(
+        GithubInstallationGrant.user_id == user_id, _fresh_github_grant()
     )
 
 
@@ -196,7 +207,7 @@ async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
         OrgMemberView(row.user_id, row.display_name, row.email, row.role, False)
         for row in named
     ]
-    if org.github_login is not None:
+    if org.github_installation_id is not None:
         seen = {member.user_id for member in members}
         linked = (
             await session.execute(
@@ -205,11 +216,8 @@ async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
                     GithubInstallationGrant,
                     GithubInstallationGrant.user_id == User.user_id,
                 )
-                .where(
-                    GithubInstallationGrant.account_type == "Organization",
-                    sa.func.lower(GithubInstallationGrant.account_login)
-                    == org.github_login.lower(),
-                )
+                .join(Org, Org.name == org.name)
+                .where(_fresh_github_grant())
                 .distinct()
                 .order_by(User.user_id)
             )
@@ -249,7 +257,7 @@ async def list_orgs(session: AsyncSession, user_id: str) -> list[OrgView]:
 
 
 async def github_organizations(session: AsyncSession, user_id: str) -> list[str]:
-    """The GitHub Organization logins the user's installation grants name."""
+    """The GitHub Organization logins the user's recent installation grants name."""
     return list(
         (
             await session.scalars(
@@ -257,6 +265,8 @@ async def github_organizations(session: AsyncSession, user_id: str) -> list[str]
                 .where(
                     GithubInstallationGrant.user_id == user_id,
                     GithubInstallationGrant.account_type == "Organization",
+                    GithubInstallationGrant.verified_at
+                    > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
                 )
                 .distinct()
                 .order_by(GithubInstallationGrant.account_login)
@@ -345,20 +355,29 @@ async def link_github(
 ) -> OrgView:
     """Link the org to a GitHub Organization in the owner's own grants, or unlink it."""
     row = await _owned(session, user_id, org)
+    installation_id = None
     if github_login is not None:
-        found = await session.scalar(
-            sa.select(GithubInstallationGrant.account_login).where(
-                GithubInstallationGrant.user_id == user_id,
-                GithubInstallationGrant.account_type == "Organization",
-                sa.func.lower(GithubInstallationGrant.account_login)
-                == github_login.lower(),
+        found = (
+            await session.execute(
+                sa.select(
+                    GithubInstallationGrant.account_login,
+                    GithubInstallationGrant.installation_id,
+                ).where(
+                    GithubInstallationGrant.user_id == user_id,
+                    GithubInstallationGrant.account_type == "Organization",
+                    sa.func.lower(GithubInstallationGrant.account_login)
+                    == github_login.lower(),
+                    GithubInstallationGrant.verified_at
+                    > sa.func.now() - GITHUB_MEMBERSHIP_LIFETIME,
+                )
             )
-        )
+        ).first()
         if found is None:
             raise OrgRefused(
                 f"connect GitHub first: none of your installations is on {github_login}"
             )
-        github_login = found
+        github_login, installation_id = found
     row.github_login = github_login
+    row.github_installation_id = installation_id
     await session.flush()
     return await _view(session, row, user_id)

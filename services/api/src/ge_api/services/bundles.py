@@ -725,12 +725,20 @@ async def index_prepared_bundle(
             gate=gate,
         )
 
+    # Only a fork kept in its parent's org skips membership; a chosen org does not.
+    parent_org = (
+        await session.scalar(
+            sa.select(Task.org).where(Task.digest == forked_from_digest).limit(1)
+        )
+        if forked_from_digest is not None
+        else None
+    )
     refusal = await org_refusal(
         session,
         principal.user_id,
         metadata.org,
         metadata.name,
-        fork=forked_from_digest is not None,
+        fork=parent_org == metadata.org,
     )
     if refusal is not None:
         raise TaskOrgRefused(refusal)

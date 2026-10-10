@@ -53,6 +53,7 @@ from ge_api.services.bundles import (
     PreparedBundle,
     TaskComposeRefused,
     TaskIdentityInAuthoring,
+    TaskOrgRefused,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
     parse_bundle,
@@ -288,6 +289,8 @@ async def fork_task(
             forked_from_digest=parent.digest,
             provenance=parent.provenance,
         )
+    except TaskOrgRefused as exc:
+        raise ForkRefused(str(exc)) from exc
     except TaskIdentityInAuthoring as exc:
         raise ForkRefused(f"{qualified} is unavailable; pick another name") from exc
 

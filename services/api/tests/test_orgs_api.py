@@ -27,7 +27,8 @@ def _grant(user_id: str, login: str) -> GithubInstallationGrant:
     """The row `connect_github` writes for an installation on a GitHub Organization."""
     return GithubInstallationGrant(
         user_id=user_id,
-        installation_id=hash((user_id, login)) % 10**6 + 1,
+        # One App installation per GitHub account, shared by every member's grant.
+        installation_id=sum(map(ord, login.lower())),
         account_login=login,
         account_type="Organization",
         github_user_id=hash(user_id) % 10**6 + 1,

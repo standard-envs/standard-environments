@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     ingest_bundle,
 )
-from ge_api.services.forks import fork_task
+from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.orgs import org_refusal
 from ge_api.testing import write_bundle
 from ge_core.ports.identity import Principal, Role
@@ -124,7 +125,8 @@ async def test_a_github_linked_member_needs_no_membership_row(
     """A grant on the org's GitHub Organization is membership, matched case-blind."""
     root = write_bundle(tmp_path / "t", name="acme/widget")
     await ingest_bundle(session, bundle_storage, AUTHOR, root)
-    (await session.get(Org, "acme")).github_login = "Acme-Inc"
+    org = await session.get(Org, "acme")
+    org.github_login, org.github_installation_id = "Acme-Inc", 101
     # The row `connect_github` writes for an Organization installation.
     session.add(
         GithubInstallationGrant(
@@ -279,3 +281,81 @@ async def test_a_fork_into_a_catalog_org_stays_its_authors_to_version(
 
     assert fork.task.qualified_name == "catalog/widget-mine"
     assert second.created and second.task.version == 2
+
+
+async def _link_acme(session, bundle_storage, root: Path) -> None:
+    """AUTHOR publishes `acme/widget`, and `acme` links to installation 101."""
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    org = await session.get(Org, "acme")
+    org.github_login, org.github_installation_id = "acme-inc", 101
+    await session.flush()
+
+
+async def test_a_reused_github_login_on_another_installation_is_not_membership(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Logins can be renamed and reused, so membership keys on the installation."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await _link_acme(session, bundle_storage, root)
+    session.add(
+        GithubInstallationGrant(
+            user_id=STRANGER.user_id,
+            installation_id=202,
+            account_login="acme-inc",
+            account_type="Organization",
+            github_user_id=7,
+            repository_ids=[11],
+        )
+    )
+    await session.flush()
+
+    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
+        await ingest_bundle(
+            session, bundle_storage, STRANGER, _revise(root, "A new org, same login.")
+        )
+
+
+async def test_a_stale_github_grant_is_not_membership(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Someone who left the GitHub org stops counting once their grant ages out."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await _link_acme(session, bundle_storage, root)
+    session.add(
+        GithubInstallationGrant(
+            user_id=STRANGER.user_id,
+            installation_id=101,
+            account_login="acme-inc",
+            account_type="Organization",
+            github_user_id=7,
+            repository_ids=[11],
+            verified_at=datetime.now(UTC) - timedelta(days=31),
+        )
+    )
+    await session.flush()
+
+    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
+        await ingest_bundle(
+            session, bundle_storage, STRANGER, _revise(root, "Left the org.")
+        )
+
+
+async def test_a_fork_into_another_org_needs_its_membership(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Only a fork kept in its parent's org skips the check; a chosen org does not."""
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "a", name="acme/a")
+    )
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        ADMIN,
+        write_bundle(tmp_path / "p", name="catalog/widget"),
+        layered=True,
+    )
+
+    with pytest.raises(ForkRefused, match="not a member"):
+        await fork_task(
+            session, bundle_storage, STRANGER, parent.task, name="w", org="acme"
+        )
