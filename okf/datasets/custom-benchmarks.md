@@ -203,8 +203,8 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   forks. A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
-- **Benchmarks**: a "Mine" section above the catalog, from its own query; a failed
-  load shows an alert with a Retry instead of hiding the section.
+- **Benchmarks**: the public catalog only; private collections are neither fetched
+  nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
   and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it

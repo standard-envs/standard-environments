@@ -1146,8 +1146,8 @@ task's primary domain and capability keys for the fork dialog's prefill, and the
 task-list query key gains a `forked` lineage slot (`forked`, `unforked` or empty)
 for the My tasks Forks list.
 
-The Benchmarks index gains a "Mine" section, and the task workbench an Edit
-control for the owner's private task.
+The task workbench has an Edit control for the owner's private task. Private
+collections are listed under My tasks; the Benchmarks index shows the public catalog.
 
 The exported [owned-version append route](../datasets/custom-benchmarks.md#owned-generated-tasks) adds exact task versions to those memberships.
 
