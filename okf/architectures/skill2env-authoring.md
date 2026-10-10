@@ -13,6 +13,7 @@ sources:
 - resource: https://github.com/NVlabs/Skill2Env/tree/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/engine.py
 - resource: services/api/src/ge_api/services/skill2env.py
+- resource: services/api/src/ge_api/services/review.py
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
 - resource: packages/ge-core/src/ge_core/plugins/__init__.py
 - resource: packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
@@ -29,7 +30,7 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: claude/security-gaps
-    at: '2026-10-10T22:47:12Z'
+    at: '2026-10-10T22:59:03Z'
     method: 'Attestation only, for threat-model rows TM-28 and TM-29. Skill2Env generation (skill2env.py:547) calls mint_task_from_revision with base_task=None and no draft base, so it takes the new-task branch (review.py:483-490), which refuses any org/name already in use; TM-28 cannot supersede through it. The control worker in ge_worker/main.py registers no Skill2Env workflow, so TM-29 does not involve it. No sentence in this note changes.'
     status: pass
   - by: codex/skill2env-creator-diagnostics
