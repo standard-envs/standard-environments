@@ -567,9 +567,9 @@ the API stores only those three key lists, and the form maps only those axes.
 The web task wire now reads the `domains` and `capabilities` assignments, and
 `CorpusTask` exposes the primary keys that prefill a new benchmark.
 
-The Benchmarks index shows the caller's own in a separate "Mine" section from
-`GET /custom-benchmarks`, never from the filtered query, and the benchmark count
-excludes them.
+The Benchmarks index lists only the published catalog and does not fetch
+`GET /custom-benchmarks`. Private collections remain under My tasks and are
+excluded from the catalog count and filters.
 
 Owners can add [exact owned versions](custom-benchmarks.md#owned-generated-tasks) to these private benchmarks through the generated append route.
 
