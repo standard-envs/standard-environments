@@ -7,6 +7,10 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-10-10T13:50:46.220869+00:00"
 status: stable
 verified:
+  - by: "claude/cli-judge-effort"
+    at: "2026-10-10T15:43:53Z"
+    method: "Read the new local-gate sentence against effort_selector in job_env.py, secure_gate_run in ge_cli/_harbor.py and the ge push and ge task validate options in ge_cli/main.py. The rest of the note was not re-read."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: preserved main body and verification records at eda2f56c2; changed only incoming Skill2Env links to the consolidated specification. Checked the unchanged main body after link normalization. Other passages were not re-verified."
@@ -341,7 +345,10 @@ is `required` (the row's `effort_required`); an earlier run's tier-suffixed agy 
 still admits through its base. The launcher's judge effort shows only for the agy and
 codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
-the `enforce_job_env_complete_mapping` trigger (migration `2c7d9e1f3a5b`). Other rows enumerate
+the `enforce_job_env_complete_mapping` trigger (migration `2c7d9e1f3a5b`). The local gate
+(`ge task validate`, `ge push --trust`) takes the same effort as `--judge-effort`, sent under
+the judge's own selector (`effort_selector`) and checked by the same rule; a judge with no
+effort selector refuses it, and both commands list the registry's judges. Other rows enumerate
 with `enumeration_credential`'s pick. When the launching credential's
 kind cannot enumerate the row and that pick is another
 credential, admission re-enumerates with the launching credential instead
