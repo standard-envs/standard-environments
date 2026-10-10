@@ -1457,3 +1457,67 @@ async def test_no_project_creation_keeps_verified_execution_user(
             == "1000:2000"
         )
     assert observed == [declared]
+
+
+@pytest.mark.parametrize("phase", ["planner", "creator"])
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("readable_auth", [False, True])
+def test_generation_failure_logs_masked_private_cause(
+    tmp_path, monkeypatch, caplog, phase, native, readable_auth
+):
+    """Retain bounded host diagnostics without leaking login values or task content."""
+    from ge_core.plugins.skill2env._upstream.generator import GeneratorError
+
+    request, _, _ = handoff(tmp_path)
+    secret = "opaque-login-material-1234567890-AbCdEf"
+    auth = tmp_path / "auth.json"
+    if readable_auth:
+        auth.write_text(json.dumps({"tokens": {"access_token": secret}}))
+    message = "x" * 10000 + " private-cause " + secret
+    failure = (
+        GeneratorError("codex_failed", message) if native else RuntimeError(message)
+    )
+
+    class Runner:
+        """Fail the requested phase using the same engine exception boundary."""
+
+        def __init__(self, **kwargs):
+            """Accept ordinary creator configuration."""
+
+        def prepare(self):
+            """Skip Docker in this engine regression."""
+
+        def analyze(self, bundle, **kwargs):
+            """Exercise planner fallback when selected."""
+            if phase == "planner":
+                raise failure
+            return []
+
+        def create(self, bundle, **kwargs):
+            """Fail the candidate after any planner fallback."""
+            raise failure
+
+        def cancel_all(self):
+            """No subprocess was started."""
+
+        def close(self):
+            """No runtime state was allocated."""
+
+    monkeypatch.setattr(engine, "ContainerizedCodexRunner", Runner)
+    output = engine.generate_candidates(
+        request, auth, tmp_path, generator_image="pinned-image"
+    )
+    messages = [r.getMessage() for r in caplog.records if "Skill2Env" in r.getMessage()]
+    assert any(f"{phase} failed" in message for message in messages)
+    assert all(len(message) <= 4200 for message in messages)
+    assert secret not in caplog.text
+    if readable_auth:
+        assert "private-cause" in caplog.text
+        assert ("codex_failed" if native else "RuntimeError") in caplog.text
+    else:
+        assert "login masking unavailable" in caplog.text
+        assert "private-cause" not in caplog.text
+    inventory = (output / "inventory.json").read_text()
+    assert "creation_failed" in inventory
+    assert "private-cause" not in inventory
+    assert secret not in inventory

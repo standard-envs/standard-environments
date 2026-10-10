@@ -33,6 +33,7 @@ from ge_core.plugins.skill2env._upstream.bundle import load_skill_bundle
 from ge_core.plugins.skill2env._upstream.generator import (
     ContainerizedCodexRunner,
     GeneratorError,
+    _login_scrubber,
 )
 from ge_core.plugins.skill2env._upstream.models import CreatorResult
 from ge_core.plugins.skill2env._upstream.pipeline import _effective_axes
@@ -68,6 +69,18 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 MAX_INVENTORY_BYTES = 64 * 1024
+
+
+def _log_generation_failure(exc: Exception, auth: Path, phase: str) -> None:
+    """Keep bounded, login-masked causes in host logs, outside candidate artifacts."""
+    try:
+        mask = _login_scrubber(auth)
+    except GeneratorError:
+        detail = "login masking unavailable; diagnostic withheld"
+    else:
+        code = exc.code if isinstance(exc, GeneratorError) else type(exc).__name__
+        detail = f"{mask(code)[:100]}: {mask(str(exc))[-3800:]}"
+    logger.warning("Skill2Env %s failed: %s", phase, detail)
 
 
 def task_digest(root: Path) -> str:
@@ -132,7 +145,8 @@ def generate_candidates(
             workflows = list(
                 runner.analyze(bundle, state_dir=state, max_workflows=limit)
             )
-        except (RuntimeError, ValueError, OSError):
+        except (RuntimeError, ValueError, OSError) as exc:
+            _log_generation_failure(exc, auth_json, "planner")
             workflows = []
         count = min(limit, max(1, len(workflows)))
 
@@ -187,8 +201,10 @@ def generate_candidates(
                 attempt.update(status="candidate", path=name)
             except GeneratorError as exc:
                 workspace = getattr(exc, "workspace", None)
+                _log_generation_failure(exc, auth_json, "creator")
                 attempt.update(status="failed", reason_code="creation_failed")
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, ValueError, OSError) as exc:
+                _log_generation_failure(exc, auth_json, "creator")
                 attempt.update(status="failed", reason_code="creation_failed")
             finally:
                 if workspace is not None:
