@@ -94,6 +94,8 @@ async def start_import(
         raise RepoImportRefused(
             f"no folder under {root}/ holds a task.toml at {report.commit[:7]}"
         )
+    evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
+    # Trust was judged on one gate file, so a reused row must have been read with it.
     earlier = {
         (row.path, row.tree_sha): row
         for row in await session.scalars(
@@ -101,6 +103,7 @@ async def start_import(
             .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
             .where(
                 RepoImport.source_id == source.source_id,
+                RepoImport.gate_evidence == evidence,
                 RepoImportTask.state == "done",
             )
             .order_by(RepoImport.created_at)
@@ -111,7 +114,7 @@ async def start_import(
         commit_sha=report.commit,
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
-        gate_evidence=manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE,
+        gate_evidence=evidence,
     )
     try:
         async with session.begin_nested():

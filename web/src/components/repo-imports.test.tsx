@@ -141,7 +141,6 @@ describe("RepoBenchmarkPanel", () => {
     expect(moved).toHaveBeenCalledTimes(1);
   });
 
-  // PR 804 review: an import that finished before any read saw it running never refreshed.
   it("rereads the members after an import it started, even one never seen running", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     const imports = vi

@@ -350,7 +350,6 @@ describe("TasksPage", () => {
     );
   });
 
-  // Code review (repo imports): a refused start was swallowed and the page opened empty.
   it("says why a repository benchmark's import did not start and links the benchmark", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();
@@ -378,7 +377,6 @@ describe("TasksPage", () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  // Code review (repo imports): a failed link left an orphan a retry would duplicate.
   it("keeps a benchmark whose repository link failed instead of creating another", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();

@@ -18,6 +18,7 @@ from test_repo_sources_api import (
     OWNER,
     PERMISSION,
     STRANGER,
+    VALID_MANIFEST,
     _add,
     _connect,
     github_app,
@@ -686,3 +687,49 @@ async def test_re_adding_a_linked_source_reads_its_benchmark(
     assert again.status_code == 201, again.text
     assert again.json()["source_id"] == source_id
     assert again.json()["benchmark_id"] == benchmark_id
+
+
+async def test_a_manifest_names_where_the_tasks_are(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """`[generate] output` decides the folder; tasks elsewhere are not imported."""
+    fake = FakeRepo(
+        {
+            "build/tasks/alpha": task_folder(tmp_path / "alpha", "alpha"),
+            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta"),
+        }
+    )
+    github = github_app(
+        {**fake.routes(), f"GET {REPO}/contents/ge.toml": (200, VALID_MANIFEST)}
+    )
+    api_app.state.github_app = github
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+    assert [row["path"] for row in started.json()["tasks"]] == ["build/tasks/alpha"]
+
+
+async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
+    client, session, users, repo
+) -> None:
+    """A folder kept whole but judged by another gate file is read again."""
+    alpha = repo.folders["evals/tasks/alpha"]
+    (alpha / "gate-next.json").write_text(json.dumps({**GATE, "nop_reward": 1.0}))
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    manifest = VALID_MANIFEST.replace(b'output = "build/tasks"', b'output = "evals"')
+    repo.install(
+        {
+            f"GET {REPO}/contents/ge.toml": (
+                200,
+                manifest + b'[gate]\nevidence = "gate-next.json"\n',
+            )
+        }
+    )
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert first["tasks"][0]["trusted"] is True
+    assert second["tasks"][0]["trusted"] is False
+    assert "nop did not score 0.0" in second["tasks"][0]["reason"]
