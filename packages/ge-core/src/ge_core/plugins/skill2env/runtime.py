@@ -33,6 +33,7 @@ from ge_core.plugins.skill2env.contracts import (
     iter_regular_tree,
 )
 from ge_core.plugins.skill2env.gcp_runner import (
+    AUTH_VERSION_ENV,
     MAX_GCP_AUTH_BYTES,
     SECRET_ENV,
     object_name,
@@ -259,7 +260,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             else None
         )
         if phase == "generation":
-            if not secret and (version := os.environ.get("GE_SKILL2ENV_AUTH_VERSION")):
+            if not secret and (version := os.environ.get(AUTH_VERSION_ENV)):
                 secret = await read_auth_version(version)
                 original_auth = secret
             creator_memory_mb = creator_memory_limit_mb(
@@ -443,7 +444,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
 
                     secret_client = secretmanager.SecretManagerServiceClient()
                     try:
-                        original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
+                        original_version = os.environ[AUTH_VERSION_ENV]
                         await asyncio.to_thread(
                             secret_client.add_secret_version,
                             parent=original_version.rsplit("/versions/", 1)[0],
