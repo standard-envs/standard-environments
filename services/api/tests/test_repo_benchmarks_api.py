@@ -61,6 +61,21 @@ async def _members(client, benchmark_id: str) -> list[str]:
     return [item["task"]["task_id"] for item in listed.json()["items"]]
 
 
+async def test_a_benchmark_linked_after_an_import_takes_its_versions(
+    client, session, users, repo
+) -> None:
+    """Import first, link later: the new benchmark holds the newest finished import."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    benchmark_id = await _benchmark(client, source_id)
+    assert await _members(client, benchmark_id) == [
+        task["task_id"] for task in done["tasks"]
+    ]
+    source = await client.get(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+    assert source.json()["current_import_id"] == done["import_id"]
+
+
 async def test_the_benchmark_holds_the_newest_import_and_can_back_out(
     client, session, users, repo
 ) -> None:

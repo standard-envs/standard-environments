@@ -43,6 +43,8 @@ export default function TasksPage() {
   );
 }
 
+/** The caller's own tasks, drafts and forks, with the New task and custom benchmark
+ *  forms; a benchmark made with a repository is linked to it and its import started. */
 function IdentityTasksPage({
   identity,
   capabilities,
