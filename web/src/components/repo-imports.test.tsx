@@ -135,6 +135,23 @@ describe("RepoBenchmarkPanel", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("says when the import history could not be read, with a Retry", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const read = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([finished(NEWER, "b")]);
+    const user = userEvent.setup();
+    mount();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The import history could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("table", { name: "Imports" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("polls a running import and rereads the members once it finishes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);

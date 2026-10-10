@@ -115,6 +115,7 @@ export function RepoImportCell({
             {newest.state === "running" ? "importing · " : ""}
             {importSummary(newest)}
           </span>
+          <ImportFolders item={newest} />
         </span>
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
@@ -274,6 +275,13 @@ function RepoBenchmarkSource({
         </table>
       ) : imports.data ? (
         <p className="text-faint">Not imported yet.</p>
+      ) : imports.error ? (
+        <p role="alert" className="text-warn">
+          The import history could not be read.{" "}
+          <button type="button" className="underline" onClick={() => void imports.refetch()}>
+            Retry
+          </button>
+        </p>
       ) : null}
     </section>
   );

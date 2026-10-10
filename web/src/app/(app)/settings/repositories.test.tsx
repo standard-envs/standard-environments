@@ -160,6 +160,29 @@ describe("Repositories", () => {
     }
   });
 
+  it("names each folder a one-off import could not read or trust, with its reason", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "missing",
+          commit: null,
+          reason: "ge.toml is not in davidbzyk/Ollama",
+          manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () =>
+        response([importWire("done", 2)]),
+    });
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(
+      await within(row).findByText("evals/tasks/beta: no gate.json in the folder"),
+    ).toBeInTheDocument();
+  });
+
   it("says when GitHub no longer lets the owner read the repository", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
