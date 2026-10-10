@@ -98,3 +98,76 @@ def test_retry_classification_ignores_agent_messages(
         assert generator.retryable_codex_error(caught.value) is expected
     finally:
         runner.close()
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    ["agent_message", "command_execution", "error", "turn.failed", "stderr"],
+)
+def test_native_failure_logs_exclude_source_and_transcripts(
+    tmp_path, monkeypatch, caplog, event_type
+):
+    """Native summaries retain status/classification without echoing any event text."""
+    from ge_core.plugins.skill2env import engine
+
+    secret = "opaque-private-login-1234567890"
+    private = "PRIVATE_PROJECT_SOURCE_MARKER"
+    auth = tmp_path / "auth.json"
+    auth.write_text(json.dumps({"tokens": {"access_token": secret}}))
+    message = (
+        "unexpected status 400 Bad Request: The 'gpt-example' model is not supported "
+        f"when using this login. {private} {secret}"
+    )
+    if event_type == "error":
+        event = {"type": "error", "message": message}
+    elif event_type == "turn.failed":
+        event = {"type": "turn.failed", "error": {"message": message}}
+    else:
+        event = {
+            "type": "item.completed",
+            "item": {"type": event_type, "text": message, "aggregated_output": message},
+        }
+
+    class Process:
+        """Exercise the real native stream drain without Docker."""
+
+        def __init__(self, *args, **kwargs):
+            """Expose private data in both native streams."""
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO(json.dumps(event) + "\n")
+            self.stderr = io.StringIO(
+                message if event_type == "stderr" else private + secret
+            )
+
+        def wait(self, **kwargs):
+            """Fail the fake native process."""
+            return 1
+
+    monkeypatch.setattr(generator.subprocess, "Popen", Process)
+    runner = generator.ContainerizedCodexRunner(
+        auth_json=auth,
+        image="pinned-image",
+        container_args=("--network", "container:fake-enforced"),
+    )
+    try:
+        with pytest.raises(generator.GeneratorError) as caught:
+            runner._execute_codex(
+                workspace=tmp_path,
+                prompt="test",
+                transcript_path=tmp_path / "transcript.jsonl",
+                output_path=tmp_path / "result.json",
+                timeout=1,
+                state_dir=tmp_path,
+                variant_index=0,
+            )
+        engine._log_generation_failure(caught.value, "creator")
+        assert private not in caplog.text
+        assert secret not in caplog.text
+        assert "codex_failed" in caplog.text
+        if event_type in {"error", "turn.failed", "stderr"}:
+            assert "http_status=400 classification=unsupported_model" in caplog.text
+        else:
+            assert "http_status=" not in caplog.text
+            assert "unsupported_model" not in caplog.text
+    finally:
+        runner.close()

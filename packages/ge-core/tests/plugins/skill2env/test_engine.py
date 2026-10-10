@@ -1462,7 +1462,7 @@ async def test_no_project_creation_keeps_verified_execution_user(
 @pytest.mark.parametrize("phase", ["planner", "creator"])
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("readable_auth", [False, True])
-def test_generation_failure_logs_masked_private_cause(
+def test_generation_failure_logs_only_safe_classification(
     tmp_path, monkeypatch, caplog, phase, native, readable_auth
 ):
     """Retain bounded host diagnostics without leaking login values or task content."""
@@ -1475,7 +1475,13 @@ def test_generation_failure_logs_masked_private_cause(
         auth.write_text(json.dumps({"tokens": {"access_token": secret}}))
     message = "x" * 10000 + " private-cause " + secret
     failure = (
-        GeneratorError("codex_failed", message) if native else RuntimeError(message)
+        GeneratorError(
+            "codex_failed",
+            message,
+            native_output="HTTP 400: unsupported model " + message,
+        )
+        if native
+        else RuntimeError(message)
     )
 
     class Runner:
@@ -1511,12 +1517,13 @@ def test_generation_failure_logs_masked_private_cause(
     assert any(f"{phase} failed" in message for message in messages)
     assert all(len(message) <= 4200 for message in messages)
     assert secret not in caplog.text
-    if readable_auth:
-        assert "private-cause" in caplog.text
-        assert ("codex_failed" if native else "RuntimeError") in caplog.text
+    assert "private-cause" not in caplog.text
+    assert "x" * 100 not in caplog.text
+    assert ("codex_failed" if native else "RuntimeError") in caplog.text
+    if native:
+        assert "http_status=400 classification=unsupported_model" in caplog.text
     else:
-        assert "login masking unavailable" in caplog.text
-        assert "private-cause" not in caplog.text
+        assert "http_status=" not in caplog.text
     inventory = (output / "inventory.json").read_text()
     assert "creation_failed" in inventory
     assert "private-cause" not in inventory
