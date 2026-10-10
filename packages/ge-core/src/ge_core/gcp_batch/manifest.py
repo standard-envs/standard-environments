@@ -1,9 +1,5 @@
-"""What crosses the worker/VM boundary, and in which direction.
-
-Down: a `PhaseManifest` (non-secret, in the batch bucket) plus a
-`SecretPayload` (Secret Manager, injected as one env var). Up: a `PhaseDone`
-next to the manifest. Nothing else is shared; the VM never sees the platform
-GCP credential and the worker never sees the VM's filesystem.
+"""Down: PhaseManifest and an env version reference for a VM Secret Manager fetch.
+Up: PhaseDone next to the manifest; SecretPayload is fetched only by the trusted VM.
 """
 
 from __future__ import annotations

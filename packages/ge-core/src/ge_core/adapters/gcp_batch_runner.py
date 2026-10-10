@@ -2620,9 +2620,9 @@ class GcpBatchRunner:
         )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
-        # Re-adding the same payload is refused by design: the payload is gone
-        # from worker memory. Batch resolves `latest`, which is the version we
-        # created at submit.
+        """The trusted VM resolves `latest` to the version created at submit.
+        The worker no longer holds the payload and cannot re-add it.
+        """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
