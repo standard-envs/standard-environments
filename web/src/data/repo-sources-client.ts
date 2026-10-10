@@ -89,8 +89,12 @@ export function parseGithubConnection(value: unknown): GithubConnection | null {
 }
 
 /** The caller's connected repositories, newest first. */
+/** The most sources one list request returns (the API's `limit` cap). */
+export const MAX_REPO_SOURCES = 200;
+
+/** The caller's newest sources, as many as the API allows in one page. */
 export function fetchRepoSources(signal?: AbortSignal): Promise<RepoSource[]> {
-  return call("", z.array(sourceSchema), { signal });
+  return call(`?limit=${MAX_REPO_SOURCES}`, z.array(sourceSchema), { signal });
 }
 
 /** Connect one repository from a connection's list. */

@@ -56,7 +56,7 @@ afterEach(() => {
 describe("Repositories", () => {
   it("lists connected repositories with what their ge.toml says", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({ status: "invalid", commit: "871cadc", reason: "schema: Input should be 1" }),
     });
@@ -80,7 +80,7 @@ describe("Repositories", () => {
     vi.stubGlobal("open", open);
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
       [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
     });
     const user = userEvent.setup();
@@ -98,7 +98,7 @@ describe("Repositories", () => {
     vi.stubGlobal("open", vi.fn(() => null));
     vi.stubGlobal("location", { ...window.location, assign });
     routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
       [`GET ${apiUrl("/repo-sources/github/start")}`]: () => response(startWire),
     });
     const user = userEvent.setup();
@@ -110,7 +110,7 @@ describe("Repositories", () => {
   });
 
   it("shows the picker for a connection its own popup posts, and ignores other origins", async () => {
-    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
     mount();
     await screen.findByText("No repositories connected yet.");
     const connection = {
@@ -147,7 +147,7 @@ describe("Repositories", () => {
   it("answers its popup so it can close, and connects a repository once per click", async () => {
     let resolveAdd!: (value: Response) => void;
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
       [`POST ${apiUrl("/repo-sources")}`]: () => {
         throw new Error("replaced below");
       },
@@ -193,7 +193,7 @@ describe("Repositories", () => {
 
   it("marks repositories that are already connected", async () => {
     routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
     });
@@ -227,7 +227,7 @@ describe("Repositories", () => {
   it("removes a repository and refreshes the list", async () => {
     let listed = [sourceWire];
     const fetchMock = routes({
-      [`GET ${apiUrl("/repo-sources")}`]: () => response(listed),
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response(listed),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
         response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
       [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () => {
@@ -245,7 +245,7 @@ describe("Repositories", () => {
   });
 
   it("offers GitHub's install page beside the list, to add repositories or accounts", async () => {
-    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
     mount();
     await screen.findByText("No repositories connected yet.");
 
@@ -268,7 +268,7 @@ describe("Repositories", () => {
 
   it("drops another account's connection when the identity switches", async () => {
     identityStore.setIdentity(identityStore.PRESETS.contributor);
-    routes({ [`GET ${apiUrl("/repo-sources")}`]: () => response([]) });
+    routes({ [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]) });
     mount();
     await screen.findByText("No repositories connected yet.");
     window.dispatchEvent(
@@ -297,5 +297,24 @@ describe("Repositories", () => {
 
     expect(screen.queryByText("davidbzyk/Ollama")).toBeNull();
     act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  });
+
+  it("asks for the most sources the API allows and says when it hit the cap", async () => {
+    const many = Array.from({ length: 200 }, (_, index) => ({
+      ...sourceWire,
+      source_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      github_repo_id: index + 1,
+      full_name: `davidbzyk/repo-${index}`,
+    }));
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes("/manifest") ? response({ status: "missing", commit: null, reason: "no ge.toml" }) : response(many),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    mount();
+
+    expect(
+      await screen.findByText("Showing the newest 200 repositories; remove some to see older ones."),
+    ).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][0]).toBe(`${apiUrl("/repo-sources")}?limit=200`);
   });
 });

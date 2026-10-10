@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
   fetchRepoSources,
+  MAX_REPO_SOURCES,
   githubStart,
   parseGithubConnection,
   removeRepoSource,
@@ -150,7 +151,13 @@ export function Repositories() {
             ))}
           </tbody>
         </table>
-      ) : sources.data ? (
+      ) : null}
+      {sources.data && sources.data.length >= MAX_REPO_SOURCES ? (
+        <p className="text-[11.5px] text-faint">
+          {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
+        </p>
+      ) : null}
+      {sources.data && sources.data.length > 0 ? null : sources.data ? (
         <p className="font-mono text-[11px] text-faint">No repositories connected yet.</p>
       ) : sources.error ? (
         <p role="alert" className="text-[12px] text-warn">{sources.error.message}</p>
