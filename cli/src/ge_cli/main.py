@@ -45,8 +45,8 @@ from ge_okf.cli import app as okf_app
 _JUDGES = sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"])
 _JUDGE_HELP = (
     "RewardKit judge for the oracle rung: "
-    + ", ".join([*_JUDGES, *(f"{p}/<model>" for p in ROUTED_JUDGE_PREFIXES)])
-    + "."
+    + ", ".join([*_JUDGES, *(f"{p}/..." for p in ROUTED_JUDGE_PREFIXES)])
+    + " (a routed judge's tail is its provider's reviewed route shape)."
 )
 _EFFORT_HELP = (
     "Reasoning effort for a judge that takes one ("

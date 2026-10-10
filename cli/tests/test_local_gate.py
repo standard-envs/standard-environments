@@ -216,6 +216,43 @@ def test_json_mode_prints_only_json(tmp_path: Path, monkeypatch):
     assert document["oracle_reward"] == 1.0
 
 
+def test_task_validate_passes_the_judge_effort_to_the_ladder(
+    tmp_path: Path, monkeypatch
+):
+    """--judge-effort reaches the ladder from task validate, as it does from push."""
+    seen: dict = {}
+
+    def ladder(task_dir, **kwargs):
+        """Record the ladder's options and pass both rungs."""
+        seen.update(kwargs)
+        return _rung(GateRung.NOP, 0.0), _rung(GateRung.ORACLE, 1.0), NOW
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    runner.invoke(
+        app,
+        [
+            "task",
+            "validate",
+            str(task_dir),
+            "--skip-quality",
+            "--json",
+            "--judge",
+            "agy",
+            "--judge-model",
+            "gemini-3.6-flash",
+            "--judge-effort",
+            "low",
+        ],
+    )
+    assert (seen["judge"], seen["model"], seen["effort"]) == (
+        "agy",
+        "gemini-3.6-flash",
+        "low",
+    )
+
+
 def _fake_quality_report(monkeypatch, report: dict | None):
     def fake(*args: str, **_kwargs: object):
         if report is not None and "--jobs-dir" in args:

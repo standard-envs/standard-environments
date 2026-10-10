@@ -888,7 +888,9 @@ def test_judge_help_lists_every_registry_judge(command):
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
         assert judge in result.output
     for prefix in ROUTED_JUDGE_PREFIXES:
-        assert f"{prefix}/" in result.output
+        assert f"{prefix}/..." in result.output
+    # A routed judge's tail is its row's own shape, e.g. openrouter/<vendor>/<model>.
+    assert "<model>" not in result.output
 
 
 def test_push_trust_passes_the_judge_effort_to_the_ladder(tmp_path, monkeypatch, login):
