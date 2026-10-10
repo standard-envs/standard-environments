@@ -162,7 +162,7 @@ async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
         stale.state = "failed"
         stale.reason = "superseded: it was still running an hour after it started"
         stale.finished_at = datetime.now(UTC)
-        await session.flush()
+        await _close_unread(session, stale.import_id)
 
 
 async def pending_paths(session: AsyncSession, import_id: UUID) -> list[str]:
@@ -508,8 +508,18 @@ async def abandon_import(session: AsyncSession, imported: RepoImport) -> str:
     """Fail an import whose workflow could not start, freeing the running slot."""
     imported.state, imported.reason = "failed", "the import could not be started"
     imported.finished_at = datetime.now(UTC)
-    await session.flush()
+    await _close_unread(session, imported.import_id)
     return imported.reason
+
+
+async def _close_unread(session: AsyncSession, import_id: UUID) -> None:
+    """Fail a closed import's pending folders with `UNREAD`, as `finish_import` does."""
+    await session.execute(
+        sa.update(RepoImportTask)
+        .where(RepoImportTask.import_id == import_id, RepoImportTask.state == "pending")
+        .values(state="failed", reason=UNREAD)
+    )
+    await session.flush()
 
 
 async def import_with_tasks(

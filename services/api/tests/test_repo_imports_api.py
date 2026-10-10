@@ -650,6 +650,10 @@ async def test_a_failed_import_reads_no_more_folders(
         "evals/tasks/alpha",
     )
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == before
+    [failed] = await _imports(client, source_id)
+    assert {(task["state"], task["reason"]) for task in failed["tasks"]} == {
+        ("failed", UNREAD)
+    }
 
 
 async def test_bytes_another_user_owns_fail_the_folder(
@@ -815,3 +819,6 @@ async def test_an_import_running_past_an_hour_is_superseded(
         "failed",
         "superseded: it was still running an hour after it started",
     )
+    assert {(task["state"], task["reason"]) for task in old["tasks"]} == {
+        ("failed", UNREAD)
+    }
