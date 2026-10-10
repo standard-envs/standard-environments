@@ -33,7 +33,7 @@ from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,
 )
-from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.models.job_env import effort_selector, refused_job_env_selector_names
 from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
@@ -140,6 +140,7 @@ def secure_gate_run(
     jobs_dir: Path,
     judge: str | None = None,
     model: str | None = None,
+    effort: str | None = None,
     judge_env_file: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one gate rung through PR4's role-isolated Harbor supervisor.
@@ -167,6 +168,13 @@ def secure_gate_run(
         )
         if value is not None
     }
+    if effort is not None:
+        if judge is None:
+            raise ValueError("--judge-effort needs --judge")
+        name = effort_selector(judge)
+        if name is None:
+            raise ValueError(f"judge {judge!r} takes no --judge-effort")
+        selectors[name] = effort
     refused = sorted(refused_job_env_selector_names(selectors))
     if refused:
         raise ValueError("unsupported judge selectors: " + ", ".join(refused))

@@ -72,6 +72,8 @@ class FakeBlob:
         self._bucket = bucket
         self.name = name
         self.chunk_size: int | None = None
+        # As on a real handle: known once this handle uploads, reloads or is listed.
+        self._generation: int | None = None
 
     @property
     def size(self) -> int | None:
@@ -98,8 +100,13 @@ class FakeBlob:
 
     @property
     def generation(self) -> int | None:
-        obj = self._bucket.objects.get(self.name)
-        return obj.generation if obj is not None else None
+        """The generation this handle last saw, None for a fresh `bucket.blob()`."""
+        return self._generation
+
+    def _learn_generation(self) -> FakeBlob:
+        """Record the stored generation on this handle, as a server reply does."""
+        self._generation = self._bucket.objects[self.name].generation
+        return self
 
     @property
     def content_type(self) -> str | None:
@@ -221,6 +228,7 @@ class FakeBlob:
             bucket._store(self.name, data, content_type)
             if bucket.lost_upload_replies:
                 raise bucket.lost_upload_replies.pop(0)
+            self._learn_generation()
         finally:
             bucket._leave_remote()
             bucket.upload_complete.set()
@@ -272,12 +280,24 @@ class FakeBlob:
                 raise failure
             if self.name not in bucket.objects:
                 raise FileNotFoundError(self.name)
+            self._learn_generation()
         finally:
             bucket._leave_remote()
 
-    def delete(self, **kwargs: Any) -> None:
+    def delete(
+        self,
+        client: Any = None,
+        if_generation_match: int | None = None,
+        if_generation_not_match: int | None = None,
+        if_metageneration_match: int | None = None,
+        if_metageneration_not_match: int | None = None,
+        timeout: Any = None,
+        retry: Any = None,
+    ) -> None:
+        """`Blob.delete`'s real parameters: it deletes this blob's own generation."""
         bucket = self._bucket
-        bucket._enter_remote("delete", kwargs)
+        call = {"generation": self.generation, "timeout": timeout, "retry": retry}
+        bucket._enter_remote("delete", call)
         try:
             failure = bucket._next_failure("delete")
             if failure is not None:
@@ -351,7 +371,7 @@ class FakePageIterator:
                 )
             finally:
                 self._bucket._leave_remote()
-            yield [self._bucket.blob(name) for name in page]
+            yield [self._bucket.blob(name)._learn_generation() for name in page]
 
     def __iter__(self) -> Iterator[FakeBlob]:
         for page in self.pages:
