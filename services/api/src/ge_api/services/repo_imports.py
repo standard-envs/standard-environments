@@ -343,6 +343,7 @@ async def finish_import(session: AsyncSession, import_id: UUID) -> None:
         if row.state == "pending":
             row.state, row.reason = "failed", UNREAD
     failed = sum(row.state == "failed" for row in rows)
+    await _lock_source(session, imported.source_id)
     imported.state = "failed" if failed else "done"
     imported.reason = f"{failed} of {len(rows)} task folders failed" if failed else None
     imported.finished_at = datetime.now(UTC)
@@ -413,6 +414,8 @@ async def link_benchmark(
 ) -> RepoBenchmark:
     """Make a benchmark the repository's own, holding its newest finished import."""
     source = await load_repo_source(session, principal, source_id)
+    # Source before benchmark: a finishing import takes it too, so one sees the other.
+    await _lock_source(session, source.source_id)
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
     if benchmark.owner_id != source.owner_id:
@@ -510,6 +513,15 @@ async def abandon_import(session: AsyncSession, imported: RepoImport) -> str:
     imported.finished_at = datetime.now(UTC)
     await _close_unread(session, imported.import_id)
     return imported.reason
+
+
+async def _lock_source(session: AsyncSession, source_id: UUID) -> None:
+    """Hold the source row, ordering a benchmark link against an import's finish."""
+    await session.execute(
+        sa.select(RepoSource.source_id)
+        .where(RepoSource.source_id == source_id)
+        .with_for_update()
+    )
 
 
 async def _close_unread(session: AsyncSession, import_id: UUID) -> None:

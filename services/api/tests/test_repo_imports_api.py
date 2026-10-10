@@ -3,6 +3,7 @@ benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
@@ -854,3 +855,63 @@ async def test_an_import_running_past_an_hour_is_superseded(
     assert {(task["state"], task["reason"]) for task in old["tasks"]} == {
         ("failed", UNREAD)
     }
+
+
+async def test_a_link_racing_an_import_finish_still_holds_that_import(
+    isolated_engine,
+) -> None:
+    """A link committed while an import finishes ends holding it, whichever wins."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import RepoBenchmark, RepoSource, User
+    from ge_api.routers.custom_benchmarks import benchmark_fields
+    from ge_api.schemas import CustomBenchmarkWrite
+    from ge_api.services.custom_benchmarks import create_custom_benchmark
+    from ge_api.services.repo_imports import link_benchmark
+    from ge_core.ports.identity import Principal, Role
+
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=owner.role, display_name="Owner"))
+        source = RepoSource(
+            owner_id=OWNER,
+            installation_id=1,
+            github_repo_id=2,
+            github_user_id=3,
+            full_name="davidbzyk/Ollama",
+            default_branch="main",
+            manifest_path="ge.toml",
+        )
+        seed.add(source)
+        await seed.flush()
+        benchmark = await create_custom_benchmark(
+            seed, owner, benchmark_fields(CustomBenchmarkWrite(**BENCHMARK))
+        )
+        running = RepoImport(
+            source_id=source.source_id,
+            commit_sha="a" * 40,
+            gate_evidence="gate.json",
+            created_at=datetime.now(UTC),
+        )
+        seed.add(running)
+        await seed.commit()
+    async with factory() as linking, factory() as finishing:
+        for side in (linking, finishing):
+            await side.execute(sa.text("SET statement_timeout = '5s'"))
+        await link_benchmark(linking, owner, source.source_id, benchmark.benchmark_id)
+
+        async def finish() -> None:
+            """The worker's last activity, in its own transaction."""
+            await finish_import(finishing, running.import_id)
+            await finishing.commit()
+
+        finished = asyncio.create_task(finish())
+        await asyncio.sleep(0.5)
+        await linking.commit()
+        await finished
+    async with factory() as observer:
+        link = await observer.get(RepoBenchmark, benchmark.benchmark_id)
+        assert link is not None and link.import_id == running.import_id

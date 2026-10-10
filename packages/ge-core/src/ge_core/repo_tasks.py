@@ -87,9 +87,8 @@ def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
 async def packed(
     files: Sequence[TreeEntry], read: Callable[[TreeEntry], AsyncGenerator[bytes]]
 ) -> AsyncIterator[bytes]:
-    """*files* as a `.tar.gz`, owner and times zeroed, each read through *read*; a
-    file whose length differs from the tree's is refused with ValueError, its read
-    closed at once."""
+    """*files* as a `.tar.gz`, owner and times zeroed, each read through *read* and
+    closed when done; a length other than the tree's is refused with ValueError."""
     zipper = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
     for entry in files:
         info = tarfile.TarInfo(entry.path)
