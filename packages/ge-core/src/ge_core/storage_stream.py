@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
 
 #: Objects at or under this size are written in one request, and are the
-#: largest single file a control-plane reader may hold (principal, 2026-10-01).
+#: largest single file a control-plane reader may hold.
 SMALL_OBJECT_BYTES = 2 * 1024 * 1024
 #: Default read size for a streamed object.
 STREAM_CHUNK_BYTES = 1024 * 1024

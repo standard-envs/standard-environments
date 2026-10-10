@@ -14,6 +14,8 @@ async function forwardIdentifiedRequest(
   authHeader: [name: string, value: string],
   fetcher: typeof fetch,
   ambient = true,
+  // Bundle limit plus multipart framing; the API's own cap is authoritative.
+  maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024,
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -32,8 +34,6 @@ async function forwardIdentifiedRequest(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  // Bundle limit plus multipart framing; the API's own cap is authoritative.
-  const maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024;
   if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
   let exceeded = false;
   let received = 0;
@@ -137,26 +137,31 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Routes whose POST streams an archive into one of the API's eight readers
- *  (`store_streamed_bundle`): task bundles, skill overlays and round analyses. */
-const ARCHIVE_UPLOADS = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/];
+/** Routes whose POST streams a large body: task bundles, skill overlays and round analyses
+ *  (into one of the API's eight `store_streamed_bundle` readers), and Skill2Env sources. */
+const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^skill2env\/sources\/upload$/];
 
-/** Archive uploads one identity may have in flight here; more get a 429 to retry. */
+/** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
 /** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
 const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
-/** Runs *forward* holding an upload slot when the request is an archive upload, else directly. */
+/** True when *request* is a POST to one of `UPLOAD_ROUTES`. */
+function isUpload(request: Request, path: string[]): boolean {
+  const route = path.join("/");
+  return request.method === "POST" && UPLOAD_ROUTES.some((upload) => upload.test(route));
+}
+
+/** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
+const API_KEY_BODY_BYTES = 1024 * 1024;
+
+/** Runs *forward* holding an upload slot when the request is an upload, else directly. */
 async function withUploadSlot(
   request: Request, path: string[], identity: string, forward: () => Promise<Response>,
 ): Promise<Response> {
-  // Only archive ingest holds one of the API's few upload readers; other mutations pass.
-  const route = path.join("/");
-  if (!(request.method === "POST" && ARCHIVE_UPLOADS.some((upload) => upload.test(route)))) {
-    return forward();
-  }
+  if (!isUpload(request, path)) return forward();
   const active = uploadsInFlight.get(identity) ?? 0;
   if (active >= MAX_UPLOADS_PER_IDENTITY || uploadsTotal >= MAX_UPLOADS_TOTAL) {
     return Response.json({ detail: "Too many uploads in flight; retry shortly" }, {
@@ -182,8 +187,9 @@ export async function forwardApiKeyRequest(
   apiKey: string,
   fetcher: typeof fetch = fetch,
 ): Promise<Response> {
+  const limit = isUpload(request, path) ? undefined : API_KEY_BODY_BYTES;
   return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false,
+    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false, limit,
   ));
 }
 

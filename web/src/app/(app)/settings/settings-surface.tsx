@@ -24,6 +24,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
+import { ApiKeys } from "./api-keys";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
@@ -44,6 +45,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "spend-limit": () => <SpendLimit />,
+  "api-keys": () => <ApiKeys />,
   repositories: () => <Repositories />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,

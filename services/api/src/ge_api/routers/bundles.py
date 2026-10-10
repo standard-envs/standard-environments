@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from ge_api.db.tables import Task, ValidityGateResult
-from ge_api.deps import Contributor, DbSession, Storage
+from ge_api.deps import Contributor, DbSession, Storage, UploadSlot
 from ge_api.schemas import BundleIngestResponse, ValidityGateRead
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
@@ -104,6 +104,7 @@ async def ingest(
     storage: Storage,
     request: Request,
     response: Response,
+    _slot: UploadSlot,
 ) -> BundleIngestResponse:
     """Store a bundle file by file as it arrives and index it; identity is Harbor's
     per-file digest, so any packing of the same tree gets the same digest."""

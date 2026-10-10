@@ -7,6 +7,10 @@ tags: [skill2env, harbor]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
 verified:
+  - by: "claude/self-service-api-keys"
+    at: "2026-10-09T21:00:00Z"
+    method: "Comment wording (2026-10-09): searched this note for the sign-in picture host comment in harness_releases.py; the only change drops a date from that comment, so no claim moves. The rest of the note was not re-read."
+    status: pass
   - by: "claude/skill-overlays"
     at: "2026-10-09T01:40:00Z"
     method: "Attestation only (skill overlays, 2026-10-08): test_local_runner.py gains test_injected_skills_ride_beside_the_admitted_route for local_runner._route_identity, which now ignores agents[].skills as it ignores kwargs. Searched the body for route identity, kwargs and admitted route: it states the hosts a route admits, not which agent-entry keys the identity check compares, so no claim moves. Not re-read otherwise."

@@ -21,7 +21,7 @@ from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 #: Gate agents: they install nothing and call no model.
 _GATE_AGENTS = {"nop", "oracle"}
 #: CLIs whose model calls go to a vendor service no row or source names; refused at
-#: launch on on-demand tasks until a release row reviews their hosts (2026-10-08).
+#: launch on on-demand tasks until a release row reviews their hosts.
 OPAQUE = {
     "acp",
     "cortex-code",
