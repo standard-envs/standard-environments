@@ -99,7 +99,7 @@ def _github_member_clause(user_id: str) -> sa.ColumnElement[bool]:
 
 
 async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
-    """Whether the user has a membership row or a grant for the org's GitHub login."""
+    """Whether the user has a membership row or a recent grant on its GitHub install."""
     named = await session.scalar(
         sa.select(sa.literal(True)).where(
             sa.exists().where(OrgMember.org == org, OrgMember.user_id == user_id)

@@ -43,8 +43,8 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
 | `index_prepared_bundle` (`POST /bundles`/`ge push`, repository imports, forks, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` shows its message |
-| `create_or_resume_new_draft` | When a new-task draft is created | `AuthoringConflict` (409) |
-| `mint_task_from_revision`, new-task branch | When a new-task or Skill2Env draft is sealed | `IllegalTransition` |
+| `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
+| `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
 For an existing `org/name`:
 
@@ -58,7 +58,7 @@ For a new name:
 - In an org with no `orgs` row, the writer claims it and becomes its owner. A writer cannot claim an org that already holds other authors' tasks unless they contributed one of those tasks themselves, so no backfill is needed.
 - In a claimed org, an admin or a member may publish.
 
-Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner and a clean refusal for the other.
+Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.
 
 ## Members
 
@@ -75,8 +75,8 @@ GitHub lists only installations the user can reach, so connecting GitHub under S
 
 - `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name.
 - `POST /orgs` claims an unused name. A taken name is a 409.
-- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. That is accepted: owners are invited contributors (ADR-0010), and an added member is listed anyway.
+- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case. Its refusal says when no account has that email, so an owner can tell whether an address has signed in. This is accepted because owners are invited contributors (ADR-0010) and an added member is listed anyway.
 - `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
 - `PUT /orgs/{org}/github` links a GitHub Organization from the owner's own recent grants, storing its login for display and its installation id, or unlinks with null.
 
-The section lists each connected GitHub Organization not yet linked, with "Create org from" it. That claims the lower-cased login and links it in one step. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.
+The section lists each connected GitHub Organization not yet linked, with a "Create org from <login>" button that claims the lower-cased login and links it in one step. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.
