@@ -11,7 +11,11 @@ import GithubCallbackPage from "./page";
 
 /** A fetch Response with this JSON payload and status. */
 function response(payload: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  } as Response;
 }
 
 /** `GithubConnectRead` as `routers/repo_sources.py` returns it. */
@@ -22,7 +26,12 @@ const connectionWire = {
       account_login: "davidbzyk",
       account_type: "User",
       repositories: [
-        { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+        {
+          github_repo_id: 747019986,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+          private: false,
+        },
       ],
     },
   ],
@@ -58,13 +67,20 @@ describe("GitHub callback", () => {
     render(<GithubCallbackPage />);
     await user.click(await screen.findByRole("button", { name: "Connect" }));
 
-    expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/repo-sources/github/connect"));
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: "c0de", state: "1.abc" });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      apiUrl("/repo-sources/github/connect"),
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      code: "c0de",
+      state: "1.abc",
+    });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
       installation_id: 169715718,
       github_repo_id: 747019986,
     });
-    expect(await screen.findByRole("button", { name: "Connected" })).toBeDisabled();
+    expect(
+      await screen.findByRole("button", { name: "Connected" }),
+    ).toBeDisabled();
   });
 
   it("says so when GitHub returned no sign-in, and calls nothing", async () => {
@@ -74,7 +90,9 @@ describe("GitHub callback", () => {
 
     render(<GithubCallbackPage />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent("did not return a sign-in");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "did not return a sign-in",
+    );
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -82,12 +100,21 @@ describe("GitHub callback", () => {
     search.value = new URLSearchParams("code=c0de&state=forged");
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(response({ detail: "start connecting GitHub from this account" }, 403)),
+      vi
+        .fn()
+        .mockResolvedValue(
+          response(
+            { detail: "start connecting GitHub from this account" },
+            403,
+          ),
+        ),
     );
 
     render(<GithubCallbackPage />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("start connecting GitHub from this account");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "start connecting GitHub from this account",
+    );
   });
 
   it("offers the install when the App is on no account the user uses", async () => {
@@ -101,17 +128,23 @@ describe("GitHub callback", () => {
         .mockResolvedValueOnce(response({ installations: [] }))
         .mockResolvedValueOnce(
           response({
-            authorize_url: "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
-            install_url: "https://github.com/apps/ge-dev/installations/new?state=2.def",
+            authorize_url:
+              "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
+            install_url:
+              "https://github.com/apps/ge-dev/installations/new?state=2.def",
           }),
         ),
     );
     const user = userEvent.setup();
 
     render(<GithubCallbackPage />);
-    await user.click(await screen.findByRole("button", { name: "Install on GitHub" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Install on GitHub" }),
+    );
 
-    expect(assign).toHaveBeenCalledWith("https://github.com/apps/ge-dev/installations/new?state=2.def");
+    expect(assign).toHaveBeenCalledWith(
+      "https://github.com/apps/ge-dev/installations/new?state=2.def",
+    );
   });
 
   it("in the popup, closes once the opener acknowledges the connection", async () => {
@@ -150,7 +183,49 @@ describe("GitHub callback", () => {
 
     render(<GithubCallbackPage />);
 
-    expect(await screen.findByRole("button", { name: "Connect" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Connect" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("inside the GitHub popup, installs by navigating that window, not re-opening itself", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const assign = vi.fn();
+    const open = vi.fn(() => ({
+      location: { href: "" },
+      focus: vi.fn(),
+      close: vi.fn(),
+    }));
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("open", open);
+    vi.stubGlobal("name", "ge-github");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response({ installations: [] }))
+        .mockResolvedValueOnce(
+          response({
+            authorize_url:
+              "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
+            install_url:
+              "https://github.com/apps/ge-dev/installations/new?state=2.def",
+          }),
+        ),
+    );
+    const user = userEvent.setup();
+
+    render(<GithubCallbackPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Install on GitHub" }),
+    );
+
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        "https://github.com/apps/ge-dev/installations/new?state=2.def",
+      ),
+    );
+    expect(open).not.toHaveBeenCalled();
   });
 });

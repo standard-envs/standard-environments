@@ -31,6 +31,12 @@ export function sourceKey(
 export async function openGithub(
   pick: (start: Awaited<ReturnType<typeof githubStart>>) => string,
 ): Promise<void> {
+  // Already in the popup (its callback page): navigate it, since re-opening by name
+  // would blank this very window before the URL arrives.
+  if (window.name === GITHUB_POPUP) {
+    window.location.assign(pick(await githubStart()));
+    return;
+  }
   const popup = window.open(
     "about:blank",
     GITHUB_POPUP,
