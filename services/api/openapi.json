@@ -20235,7 +20235,7 @@
     },
     "/bundles": {
       "post": {
-        "description": "Store a bundle file by file as it arrives and index it; identity is Harbor's\nper-file digest, so any packing of the same tree gets the same digest. A file\nthat looks like a credential refuses it unless an `allow` glob names its path.",
+        "description": "Store a bundle file by file and index it under Harbor's per-file digest; a file\nthat looks like a credential refuses it unless an `allow` glob names its path.",
         "operationId": "ingest",
         "parameters": [
           {
