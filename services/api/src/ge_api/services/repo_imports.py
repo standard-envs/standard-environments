@@ -190,20 +190,28 @@ async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
         await _close_unread(session, stale.import_id)
 
 
-async def pending_paths(session: AsyncSession, import_id: UUID) -> list[str]:
-    """The folders of a running import still to read, by path."""
-    return list(
-        await session.scalars(
-            sa.select(RepoImportTask.path)
-            .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
-            .where(
-                RepoImportTask.import_id == import_id,
-                RepoImportTask.state == "pending",
-                RepoImport.state == "running",
-            )
-            .order_by(RepoImportTask.path)
+async def pending_paths(
+    session: AsyncSession,
+    import_id: UUID,
+    after: str | None = None,
+    limit: int | None = None,
+) -> list[str]:
+    """The folders of a running import still to read, by path, past *after* and at
+    most *limit* of them (a workflow run's page)."""
+    query = (
+        sa.select(RepoImportTask.path)
+        .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+        .where(
+            RepoImportTask.import_id == import_id,
+            RepoImportTask.state == "pending",
+            RepoImport.state == "running",
         )
+        .order_by(RepoImportTask.path)
+        .limit(limit)
     )
+    if after is not None:
+        query = query.where(RepoImportTask.path > after)
+    return list(await session.scalars(query))
 
 
 async def import_task(

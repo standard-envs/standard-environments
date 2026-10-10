@@ -39,10 +39,12 @@ class RepoImportActivities:
         self._github = github
 
     @activity.defn(name="repo_import_pending")
-    async def pending(self, import_id: str) -> list[str]:
-        """The folders of a running import still to read."""
+    async def pending(
+        self, import_id: str, after: str | None = None, limit: int | None = None
+    ) -> list[str]:
+        """The folders of a running import still to read, by path after *after*."""
         async with self._sessionmaker() as session:
-            return await pending_paths(session, UUID(import_id))
+            return await pending_paths(session, UUID(import_id), after, limit)
 
     @activity.defn(name="repo_import_task")
     async def task(self, import_id: str, path: str) -> None:
