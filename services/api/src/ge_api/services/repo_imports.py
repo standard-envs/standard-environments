@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     RepoImportTask,
     RepoSource,
     Task,
+    TaskOwnerTrust,
 )
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.services.bundles import (
@@ -53,6 +54,8 @@ from ge_core.storage_stream import TooLarge
 
 #: A gate result larger than this is not read.
 MAX_EVIDENCE_BYTES = 64 * 1024
+#: A running import older than this is taken for dead: its 126 MB walk took a minute.
+STALE_AFTER = timedelta(hours=1)
 #: What a folder the workflow never finished says, so the next import retries it.
 UNREAD = "this folder could not be read; import again to retry it"
 
@@ -116,6 +119,7 @@ async def start_import(
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
     )
+    await _supersede_stale(session, source.source_id)
     try:
         async with session.begin_nested():
             session.add(imported)
@@ -139,6 +143,25 @@ async def start_import(
         )
     await session.flush()
     return imported
+
+
+async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
+    """Fail a running import past `STALE_AFTER`, whose workflow never started or
+    died, so it stops holding the repository's one running slot."""
+    stale = await session.scalar(
+        sa.select(RepoImport)
+        .where(
+            RepoImport.source_id == source_id,
+            RepoImport.state == "running",
+            RepoImport.created_at < datetime.now(UTC) - STALE_AFTER,
+        )
+        .with_for_update()
+    )
+    if stale is not None:
+        stale.state = "failed"
+        stale.reason = "superseded: it was still running an hour after it started"
+        stale.finished_at = datetime.now(UTC)
+        await session.flush()
 
 
 async def pending_paths(session: AsyncSession, import_id: UUID) -> list[str]:
@@ -228,6 +251,14 @@ async def import_task(
     )
     if listing.evidence is None:
         row.reason = f"no {imported.gate_evidence} in the folder"
+    receipt = await session.get(TaskOwnerTrust, result.task.task_id)
+    if not row.trusted and receipt is not None:
+        # The version is identical, so an earlier receipt still admits its runs.
+        row.trusted = True
+        row.reason = (
+            "trusted by an earlier gate result; this commit's was refused: "
+            f"{row.reason}"
+        )
     await session.flush()
 
 

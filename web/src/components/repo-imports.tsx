@@ -24,12 +24,13 @@ export const repoImportKeys = {
     ["repo-sources", userId, sourceId, "imports"] as const,
 };
 
-/** "12 of 16 read · 11 trusted", or the import's own reason when it failed. */
+/** "12 of 16 read · 11 trusted", then the import's own reason when it gives one: why it
+ *  failed, or that a finished import could not move its benchmark. */
 export function importSummary(item: RepoImport): string {
   const read = item.tasks.filter((task) => task.state === "done").length;
   const trusted = item.tasks.filter((task) => task.trusted).length;
   const counts = `${read} of ${item.tasks.length} read · ${trusted} trusted`;
-  return item.state === "failed" && item.reason ? `${counts} · ${item.reason}` : counts;
+  return item.reason ? `${counts} · ${item.reason}` : counts;
 }
 
 /** The caller's connected repositories, one query for every page that lists them. */
@@ -68,8 +69,15 @@ export function useStartImport(sourceId: string, onStarted?: (item: RepoImport) 
   });
 }
 
-/** The newest import in one line, with Import evals: the path to one-off tasks. */
-export function RepoImportCell({ source }: { readonly source: RepoSource }) {
+/** The newest import in one line, with Import evals for a contributor: the path to
+ *  one-off tasks. */
+export function RepoImportCell({
+  source,
+  canWrite,
+}: {
+  readonly source: RepoSource;
+  readonly canWrite: boolean;
+}) {
   const imports = useRepoImports(source.source_id);
   const start = useStartImport(source.source_id);
   const newest = imports.data?.[0];
@@ -87,16 +95,18 @@ export function RepoImportCell({ source }: { readonly source: RepoSource }) {
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
       ) : null}
-      <div>
-        <Button
-          variant="default"
-          size="sm"
-          disabled={start.isPending || running}
-          onClick={() => start.mutate()}
-        >
-          {running ? "Importing…" : "Import evals"}
-        </Button>
-      </div>
+      {canWrite ? (
+        <div>
+          <Button
+            variant="default"
+            size="sm"
+            disabled={start.isPending || running}
+            onClick={() => start.mutate()}
+          >
+            {running ? "Importing…" : "Import evals"}
+          </Button>
+        </div>
+      ) : null}
       {start.error ? (
         <p role="alert" className="text-[11px] text-warn">
           {start.error.message}

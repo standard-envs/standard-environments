@@ -267,6 +267,8 @@ function CustomBenchmarkDetailView({
             </dl>
           )}
 
+          {/* Review note (PR 804): a repository benchmark's members stay editable on purpose;
+              the next import, or Make current on another import, replaces them again. */}
           <RepoBenchmarkPanel
             benchmarkId={benchmarkId}
             canWrite={editable}

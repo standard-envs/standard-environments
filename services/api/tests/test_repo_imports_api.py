@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -731,5 +732,47 @@ async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
     assert (await _import(client, source_id)).status_code == 202
     second, first = await _imports(client, source_id)
     assert first["tasks"][0]["trusted"] is True
-    assert second["tasks"][0]["trusted"] is False
+    # Read again under the new file: its refusal is reported beside the kept receipt.
+    assert second["tasks"][0]["reason"].startswith(
+        "trusted by an earlier gate result; this commit's was refused: "
+    )
     assert "nop did not score 0.0" in second["tasks"][0]["reason"]
+
+
+async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
+    client, session, users, repo
+) -> None:
+    """A version an earlier gate result trusted still runs; the folder says why."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    gate = repo.folders["evals/tasks/alpha"] / "gate.json"
+    gate.write_text(json.dumps({**GATE, "nop_reward": 1.0}))
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert second["tasks"][0]["task_id"] == first["tasks"][0]["task_id"]
+    assert second["tasks"][0]["trusted"] is True
+    assert second["tasks"][0]["reason"].startswith(
+        "trusted by an earlier gate result; this commit's was refused: "
+    )
+
+
+async def test_an_import_running_past_an_hour_is_superseded(
+    client, session, users, repo, api_app
+) -> None:
+    """A running import whose workflow never started stops holding the repository."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [orphan] = await _imports(client, source_id)
+    row = await session.get(RepoImport, UUID(orphan["import_id"]))
+    assert row is not None
+    row.created_at = row.created_at - timedelta(hours=2)
+    await session.commit()
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    _, old = await _imports(client, source_id)
+    assert (old["state"], old["reason"]) == (
+        "failed",
+        "superseded: it was still running an hour after it started",
+    )

@@ -157,6 +157,18 @@ describe("RepoBenchmarkPanel", () => {
     expect(imports.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it("shows the reason a finished import gives, such as a benchmark it could not move", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([
+      { ...finished(NEWER, "b"), reason: "the benchmark was not moved: it is archived" },
+    ]);
+    mount();
+
+    expect(
+      await screen.findByText(/· the benchmark was not moved: it is archived/),
+    ).toBeInTheDocument();
+  });
+
   it("names a failed import's reason and the folders to look at", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     const failed: repoSources.RepoImport = {

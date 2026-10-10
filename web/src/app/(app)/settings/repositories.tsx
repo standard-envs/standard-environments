@@ -35,7 +35,7 @@ const MANIFEST_TEXT = {
 /** One connected repository with its manifest status at the default branch. */
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
   // the handful they connected, and the list stops at 200 with a notice.
   const manifest = useQuery({
@@ -82,7 +82,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
         )}
       </td>
       <td className="px-3 py-1.5">
-        <RepoImportCell source={source} />
+        <RepoImportCell source={source} canWrite={capabilities.canWrite} />
       </td>
       <td className="px-3 py-1.5 text-right">
         <Button
