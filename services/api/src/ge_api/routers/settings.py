@@ -812,6 +812,8 @@ async def create_api_key(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
+    # Commit before the secret is sent; the request's own commit runs after it.
+    await session.commit()
     return ApiKeyCreated(
         key=key, api_key=_key_read(row, services.settings.identity.api_key_prefix)
     )
@@ -830,6 +832,7 @@ async def delete_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
         )
+    await session.commit()  # before 204, for the same reason as create
 
 
 def _own_profile(row: User | None) -> ProfileRead:

@@ -135,9 +135,10 @@ export function ApiKeys() {
         </ul>
       </section>
 
+      {/* Every failing operation is named, so a failed revoke is not hidden by an older refusal. */}
       {keys.error || createError || revoke.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
-          {(createError ?? revoke.error ?? keys.error)?.message}
+          {[createError, revoke.error, keys.error].filter((e) => e).map((e) => e?.message).join(" · ")}
         </p>
       ) : null}
     </div>

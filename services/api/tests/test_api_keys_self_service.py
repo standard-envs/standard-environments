@@ -173,3 +173,28 @@ async def test_the_list_holds_live_keys_only(client, session, users):
     await session.commit()
     listed = (await client.get(KEYS, headers=as_user("dev-contributor"))).json()
     assert [k["prefix"] for k in listed] == [live]
+
+
+async def test_create_and_revoke_commit_before_they_answer(client, users, monkeypatch):
+    """The key exists before its secret is sent, and is gone before 204 is."""
+    import inspect
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    inside: list[str] = []
+    real_commit = AsyncSession.commit
+
+    async def commit(self):
+        """Note which key route, if any, is on the stack when a commit runs."""
+        names = {frame.function for frame in inspect.stack()}
+        inside.extend(names & {"create_api_key", "delete_api_key"})
+        return await real_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit)
+    prefix = (await create(client)).json()["api_key"]["prefix"]
+    assert inside == ["create_api_key"]
+    revoked = await client.delete(
+        f"{KEYS}/{prefix}", headers=as_user("dev-contributor")
+    )
+    assert revoked.status_code == 204
+    assert inside == ["create_api_key", "delete_api_key"]

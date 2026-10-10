@@ -298,6 +298,24 @@ describe("ApiKeys", () => {
     expect(await screen.findByRole("button", { name: "Revoke laptop" })).toBeInTheDocument();
   });
 
+  it("shows a failed revoke beside an older create refusal", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([LAPTOP]))
+      .mockResolvedValueOnce(response({ detail: "at most 5 keys an hour; try again later" }, 429))
+      .mockResolvedValueOnce(response({ detail: "no live key '0123456789ab'" }, 404));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "desk");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("try again later");
+    await user.click(screen.getByRole("button", { name: "Revoke laptop" }));
+    await vi.waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("no live key"));
+    expect(screen.getByRole("alert")).toHaveTextContent("try again later");
+  });
+
   it("leaves an expired key out of the active list", async () => {
     const expired = { ...LAPTOP, prefix: "ffffffffffff", starts_with: "acme-key-ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));
