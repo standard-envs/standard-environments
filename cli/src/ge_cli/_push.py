@@ -6,16 +6,11 @@ token; it is stored once, mode 0600, and never printed back.
 
 from __future__ import annotations
 
-import fnmatch
 import gzip
 import io
 import json
 import os
-import re
 import tarfile
-import tomllib
-import zipfile
-import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,124 +26,18 @@ from ge_core.bundle import (
     SKILL_FILE,
     is_skill_folder,
 )
-from ge_core.scrubber import SHAPES, is_sensitive_key
+
+# `allowed` and `key_prefix` are re-exported for `ge push` and `ge skills push`.
+from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
+from ge_core.secret_scan import allowed as allowed
+from ge_core.secret_scan import key_prefix as key_prefix
+from ge_core.secret_scan import platform_key, scan_file, toml_secrets
 
 #: Where `ge auth` keeps the URL and key; `GE_CONFIG_HOME` moves it (tests, CI).
 CONFIG_NAME = "auth.json"
 #: The web bridge path; a URL ending in it maps back to the site for task links.
 BRIDGE_PATH = "/api/ge"
 _TIMEOUT = httpx.Timeout(30.0, read=600.0, write=600.0)
-
-#: File names that only ever hold credentials.
-_SECRET_NAMES = re.compile(
-    r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|\.netrc|auth\.json|credentials(\.json)?|"
-    r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
-)
-#: Committed dotenv templates carry placeholders, so they ship.
-_TEMPLATE_NAMES = re.compile(
-    r"(^|/)[^/]*\.env(\.[^/]+)*\.(example|sample|template|dist)$"
-)
-
-
-def _secret_name(path: str) -> bool:
-    """Whether *path* names a file that only ever holds credentials."""
-    return bool(_SECRET_NAMES.search(path)) and not _TEMPLATE_NAMES.search(path)
-
-
-#: Shapes the platform's sensitive-key registry lacks. They stay here because that
-#: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
-_EXTRA_SHAPES = (
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
-    re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-)
-#: Package-manager configs: committed for settings, refused only when they carry auth.
-#: Only these files are read for `password` lines; elsewhere such a line is task data.
-_CONFIG_NAMES = re.compile(r"(^|/)\.(npmrc|pypirc)$")
-_CONFIG_AUTH = re.compile(
-    rb"^[ \t]*(\S*:)?_(authToken|auth|password)[ \t]*=|^[ \t]*password[ \t]*[=:]",
-    re.MULTILINE,
-)
-
-
-#: The platform's own key prefix when no stored key says otherwise.
-DEFAULT_KEY_PREFIX = "ge-sk-"
-#: Archive formats opened and scanned member by member, to `_MAX_DEPTH` levels.
-_ARCHIVE_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
-_MAX_DEPTH = 3
-#: Per shipped archive, everything inside it together; past either, it is refused.
-_MAX_INSPECT_BYTES = 512 * 1024 * 1024
-_MAX_INSPECT_MEMBERS = 100_000
-
-
-def key_prefix(key: str) -> str:
-    """The prefix a platform key was issued under: `<prefix><12 hex>.<secret>`."""
-    match = re.match(r"(.+?)[0-9a-f]{12}\.", key)
-    return match.group(1) if match else DEFAULT_KEY_PREFIX
-
-
-def _platform_key(prefix: str) -> re.Pattern[str]:
-    """This deployment's own API key shape, under its configured prefix."""
-    return re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(prefix)}[0-9a-f]{{12}}\.[A-Za-z0-9_-]{{20,}}"
-    )
-
-
-def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential."""
-    text = data.decode("latin-1")
-    return bool(
-        any(pattern.search(text) for _, pattern in SHAPES)
-        or any(pattern.search(text) for pattern in _EXTRA_SHAPES)
-        or platform.search(text)
-        or (_CONFIG_NAMES.search(name) and _CONFIG_AUTH.search(data))
-    )
-
-
-_SCAN_BYTES = 4 * 1024 * 1024
-#: Carried between chunks so a token split across a boundary is still seen whole.
-_OVERLAP = 64 * 1024
-
-
-class _OverBudget(Exception):
-    """An archive's contents passed the inspection budget; the reason names which."""
-
-
-@dataclass
-class _Budget:
-    """Decompressed bytes and members one shipped archive may spend being inspected."""
-
-    bytes_left: int
-    members_left: int
-
-    def spend(self, size: int = 0, members: int = 0) -> None:
-        """Charge *size* bytes and *members* members, or raise `_OverBudget`."""
-        self.bytes_left -= size
-        self.members_left -= members
-        if self.bytes_left < 0:
-            raise _OverBudget("archive expands past the inspection limit")
-        if self.members_left < 0:
-            raise _OverBudget("archive has too many members to inspect")
-
-
-def _chunks(handle: Any, budget: _Budget | None) -> Any:
-    """*handle*'s bytes in `_SCAN_BYTES` chunks, each charged to *budget* if any."""
-    while chunk := handle.read(_SCAN_BYTES):
-        if budget is not None:
-            budget.spend(size=len(chunk))
-        yield chunk
-
-
-def _stream_leaks(
-    name: str, handle: Any, platform: re.Pattern[str], budget: _Budget | None = None
-) -> bool:
-    """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
-    tail = b""
-    for chunk in _chunks(handle, budget):
-        if _leaks(name, tail + chunk, platform):
-            return True
-        tail = (tail + chunk)[-_OVERLAP:]
-    return False
 
 
 class PushRefused(ValueError):
@@ -234,99 +123,6 @@ def task_dirs(paths: list[Path]) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
-def _scan_file(
-    handle: Any,
-    where: str,
-    size: int,
-    depth: int,
-    platform: re.Pattern[str],
-    out: list[str],
-    budget: _Budget | None = None,
-) -> None:
-    """One file at *where*: its name, its whole content, its members if an archive.
-    Findings go to *out* as they appear, so a later refusal never hides them."""
-    if _secret_name(where.rpartition("!")[2]):
-        out.append(f"{where}: credential file name")
-        return
-    if _stream_leaks(where, handle, platform, budget):
-        out.append(f"{where}: looks like a credential")
-    if not where.lower().endswith(_ARCHIVE_SUFFIXES):
-        return
-    if size > _MAX_INSPECT_BYTES:
-        out.append(f"{where}: archive too large to inspect")
-        return
-    handle.seek(0)
-    if budget is not None:
-        inner = io.BytesIO(b"".join(_chunks(handle, budget)))
-        _scan_archive(inner, where, depth + 1, platform, out, budget)
-        return
-    # Each shipped archive gets its own budget, shared by everything inside it.
-    try:
-        inner = io.BytesIO(b"".join(_chunks(handle, None)))
-        budget = _Budget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
-        _scan_archive(inner, where, depth + 1, platform, out, budget)
-    except _OverBudget as exc:
-        out.append(f"{where}: {exc}")
-
-
-def _scan_archive(
-    handle: Any,
-    rel: str,
-    depth: int,
-    platform: re.Pattern[str],
-    out: list[str],
-    budget: _Budget,
-) -> None:
-    """Every member of the tar or zip at *rel*; one we cannot read through is refused,
-    keeping what it already showed."""
-    if depth > _MAX_DEPTH:
-        out.append(f"{rel}: archive nested too deep to inspect")
-        return
-    try:
-        if rel.lower().endswith(".zip"):
-            with zipfile.ZipFile(handle) as archive:
-                for info in archive.infolist():
-                    if not info.is_dir():
-                        budget.spend(members=1)
-                        with archive.open(info) as inner:
-                            where = f"{rel}!{info.filename}"
-                            _scan_file(
-                                inner,
-                                where,
-                                info.file_size,
-                                depth,
-                                platform,
-                                out,
-                                budget,
-                            )
-        else:
-            with tarfile.open(fileobj=handle) as archive:
-                for member in archive:
-                    budget.spend(members=1)
-                    entry = archive.extractfile(member) if member.isfile() else None
-                    if entry is not None:
-                        where = f"{rel}!{member.name}"
-                        _scan_file(
-                            entry, where, member.size, depth, platform, out, budget
-                        )
-    except (
-        tarfile.TarError,
-        zipfile.BadZipFile,
-        OSError,
-        EOFError,
-        zlib.error,
-        RuntimeError,  # an encrypted zip entry
-        NotImplementedError,  # a zip compression method Python cannot read
-    ) as exc:
-        out.append(f"{rel}: unreadable archive ({exc})")
-
-
-def allowed(reason: str, patterns: list[str]) -> bool:
-    """Whether a refusal's path matches a glob the author passed to `--allow`."""
-    path = reason.rpartition(": ")[0]
-    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
-
-
 def check_url(url: str) -> None:
     """Refuse a platform URL the key must not travel to: HTTPS, or HTTP on loopback."""
     parsed = urlparse(url)
@@ -348,46 +144,16 @@ def unsafe_reasons(
             path = Path(root) / name
             if path.is_symlink():
                 reasons.append(f"{path.relative_to(task_dir).as_posix()}: symlink")
-    platform = _platform_key(key_prefix)
+    platform = platform_key(key_prefix)
     data = pack(task_dir) if bundle is None else bundle
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:
             handle = archive.extractfile(member) if member.isfile() else None
             if handle is not None:
-                _scan_file(handle, member.name, member.size, 0, platform, reasons)
+                scan_file(handle, member.name, member.size, 0, platform, reasons)
                 if member.name == "task.toml":
                     handle.seek(0)
-                    reasons += _toml_secrets(handle.read())
-    return reasons
-
-
-#: How task.toml names a secret it does not hold: `${NAME}` or `${NAME:-default}`.
-_PLACEHOLDER = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}")
-
-
-def _toml_secrets(data: bytes) -> list[str]:
-    """Literal values under the platform's sensitive key names in a task.toml."""
-    try:
-        document = tomllib.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return []  # the structure check refuses a task.toml it cannot parse
-    reasons: list[str] = []
-
-    def walk(node: Any, path: str) -> None:
-        """Visit every string value, naming it by its dotted key path."""
-        if isinstance(node, dict):
-            for key, value in node.items():
-                where = f"{path}.{key}" if path else str(key)
-                if isinstance(value, str) and is_sensitive_key(str(key)):
-                    if value and not _PLACEHOLDER.fullmatch(value):
-                        reasons.append(f"task.toml: {where} holds a literal secret")
-                else:
-                    walk(value, where)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, path)
-
-    walk(document, "")
+                    reasons += toml_secrets(handle.read())
     return reasons
 
 
@@ -501,13 +267,21 @@ def pack_skills(skills_dir: Path) -> bytes:
 
 
 def upload_skills(
-    login: Login, client: httpx.Client, bundle: bytes, label: str | None
+    login: Login,
+    client: httpx.Client,
+    bundle: bytes,
+    label: str | None,
+    allow: list[str] | None = None,
 ) -> dict[str, Any]:
-    """POST packed skill folders to `/skill-overlays`; returns the stored overlay."""
+    """POST packed skill folders to `/skill-overlays`, with the `--allow` globs the
+    server's own credential check applies; returns the stored overlay."""
+    params: dict[str, Any] = {"allow": allow or []}
+    if label:
+        params["label"] = label
     response = client.post(
         f"{login.url}/skill-overlays",
         headers={**login.headers, "Content-Type": "application/gzip"},
-        params={"label": label} if label else None,
+        params=params,
         content=bundle,
     )
     if response.status_code != 201:
@@ -516,12 +290,18 @@ def upload_skills(
 
 
 def upload(
-    login: Login, client: httpx.Client, task_dir: Path, bundle: bytes
+    login: Login,
+    client: httpx.Client,
+    task_dir: Path,
+    bundle: bytes,
+    allow: list[str] | None = None,
 ) -> dict[str, Any]:
-    """POST the packed *bundle* of *task_dir* to `/bundles`; returns the response."""
+    """POST the packed *bundle* of *task_dir* to `/bundles`, with the `--allow` globs
+    the server's own credential check applies; returns the response."""
     response = client.post(
         f"{login.url}/bundles",
         headers=login.headers,
+        params={"allow": allow or []},
         files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
     )
     if response.status_code not in (200, 201):

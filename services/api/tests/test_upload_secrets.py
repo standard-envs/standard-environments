@@ -1,0 +1,173 @@
+"""The server's own credential check on uploads (C1): what `ge push` refuses on the
+author's machine is refused again on what the API stored, before anything indexes it."""
+
+from __future__ import annotations
+
+import io
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import SkillOverlay, Task
+from ge_api.services.bundles import archive_dir
+from ge_api.testing import as_user
+from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+OWNER = "dev-contributor"
+#: A GitHub token shape from the platform's sensitive-shape registry.
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
+
+
+def _tar_gz(files: dict[str, bytes]) -> bytes:
+    """A `.tar.gz` holding *files* by path."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _zip(files: dict[str, bytes]) -> bytes:
+    """A `.zip` holding *files* by path."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+async def _push(client, bundle_dir: Path, *allow: str):
+    """POST *bundle_dir* to `/bundles` as the owner, with `allow` globs."""
+    return await client.post(
+        "/bundles",
+        params={"allow": list(allow)},
+        files={"bundle": ("b.tar.gz", archive_dir(bundle_dir), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+
+
+async def _task_count(session) -> int:
+    """How many task versions are indexed."""
+    return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
+
+
+@pytest.mark.parametrize(
+    ("files", "finding", "allow"),
+    [
+        (
+            {"environment/fixture.py": f'KEY = "{TOKEN}"\n'.encode()},
+            "environment/fixture.py: looks like a credential",
+            "environment/fixture.py",
+        ),
+        (
+            {"environment/.env": b"A=1\n"},
+            "environment/.env: credential file name",
+            "*/.env",
+        ),
+        (
+            # Past the in-memory size, so the bytes stream to storage while scanned.
+            {"environment/big.log": b"x\n" * SMALL_OBJECT_BYTES + TOKEN.encode()},
+            "environment/big.log: looks like a credential",
+            "environment/big.log",
+        ),
+        (
+            {"environment/repo.tar.gz": _tar_gz({"src/.netrc": b"machine x\n"})},
+            "environment/repo.tar.gz!src/.netrc: credential file name",
+            "environment/repo.tar.gz!*",
+        ),
+        (
+            {"environment/data.zip": _zip({"notes.txt": TOKEN.encode()})},
+            "environment/data.zip!notes.txt: looks like a credential",
+            "environment/data.zip!*",
+        ),
+        (
+            {"environment/key.txt": b"ge-sk-0123456789ab.abcdefghijklmnopqrstuvwxyz\n"},
+            "environment/key.txt: looks like a credential",
+            "environment/key.txt",
+        ),
+    ],
+)
+async def test_a_credential_refuses_the_upload_unless_its_path_is_allowed(
+    client,
+    session,
+    users,
+    bundle_dir: Path,
+    files: dict[str, bytes],
+    finding: str,
+    allow: str,
+) -> None:
+    """Names, contents, large streamed files, archive members and platform keys are
+    refused with `ge push`'s wording; an `allow` glob on that path lets it through."""
+    for path, data in files.items():
+        (bundle_dir / path).write_bytes(data)
+
+    refused = await _push(client, bundle_dir)
+    assert refused.status_code == 422, refused.text
+    assert finding in refused.json()["detail"]
+    assert await _task_count(session) == 0
+
+    allowed = await _push(client, bundle_dir, allow)
+    assert allowed.status_code == 201, allowed.text
+
+
+async def test_a_literal_secret_in_task_toml_is_refused(
+    client, session, users, bundle_dir: Path
+) -> None:
+    """A sensitive key holding a value instead of a `${NAME}` placeholder."""
+    toml = bundle_dir / "task.toml"
+    toml.write_text(toml.read_text() + '\n[verifier.env]\nAPI_KEY = "real-value"\n')
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    assert (
+        "task.toml: verifier.env.API_KEY holds a literal secret"
+        in (refused.json()["detail"])
+    )
+    assert await _task_count(session) == 0
+
+
+async def test_a_clean_bundle_is_unchanged(client, users, bundle_dir: Path) -> None:
+    """The corpus bundle has nothing to refuse, with or without globs."""
+    assert (await _push(client, bundle_dir)).status_code == 201
+
+
+def _skills(root: Path, **extra: str) -> bytes:
+    """One skill folder plus any *extra* files by path."""
+    (root / "review").mkdir(parents=True)
+    (root / "review" / "SKILL.md").write_text("# Review\n")
+    for path, text in extra.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    return archive_dir(root)
+
+
+async def test_a_skill_overlay_holding_a_credential_is_refused_unless_allowed(
+    client, session, users, tmp_path: Path
+) -> None:
+    """Overlays go through the same check, as `ge skills push` does locally."""
+    await session.commit()
+    body = _skills(tmp_path / "skills", **{"review/fixtures/token.txt": TOKEN})
+    headers = {**as_user(OWNER), "content-type": "application/gzip"}
+
+    refused = await client.post("/skill-overlays", content=body, headers=headers)
+    assert refused.status_code == 422, refused.text
+    assert (
+        "review/fixtures/token.txt: looks like a credential"
+        in (refused.json()["detail"])
+    )
+    count = sa.select(sa.func.count()).select_from(SkillOverlay)
+    assert await session.scalar(count) == 0
+
+    allowed = await client.post(
+        "/skill-overlays",
+        params={"allow": "review/fixtures/*"},
+        content=body,
+        headers=headers,
+    )
+    assert allowed.status_code == 201, allowed.text

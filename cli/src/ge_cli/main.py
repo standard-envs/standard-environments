@@ -675,7 +675,7 @@ def _push_one(
             raise _push.PushRefused(
                 "task files changed while the gate ran; nothing uploaded"
             )
-    body = _push.upload(login, http, task_dir, bundle)
+    body = _push.upload(login, http, task_dir, bundle, allow)
     task = body["task"]
     if task.get("contributor_id") != user:
         raise _push.PushRefused(
@@ -723,7 +723,7 @@ def skills_push(
         for reason in reasons:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
         with _push.client() as http:
-            overlay = _push.upload_skills(login, http, bundle, label)
+            overlay = _push.upload_skills(login, http, bundle, label, allow)
     except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc

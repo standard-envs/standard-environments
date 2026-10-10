@@ -48,7 +48,16 @@ def test_skills_push_uploads_only_the_skill_folders(
     seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
 
     result = runner.invoke(
-        app, ["skills", "push", str(make_skills(tmp_path / "skills")), "--label", "v2"]
+        app,
+        [
+            "skills",
+            "push",
+            str(make_skills(tmp_path / "skills")),
+            "--label",
+            "v2",
+            "--allow",
+            "review-*/fixtures/*",
+        ],
     )
 
     assert result.exit_code == 0, result.output
@@ -56,6 +65,7 @@ def test_skills_push_uploads_only_the_skill_folders(
     (upload,) = seen
     assert upload.url.path.endswith("/skill-overlays")
     assert upload.url.params["label"] == "v2"
+    assert upload.url.params.get_list("allow") == ["review-*/fixtures/*"]
     assert upload.headers["content-type"] == "application/gzip"
     assert upload.headers["authorization"] == f"Bearer {KEY}"
     with tarfile.open(fileobj=io.BytesIO(upload.content)) as archive:

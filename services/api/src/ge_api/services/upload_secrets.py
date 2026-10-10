@@ -1,0 +1,109 @@
+"""The credential check on a streamed upload, after its files are stored and before
+anything indexes them: the rules `ge push` applies on the author's machine."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from collections.abc import Sequence
+from typing import Any
+
+from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
+from ge_core.ports.storage import ObjectStorage
+from ge_core.secret_scan import (
+    ARCHIVE_SUFFIXES,
+    allowed,
+    platform_key,
+    scan_archive_file,
+    secret_name,
+    toml_secrets,
+)
+from ge_core.storage_stream import STREAM_CHUNK_BYTES
+
+
+class SecretsRefused(UploadRefused):
+    """The upload holds what looks like a credential and no `allow` glob covers it."""
+
+
+class _StoredObject(io.RawIOBase):
+    """One stored object read by ranges, so archive readers may seek without the
+    whole object in memory; blocking, like `read_range`."""
+
+    def __init__(self, storage: ObjectStorage, digest: str, size: int) -> None:
+        """Read *size* bytes of *digest* from *storage*."""
+        super().__init__()
+        self._storage = storage
+        self._digest = digest
+        self._size = size
+        self._position = 0
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def seekable(self) -> bool:
+        """Any offset may be read next."""
+        return True
+
+    def tell(self) -> int:
+        """Where the next read starts."""
+        return self._position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        """Set where the next read starts."""
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}
+        self._position = max(0, base[whence] + offset)
+        return self._position
+
+    def readinto(self, target: Any) -> int:
+        """Fill *target* from the object at the current offset; 0 at its end."""
+        end = min(self._position + len(target), self._size)
+        if end <= self._position:
+            return 0
+        data = self._storage.read_range(self._digest, self._position, end - 1)
+        target[: len(data)] = data
+        self._position += len(data)
+        return len(data)
+
+
+def _reasons(
+    storage: ObjectStorage, streamed: StreamedBundle, key_prefix: str
+) -> list[str]:
+    """Every finding for the stored files, worded as `ge push` words them (thread)."""
+    platform = platform_key(key_prefix)
+    out: list[str] = []
+    for entry in streamed.entries:
+        if entry.directory or entry.digest is None:
+            continue
+        path, size = entry.path, entry.size or 0
+        if secret_name(path):
+            out.append(f"{path}: credential file name")
+            continue
+        if path in streamed.leaks:
+            out.append(f"{path}: looks like a credential")
+        if path.lower().endswith(ARCHIVE_SUFFIXES):
+            raw = _StoredObject(storage, entry.digest, size)
+            with io.BufferedReader(raw, buffer_size=STREAM_CHUNK_BYTES) as handle:
+                scan_archive_file(handle, path, size, 0, platform, out)
+        if path == "task.toml" and size:
+            out += toml_secrets(storage.read_range(entry.digest, 0, size - 1))
+    return out
+
+
+async def check_upload_secrets(
+    storage: ObjectStorage,
+    streamed: StreamedBundle,
+    *,
+    key_prefix: str,
+    allow: Sequence[str] = (),
+) -> list[str]:
+    """Refuse *streamed* when a finding matches no *allow* glob; returns the findings
+    the globs allowed."""
+    reasons = await asyncio.to_thread(_reasons, storage, streamed, key_prefix)
+    patterns = list(allow)
+    if refused := [reason for reason in reasons if not allowed(reason, patterns)]:
+        raise SecretsRefused(
+            "the upload looks like it holds credentials (allow a path you checked "
+            "with ge push --allow): " + "; ".join(refused[:10])
+        )
+    return [reason for reason in reasons if allowed(reason, patterns)]

@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from ge_cli import _push
 from ge_cli.main import app
+from ge_core import secret_scan
 
 runner = CliRunner()
 URL = "https://ge.test/api/ge"
@@ -537,6 +538,11 @@ def test_allow_accepts_checked_fixture_paths_and_says_so(tmp_path, monkeypatch, 
     assert both.exit_code == 0, both.output
     assert "allowed: environment/fixture.py: looks like a credential" in both.output
     assert len(seen) == 1
+    # The server runs the same check, so the globs travel with the upload.
+    assert seen[0].url.params.get_list("allow") == [
+        "environment/fixture.py",
+        "*/real.txt",
+    ]
 
 
 def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login):
@@ -770,7 +776,7 @@ def test_archive_inspection_has_a_decompressed_budget(tmp_path, monkeypatch):
     (task / "environment" / "bomb.tar.gz").write_bytes(
         _tar_bytes({"zeros.bin": b"\0" * (4 * 1024 * 1024)})
     )
-    monkeypatch.setattr(_push, "_MAX_INSPECT_BYTES", 1024 * 1024)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_BYTES", 1024 * 1024)
     reasons = _push.unsafe_reasons(task)
     assert reasons == [
         "environment/bomb.tar.gz: archive expands past the inspection limit"
@@ -783,7 +789,7 @@ def test_archive_inspection_has_a_member_budget(tmp_path, monkeypatch):
     (task / "environment" / "many.tar.gz").write_bytes(
         _tar_bytes({f"f{i}.txt": b"x" for i in range(20)})
     )
-    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_MEMBERS", 10)
     reasons = _push.unsafe_reasons(task)
     assert reasons == [
         "environment/many.tar.gz: archive has too many members to inspect"
@@ -870,7 +876,7 @@ def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkey
     task = make_task(tmp_path / "t")
     members = {"repo/.env": b"A=1\n", **{f"f{i}.txt": b"x" for i in range(20)}}
     (task / "environment" / "big.tar.gz").write_bytes(_tar_bytes(members))
-    monkeypatch.setattr(_push, "_MAX_INSPECT_MEMBERS", 10)
+    monkeypatch.setattr(secret_scan, "_MAX_INSPECT_MEMBERS", 10)
     assert _push.unsafe_reasons(task) == [
         "environment/big.tar.gz!repo/.env: credential file name",
         "environment/big.tar.gz: archive has too many members to inspect",

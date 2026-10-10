@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-10T21:49:50.255932+00:00"
 status: stable
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:15:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  by: "claude/server-secret-scan"
+  at: "2026-10-10T21:49:50Z"
+  details: "Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check. openapi.json adds the allow query parameter to both routes. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Server credential check (2026-10-10): read the two changed passages against upload_secrets.check_upload_secrets and _reasons, bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), routers/bundles.ingest, skill_overlays.store_skill_overlay and ge_core/secret_scan.py; test_upload_secrets.py fails on main and passes here. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
   status: pass
 covers:
   - "services/api/src/ge_api/services/skill_overlays.py"
@@ -758,7 +758,15 @@ tarfile reads them: global PAX headers summed over the upload, a member's own su
 most 8, a regular file at the archive root, a member name that is not UTF-8, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
-their own executor, so concurrent uploads never hold the threads their storage calls need. Forks and drafts derive a new
+their own executor, so concurrent uploads never hold the threads their storage calls need.
+Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
+from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`):
+a credential file name, bytes that look like a credential (scanned as they stream, and inside
+`.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole), a platform key under
+this deployment's prefix, and a literal value under a sensitive `task.toml` key. Any finding
+that no repeatable `allow` query glob (`ge push --allow`) names refuses the upload with a 422
+listing the findings, so nothing is indexed. The stored files stay in the CAS unreferenced, as
+after any other refusal. Forks and drafts derive a new
 manifest from the parent's entries (`derive_bundle`) and compute the Harbor
 digest from entry digests over a skeleton view (`parse_view`): `fork_task`,
 draft seed, fork draft, file edit, compile, revert, the draft gate's static
@@ -1475,7 +1483,9 @@ A run may replace a task image's own skills with uploaded ones, so edited prompt
 before they are committed. `POST /skill-overlays` takes a `.tar.gz` whose top level is
 skill folders, each holding a `SKILL.md` (Harbor injects only such a folder); a file at
 the top level, a hidden folder name and compiled Python are refused. It streams into
-the CAS through `store_streamed_bundle` with no entry file, and a `skill_overlays` row
+the CAS through `store_streamed_bundle` with no entry file, passes the same credential check
+as `POST /bundles` (with its own `allow` globs, which `ge skills push --allow` sends; the
+Prompts step sends none), and a `skill_overlays` row
 (migration b4e8f2a61c09) records the owner, manifest digest and folder names. Only the
 owner or an admin reads or launches one; anyone else gets 404, and both reads are
 `private, no-store` with `Vary: X-Dev-User`. An overlay is capped at 64 MiB

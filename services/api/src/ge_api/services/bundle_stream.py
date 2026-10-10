@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import io
 import queue
+import re
 import tarfile
 from collections.abc import AsyncIterator, Awaitable
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
+from ge_core.secret_scan import LeakScan, platform_key
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, read_exactly
 
 #: tarfile reads a PAX or GNU long-name header whole; real ones hold a path or two.
@@ -51,6 +53,8 @@ class StreamedBundle:
     manifest: StoredObject
     entries: tuple[LayerEntry, ...]
     unpacked_bytes: int
+    #: Rooted paths whose bytes looked like a credential as they streamed past.
+    leaks: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -63,6 +67,8 @@ class _Collected:
     unpacked: int = 0
     #: Every path the written tree will list, its folders included, as members arrive.
     listed: set[str] = field(default_factory=set)
+    #: Member paths whose bytes looked like a credential, when the upload is scanned.
+    leaks: set[str] = field(default_factory=set)
 
 
 class _QueueReader(io.RawIOBase):
@@ -100,10 +106,11 @@ class _StoreFailed(Exception):
 class _ArchiveReader(io.RawIOBase):
     """A member's bytes; a failure to read them is the archive's, so a refusal."""
 
-    def __init__(self, member: IO[bytes]) -> None:
-        """Read through *member*, an extracted tar member."""
+    def __init__(self, member: IO[bytes], scan: LeakScan | None = None) -> None:
+        """Read through *member*, an extracted tar member, feeding *scan* if any."""
         super().__init__()
         self._member = member
+        self._scan = scan
 
     def readable(self) -> bool:
         """This reader only reads."""
@@ -115,6 +122,8 @@ class _ArchiveReader(io.RawIOBase):
             data = self._member.read(len(target))
         except (tarfile.TarError, EOFError, OSError) as exc:
             raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
+        if self._scan is not None:
+            self._scan.feed(data)
         target[: len(data)] = data
         return len(data)
 
@@ -209,8 +218,10 @@ def _consume(
     loop: asyncio.AbstractEventLoop,
     max_unpacked: int,
     max_entries: int,
+    platform: re.Pattern[str] | None,
 ) -> _Collected:
-    """Read the archive stream and store every regular member (worker thread)."""
+    """Read the archive stream and store every regular member (worker thread),
+    noting each one whose bytes look like a credential when *platform* is set."""
 
     def wait(coroutine: Awaitable[_T]) -> _T:
         """Run a storage call on the loop; a failure there is the store's."""
@@ -251,11 +262,14 @@ def _consume(
                     )
                 extracted = archive.extractfile(member)
                 assert extracted is not None
-                source = io.BufferedReader(_ArchiveReader(extracted))
+                scan = None if platform is None else LeakScan(path, platform)
+                source = io.BufferedReader(_ArchiveReader(extracted, scan))
                 if member.size <= SMALL_OBJECT_BYTES:
                     stored = wait(storage.put_bytes(read_exactly(source, member.size)))
                 else:
                     stored = wait(storage.put_stream(source, size=member.size))
+                if scan is not None and scan.close():
+                    collected.leaks.add(path)
                 mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
                 collected.entries[path] = LayerEntry(
                     path, stored.digest, member.size, mode=mode
@@ -315,15 +329,24 @@ async def store_streamed_bundle(
     max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
     max_entries: int = MAX_BUNDLE_ENTRIES,
     entry_file: str | None = "task.toml",
+    key_prefix: str | None = None,
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
-    (None keeps the archive's own root); return its layer manifest."""
+    (None keeps the archive's own root); a *key_prefix* scans each file's bytes."""
+    platform = None if key_prefix is None else platform_key(key_prefix)
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
     consumer = asyncio.ensure_future(
         loop.run_in_executor(
-            _READERS, _consume, reader, storage, loop, max_unpacked, max_entries
+            _READERS,
+            _consume,
+            reader,
+            storage,
+            loop,
+            max_unpacked,
+            max_entries,
+            platform,
         )
     )
 
@@ -354,9 +377,15 @@ async def store_streamed_bundle(
     collected = await consumer
     try:
         entries = _rooted(collected.entries, entry_file)
+        prefix = (
+            "" if entry_file is None else _bundle_prefix(collected.entries, entry_file)
+        )
         manifest = await storage.put_bytes(
             encode_layer_manifest(list(entries)), content_type=CONTENT_TYPE
         )
     except LayerManifestError as exc:
         raise UploadRefused(str(exc)) from exc
-    return StreamedBundle(manifest, entries, collected.unpacked)
+    leaks = frozenset(
+        path.removeprefix(prefix) for path in collected.leaks if path.startswith(prefix)
+    )
+    return StreamedBundle(manifest, entries, collected.unpacked, leaks)

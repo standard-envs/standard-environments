@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-10-10T13:50:46.220869+00:00"
+timestamp: "2026-10-10T21:50:17.484972+00:00"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
-  by: "claude/github-app-repo-sources"
-  at: "2026-10-10T12:20:00Z"
-  details: "Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
-  method: "Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
+  by: "claude/server-secret-scan"
+  at: "2026-10-10T21:50:17Z"
+  details: "Attestation only (server credential check, 2026-10-10): run-submission.md, which this note depends on, gained sentences on the API's credential check for bundle and skill-overlay uploads; nothing this note describes changed. Earlier: Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
+  method: "Server credential check (2026-10-10): searched the body for upload, /bundles, skill-overlays, credential check and --allow; its upload passages are the worker shipping run output, not task uploads. Not re-read otherwise. Earlier: Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
   status: pass
 stale_after: "2027-08-29"
 related:
