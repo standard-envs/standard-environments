@@ -1,3 +1,4 @@
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,5 +35,25 @@ describe("proxy", () => {
     const [options] = authkitProxy.mock.calls[0];
     expect(options.redirectUri).toBe("http://localhost:3000/auth/callback");
     expect(options).not.toHaveProperty("eagerAuth");
+  });
+});
+
+describe("proxy matcher", () => {
+  it.each([
+    ["/api/ge/bundles", false],
+    ["/api/ge/skill-overlays", false],
+    ["/api/ge/rounds/r1/analyses", false],
+    ["/api/ge/skill2env/sources/upload", false],
+    ["/api/ge/bundles/abc", true],
+    ["/api/ge/rounds/r1/analyses/a1", true],
+    ["/api/ge/tasks", true],
+    ["/api/ge/xbundles", true],
+    ["/tasks", true],
+    ["/", true],
+  ])("skips exactly the bridge's upload routes, which Next would truncate: %s", async (url, matched) => {
+    const { config } = await import("./proxy");
+    const { isUploadRoute } = await import("@/lib/api-transport");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
+    expect(url.startsWith("/api/ge/") && isUploadRoute(url.slice("/api/ge/".length).split("/"))).toBe(!matched);
   });
 });

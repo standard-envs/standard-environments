@@ -216,6 +216,43 @@ def test_json_mode_prints_only_json(tmp_path: Path, monkeypatch):
     assert document["oracle_reward"] == 1.0
 
 
+def test_task_validate_passes_the_judge_effort_to_the_ladder(
+    tmp_path: Path, monkeypatch
+):
+    """--judge-effort reaches the ladder from task validate, as it does from push."""
+    seen: dict = {}
+
+    def ladder(task_dir, **kwargs):
+        """Record the ladder's options and pass both rungs."""
+        seen.update(kwargs)
+        return _rung(GateRung.NOP, 0.0), _rung(GateRung.ORACLE, 1.0), NOW
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    runner.invoke(
+        app,
+        [
+            "task",
+            "validate",
+            str(task_dir),
+            "--skip-quality",
+            "--json",
+            "--judge",
+            "agy",
+            "--judge-model",
+            "gemini-3.6-flash",
+            "--judge-effort",
+            "low",
+        ],
+    )
+    assert (seen["judge"], seen["model"], seen["effort"]) == (
+        "agy",
+        "gemini-3.6-flash",
+        "low",
+    )
+
+
 def _fake_quality_report(monkeypatch, report: dict | None):
     def fake(*args: str, **_kwargs: object):
         if report is not None and "--jobs-dir" in args:
@@ -1163,3 +1200,131 @@ def test_doctor_fails_when_a_present_tool_cannot_run(monkeypatch):
 
     assert result.exit_code == 1
     assert "broken import" in result.output
+
+
+@pytest.mark.parametrize(
+    ("judge", "model", "effort", "selector"),
+    [
+        ("agy", "gemini-3.6-flash", "low", "AGY_MODEL_EFFORT"),
+        ("codex", "gpt-5.4", "high", "CODEX_MODEL_EFFORT"),
+    ],
+)
+def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge: str,
+    model: str,
+    effort: str,
+    selector: str,
+) -> None:
+    """Each effort-taking judge gets its effort under its registry row's selector."""
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Read the verifier channel the supervisor would receive."""
+        channel_path = Path(command[command.index("--verifier-channel") + 1])
+        observed["channel"] = json.loads(channel_path.read_text())
+        Path(command[command.index("--exit-code") + 1]).write_text("0")
+        Path(command[command.index("--log") + 1]).write_text("")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge=judge,
+        model=model,
+        effort=effort,
+    )
+    assert observed["channel"] == {
+        "env": {
+            "REWARDKIT_JUDGE": judge,
+            "REWARDKIT_MODEL": model,
+            selector: effort,
+        },
+        "unset": [],
+    }
+
+
+def test_secure_gate_refuses_an_effort_for_a_judge_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """claude-code takes no effort, so --judge-effort is refused before Harbor."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    with pytest.raises(ValueError, match="takes no --judge-effort"):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path,
+            rung=GateRung.ORACLE,
+            jobs_dir=tmp_path,
+            judge="claude-code",
+            model="sonnet",
+            effort="low",
+        )
+
+
+def test_secure_gate_asks_for_a_judge_when_only_an_effort_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An effort alone names the missing --judge, not a judge called None."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    with pytest.raises(ValueError, match="--judge-effort needs --judge"):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path, rung=GateRung.ORACLE, jobs_dir=tmp_path, effort="low"
+        )
+
+
+def test_secure_gate_refuses_an_effort_outside_the_judges_vocabulary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unlisted effort is refused by the registry rule before Harbor launches."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    launched: list[object] = []
+    monkeypatch.setattr(subprocess, "run", lambda *args, **_kw: launched.append(args))
+    with pytest.raises(
+        ValueError, match="unsupported judge selectors: AGY_MODEL_EFFORT"
+    ):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path,
+            rung=GateRung.ORACLE,
+            jobs_dir=tmp_path,
+            judge="agy",
+            model="gemini-3.6-flash",
+            effort="extreme",
+        )
+    assert launched == []
+
+
+def test_the_ladder_passes_the_judge_effort_to_both_rungs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real ladder hands the effort to the launcher for nop and for oracle."""
+    seen: list[tuple[GateRung, object]] = []
+
+    def fake(**kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record each rung's effort and write the reward that rung earns."""
+        rung = kwargs["rung"]
+        assert isinstance(rung, GateRung)
+        seen.append((rung, kwargs["effort"]))
+        trial = Path(str(kwargs["jobs_dir"])) / "job" / "demo__trial"
+        (trial / "verifier").mkdir(parents=True)
+        reward = 0.0 if rung is GateRung.NOP else 1.0
+        (trial / "verifier" / "reward.json").write_text(json.dumps({"reward": reward}))
+        (trial / "result.json").write_text('{"exception_info": null}')
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
+
+    nop, oracle, _ = _gate.run_ladder(
+        tmp_path, judge="agy", model="gemini-3.6-flash", effort="low"
+    )
+
+    assert (nop.reward, oracle.reward) == (0.0, 1.0)
+    assert seen == [(GateRung.NOP, "low"), (GateRung.ORACLE, "low")]

@@ -10,17 +10,17 @@ tags:
   - gcs
   - typed-references
   - immutability
-timestamp: "2026-10-02T20:03:39Z"
+timestamp: "2026-10-10T16:20:00Z"
 status: stable
 sources:
   - ".notes/planning/task-store-architecture.md"
   - ".notes/planning/gcs.md"
   - ".notes/tickets/PROGRESS.md"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T04:05:48Z"
-  details: "OKF sweep (2026-10-02): the Typed Reference Contracts section no longer names GitSourceRef, ObjectRef or OciImageRef, which do not exist; it now describes StoredObject, the ObjectStorage Protocol and the LayerEntry layer manifest. Review fix (2026-10-03): size_bytes is described per write method: full object size for put_bytes, put_file, put_stream and put_dir, newly stored bytes only for put_dir_layered."
-  method: "OKF sweep (2026-10-02): read the Typed Reference Contracts section against ports/storage.py (StoredObject, ObjectStorage methods) and layer_manifest.py (LayerEntry, VERSION, encode and decode, tree_resources); searched packages, services and scripts for the removed class names. Review fix (2026-10-03): read the size_bytes sentence against ports/storage.py put_dir_layered and the receipts in adapters/local_storage.py and gcs_storage.py. Earlier: Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
+  by: "claude/large-uploads"
+  at: "2026-10-10T16:20:00Z"
+  details: "Large uploads (2026-10-10): the staging sentence says the staging object is deleted by its own generation through Blob.delete, which takes no generation argument; passing one raised TypeError on every streamed object over 2 MiB. Earlier: OKF sweep (2026-10-02): the Typed Reference Contracts section no longer names GitSourceRef, ObjectRef or OciImageRef, which do not exist; it now describes StoredObject, the ObjectStorage Protocol and the LayerEntry layer manifest. Review fix (2026-10-03): size_bytes is described per write method: full object size for put_bytes, put_file, put_stream and put_dir, newly stored bytes only for put_dir_layered."
+  method: "Large uploads (2026-10-10): read the put_stream staging sentence against GcsStorage.put_stream, sweep_staging, google-cloud-storage 3.13.1's Blob.delete and test_storage_streams.py. The rest of the note was not re-read. Earlier: OKF sweep (2026-10-02): read the Typed Reference Contracts section against ports/storage.py (StoredObject, ObjectStorage methods) and layer_manifest.py (LayerEntry, VERSION, encode and decode, tree_resources); searched packages, services and scripts for the removed class names. Review fix (2026-10-03): read the size_bytes sentence against ports/storage.py put_dir_layered and the receipts in adapters/local_storage.py and gcs_storage.py. Earlier: Store nothing, layer 5 (SN-U14, 2026-10-02): the verified-streams section says get_bytes is off the port and names the static guard and its allowlist. Read against ports/storage.py and packages/ge-core/tests/test_control_plane_stores_nothing.py."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -159,7 +159,8 @@ from a stream need no local file: `put_stream(reader, *, size)` stores an object
 `SMALL_OBJECT_BYTES` (2 MiB) with `put_bytes`, and otherwise uploads through a
 `HashingReader` to a `staging/` object (`if_generation_match=0`), checks the declared
 length, copies it to its digest's key and deletes the staging object either way
-(`read_range` reads one unverified window of an object, for previews);
+(`Blob.delete` deletes the generation the upload wrote, so a versioned bucket keeps no
+noncurrent copy; it takes no `generation` argument) (`read_range` reads one unverified window of an object, for previews);
 `sweep_staging` (run by `content_store_sweep` with `--delete`, for staging objects
 older than a day) removes what a crashed upload left (SN-U5). GCS
 resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB

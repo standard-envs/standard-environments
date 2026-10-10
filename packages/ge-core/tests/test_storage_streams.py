@@ -274,6 +274,10 @@ async def test_sweep_staging_removes_only_stale_staging_objects(
     assert "staging/old" not in bucket.objects
     assert "staging/fresh" in bucket.objects
     assert key_for(kept.digest) in bucket.objects
+    deletes = [
+        kwargs for operation, kwargs in bucket.remote_calls if operation == "delete"
+    ]
+    assert deletes and all(kwargs.get("generation") for kwargs in deletes)
 
 
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:

@@ -1471,3 +1471,14 @@ async def test_a_conflict_refusal_reaches_the_caller_intact(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="conflicts with digest"):
         await storage.put_dir_layered(tree)
+
+
+def test_fake_blob_delete_takes_the_real_parameters() -> None:
+    """The fake refuses what the pinned client refuses, so a bad kwarg fails here."""
+    import inspect
+
+    from gcs_test_support import FakeBlob
+    from google.cloud.storage import Blob
+
+    real = list(inspect.signature(Blob.delete).parameters)
+    assert list(inspect.signature(FakeBlob.delete).parameters) == real
