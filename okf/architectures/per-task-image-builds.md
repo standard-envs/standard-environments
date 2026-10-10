@@ -17,6 +17,10 @@ sources:
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
   - by: "claude/allowlist-build-registry"
+    at: "2026-10-10T23:56:32Z"
+    method: "Read the offline/allowlist sentence against TaskImageBuilder.__init__ (daemon and RUN policies) and BuildNetwork; the real split-port test and its control pass. The rest of the note was not re-read."
+    details: "RUN egress kept narrow (2026-10-10): the sentence now says allowlist builds add the registry hosts for the daemon only, and RUN instructions keep the task's hosts on their own proxy port."
+  - by: "claude/allowlist-build-registry"
     at: "2026-10-10T22:31:37Z"
     method: "Read the offline/allowlist sentence against TaskImageBuilder.__init__ and registry_fetch_policy; test_an_allowlist_without_registry_hosts_still_fetches_approved_bases fails before and passes after. The rest of the note was not re-read."
     details: "Allowlist registry fetches (2026-10-10): one sentence says allowlist recipes get the approved bases' registry transport hosts added to their own."
@@ -89,8 +93,9 @@ RUN mount flags are unquoted before dependency discovery; shell commands and her
 bodies remain unparsed. External Dockerfile bases are pulled as declared; an existing
 platform mapping, when available, binds the base to its published registry digest.
 For offline recipes, only approved immutable bases use the registry transport network;
-RUN instructions retain their offline policy. Allowlist recipes get those transport hosts
-added to their own, so an approved base is fetched in either mode.
+RUN instructions retain their offline policy. In allowlist builds the daemon gets those
+transport hosts added to the task's, so an approved base is fetched in either mode, while
+RUN instructions keep only the task's hosts on their own proxy port.
 
 The policy does not fix a non-rebuilding recipe. Missing source dependencies and
 build failures remain errors, never a fallback to an archived image or a zero score.
