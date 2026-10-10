@@ -29,7 +29,7 @@ SUPPORTED_HARBOR_VERSION = "0.22.0"
 
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.1"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"

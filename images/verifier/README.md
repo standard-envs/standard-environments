@@ -12,7 +12,7 @@ instead.
 ## Build
 
 ```bash
-uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.0
+uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.1
 uv run python scripts/build_verifier_image.py --print    # resolve only, build nothing
 ```
 
@@ -125,15 +125,14 @@ grade can be traced to exactly what produced it without the registry still
 holding the tag:
 
 ```bash
-docker run --rm --entrypoint cat ge-verifier:0.4.0 /etc/ge-verifier.json
+docker run --rm --entrypoint cat ge-verifier:0.4.1 /etc/ge-verifier.json
 ```
 
 Bump `IMAGE_VERSION` and the tag together when any pin changes.
 
-The examples on this page still say `0.3.0` because that is what
-`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) writes into a scaffolded
-task. 0.4.0 is built and asserted but nothing points at it yet; moving the
-default is a deliberate, separate change.
+`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.1`, the tag a
+scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.
+The examples on this page still say `0.3.0`.
 
 ## Self-check
 

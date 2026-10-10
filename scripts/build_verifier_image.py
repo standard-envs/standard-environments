@@ -74,7 +74,7 @@ REWARDKIT = "harbor-rewardkit"
 
 #: Bumped whenever the image's contents change. `0.4.0` is the first image
 #: built from the fork, and the first carrying the parity labels.
-DEFAULT_IMAGE_VERSION = "0.4.0"
+DEFAULT_IMAGE_VERSION = "0.4.1"
 DEFAULT_REPOSITORY = "ge-verifier"
 
 
