@@ -52,6 +52,9 @@ def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     )
     found: list[TaskFolder] = []
     for path in holders:
+        # Review note (PR 804): a task.toml at the repository root is not a task. Tasks
+        # are folders under the root; the whole repository as one folder would pull
+        # every file it commits (151 MB for code_review_private) into one version.
         if path in trees and not any(
             path.startswith(f"{task.path}/") for task in found
         ):

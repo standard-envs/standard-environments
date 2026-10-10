@@ -29,6 +29,7 @@ from test_repo_sources_api import (
 from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
 from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
+    MAX_EVIDENCE_BYTES,
     UNREAD,
     TaskImportRefused,
     _retryable,
@@ -558,6 +559,37 @@ async def test_an_import_that_cannot_move_its_benchmark_says_so(
     assert done["reason"] == (
         "the benchmark was not moved: this custom benchmark is archived"
     )
+
+
+async def test_a_gate_result_its_tree_says_is_too_big_is_never_read(
+    client, session, users, repo
+) -> None:
+    """A gate file over the cap by its tree size is not read; the version is untrusted."""
+    gate = repo.folders["evals/tasks/alpha"] / "gate.json"
+    gate.write_text(json.dumps({**GATE, "padding": "x" * MAX_EVIDENCE_BYTES}))
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == f"gate.json is over {MAX_EVIDENCE_BYTES} bytes"
+
+
+async def test_a_gate_result_streaming_past_the_cap_is_cut_off(
+    client, session, users, repo
+) -> None:
+    """A blob longer than its tree entry stops being read at the cap."""
+    gate = (repo.folders["evals/tasks/alpha"] / "gate.json").read_bytes()
+    sha = FakeRepo._blob_sha(gate)
+    oversized = b"x" * (MAX_EVIDENCE_BYTES + 1)
+    repo.install({f"GET {REPO}/git/blobs/{sha}": (200, oversized)})
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == f"gate.json is over {MAX_EVIDENCE_BYTES} bytes"
 
 
 async def test_a_gate_result_github_will_not_serve_leaves_the_version_untrusted(

@@ -234,6 +234,8 @@ def _worker(
     settings: WorkerSettings,
     extra_control: Sequence[Callable[..., Any]] = (),
 ) -> Worker:
+    """A worker for *scope*'s queue; a control worker also runs *extra_control*, the
+    activities outside `JobActivities` (repository imports)."""
     job, control = split_activities(activities.all())
     # A stop lets a launch or build in flight finish; a poll loop is cancelled after.
     grace = timedelta(seconds=settings.activity_heartbeat_seconds)
