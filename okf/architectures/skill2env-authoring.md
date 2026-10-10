@@ -31,6 +31,9 @@ verified:
   - by: "claude/server-secret-scan"
     at: "2026-10-10T21:50:07Z"
     method: "Attestation only (server credential check, 2026-10-10): services/api/openapi.json adds an optional repeatable allow query parameter to POST /bundles and POST /skill-overlays. Searched the body for /bundles, skill-overlays, --allow, credential and ge push; none describes those routes' parameters or a credential check. Not re-read otherwise."
+  - by: claude/regrade-judge-only-credential
+    at: "2026-10-10T22:55:00+00:00"
+    method: "Attestation only (regrade judge-only credential, 2026-10-10): web/src/data/client.ts's requestErrorDetail gains a Grading retry subject; searched the body for regrade, retry-grading, requestErrorDetail, error detail and credential selection; no claim rests on the changed code. Not re-read otherwise."
     status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"

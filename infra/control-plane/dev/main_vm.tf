@@ -88,6 +88,22 @@ resource "google_storage_bucket_iam_member" "main_vm_cas" {
   member   = local.runtime_sa_member
 }
 
+# Uploads delete their `staging/` copy once the digest key is published, and only there;
+# the laptop's account uploads with or without the VM, so it skips the switch.
+resource "google_storage_bucket_iam_member" "cas_staging_delete" {
+  for_each = merge(
+    { for name in local.main_vm : "runtime" => local.runtime_sa_member },
+    { poc-storage = "serviceAccount:ge-poc-storage@${var.project_id}.iam.gserviceaccount.com" },
+  )
+  bucket = "${var.project_id}-cas"
+  role   = "roles/storage.objectUser"
+  member = each.value
+  condition {
+    title      = "cas-staging-delete"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/staging/\")"
+  }
+}
+
 resource "google_service_account_iam_member" "main_vm_signs_urls" {
   for_each           = local.main_vm
   service_account_id = "projects/${var.project_id}/serviceAccounts/ge-poc-storage@${var.project_id}.iam.gserviceaccount.com"

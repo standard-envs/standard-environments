@@ -73,6 +73,8 @@ ADMISSION_FILES: tuple[str, ...] = (
     "tests/Dockerfile",
     *COMPOSE_FILES,
 )
+#: Files stock Harbor requires of every task folder.
+REQUIRED_TASK_FILES: tuple[str, ...] = ("task.toml", "instruction.md")
 #: What taxonomy evidence reads (`taxonomy_evidence_from_bundle`), as globs.
 TAXONOMY_FILES: tuple[str, ...] = (
     "task.toml",

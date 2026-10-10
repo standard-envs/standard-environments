@@ -31,6 +31,33 @@ const sourceSchema = z.object({
   default_branch: z.string(),
   manifest_path: z.string(),
   created_at: z.string(),
+  benchmark_id: z.string().nullable(),
+  current_import_id: z.string().nullable(),
+});
+
+const importTaskSchema = z.object({
+  path: z.string(),
+  state: z.enum(["pending", "done", "failed"]),
+  task_id: z.string().nullable(),
+  trusted: z.boolean(),
+  reason: z.string().nullable(),
+});
+
+const importSchema = z.object({
+  import_id: z.string(),
+  source_id: z.string(),
+  commit_sha: z.string(),
+  state: z.enum(["running", "done", "failed"]),
+  reason: z.string().nullable(),
+  created_at: z.string(),
+  finished_at: z.string().nullable(),
+  tasks: z.array(importTaskSchema),
+});
+
+const repoBenchmarkSchema = z.object({
+  benchmark_id: z.string(),
+  source_id: z.string(),
+  import_id: z.string().nullable(),
 });
 
 const manifestSchema = z.object({
@@ -47,6 +74,8 @@ export type GithubConnection = z.infer<typeof connectSchema>;
 export type GithubStart = z.infer<typeof startSchema>;
 export type RepoSource = z.infer<typeof sourceSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
+export type RepoImport = z.infer<typeof importSchema>;
+export type RepoBenchmark = z.infer<typeof repoBenchmarkSchema>;
 
 /** One call to the API's repo-source routes, parsed by *schema*. */
 async function call<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
@@ -126,4 +155,39 @@ export function fetchRepoManifest(
   signal?: AbortSignal,
 ): Promise<RepoManifestStatus> {
   return call(`/${sourceId}/manifest`, manifestSchema, { signal });
+}
+
+/** Import the committed eval tasks at the default branch's newest commit. */
+export function startRepoImport(sourceId: string): Promise<RepoImport> {
+  return call(`/${sourceId}/imports`, importSchema, { method: "POST" });
+}
+
+/** The repository's newest imports, each with its task folders. */
+export function fetchRepoImports(
+  sourceId: string,
+  signal?: AbortSignal,
+): Promise<RepoImport[]> {
+  return call(`/${sourceId}/imports`, z.array(importSchema), { signal });
+}
+
+/** Move the repository's benchmark to a finished import, to back out to it. */
+export function makeImportCurrent(
+  sourceId: string,
+  importId: string,
+): Promise<RepoBenchmark> {
+  return call(`/${sourceId}/imports/${importId}/current`, repoBenchmarkSchema, {
+    method: "POST",
+  });
+}
+
+/** Keep a custom benchmark on the repository's imports. */
+export function linkRepoBenchmark(
+  sourceId: string,
+  benchmarkId: string,
+): Promise<RepoBenchmark> {
+  return call(`/${sourceId}/benchmark`, repoBenchmarkSchema, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ benchmark_id: benchmarkId }),
+  });
 }

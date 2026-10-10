@@ -1107,6 +1107,7 @@ async def select_credentials_for_job(
       is the gate's ladder, where the spend is the judge's. An agent Harbor
       cannot place selects nothing: "they only have one credential, so use it"
       is a guess about which provider an unknown agent authenticates against.
+      No agents at all (a regrade's judge-only call) selects no agent either.
 
     * **judge** -- **never inferred, only named.** It is the *rubric* that
       picks the judge model, and we do not parse rubrics. Guessing "their other
@@ -1163,6 +1164,9 @@ async def select_credentials_for_job(
         selected[CredentialRole.AGENT] = explicit
         # Named, so there is nothing to select and nothing that can be
         # ambiguous. Returning here is what keeps the escape hatch reachable.
+        return selected
+    if not agents:
+        # Judge-only (a regrade or a judge re-selection): no agent needs funding.
         return selected
 
     live = [
