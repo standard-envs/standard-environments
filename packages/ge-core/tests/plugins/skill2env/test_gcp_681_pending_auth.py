@@ -10,7 +10,6 @@ import pytest
 from test_runtime import harness as harness
 
 from ge_core.plugins.skill2env.gcp_runner import (
-    SECRET_ENV,
     ConversionHandle,
     object_name,
 )
@@ -69,7 +68,11 @@ async def test_pending_create_retains_login_until_ordinary_launch(pending):
     assert current.secret_version == p.state.secret_version
     p.resume.set()
     assert (await p.launch).status is RunStatus.RUNNING
-    assert p.batch.requests[0].secret_env == {SECRET_ENV: p.state.secret_version}
+    assert p.batch.requests[0].secret_env == {}
+    assert (
+        p.batch.requests[0].plain_env["GE_SKILL2ENV_AUTH_VERSION"]
+        == p.state.secret_version
+    )
     assert p.state.secret_id in p.secrets.payloads
 
 

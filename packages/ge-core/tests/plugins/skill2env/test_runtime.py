@@ -423,6 +423,7 @@ async def _generation_rotation_probe(
     failure=None,
     credential=True,
     default_image=False,
+    secret_reference=False,
 ):
     """Execute the phase adapter with mocked cloud and creator channels."""
     from types import SimpleNamespace
@@ -614,12 +615,18 @@ async def _generation_rotation_probe(
         secretmanager,
         "SecretManagerServiceClient",
         lambda: SimpleNamespace(
+            access_secret_version=lambda *, name: SimpleNamespace(
+                payload=SimpleNamespace(data=original.encode())
+            ),
             add_secret_version=add_version,
             transport=SimpleNamespace(close=lambda: None),
         ),
     )
     if failure == "missing_credential" or not credential:
         monkeypatch.delenv("GE_SKILL2ENV_AUTH_JSON")
+        monkeypatch.delenv("GE_SKILL2ENV_AUTH_VERSION")
+    if secret_reference:
+        monkeypatch.delenv("GE_SKILL2ENV_AUTH_JSON", raising=False)
     run_id = uuid4() if failure == "identity" else request.job_id
     if failure or (phase == "validation" and credential):
         error = {
@@ -919,3 +926,53 @@ def test_multi_candidate_handoff_roundtrip_preserves_two_large_tasks(tmp_path):
                         hashlib.file_digest(before, "sha256").digest()
                         == hashlib.file_digest(after, "sha256").digest()
                     )
+
+
+async def test_generation_fetches_login_inside_vm(harness, tmp_path, monkeypatch):
+    """A version-only launch supplies the creator login without a secret environment."""
+    await _generation_rotation_probe(
+        harness, tmp_path, monkeypatch, "{}", secret_reference=True
+    )
+
+
+async def test_launch_never_expands_login_into_batch_command(harness):
+    """Batch sees only a version identifier, never the expanded login payload."""
+    runner, batch, _, _, _, spec = harness
+    handle = await runner.submit(spec)
+    state = ConversionHandle.model_validate_json(handle.external_ref)
+    launch = batch.requests[0]
+    assert launch.secret_env == {}
+    assert "GE_SKILL2ENV_AUTH_JSON" not in launch.plain_env
+    assert launch.plain_env["GE_SKILL2ENV_AUTH_VERSION"] == state.secret_version
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("secret read failed")])
+async def test_auth_version_fetch_closes_transport(monkeypatch, failure):
+    """Secret reads use the exact version and close the client on success or failure."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from google.cloud import secretmanager
+
+    from ge_core.plugins.skill2env import runtime
+
+    version = "projects/p/secrets/owner/versions/7"
+    read = Mock(
+        return_value=SimpleNamespace(payload=SimpleNamespace(data=b"{}")),
+        side_effect=failure,
+    )
+    close = Mock()
+    monkeypatch.setattr(
+        secretmanager,
+        "SecretManagerServiceClient",
+        lambda: SimpleNamespace(
+            access_secret_version=read, transport=SimpleNamespace(close=close)
+        ),
+    )
+    if failure:
+        with pytest.raises(RuntimeError, match="secret read failed"):
+            await runtime.read_auth_version(version)
+    else:
+        assert await runtime.read_auth_version(version) == "{}"
+    read.assert_called_once_with(name=version)
+    close.assert_called_once_with()

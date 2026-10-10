@@ -209,6 +209,18 @@ class SecuredHarborTrialRunner:
         return asyncio.run(execute())
 
 
+async def read_auth_version(version: str) -> str:
+    """Fetch native login inside the VM so Batch never expands it into logged argv."""
+    from google.cloud import secretmanager
+
+    client = secretmanager.SecretManagerServiceClient()
+    try:
+        response = await asyncio.to_thread(client.access_secret_version, name=version)
+        return response.payload.data.decode("utf-8")
+    finally:
+        client.transport.close()
+
+
 async def run_phase(job_id: UUID, phase: str) -> None:
     """Read a frozen request, run one isolated phase, and publish its bound receipt."""
     from ge_core.gcp_batch.runner import _docker_login_artifact_registry
@@ -252,6 +264,9 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             else None
         )
         if phase == "generation":
+            if not secret and (version := os.environ.get("GE_SKILL2ENV_AUTH_VERSION")):
+                secret = await read_auth_version(version)
+                original_auth = secret
             creator_memory_mb = creator_memory_limit_mb(
                 policy["memory_mb"], policy["max_parallel_workers"]
             )

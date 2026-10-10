@@ -629,9 +629,7 @@ class Skill2EnvGcpRunner:
                 "--phase",
                 state.phase,
             ],
-            secret_env={SECRET_ENV: state.secret_version}
-            if generation and state.secret_version
-            else {},
+            secret_env={},
             plain_env=environment,
             boot_image=g.boot_image,
             boot_disk_gb=g.boot_disk_gb,
