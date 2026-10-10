@@ -57,6 +57,8 @@ describe("GitHub callback", () => {
             default_branch: "main",
             manifest_path: "ge.toml",
             created_at: "2026-10-09T18:00:00Z",
+            benchmark_id: null,
+            current_import_id: null,
           },
           201,
         ),
