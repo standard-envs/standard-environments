@@ -896,15 +896,10 @@ class GcsStorage:
             digest = hashing.digest
             await self._publish_staged(staging, digest, size, hashing.md5_base64)
         finally:
-            # By generation: in a versioned bucket a plain delete keeps the bytes
-            # as a noncurrent version indefinitely.
+            # Blob.delete removes the blob's own generation (set by the upload), so a
+            # versioned bucket keeps no noncurrent copy.
             with suppress(NotFound, FileNotFoundError):
-                await self._call(
-                    staging.delete,
-                    generation=staging.generation,
-                    timeout=_TIMEOUT,
-                    retry=None,
-                )
+                await self._call(staging.delete, timeout=_TIMEOUT, retry=None)
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
     async def sweep_staging(self, *, older_than: timedelta) -> int:
@@ -927,12 +922,7 @@ class GcsStorage:
         deleted = 0
         for blob in await self._call(stale):
             with suppress(NotFound, FileNotFoundError):
-                await self._call(
-                    blob.delete,
-                    generation=blob.generation,
-                    timeout=_TIMEOUT,
-                    retry=None,
-                )
+                await self._call(blob.delete, timeout=_TIMEOUT, retry=None)
                 deleted += 1
         return deleted
 

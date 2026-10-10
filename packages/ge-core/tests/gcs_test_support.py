@@ -275,9 +275,20 @@ class FakeBlob:
         finally:
             bucket._leave_remote()
 
-    def delete(self, **kwargs: Any) -> None:
+    def delete(
+        self,
+        client: Any = None,
+        if_generation_match: int | None = None,
+        if_generation_not_match: int | None = None,
+        if_metageneration_match: int | None = None,
+        if_metageneration_not_match: int | None = None,
+        timeout: Any = None,
+        retry: Any = None,
+    ) -> None:
+        """`Blob.delete`'s real parameters: it deletes this blob's own generation."""
         bucket = self._bucket
-        bucket._enter_remote("delete", kwargs)
+        call = {"generation": self.generation, "timeout": timeout, "retry": retry}
+        bucket._enter_remote("delete", call)
         try:
             failure = bucket._next_failure("delete")
             if failure is not None:
