@@ -132,6 +132,12 @@ async def start_import(
         ) from exc
     for folder in folders:
         prior = earlier.get((folder.path, folder.tree_sha))
+        trusted, reason = False, None
+        if prior is not None and prior.task_id is not None:
+            # Not reread, but trust granted or accepted since then still shows.
+            trusted, reason = await _standing(
+                session, prior.task_id, prior.trusted, prior.reason
+            )
         session.add(
             RepoImportTask(
                 import_id=imported.import_id,
@@ -139,12 +145,27 @@ async def start_import(
                 tree_sha=folder.tree_sha,
                 state="done" if prior else "pending",
                 task_id=prior.task_id if prior else None,
-                trusted=prior.trusted if prior else False,
-                reason=prior.reason if prior else None,
+                trusted=trusted,
+                reason=reason,
             )
         )
     await session.flush()
     return imported
+
+
+async def _standing(
+    session: AsyncSession, task_id: UUID, trusted: bool, reason: str | None
+) -> tuple[bool, str | None]:
+    """A version's trust as admission sees it now: accepted, or held by a receipt
+    when this read's own gate result was refused."""
+    task = await session.get_one(Task, task_id)
+    if task.state is ReviewState.ACCEPTED:
+        return True, "accepted after review, so it runs without a gate result"
+    if not trusted and await session.get(TaskOwnerTrust, task_id) is not None:
+        return True, (
+            f"trusted by an earlier gate result; this commit's was refused: {reason}"
+        )
+    return trusted, reason
 
 
 async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
@@ -265,18 +286,9 @@ async def import_task(
     )
     if listing.evidence is None:
         row.reason = f"no {imported.gate_evidence} in the folder"
-    receipt = await session.get(TaskOwnerTrust, result.task.task_id)
-    if result.task.state is ReviewState.ACCEPTED:
-        # Admission runs an accepted version on review alone; it never needs a receipt.
-        row.trusted = True
-        row.reason = "accepted after review, so it runs without a gate result"
-    elif not row.trusted and receipt is not None:
-        # The version is identical, so an earlier receipt still admits its runs.
-        row.trusted = True
-        row.reason = (
-            "trusted by an earlier gate result; this commit's was refused: "
-            f"{row.reason}"
-        )
+    row.trusted, row.reason = await _standing(
+        session, result.task.task_id, row.trusted, row.reason
+    )
     await session.flush()
 
 
@@ -434,6 +446,9 @@ async def link_benchmark(
     source = await load_repo_source(session, principal, source_id)
     # Source before benchmark: a finishing import takes it too, so one sees the other.
     await _lock_source(session, source.source_id)
+    # Review note (PR 804): this benchmark-then-task order can meet a save of a member
+    # task in the same instant; Postgres then aborts one side and the link is retried,
+    # and holding the benchmark is what keeps an archive from racing the link.
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
     require_live(benchmark)
     if benchmark.owner_id != source.owner_id:

@@ -916,6 +916,31 @@ async def test_an_accepted_version_is_trusted_without_a_receipt(
     )
 
 
+async def test_a_reused_folder_reports_trust_granted_since(
+    client, session, users, repo
+) -> None:
+    """An unchanged folder is not reread, but its trust is: acceptance shows at once."""
+    from ge_core.models.review import ReviewState
+
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    beta = next(t for t in first["tasks"] if t["path"] == "evals/tasks/beta")
+    assert beta["trusted"] is False
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    task.state = ReviewState.ACCEPTED
+    await session.commit()
+    reads = repo.blob_reads
+    assert (await _import(client, source_id)).status_code == 202
+    assert repo.blob_reads == reads
+    second, _ = await _imports(client, source_id)
+    again = next(t for t in second["tasks"] if t["path"] == "evals/tasks/beta")
+    assert (again["trusted"], again["reason"]) == (
+        True,
+        "accepted after review, so it runs without a gate result",
+    )
+
+
 async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
     client, session, users, repo
 ) -> None:
