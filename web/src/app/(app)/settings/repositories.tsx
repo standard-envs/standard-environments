@@ -8,7 +8,6 @@ import {
   fetchRepoManifest,
   fetchRepoSources,
   MAX_REPO_SOURCES,
-  githubStart,
   parseGithubConnection,
   removeRepoSource,
   type GithubConnection,
@@ -20,7 +19,7 @@ import { useIdentity } from "@/lib/identity";
 import {
   GITHUB_CONNECTION_ACK,
   GITHUB_CONNECTION_MESSAGE,
-  openGithubPopup,
+  openGithub,
   RepoPicker,
   sourceKey,
 } from "../github/repo-picker";
@@ -144,9 +143,7 @@ export function Repositories() {
   async function connect() {
     setError(null);
     try {
-      const { authorize_url } = await githubStart();
-      if (!openGithubPopup(authorize_url))
-        window.location.assign(authorize_url);
+      await openGithub((start) => start.authorize_url);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "GitHub is not available",

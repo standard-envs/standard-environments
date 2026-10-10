@@ -116,15 +116,22 @@ describe("Repositories", () => {
     install_url: "https://github.com/apps/ge-dev/installations/new?state=1.abc",
   };
 
-  it("opens GitHub's sign-in in a popup and keeps the page", async () => {
-    const open = vi.fn(() => ({ focus: vi.fn() }));
+  it("opens the popup on the click itself, then sends it to the signed sign-in URL", async () => {
+    const order: string[] = [];
+    const popup = { location: { href: "" }, focus: vi.fn(), close: vi.fn() };
+    const open = vi.fn(() => {
+      order.push("open");
+      return popup;
+    });
     const assign = vi.fn();
     vi.stubGlobal("open", open);
     vi.stubGlobal("location", { ...window.location, assign });
-    routes({
+    const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
-      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
-        response(startWire),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () => {
+        order.push("start");
+        return response(startWire);
+      },
     });
     const user = userEvent.setup();
     mount();
@@ -134,12 +141,18 @@ describe("Repositories", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
 
+    // Safari only counts a window.open made before any await as user-initiated.
+    expect(order).toEqual(["open", "start"]);
     expect(open).toHaveBeenCalledWith(
-      startWire.authorize_url,
+      "about:blank",
       "ge-github",
       expect.stringContaining("popup"),
     );
+    await vi.waitFor(() =>
+      expect(popup.location.href).toBe(startWire.authorize_url),
+    );
     expect(assign).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalled();
   });
 
   it("falls back to a full redirect when the popup is blocked", async () => {
@@ -161,7 +174,33 @@ describe("Repositories", () => {
       await screen.findByRole("button", { name: "Connect GitHub" }),
     );
 
-    expect(assign).toHaveBeenCalledWith(startWire.authorize_url);
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(startWire.authorize_url),
+    );
+  });
+
+  it("closes the blank popup when the API cannot start the sign-in", async () => {
+    const popup = { location: { href: "" }, focus: vi.fn(), close: vi.fn() };
+    vi.stubGlobal(
+      "open",
+      vi.fn(() => popup),
+    );
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl("/repo-sources/github/start")}`]: () =>
+        response({ detail: "GitHub App is not configured" }, 503),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Connect GitHub" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "GitHub App is not configured",
+    );
+    expect(popup.close).toHaveBeenCalled();
   });
 
   it("shows the picker for a connection its own popup posts, and ignores other origins", async () => {

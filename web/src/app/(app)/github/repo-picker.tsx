@@ -25,12 +25,29 @@ export function sourceKey(
   return `${installationId}:${githubRepoId}`;
 }
 
-/** Open *url* in the GitHub popup; false when the browser blocked it. */
-export function openGithubPopup(url: string): boolean {
-  const popup = window.open(url, GITHUB_POPUP, "popup,width=720,height=780");
-  if (!popup) return false;
-  popup.focus();
-  return true;
+/** Open the GitHub popup on the click itself, then send it to the URL the API signs;
+ *  a browser counts only a synchronous `window.open` as user-initiated. A blocked
+ *  popup falls back to a full redirect, and a failed request closes the popup. */
+export async function openGithub(
+  pick: (start: Awaited<ReturnType<typeof githubStart>>) => string,
+): Promise<void> {
+  const popup = window.open(
+    "about:blank",
+    GITHUB_POPUP,
+    "popup,width=720,height=780",
+  );
+  try {
+    const url = pick(await githubStart());
+    if (!popup) {
+      window.location.assign(url);
+      return;
+    }
+    popup.location.href = url;
+    popup.focus();
+  } catch (cause) {
+    popup?.close();
+    throw cause;
+  }
 }
 
 /** Every installation's repositories with a Connect button each, or the install
@@ -81,8 +98,7 @@ export function RepoPicker({
   async function install() {
     setError(null);
     try {
-      const { install_url } = await githubStart();
-      if (!openGithubPopup(install_url)) window.location.assign(install_url);
+      await openGithub((start) => start.install_url);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "GitHub is not available",
