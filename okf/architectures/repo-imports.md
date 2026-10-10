@@ -25,6 +25,7 @@ covers:
   - "services/api/src/ge_api/services/repo_imports.py"
   - "services/api/migrations/versions/20261010_repo_imports.py"
   - "services/api/tests/test_repo_imports_api.py"
+  - "services/api/tests/test_repo_benchmarks_api.py"
   - "services/worker/src/ge_worker/repo_imports.py"
   - "services/worker/src/ge_worker/workflows/repo_import.py"
   - "services/worker/tests/test_repo_import_workflow.py"
