@@ -227,3 +227,16 @@ it("answers 401 to an upload with neither a cookie session nor a key", async () 
   expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
   expect(forwardApiKeyRequest).not.toHaveBeenCalled();
 });
+
+it("hands a failed refresh's cleared session cookie back with the 401, but no sign-in verifier", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(authkit).mockResolvedValue(cookieSession(
+    { user: null }, ["wos-session=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/", "wos-auth-verifier-1a2b3c4d=sealed; Path=/"],
+  ));
+  const { request: req, context } = request("bundles");
+
+  const response = await GET(req, context);
+
+  expect(response.status).toBe(401);
+  expect(response.headers.getSetCookie()).toEqual(["wos-session=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"]);
+});
