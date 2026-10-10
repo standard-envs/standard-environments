@@ -9,7 +9,7 @@ tags:
   - harbor
   - toml-schema
   - verifier-modes
-timestamp: "2026-10-02T12:00:00Z"
+timestamp: "2026-10-10T13:12:47Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/scaffold.py"
@@ -19,7 +19,7 @@ verified:
   by: "claude/judge-error-messages"
   at: "2026-10-10T13:11:46Z"
   details: "ge-verifier 0.4.1 (2026-10-10): Attestation only: DEFAULT_VERIFIER_IMAGE and the verifier README move to ge-verifier:0.4.1; this note names no verifier tag, so no claim here moves. Earlier: OKF sweep (2026-10-02): rewrote the schema, field notes and verifier-mode sections to the toml the scaffold writes; the continue_until_budget section is unchanged. Review fix (2026-10-03): Verifier Modes item 2 says environment_mode under the existing [verifier] table is valid and only a second [verifier] header is a duplicate table. Claim-by-claim read (2026-10-03): the artifacts note says the key precedes the first table header and that Harbor also accepts a path string and the destination, exclude and service keys; the docker_image line says Harbor never uploads tests/ to a separate verifier and names the failure."
-  method: "ge-verifier 0.4.1 (2026-10-10): Attestation only: searched the note for ge-verifier, 0.4.0, 0.3.0 and DEFAULT_VERIFIER_IMAGE; none appear in the body (only in earlier stamps). The body was not otherwise re-read. Earlier: OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Claim-by-claim read (2026-10-03): read every field note and verifier-mode item against scaffold.py _task_toml, Harbor TaskConfig (ArtifactConfig, cpus, memory_mb, storage_mb, VerifierConfig), Harbor trial.py _run_separate_verifier (skip_tests_upload=True) and the comments in cli/example/demo-sheet/task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
+  method: "ge-verifier 0.4.1 (2026-10-10): Attestation only: the scaffold.py diff changes only DEFAULT_VERIFIER_IMAGE, which renders into tests/Dockerfile (scaffold.py line 238) and never into task.toml; searched the note for ge-verifier, 0.4.0, 0.3.0 and DEFAULT_VERIFIER_IMAGE and none appear in the body (only in earlier stamps). The body was not otherwise re-read. Earlier: OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet, demo-mcp, composed-two-mcp task.toml, cli/src/ge_cli/main.py and Harbor's installed task config.py. Review fix (2026-10-03): read it against Harbor VerifierConfig (environment_mode, _validate_mode_env_consistency), scaffold.py and the APEX task template task.toml. Claim-by-claim read (2026-10-03): read every field note and verifier-mode item against scaffold.py _task_toml, Harbor TaskConfig (ArtifactConfig, cpus, memory_mb, storage_mb, VerifierConfig), Harbor trial.py _run_separate_verifier (skip_tests_upload=True) and the comments in cli/example/demo-sheet/task.toml. Earlier: Continue until budget (2026-10-02): new [metadata.ge] continue_until_budget section, read against ge_core/harbor/continuation.task_continuation and continuation_kwargs."
   status: pass
 stale_after: "2027-08-29"
 related:
