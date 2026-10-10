@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 import jwt
@@ -248,7 +248,7 @@ class GithubApp:
         """The commit sha *ref* names in *full_name*; `GithubFileMissing` when the ref
         names none (GitHub answers 422) or the repository is empty (409)."""
         response = await self._client.get(
-            f"{API}/repos/{full_name}/commits/{ref}",
+            f"{API}/repos/{full_name}/commits/{quote(ref, safe='')}",
             headers={**HEADERS, "Authorization": f"Bearer {token}"},
         )
         if response.status_code in (404, 409, 422):
@@ -263,7 +263,7 @@ class GithubApp:
         *max_bytes* raises ValueError rather than being read whole."""
         async with self._client.stream(
             "GET",
-            f"{API}/repos/{full_name}/contents/{path}",
+            f"{API}/repos/{full_name}/contents/{quote(path)}",
             headers={
                 **HEADERS,
                 "Accept": "application/vnd.github.raw+json",

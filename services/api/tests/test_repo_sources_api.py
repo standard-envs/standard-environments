@@ -456,3 +456,17 @@ async def test_a_manifest_path_with_dotdot_is_refused_as_bad_input(
     refused = await _add(client, manifest_path="docs/a..b/ge.toml")
 
     assert refused.status_code == 422, refused.text
+
+
+async def test_adding_again_with_a_new_manifest_path_stores_it(
+    client, session, users, github
+) -> None:
+    """The POST states the path to read; re-adding must not keep the old one."""
+    await session.commit()
+    await _connect(client)
+    first = (await _add(client)).json()
+
+    again = await _add(client, manifest_path="config/ge.toml")
+
+    assert again.json()["source_id"] == first["source_id"]
+    assert again.json()["manifest_path"] == "config/ge.toml"

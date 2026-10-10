@@ -244,3 +244,22 @@ def test_the_config_never_prints_its_secrets() -> None:
     """A log line or assertion diff that formats the config must not leak the key."""
     assert "PRIVATE KEY" not in repr(CONFIG)
     assert "secret" not in repr(CONFIG)
+
+
+async def test_refs_and_paths_are_percent_encoded_into_the_url() -> None:
+    """A branch name with `/`, `#` or `?` must reach GitHub whole, not as a fragment."""
+    seen: list[httpx.Request] = []
+    app = github(
+        {
+            # The fake transport keys routes by the decoded path.
+            "GET /repos/davidbzyk/Ollama/commits/feat/a#b?c": (
+                200,
+                recorded("commit_head"),
+            )
+        },
+        seen,
+    )
+
+    await app.head_commit("t", "davidbzyk/Ollama", "feat/a#b?c")
+
+    assert seen[-1].url.raw_path == b"/repos/davidbzyk/Ollama/commits/feat%2Fa%23b%3Fc"

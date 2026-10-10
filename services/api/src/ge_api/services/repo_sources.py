@@ -130,7 +130,12 @@ async def add_repo_source(
             index_elements=["owner_id", "github_repo_id"],
             set_={
                 key: statement.excluded[key]
-                for key in ("installation_id", "full_name", "default_branch")
+                for key in (
+                    "installation_id",
+                    "full_name",
+                    "default_branch",
+                    "manifest_path",
+                )
             },
         ).returning(RepoSource.source_id)
     )
