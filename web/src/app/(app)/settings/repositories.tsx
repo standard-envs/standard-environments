@@ -36,6 +36,8 @@ const MANIFEST_TEXT = {
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
+  // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
+  // the handful they connected, and the list stops at 200 with a notice.
   const manifest = useQuery({
     queryKey: ["repo-manifest", identity.userId, source.source_id],
     queryFn: ({ signal }) => fetchRepoManifest(source.source_id, signal),
@@ -71,6 +73,9 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
         >
           Remove
         </Button>
+        {remove.error ? (
+          <p role="alert" className="text-[11px] text-warn">{remove.error.message}</p>
+        ) : null}
       </td>
     </tr>
   );

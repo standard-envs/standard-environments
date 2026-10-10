@@ -335,4 +335,20 @@ describe("Repositories", () => {
     ).toBeInTheDocument();
     expect(fetchMock.mock.calls[0][0]).toBe(`${apiUrl("/repo-sources")}?limit=200`);
   });
+
+  it("says why a removal failed instead of doing nothing", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in", manifest: null }),
+      [`DELETE ${apiUrl(`/repo-sources/${SOURCE}`)}`]: () => response({ detail: "database unavailable" }, 503),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "Remove" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("database unavailable");
+  });
 });

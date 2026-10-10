@@ -194,10 +194,12 @@ async def test_a_connected_repository_is_read_only_by_its_owner(
     again = await _add(client)
     mine = await client.get("/repo-sources", headers=as_user(OWNER))
     theirs = await client.get(f"/repo-sources/{source_id}", headers=as_user(STRANGER))
+    their_list = await client.get("/repo-sources", headers=as_user(STRANGER))
     removed = await client.delete(f"/repo-sources/{source_id}", headers=as_user(OWNER))
     after = await client.get("/repo-sources", headers=as_user(OWNER))
 
     assert created.status_code == 201, created.text
+    assert their_list.json() == []
     assert created.json()["default_branch"] == "main"
     assert again.json()["source_id"] == source_id
     assert [row["full_name"] for row in mine.json()] == ["davidbzyk/Ollama"]

@@ -47,11 +47,12 @@ export type RepoSource = z.infer<typeof sourceSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
 
 /** One call to the API's repo-source routes, parsed by *schema*. */
-async function call<T>(
-  path: string,
-  schema: z.ZodType<T> | null,
-  init?: RequestInit,
-): Promise<T> {
+async function call<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  return schema.parse(await send(path, init));
+}
+
+/** One call to the API's repo-source routes; its JSON body, or null on 204. */
+async function send(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}/repo-sources${path}`, init);
   const payload: unknown =
     response.status === 204 ? null : await response.json().catch(() => null);
@@ -61,7 +62,7 @@ async function call<T>(
       response.status,
     );
   }
-  return (schema ? schema.parse(payload) : undefined) as T;
+  return payload;
 }
 
 /** GitHub's sign-in and the App's install page; their `state` lets only this user
@@ -113,8 +114,8 @@ export function addRepoSource(
 }
 
 /** Forget a connected repository. */
-export function removeRepoSource(sourceId: string): Promise<void> {
-  return call(`/${sourceId}`, null, { method: "DELETE" });
+export async function removeRepoSource(sourceId: string): Promise<void> {
+  await send(`/${sourceId}`, { method: "DELETE" });
 }
 
 /** Whether the repository's manifest is found, missing, invalid, or the App was removed. */
