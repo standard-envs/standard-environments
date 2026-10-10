@@ -20,8 +20,12 @@ export function useCreateApiKey(userId: string) {
   return useMutation({
     mutationFn: ({ label, expiresInDays }: { label: string; expiresInDays: number }) =>
       createApiKey(label, expiresInDays),
-    // Not awaited: the one-time secret must reach the page even while the list refresh hangs.
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) }); },
+    // The new row joins the cache at once; the refresh is not awaited, so the one-time
+    // secret reaches the page even while it hangs, and a failed one still lists the key.
+    onSuccess: (created) => {
+      queryClient.setQueryData<ApiKey[]>(apiKeyKeys.own(userId), (keys) => [created.apiKey, ...(keys ?? [])]);
+      void queryClient.invalidateQueries({ queryKey: apiKeyKeys.own(userId) });
+    },
   });
 }
 

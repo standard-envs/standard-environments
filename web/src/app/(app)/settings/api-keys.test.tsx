@@ -239,6 +239,65 @@ describe("ApiKeys", () => {
     await vi.waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
+  it("keeps a create that starts while a revoke is in flight", async () => {
+    let revoked!: (value: Response) => void;
+    let created!: (value: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([LAPTOP]))
+      .mockResolvedValueOnce(response({ detail: "you hold 10 active keys; revoke one first" }, 409))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { revoked = resolve; }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { created = resolve; }))
+      .mockResolvedValue(response([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "desk");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("revoke one first");
+    await user.click(screen.getByRole("button", { name: "Revoke laptop" }));
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    await act(async () => { revoked({ ok: true, status: 204, json: async () => null } as Response); });
+    await act(async () => { created(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201)); });
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+  });
+
+  it("keeps an hourly rate refusal after a revoke, which does not lift it", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([LAPTOP]))
+      .mockResolvedValueOnce(response({ detail: "at most 5 keys an hour; try again later" }, 429))
+      .mockResolvedValueOnce({ ok: true, status: 204, json: async () => null } as Response)
+      .mockResolvedValue(response([]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "desk");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("try again later");
+    await user.click(screen.getByRole("button", { name: "Revoke laptop" }));
+    expect(await screen.findByText("No active keys.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("try again later");
+  });
+
+  it("lists a new key even when the list refresh fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ key: "ge-sk-0123456789ab.SECRET", api_key: LAPTOP }, 201))
+      .mockResolvedValue(response({ detail: "unavailable" }, 503));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(await screen.findByText("ge-sk-0123456789ab.SECRET")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Revoke laptop" })).toBeInTheDocument();
+  });
+
   it("leaves an expired key out of the active list", async () => {
     const expired = { ...LAPTOP, prefix: "ffffffffffff", starts_with: "acme-key-ffffffffffff", label: "old", expires_at: "2020-01-01T00:00:00Z" };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response([LAPTOP, expired])));

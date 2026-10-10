@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ApiKeyRequestError } from "@/data/api-keys-client";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
@@ -19,6 +20,11 @@ export function ApiKeys() {
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
   const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
+  // A cap refusal (409) a later revoke made stale; hidden without resetting the mutation,
+  // which would detach a create already in flight. Other refusals stay shown.
+  const [staleRefusal, setStaleRefusal] = useState<Error | null>(null);
+  const capRefusal = create.error instanceof ApiKeyRequestError && create.error.status === 409 ? create.error : null;
+  const createError = create.error === staleRefusal ? null : create.error;
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
@@ -117,7 +123,7 @@ export function ApiKeys() {
                   // A revoked key's secret is useless, and a cap refusal is now stale.
                   onSuccess: () => {
                     setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown));
-                    if (create.isError) create.reset();
+                    if (capRefusal) setStaleRefusal(capRefusal);
                   },
                 })}
                 aria-label={`Revoke ${key.label ?? key.prefix}`}
@@ -129,9 +135,9 @@ export function ApiKeys() {
         </ul>
       </section>
 
-      {keys.error || create.error || revoke.error ? (
+      {keys.error || createError || revoke.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
-          {(create.error ?? revoke.error ?? keys.error)?.message}
+          {(createError ?? revoke.error ?? keys.error)?.message}
         </p>
       ) : null}
     </div>
