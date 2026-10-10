@@ -937,6 +937,10 @@ class GcsStorage:
                 and blob.time_created.timestamp() < cutoff
             ]
 
+        # Review note (2026-10-10): a sweep whose deletes are all refused exits cleanly on
+        # purpose. Refusals are logged with their count and the staging copies serve no
+        # digest key, so failing the whole content sweep over them would stop it removing
+        # anything else it may.
         outcomes = [
             await self._delete_staging(blob) for blob in await self._call(stale)
         ]
