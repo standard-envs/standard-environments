@@ -29,7 +29,7 @@ SUPPORTED_HARBOR_VERSION = "0.22.0"
 
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
-# Published to Artifact Registry with its environment_images row before this default moved:
+# Published to Artifact Registry, with its environment_images row, before this moved:
 # verifier tags are built on beast and pushed by hand (build_verifier_image.py, then
 # push_task_image.py); build-images.yml never builds them.
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.1"
