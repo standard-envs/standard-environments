@@ -88,7 +88,7 @@ def test_only_live_output_prefixes_carry_a_role_that_can_delete() -> None:
 
 
 def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
-    """Phase outputs need replacement rights while trusted control records stay read-only."""
+    """Phase outputs can be replaced; trusted control records stay read-only."""
     from uuid import uuid4
 
     from ge_core.plugins.skill2env.gcp_runner import object_name
