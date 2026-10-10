@@ -888,9 +888,8 @@ class ContainerizedCodexRunner:
         streams."""
         self._check_cancelled()
         workspace = workspace.resolve()
-        # Host-owned HOME inside the bind mount so a non-root container user
-        # can write ephemeral state, and so created task files stay writable
-        # by the host process that authors task.toml afterward.
+        # Container-writable HOME: root hands mounts to the creator but can still write;
+        # non-root hosts keep their existing ownership.
         home_dir = workspace / ".codex-home"
         home_dir.mkdir(parents=True, exist_ok=True)
         shared_codex_home = self._ensure_shared_codex_home()

@@ -371,10 +371,9 @@ async def test_actual_phase_create_rechecks_its_sql_image_proof(
                 if phase == "generation"
                 else "validator@proj.iam.gserviceaccount.com"
             )
-            assert request.secret_env == (
-                {"GE_SKILL2ENV_AUTH_JSON": state.secret_version}
-                if phase == "generation"
-                else {}
+            assert request.secret_env == {}
+            assert request.plain_env["GE_SKILL2ENV_AUTH_VERSION"] == (
+                state.secret_version or ""
             )
 
 
