@@ -102,15 +102,17 @@ function IdentityTasksPage({
       const created = await createCustomBenchmark(fields, controller.signal);
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
       if (benchmarkRepo) {
+        let step = "could not link the repository";
         try {
           await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
+          step = "its import did not start";
           await startRepoImport(benchmarkRepo);
         } catch (error) {
-          // The benchmark exists: name it and why its import did not start, never re-create.
+          // The benchmark exists: name it and which step failed, never re-create it.
           if (controller.signal.aborted) return;
           setCreatedId(created.benchmarkId);
           setBenchmarkError(
-            `Created the benchmark, but its import did not start: ${
+            `Created the benchmark, but ${step}: ${
               error instanceof Error ? error.message : "request failed"
             }`,
           );

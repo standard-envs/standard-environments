@@ -53,12 +53,14 @@ export function useRepoImports(sourceId: string) {
   });
 }
 
-/** Starts an import of the newest commit; the list rereads so its progress shows. */
-export function useStartImport(sourceId: string) {
+/** Starts an import of the newest commit; the list rereads so its progress shows, and
+ *  *onStarted* gets the import the server began. */
+export function useStartImport(sourceId: string, onStarted?: (item: RepoImport) => void) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   return useMutation({
     mutationFn: () => startRepoImport(sourceId),
+    onSuccess: onStarted,
     onSettled: () =>
       queryClient.invalidateQueries({
         queryKey: repoImportKeys.imports(identity.userId, sourceId),
@@ -140,7 +142,12 @@ function RepoBenchmarkSource({
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const imports = useRepoImports(source.source_id);
-  const start = useStartImport(source.source_id);
+  // The import this panel started or saw running; its finish rereads the members, even
+  // when it was done before any read saw it running (a fully reused import is).
+  const watched = useRef<string | undefined>(undefined);
+  const start = useStartImport(source.source_id, (item) => {
+    watched.current = item.import_id;
+  });
   const current = useMutation({
     mutationFn: (importId: string) => makeImportCurrent(source.source_id, importId),
     onSuccess: async () => {
@@ -151,7 +158,6 @@ function RepoBenchmarkSource({
   const newest = imports.data?.[0];
   const running = newest?.state === "running";
   // A finished import moved the members on the server; reread them once it lands.
-  const watched = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (running) watched.current = newest?.import_id;
     else if (newest && watched.current === newest.import_id) {

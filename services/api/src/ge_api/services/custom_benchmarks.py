@@ -487,6 +487,10 @@ async def replace_owned_tasks(
     references: Sequence[tuple[UUID, str]],
 ) -> CustomBenchmark:
     """Make the members exactly these owner versions, in this order."""
+    # Review note (PR 804): appending first counts old plus new members against the
+    # 100,000 cap, so only a repository of about 50,000 task folders could be refused;
+    # deleting first would lock the benchmark before its tasks, against the lock order
+    # every member write keeps. A refusal is reported as "the benchmark was not moved".
     benchmark = await append_owned_tasks(session, principal, benchmark_id, references)
     await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]

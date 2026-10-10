@@ -175,3 +175,10 @@ def test_links_and_submodules_are_named_for_refusal() -> None:
         "gate.json",
     )
     assert listing.skipped == ("link", "vendor")
+
+
+def test_a_root_spelled_with_dot_segments_still_matches() -> None:
+    """`./evals` and `evals/./tasks` are valid roots; git paths never carry `./`."""
+    entries = [entry("evals/tasks/a", "tree"), entry("evals/tasks/a/task.toml")]
+    assert [f.path for f in task_folders(entries, "./evals")] == ["evals/tasks/a"]
+    assert [f.path for f in task_folders(entries, "evals/./tasks")] == ["evals/tasks/a"]

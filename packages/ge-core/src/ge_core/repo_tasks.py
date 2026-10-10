@@ -7,6 +7,7 @@ import tarfile
 import zlib
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from ge_core.github_app import TreeEntry
 
@@ -37,8 +38,9 @@ class FolderFiles:
 def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""
-    # "." is the repository's root, as `relative_repo_path` allows.
-    root = "" if root.strip("/") in ("", ".") else root.strip("/")
+    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
+    root = PurePosixPath(root.strip("/") or ".").as_posix()
+    root = "" if root == "." else root
     trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
     holders = sorted(
         entry.path.rpartition("/")[0]

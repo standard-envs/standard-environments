@@ -390,7 +390,9 @@ describe("TasksPage", () => {
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
     expect(
-      await within(form).findByText(/its import did not start: the repository or the benchmark/),
+      await within(form).findByText(
+        "Created the benchmark, but could not link the repository: the repository or the benchmark already belongs to another pair",
+      ),
     ).toBeInTheDocument();
     expect(start).not.toHaveBeenCalled();
     expect(within(form).getByRole("link", { name: "Open the benchmark" })).toBeInTheDocument();

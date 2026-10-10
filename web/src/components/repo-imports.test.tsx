@@ -141,6 +141,23 @@ describe("RepoBenchmarkPanel", () => {
     expect(moved).toHaveBeenCalledTimes(1);
   });
 
+  // PR 804 review: an import that finished before any read saw it running never refreshed.
+  it("rereads the members after an import it started, even one never seen running", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const imports = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockResolvedValueOnce([finished(OLDER, "a")])
+      .mockResolvedValue([finished(NEWER, "b"), finished(OLDER, "a")]);
+    vi.spyOn(repoSources, "startRepoImport").mockResolvedValue(finished(NEWER, "b"));
+    const user = userEvent.setup();
+    const moved = mount();
+
+    await user.click(await screen.findByRole("button", { name: "Import newest commit" }));
+
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
+    expect(imports.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("names a failed import's reason and the folders to look at", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     const failed: repoSources.RepoImport = {
