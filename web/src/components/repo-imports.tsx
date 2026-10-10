@@ -153,10 +153,10 @@ export function RepoBenchmarkPanel({
 }) {
   const sources = useRepoSources();
   if (sources.error && !sources.data) {
-    // Not "no repository": the read failed, so say so rather than hide the panel.
+    // The read failed: say so, without claiming this benchmark has a repository.
     return (
       <p role="alert" className="border-b border-border-soft px-4 py-3 text-[11.5px] text-warn">
-        The repository behind this benchmark could not be read.{" "}
+        Could not check whether a repository keeps this benchmark.{" "}
         <button type="button" className="underline" onClick={() => void sources.refetch()}>
           Retry
         </button>

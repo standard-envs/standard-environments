@@ -128,7 +128,7 @@ describe("RepoBenchmarkPanel", () => {
     mount();
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The repository behind this benchmark could not be read.");
+    expect(alert).toHaveTextContent("Could not check whether a repository keeps this benchmark.");
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("region", { name: "Repository source" })).toBeInTheDocument();
