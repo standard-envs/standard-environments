@@ -587,4 +587,4 @@ New handles use schema 5 so older workers refuse both preparation holds and the 
 
 ## Skill2Env authoring jobs
 
-Local `skill2env_generate` jobs use Docker and separate generation and validation processes through the existing worker lifecycle. Only generation receives native Codex auth. The optional GCP adapter supports distinct phase identities and fresh instances, but this plugin provisions no cloud resources and hosted acceptance is deferred. See [Skill2Env](skill2env.md).
+Local `skill2env_generate` jobs use Docker and separate generation and validation processes through the existing worker lifecycle. Only generation receives native Codex auth. The optional GCP adapter supports distinct phase identities and fresh instances, but this plugin provisions no cloud resources and hosted acceptance is deferred. See [Skill2Env](skill2env-authoring.md).
