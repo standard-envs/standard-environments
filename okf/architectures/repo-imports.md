@@ -9,13 +9,18 @@ sources:
   - resource: "packages/ge-core/src/ge_core/repo_tasks.py"
   - resource: "services/worker/src/ge_worker/workflows/repo_import.py"
 verified:
-  by: "claude/repo-evals-import"
-  at: "2026-10-10T17:40:00Z"
-  method: "Written with the code. The GitHub calls were built against live responses recorded on 2026-10-10 (recursive commit tree, one folder's tree, unknown tree 422, unknown blob 404, tarball size); the flow was walked in a browser on worktree servers with a local Temporal and the worktree worker: Create benchmark from davidbzyk/code_review_private imported all 16 folders at 1a49895 (126 MB) through RepoImportWorkflow, and a second import reused all 16 without reading GitHub."
-  status: pass
+  - by: "claude/security-gaps"
+    at: "2026-10-10T22:59:03Z"
+    method: "Attestation only: links the threat model, whose TM-28 (task-name takeover through the shared indexer) and TM-29 (folder activities on the control queue's slots) describe this note's import path. Re-read the claims those rows rest on: imports index through index_prepared_bundle, and RepoImportWorkflow runs one folder activity at a time with a 15-minute timeout. No sentence in this note changes."
+    status: pass
+  - by: "claude/repo-evals-import"
+    at: "2026-10-10T17:40:00Z"
+    method: "Written with the code. The GitHub calls were built against live responses recorded on 2026-10-10 (recursive commit tree, one folder's tree, unknown tree 422, unknown blob 404, tarball size); the flow was walked in a browser on worktree servers with a local Temporal and the worktree worker: Create benchmark from davidbzyk/code_review_private imported all 16 folders at 1a49895 (126 MB) through RepoImportWorkflow, and a second import reused all 16 without reading GitHub."
+    status: pass
 stale_after: "2027-01-01"
 related:
   - "okf/architectures/repo-sources.md"
+  - "okf/architectures/security-threat-model.md"
   - "okf/architectures/task-orgs.md"
   - "okf/datasets/custom-benchmarks.md"
 depends_on:
