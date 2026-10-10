@@ -131,3 +131,46 @@ async def test_a_primary_rate_limit_waits_until_its_reset(
     with pytest.raises(ApplicationError) as raised:
         await activities.task(str(uuid4()), "evals/a")
     assert raised.value.next_retry_delay == timedelta(seconds=600)
+
+
+async def test_pending_folders_page_in_order_without_gaps_or_repeats(
+    session, users, tmp_path
+) -> None:
+    """The cursor query a large import pages through returns each folder once."""
+    source = RepoSource(
+        owner_id="dev-contributor",
+        installation_id=1,
+        github_repo_id=2,
+        full_name="acme/evals",
+        default_branch="main",
+        github_user_id=3,
+    )
+    session.add(source)
+    await session.flush()
+    imported = RepoImport(
+        import_id=uuid4(), source_id=source.source_id, commit_sha=COMMIT
+    )
+    session.add(imported)
+    await session.flush()
+    paths = [f"evals/t{index}" for index in (3, 0, 4, 1, 2)]
+    for path in paths:
+        session.add(
+            RepoImportTask(import_id=imported.import_id, path=path, tree_sha="t")
+        )
+    await session.commit()
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    activities = RepoImportActivities(sessions, LocalFileStorage(tmp_path), None)
+
+    pages, after = [], None
+    while page := await activities.pending(str(imported.import_id), after, 2):
+        pages.append(page)
+        after = page[-1]
+    assert pages == [
+        ["evals/t0", "evals/t1"],
+        ["evals/t2", "evals/t3"],
+        ["evals/t4"],
+    ]
