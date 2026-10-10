@@ -1107,6 +1107,7 @@ async def select_credentials_for_job(
       is the gate's ladder, where the spend is the judge's. An agent Harbor
       cannot place selects nothing: "they only have one credential, so use it"
       is a guess about which provider an unknown agent authenticates against.
+      No agents at all (a regrade's judge-only call) selects no agent either.
 
     * **judge** -- **never inferred, only named.** It is the *rubric* that
       picks the judge model, and we do not parse rubrics. Guessing "their other
