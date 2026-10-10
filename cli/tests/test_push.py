@@ -96,6 +96,7 @@ def test_auth_refused_key_is_not_saved(tmp_path, monkeypatch):
         httpx.Response(200, json=["dev-contributor"]),
         httpx.Response(200, json={"display_name": "x"}),
         httpx.Response(200, json={"user_id": ""}),
+        httpx.Response(200, json={"user_id": 123}),
     ],
 )
 def test_auth_refuses_a_malformed_identity_and_saves_nothing(

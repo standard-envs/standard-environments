@@ -434,7 +434,7 @@ Admin = Annotated[Principal, Depends(require_roles(Role.ADMIN))]
 
 
 def durable_keys_accepted(services: CoreServices) -> bool:
-    """True on OIDC, the one sign-in backend that reads stored API keys (402)."""
+    """True on OIDC, the one sign-in backend that reads stored API keys (SPEC 402)."""
     return services.settings.identity.backend is IdentityBackend.OIDC
 
 
