@@ -28,6 +28,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: claude/regrade-judge-only-credential
+    at: "2026-10-10T22:55:00+00:00"
+    method: "Attestation only (regrade judge-only credential, 2026-10-10): web/src/data/client.ts's requestErrorDetail gains a Grading retry subject; searched the body for regrade, retry-grading, requestErrorDetail, error detail and credential selection; no claim rests on the changed code. Not re-read otherwise."
+    status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"
     method: "Scoped diagnostics follow-up: read generate_candidates exception, cleanup and inventory paths against native-login masking. Read native failure extraction and creator wrapping against private-source regressions: host logs contain only trusted code/type, numeric HTTP status and fixed classification; arbitrary exception and transcript text is excluded. Candidate reason codes stay generic. No other passage re-verified and no successful hosted creation claimed."

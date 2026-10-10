@@ -3,10 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
+import { RepoImportCell, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
-  fetchRepoSources,
   MAX_REPO_SOURCES,
   parseGithubConnection,
   removeRepoSource,
@@ -26,7 +26,7 @@ import {
 
 const MANIFEST_TEXT = {
   found: "ge.toml found",
-  missing: "no ge.toml yet",
+  missing: "no ge.toml: evals/ is read",
   invalid: "ge.toml is invalid",
   disconnected: "App removed on GitHub",
   "no-access": "you no longer have access on GitHub",
@@ -35,7 +35,7 @@ const MANIFEST_TEXT = {
 /** One connected repository with its manifest status at the default branch. */
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
   // the handful they connected, and the list stops at 200 with a notice.
   const manifest = useQuery({
@@ -81,6 +81,9 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
           <span className="text-faint">reading…</span>
         )}
       </td>
+      <td className="px-3 py-1.5">
+        <RepoImportCell source={source} canWrite={capabilities.canWrite} />
+      </td>
       <td className="px-3 py-1.5 text-right">
         <Button
           variant="ghost"
@@ -105,10 +108,7 @@ export function Repositories() {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const userId = identity.userId;
-  const sources = useQuery({
-    queryKey: ["repo-sources", userId],
-    queryFn: ({ signal }) => fetchRepoSources(signal),
-  });
+  const sources = useRepoSources();
   const [error, setError] = useState<string | null>(null);
   // Held per user, so switching identity never shows another account's repositories.
   const [received, setReceived] = useState<{
@@ -155,8 +155,10 @@ export function Repositories() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-prose text-[12.5px] text-muted">
         Connect a repository through the platform&apos;s GitHub App. The
-        platform reads it with a short-lived token for that repository alone; a{" "}
-        <code>ge.toml</code> at its root says how to build its evals.
+        platform reads it with a short-lived token for that repository alone.
+        Import evals reads every folder holding a <code>task.toml</code> under{" "}
+        <code>evals/</code>, or under the folder a <code>ge.toml</code> at its
+        root names, into your tasks.
       </p>
       <Button onClick={() => void connect()}>Connect GitHub</Button>
       {error ? (
@@ -180,12 +182,13 @@ export function Repositories() {
         />
       ) : null}
       {sources.data && sources.data.length > 0 ? (
-        <table className="w-full max-w-3xl text-left">
+        <table className="w-full max-w-4xl text-left">
           <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">
             <tr>
               <th className="px-3 py-2 font-medium">Repository</th>
               <th className="px-3 py-2 font-medium">Branch</th>
               <th className="px-3 py-2 font-medium">Manifest</th>
+              <th className="px-3 py-2 font-medium">Evals</th>
               <th className="px-3 py-2" />
             </tr>
           </thead>

@@ -1,0 +1,118 @@
+"""The eval tasks a repository commits: found in its git tree, then packed one folder
+at a time as the `.tar.gz` the bundle store reads, each file streamed through."""
+
+from __future__ import annotations
+
+import tarfile
+import zlib
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from contextlib import aclosing
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from ge_core.github_app import TreeEntry
+
+#: The file that makes a folder a task.
+TASK_FILE = "task.toml"
+#: Git's modes for a regular and an executable file; links and submodules are skipped.
+REGULAR_MODES = {"100644": 0o644, "100755": 0o755}
+
+
+@dataclass(frozen=True, slots=True)
+class TaskFolder:
+    """A folder holding a `task.toml`, and the git tree sha its contents hash to."""
+
+    path: str
+    tree_sha: str
+
+
+@dataclass(frozen=True, slots=True)
+class FolderFiles:
+    """A folder's regular files (paths relative to it), its gate result file, and the
+    links and submodules a version cannot hold."""
+
+    files: tuple[TreeEntry, ...]
+    evidence: TreeEntry | None
+    skipped: tuple[str, ...] = ()
+
+
+def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
+    """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
+    inside another task's folder belongs to that task."""
+    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
+    root = PurePosixPath(root.strip("/") or ".").as_posix()
+    root = "" if root == "." else root
+    trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
+    holders = sorted(
+        entry.path.rpartition("/")[0]
+        for entry in entries
+        if entry.kind == "blob"
+        and entry.path.rpartition("/")[2] == TASK_FILE
+        and (not root or entry.path.startswith(f"{root}/"))
+    )
+    found: list[TaskFolder] = []
+    taken: set[str] = set()
+    for path in holders:
+        # Review note (PR 804): a task.toml at the repository root is not a task. Tasks
+        # are folders under the root; the whole repository as one folder would pull
+        # every file it commits (151 MB for code_review_private) into one version.
+        # An enclosing task is one of the path's ancestors: a lookup each, not a scan.
+        parts = path.split("/")
+        if path in trees and not any(
+            "/".join(parts[:depth]) in taken for depth in range(1, len(parts))
+        ):
+            taken.add(path)
+            found.append(TaskFolder(path=path, tree_sha=trees[path]))
+    return found
+
+
+def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
+    """Split one folder's listing into the bundle's files, the gate result (kept out so
+    re-running the gate makes no new version) and the links and submodules."""
+    blobs = [
+        entry
+        for entry in entries
+        if entry.kind == "blob" and entry.mode in REGULAR_MODES
+    ]
+    gate = next((entry for entry in blobs if entry.path == evidence), None)
+    skipped = tuple(
+        entry.path
+        for entry in entries
+        if entry.kind == "commit"
+        or (entry.kind == "blob" and entry.mode not in REGULAR_MODES)
+    )
+    return FolderFiles(
+        files=tuple(entry for entry in blobs if entry is not gate),
+        evidence=gate,
+        skipped=skipped,
+    )
+
+
+async def packed(
+    files: Sequence[TreeEntry], read: Callable[[TreeEntry], AsyncGenerator[bytes]]
+) -> AsyncIterator[bytes]:
+    """*files* as a `.tar.gz`, owner and times zeroed, each read through *read* and
+    closed when done; a length other than the tree's is refused with ValueError."""
+    zipper = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    for entry in files:
+        info = tarfile.TarInfo(entry.path)
+        info.size = entry.size
+        info.mode = REGULAR_MODES[entry.mode]
+        if header := zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8")):
+            yield header
+        seen = 0
+        async with aclosing(read(entry)) as chunks:
+            async for chunk in chunks:
+                seen += len(chunk)
+                if seen > entry.size:
+                    break
+                if out := zipper.compress(chunk):
+                    yield out
+        if seen != entry.size:
+            raise ValueError(
+                f"{entry.path} is not the {entry.size} bytes its tree says"
+            )
+        pad = -entry.size % tarfile.BLOCKSIZE
+        if pad and (out := zipper.compress(bytes(pad))):
+            yield out
+    yield zipper.compress(bytes(2 * tarfile.BLOCKSIZE)) + zipper.flush()

@@ -9,8 +9,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from ge_core.bundle import REQUIRED_TASK_FILES
+
 #: Where a repository keeps its manifest unless its source names another path.
 DEFAULT_MANIFEST_PATH = "ge.toml"
+#: Where committed tasks are looked for when a repository has no manifest.
+DEFAULT_TASKS_ROOT = "evals"
+#: A task folder's local gate result file, unless `[gate]` names another.
+DEFAULT_GATE_EVIDENCE = "gate.json"
 #: A manifest larger than this is refused unread.
 MAX_MANIFEST_BYTES = 64 * 1024
 
@@ -65,6 +71,23 @@ class Pipeline(BaseModel):
     digest_command: list[str] = Field(min_length=1)
 
 
+class Gate(BaseModel):
+    """The local gate result each task folder carries, in `ge push --trust`'s shape."""
+
+    evidence: str = Field(
+        default=DEFAULT_GATE_EVIDENCE, pattern=r"^[A-Za-z0-9_.-]{1,128}$"
+    )
+
+    @field_validator("evidence")
+    @classmethod
+    def _not_the_task_file(cls, value: str) -> str:
+        """The gate file is kept out of each version, so it is none of the files every
+        task needs."""
+        if value in REQUIRED_TASK_FILES:
+            raise ValueError(f"{value} is part of the task, not its gate result")
+        return value
+
+
 class RepoManifest(BaseModel):
     """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest
     still reads on an older platform."""
@@ -74,6 +97,7 @@ class RepoManifest(BaseModel):
     pipeline: Pipeline
     images: list[Image] = Field(default_factory=list)
     arms: list[Arm] = Field(default_factory=list)
+    gate: Gate = Field(default_factory=Gate)
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:
