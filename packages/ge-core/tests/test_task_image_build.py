@@ -928,7 +928,7 @@ async def test_declared_allowlist_keeps_existing_run_proxy(tmp_path, monkeypatch
 async def test_an_allowlist_without_registry_hosts_still_fetches_approved_bases(
     tmp_path,
 ):
-    """The task's hosts gate its RUN steps; approved base fetches need no listing."""
+    """Approved bases need no listing; the shared proxy opens their hosts to RUN too."""
     root = source_task(tmp_path / "task")
     toml = (root / "task.toml").read_text()
     start = toml.index("allowed_hosts=[")

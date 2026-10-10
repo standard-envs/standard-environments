@@ -88,7 +88,8 @@ class TaskImageBuilder:
                 approved, approved if registry_images is None else registry_images
             )
             fetches = registry_fetch_policy(self.registry_images)
-            # Approved bases are fetched in every mode; allowlist runs add their hosts.
+            # Approved bases are fetched in every mode; an allowlist build's RUN steps
+            # share the proxy, so they reach those registry hosts too.
             daemon_policy = (
                 fetches
                 if self.offline_runs
