@@ -210,6 +210,13 @@ async def read_manifest(
     except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
         return ManifestReport(status="disconnected", reason=str(exc))
     repository = await github.repository(token, source.github_repo_id)
+    # Removed from the repository or org on GitHub: nothing from there is read, and a
+    # rename since is neither stored nor named back.
+    if not await github.can_read(token, repository.full_name, source.github_user_id):
+        return ManifestReport(
+            status="no-access",
+            reason=f"the owner no longer has access to {source.full_name} on GitHub",
+        )
     if (repository.full_name, repository.default_branch) != (
         source.full_name,
         source.default_branch,
@@ -217,12 +224,6 @@ async def read_manifest(
         source.full_name = repository.full_name
         source.default_branch = repository.default_branch
         await session.flush()
-    # Removed from the repository or org on GitHub: nothing from there is read.
-    if not await github.can_read(token, source.full_name, source.github_user_id):
-        return ManifestReport(
-            status="no-access",
-            reason=f"the owner no longer has access to {source.full_name} on GitHub",
-        )
     commit: str | None = None
     try:
         commit = await github.head_commit(

@@ -549,3 +549,34 @@ async def test_a_user_who_lost_github_access_reads_nothing(
     assert read.status_code == 200, read.text
     assert (read.json()["status"], read.json()["manifest"]) == ("no-access", None)
     assert "no longer has access to davidbzyk/Ollama" in read.json()["reason"]
+
+
+async def test_a_user_without_access_learns_nothing_new_about_the_repository(
+    client, session, users, api_app
+) -> None:
+    """A rename after access was lost is neither stored nor named back to them."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+    api_app.state.github_app = github_app(
+        {
+            f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/collaborators/davidbzyk/permission": (
+                200,
+                recorded("collaborator_permission_none"),
+            ),
+        }
+    )
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+    stored = await client.get(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+
+    assert read.json()["status"] == "no-access"
+    assert "ollama-v2" not in read.text
+    assert (stored.json()["full_name"], stored.json()["default_branch"]) == (
+        "davidbzyk/Ollama",
+        "main",
+    )
