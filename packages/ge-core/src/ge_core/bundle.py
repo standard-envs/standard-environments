@@ -55,7 +55,7 @@ STEP_COMPOSE_FILES: tuple[str, ...] = (
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
-#: The most an upload may unpack to; a gzip bomb stops here (principal, 2026-10-01).
+#: The most an upload may unpack to; a gzip bomb stops here.
 MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 #: The most entries an upload may hold, the per-task limit dataset import applies.
 MAX_BUNDLE_ENTRIES = 100_000

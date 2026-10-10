@@ -28,6 +28,7 @@ from ge_api.deps import (
     DbSession,
     ModelCatalogs,
     Storage,
+    UploadSlot,
 )
 from ge_api.schemas import Page
 from ge_api.services.jobs import request_job_cancellation
@@ -260,6 +261,7 @@ async def uploaded_source(
     session: DbSession,
     storage: Storage,
     services: CoreServices,
+    _slot: UploadSlot,
 ) -> dict:
     """Accept a bounded raw ZIP and preview the selectable skills inside it."""
     await _require_source_intake(services.settings, session, principal.user_id)

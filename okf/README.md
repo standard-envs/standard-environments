@@ -128,6 +128,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0010: Invite-Only Access with a Dev Role, on One Hosted VM](adrs/adr-0010-invite-only-hosted-dev.md)
 - [ADR-0011: Production on One Main VM, Released on Every Merge Through a Bucket](adrs/adr-0011-main-vm-hosting.md)
 - [ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored](adrs/adr-0012-user-model-lists-on-main-vm.md)
+- [ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role](adrs/adr-0013-self-service-api-keys.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:

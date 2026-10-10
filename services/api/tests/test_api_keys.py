@@ -353,3 +353,96 @@ def test_generated_prefixes_are_hex_so_the_cli_can_always_name_them() -> None:
     samples = {_generate_prefix() for _ in range(2000)}
     assert all(re.fullmatch(r"[0-9a-f]{12}", p) for p in samples), sorted(samples)[:3]
     assert len(samples) > 1990
+
+
+async def test_operator_issue_and_revoke_are_audited(isolated_engine):
+    """The operator CLI's create and revoke each leave an `operator` audit row."""
+    from ge_api.db.tables.identity import ApiKeyEvent
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
+    assert await repo.revoke(prefix) is True
+    async with sessions() as session:
+        rows = (
+            await session.execute(
+                sa.select(ApiKeyEvent.action, ApiKeyEvent.actor, ApiKeyEvent.user_id)
+                .where(ApiKeyEvent.prefix == prefix)
+                .order_by(ApiKeyEvent.event_id)
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        ("created", "operator", "alice"),
+        ("revoked", "operator", "alice"),
+    ]
+
+
+async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
+    """Two revokes of one key give one revocation and one audit row."""
+    from ge_api.db.tables.identity import ApiKeyEvent
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    prefix = (await repo.issue("alice"))[len("ge-sk-") :].split(".", 1)[0]
+    async with sessions() as holder, holder.begin():
+        row = await holder.scalar(
+            sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
+        )
+        racing = asyncio.create_task(repo.revoke(prefix))
+        await asyncio.sleep(0.5)
+        row.revoked_at = datetime.now(UTC)
+    assert await racing is False
+    async with sessions() as session:
+        revoked = await session.scalar(
+            sa.select(sa.func.count()).where(
+                ApiKeyEvent.prefix == prefix, ApiKeyEvent.action == "revoked"
+            )
+        )
+    assert revoked == 0
+
+
+async def test_concurrent_creates_never_pass_the_live_key_cap(isolated_engine):
+    """Five creates racing at 9 live keys: the per-user lock lets one through."""
+    from ge_api.services.api_keys import (
+        MAX_ACTIVE_KEYS,
+        ApiKeyLimited,
+        issue_own_key,
+    )
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    old = datetime.now(UTC) - timedelta(days=2)
+    async with sessions() as session, session.begin():
+        for n in range(MAX_ACTIVE_KEYS - 1):
+            session.add(
+                ApiKey(
+                    prefix=f"{n:012x}",
+                    user_id="alice",
+                    salt="s",
+                    key_hash="h",
+                    created_at=old,
+                )
+            )
+
+    async def create() -> bool:
+        """One Settings create in its own transaction; False when the cap refuses it."""
+        async with sessions() as session, session.begin():
+            try:
+                await issue_own_key(
+                    session, "alice", key_prefix="ge-sk-", label="x", expires_in_days=90
+                )
+            except ApiKeyLimited:
+                return False
+            await asyncio.sleep(0.2)  # hold the transaction so the others overlap it
+            return True
+
+    assert sum(await asyncio.gather(*(create() for _ in range(5)))) == 1
+    async with sessions() as session:
+        live = await session.scalar(
+            sa.select(sa.func.count()).where(
+                ApiKey.user_id == "alice", ApiKey.revoked_at.is_(None)
+            )
+        )
+    assert live == MAX_ACTIVE_KEYS

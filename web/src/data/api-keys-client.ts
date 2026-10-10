@@ -1,0 +1,91 @@
+import { z } from "zod";
+
+import { API_BASE_URL } from "@/lib/api-base";
+
+/** `ApiKeyRead` as `routers/settings.py` returns it: never a secret or hash. */
+const apiKeyWireSchema = z.object({
+  prefix: z.string(),
+  starts_with: z.string(),
+  label: z.string().nullable(),
+  created_at: z.string(),
+  last_used_at: z.string().nullable(),
+  expires_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+});
+
+export interface ApiKey {
+  readonly prefix: string;
+  /** How the key's text begins, with this deployment's configured key prefix. */
+  readonly startsWith: string;
+  readonly label: string | null;
+  readonly createdAt: string;
+  readonly lastUsedAt: string | null;
+  readonly expiresAt: string | null;
+  readonly revokedAt: string | null;
+}
+
+/** A new key: `key` is the only time its secret is ever shown. */
+export interface CreatedApiKey {
+  readonly key: string;
+  readonly apiKey: ApiKey;
+}
+
+/** A refused key request, carrying the API's status and its `detail` message. */
+export class ApiKeyRequestError extends Error {
+  /** Keeps the status beside the message, so callers can tell a cap (409) from a rate limit (429). */
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiKeyRequestError";
+  }
+}
+
+/** The API's snake_case key row, as the page's camelCase `ApiKey`. */
+function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
+  return {
+    prefix: wire.prefix,
+    startsWith: wire.starts_with,
+    label: wire.label,
+    createdAt: wire.created_at,
+    lastUsedAt: wire.last_used_at,
+    expiresAt: wire.expires_at,
+    revokedAt: wire.revoked_at,
+  };
+}
+
+/** One call under `/settings/api-keys`; a refusal throws `ApiKeyRequestError` with the API's detail. */
+async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
+  const result = await fetch(`${API_BASE_URL}/settings/api-keys${path}`, init);
+  const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
+  if (!result.ok) {
+    const detail = z.object({ detail: z.unknown() }).safeParse(payload);
+    const message = detail.success && typeof detail.data.detail === "string"
+      ? detail.data.detail
+      : `API key request failed with HTTP ${result.status}`;
+    throw new ApiKeyRequestError(message, result.status);
+  }
+  return payload;
+}
+
+/** The caller's live keys: the API leaves out revoked and expired ones. */
+export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
+  return z.array(apiKeyWireSchema).parse(await apiKeysRequest("", { signal })).map(fromWire);
+}
+
+/** Creates a key; the response is the only time its secret is shown. */
+export async function createApiKey(label: string, expiresInDays: number): Promise<CreatedApiKey> {
+  const payload = await apiKeysRequest("", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ label, expires_in_days: expiresInDays }),
+  });
+  const wire = z.object({ key: z.string(), api_key: apiKeyWireSchema }).parse(payload);
+  return { key: wire.key, apiKey: fromWire(wire.api_key) };
+}
+
+/** Revokes one of the caller's keys by its prefix. */
+export async function revokeApiKey(prefix: string): Promise<void> {
+  await apiKeysRequest(`/${encodeURIComponent(prefix)}`, { method: "DELETE" });
+}

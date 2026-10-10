@@ -28,10 +28,14 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
-  by: codex/skill2env-docs-consolidation
-  at: '2026-10-09T20:44:11.278535+00:00'
-  method: 'Canonical filename and project artifact contract: checked incoming links and metadata, and read task_config.py plus the project authoring prompt. Supplied projects retain post-solver project.tar through verifier.collect; extraction is required inside the separate grader. Original impact behavior is unchanged. This scope does not re-verify other retained passages. Earlier scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
-  status: pass
+  - by: "codex/skill2env-docs-consolidation"
+    at: "2026-10-10T13:50:46.220869+00:00"
+    method: "Conflict repair: compared main note bodies and coverage at eda2f56c2 with the prior base; retained the shared-note changes and moved the upload-slot contract into the single Skill2Env specification. Read upload_slot, Skill2Env image readiness and production registry resolution; restored the hosted security acceptance checklist from the original runtime guide. Local diagnostic image evidence remains separate from hosted proof. No fresh hosted run or whole-note re-verification."
+    status: pass
+  - by: codex/skill2env-docs-consolidation
+    at: '2026-10-09T20:44:11.278535+00:00'
+    method: 'Canonical filename and project artifact contract: checked incoming links and metadata, and read task_config.py plus the project authoring prompt. Supplied projects retain post-solver project.tar through verifier.collect; extraction is required inside the separate grader. Original impact behavior is unchanged. This scope does not re-verify other retained passages. Earlier scoped documentation consolidation: checked the union of the twelve original coverage/source mappings; read retained contracts against the source notes and current request, archive, lifecycle and receipt code; checked rewritten links. Review corrections checked the direct evidence anchor, standalone CLI refusal, creation world probe and phase account defaults against current sources. Dated local evidence is preserved separately from current hosted status. No new hosted execution is attested.'
+    status: pass
 stale_after: '2027-01-01'
 related:
 - okf/architectures/security-threat-model.md
@@ -487,6 +491,9 @@ invalid URLs and Git blob identity mismatches fail before persistence.
 
 A source may expose at most 32 skills. Compressed ZIP input is limited to 32 MiB;
 expanded source snapshots are limited to 128 MiB and 10,000 file/directory entries.
+While streaming, an upload holds one of its owner's two upload slots, shared with
+bundle, round-analysis and skill-overlay uploads. A third concurrent upload is
+refused with HTTP 429.
 Copied snapshots count independently against the staging budget. Intake rejects
 traversal, encryption, duplicate/colliding paths, links, special files and unsupported
 compression. Paths allow 255 UTF-8 bytes per component, 512 overall and 32 components.
@@ -821,6 +828,13 @@ existing pinned phase images; those images must start
 `ge_core.plugins.skill2env.runtime`. The worker supplies the ordinary runner's
 converter bootstrap when no override is set.
 
+`GE_SKILL2ENV__CODEX_IMAGE` optionally selects an immutable child authoring image;
+when unset, the execution host builds the bundled Dockerfile and lockfile. Images
+resolved by the production registry client must use Artifact Registry. Tests with
+an injected public-capable resolver do not establish production public-registry
+support. The sidecar and any Artifact Registry Codex override must match
+`GE_GCPBATCH__REGISTRY_HOST`, which the phase host uses for Docker authentication.
+
 `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and
 `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` may select existing phase accounts.
 Both default to `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` when unset.
@@ -856,6 +870,17 @@ phase VM and compare the Batch `sha256/` inventory before/after. Do not provisio
 permissions or delete that prefix as a test. Exercise cancellation/recovery and
 credential reconciliation separately where not covered by the happy-path run.
 
+Hosted acceptance also requires both phases alongside concurrent ordinary Batch jobs;
+generation and validation cancellation; uncertain-create recovery; worker restart;
+partial failure; and private edited-version revalidation. From the actual workload
+containers, probe private IPv4/IPv6 addresses, metadata, direct/proxy bypass,
+malicious archive links and source-build network denial. Verify login rotation
+updates only the unchanged owner credential, and result bundles, progress records,
+logs and Temporal payloads contain no login material. Confirm owned terminal and
+orphan cleanup. For phase-account overrides, verify actual IAM restrictions
+separately; shared runner accounts do not establish phase-scoped permissions.
+These are required acceptance checks, not claims that they have passed.
+
 ## Local validation evidence
 
 The results below are dated observations, not an attestation of the current hosted
@@ -875,7 +900,7 @@ solver execution and public security approval are different claims.
 | Supplied-project solver | Job `391cc0b8-d9b6-452c-83cc-55a86d19bf2e`: schema/traceability 1, controls 0.666667, reproduction/preservation 0. Two rubric defects involved Git ownership and unstated reader/control semantics. A separately labelled manual grader replay scored five ones on unchanged output; it was not another solver or an automatic all-pass conversion. |
 | Supplied-world probes | Original checkout, Git objects and execution identities were tested through the normal builder, including UID/group fallback and refusal of omitted/changed source. Fake login ownership probes used no real credential. These test world packaging, not rubric quality or hosted compatibility. |
 | 2026-10-08 hosted attempt | Generation `a9f81e23-125d-4e16-bde0-1a4c733e101c`, job `0dd3af4c-7186-4ccb-9a1f-d27097b338a8` reached the normal Batch generation VM, then failed the native sandbox probe before planning. No task, packaging phase or solver was retained. Exact VM/secret cleanup and no new Batch `sha256/` names were confirmed. |
-| Root-host startup follow-up | Unmerged `fix/skill2env-hosted-sandbox-probe` uses UID/GID 65532 on root hosts and prepares private mount ownership. Actual bundled-image fake-login controls failed under UID 0 and passed under 65532 on arm64. No model/auth/cloud job ran. Full Skill2Env checks passed 1,193 on 2026-10-09; hosted amd64 conversion and solver remain pending. |
+| Root-host startup follow-up | Unmerged `fix/skill2env-hosted-sandbox-probe` uses UID/GID 65532 on root hosts and prepares private mount ownership. Actual bundled-image fake-login controls failed under UID 0 and passed under 65532 on arm64. No model/auth/cloud job ran. The earlier 1,193-pass receipt omitted its security-test image prerequisite. An independent rerun passed 1,192 cases and failed one because the default image was absent; 12 focused cases passed using the existing `ge-skill2env-fake-probe:20261008` image override. That diagnostic image is separate from bundled-recipe proof. Hosted amd64 conversion and solver remain pending. |
 
 Private receipts are under `~/.cache/ce-review-skill2env/` and
 `~/.cache/skill2env/project-input-20261007/`, including the hosted-readiness

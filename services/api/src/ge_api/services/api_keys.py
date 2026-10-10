@@ -14,7 +14,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import ApiKey
+from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.ports.identity import Principal, PrincipalRepository
 
@@ -26,6 +26,10 @@ _PREFIX_ATTEMPTS = 5
 #: `last_used_at` is a health signal, not an audit log -- one write per
 #: window keeps a hot CLI key from writing on every single request.
 _LAST_USED_THROTTLE = timedelta(minutes=5)
+#: Self-service bounds (TM-01): live keys one user may hold, and keys made per hour.
+MAX_ACTIVE_KEYS = 10
+MAX_KEYS_PER_HOUR = 5
+_RATE_WINDOW = timedelta(hours=1)
 
 
 def _hash(secret: str, salt: str) -> str:
@@ -50,6 +54,15 @@ def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
 
 class ApiKeyRefused(RuntimeError):
     """Issuance refused: the owner cannot authenticate (inactive or tombstoned)."""
+
+
+class ApiKeyLimited(ApiKeyRefused):
+    """Self-service issuance refused by the active-key cap or the hourly rate."""
+
+    def __init__(self, message: str, *, rate: bool) -> None:
+        """Carry whether the hourly rate (429) or the active cap (409) refused it."""
+        super().__init__(message)
+        self.rate = rate
 
 
 class ApiKeyRepository:
@@ -145,6 +158,7 @@ class ApiKeyRepository:
                             expires_at=expires_at,
                         )
                     )
+                    session.add(_event(prefix, user_id, "created", "operator"))
             except IntegrityError as exc:
                 # 23505 is unique_violation -- the colliding prefix, not an
                 # unknown user_id's FK violation, which must still raise.
@@ -155,9 +169,115 @@ class ApiKeyRepository:
         raise RuntimeError("could not allocate a unique API key prefix")
 
     async def revoke(self, prefix: str) -> bool:
+        """Revoke a live key for the operator CLI; False if unknown or revoked."""
         async with self._sessions() as session, session.begin():
-            row = await session.get(ApiKey, prefix)
+            # Locked and rechecked as in revoke_own_key: one revocation, one audit row.
+            row = await session.scalar(
+                sa.select(ApiKey).where(ApiKey.prefix == prefix).with_for_update()
+            )
             if row is None or row.revoked_at is not None:
                 return False
             row.revoked_at = datetime.now(UTC)
+            session.add(_event(prefix, row.user_id, "revoked", "operator"))
         return True
+
+
+def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
+    """The audit row for one create or revoke."""
+    return ApiKeyEvent(prefix=prefix, user_id=user_id, action=action, actor=actor)
+
+
+async def list_own_keys(session: AsyncSession, user_id: str) -> list[ApiKey]:
+    """*user_id*'s live keys, newest first; the live cap bounds the list."""
+    now = datetime.now(UTC)
+    rows = await session.scalars(
+        sa.select(ApiKey)
+        .where(
+            ApiKey.user_id == user_id,
+            ApiKey.revoked_at.is_(None),
+            sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+        )
+        .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
+    )
+    return list(rows)
+
+
+async def issue_own_key(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    key_prefix: str,
+    label: str,
+    expires_in_days: int | None,
+) -> tuple[ApiKey, str]:
+    """Issue a key for its owner from Settings: capped, rate-limited and audited.
+
+    A per-user advisory lock serializes one user's creates, so the counts hold."""
+    if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
+        raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"ge:api-key-issue:{user_id}"},
+    )
+    now = datetime.now(UTC)
+    active, recent = (
+        await session.execute(
+            sa.select(
+                sa.func.count().filter(
+                    ApiKey.revoked_at.is_(None),
+                    sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+                ),
+                sa.func.count().filter(ApiKey.created_at > now - _RATE_WINDOW),
+            ).where(ApiKey.user_id == user_id)
+        )
+    ).one()
+    if active >= MAX_ACTIVE_KEYS:
+        raise ApiKeyLimited(
+            f"you hold {MAX_ACTIVE_KEYS} active keys; revoke one first", rate=False
+        )
+    if recent >= MAX_KEYS_PER_HOUR:
+        raise ApiKeyLimited(
+            f"at most {MAX_KEYS_PER_HOUR} keys an hour; try again later", rate=True
+        )
+    secret = secrets.token_urlsafe(_SECRET_BYTES)
+    salt = secrets.token_hex(_SALT_BYTES)
+    for _ in range(_PREFIX_ATTEMPTS):
+        row = ApiKey(
+            prefix=_generate_prefix(),
+            user_id=user_id,
+            salt=salt,
+            key_hash=_hash(secret, salt),
+            label=label,
+            expires_at=(
+                now + timedelta(days=expires_in_days)
+                if expires_in_days is not None
+                else None
+            ),
+        )
+        try:
+            async with session.begin_nested():
+                session.add(row)
+                await session.flush()
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            continue
+        session.add(_event(row.prefix, user_id, "created", "owner"))
+        await session.flush()
+        return row, f"{key_prefix}{row.prefix}.{secret}"
+    raise RuntimeError("could not allocate a unique API key prefix")
+
+
+async def revoke_own_key(session: AsyncSession, user_id: str, prefix: str) -> bool:
+    """Revoke one of *user_id*'s live keys; False when not theirs or already gone."""
+    row = await session.scalar(
+        sa.select(ApiKey)
+        .where(ApiKey.prefix == prefix, ApiKey.user_id == user_id)
+        .with_for_update()
+    )
+    if row is None or row.revoked_at is not None:
+        return False
+    row.revoked_at = datetime.now(UTC)
+    session.add(_event(prefix, user_id, "revoked", "owner"))
+    await session.flush()
+    return True

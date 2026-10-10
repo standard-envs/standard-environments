@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from ge_api.db.tables import CompletedRound, RoundAnalysis, User
-from ge_api.deps import Contributor, CurrentUser, DbSession, Storage
+from ge_api.deps import Contributor, CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import (
     CompletedRoundRead,
     RoundAnalysisDetailRead,
@@ -135,6 +135,7 @@ async def publish_round_analysis(
     storage: Storage,
     request: Request,
     round_id: UUID,
+    _slot: UploadSlot,
     producer: Annotated[str, Query(min_length=1, max_length=200)],
     model: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
     revision: Annotated[int | None, Query(ge=1)] = None,
