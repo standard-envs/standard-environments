@@ -147,6 +147,9 @@ class GithubApp:
 
     async def _paged(self, url: str, key: str, headers: dict[str, str]) -> list[dict]:
         """Every item of a paged GitHub list under *key*."""
+        # Review note (PR 797): no item cap. Connect keeps ids and names only, so even
+        # 10,000 repositories are ~100 pages and about a megabyte; the deployment is
+        # invite-only and a caller can only list installations they themselves reach.
         items: list[dict] = []
         page = 1
         while True:
