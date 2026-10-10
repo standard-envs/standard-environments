@@ -280,6 +280,42 @@ async def test_sweep_staging_removes_only_stale_staging_objects(
     assert deletes and all(kwargs.get("generation") for kwargs in deletes)
 
 
+async def test_a_refused_staging_delete_keeps_the_published_upload(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that may not delete staging (403) still serves the digest key it
+    published; the staging copy is left for the sweep and the refusal is logged."""
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    bucket.failures["delete"] = [google_exception("Forbidden", "no delete")]
+    data = _payload(3 * MIB)
+
+    stored = await storage.put_stream(io.BytesIO(data), size=len(data))
+
+    assert bucket.bytes_for(stored.digest) == data
+    staged = [call["key"] for call in bucket.upload_calls]
+    assert staged[0] in bucket.objects
+    assert "delete refused" in caplog.text
+
+
+async def test_sweep_staging_reports_a_refused_delete(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A refused delete is counted out and logged, and the sweep goes on."""
+    from datetime import timedelta
+
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    for name in ("staging/a", "staging/b"):
+        bucket._store(name, b"left by a crash", None)
+        bucket.objects[name].created_at -= 3 * 24 * 3600
+    bucket.failures["delete"] = [google_exception("Forbidden", "no delete")]
+
+    assert await storage.sweep_staging(older_than=timedelta(days=1)) == 1
+    assert len([name for name in bucket.objects if name.startswith("staging/")]) == 1
+    assert "left 1 stale staging objects" in caplog.text
+
+
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
     """Local sweep staging removes stale temp files."""
     from datetime import timedelta

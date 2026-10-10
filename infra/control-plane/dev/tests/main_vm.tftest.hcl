@@ -87,6 +87,20 @@ run "main_vm_security_contract" {
 
   assert {
     condition = (
+      toset([for binding in google_storage_bucket_iam_member.cas_staging_delete : binding.member]) == toset([
+        "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com",
+        "serviceAccount:ge-poc-storage@${var.project_id}.iam.gserviceaccount.com",
+      ])
+      && alltrue([
+        for binding in google_storage_bucket_iam_member.cas_staging_delete :
+        binding.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/staging/\")"
+      ])
+    )
+    error_message = "Uploads delete their staging copy, so both CAS accounts may delete under staging/ and nowhere else."
+  }
+
+  assert {
+    condition = (
       length(google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config) == 1
       && google_compute_instance.main_vm["ge-dev-main"].network_interface[0].access_config[0].nat_ip == "203.0.113.7"
       && google_compute_address.main_vm_egress["ge-dev-main"].address_type == "EXTERNAL"

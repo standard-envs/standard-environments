@@ -4,6 +4,7 @@ import asyncio
 import base64
 import gzip
 import hashlib
+import logging
 import os
 import shutil
 import stat
@@ -24,6 +25,7 @@ import requests
 from google.api_core.exceptions import (
     BadGateway,
     DeadlineExceeded,
+    Forbidden,
     GatewayTimeout,
     InternalServerError,
     NotFound,
@@ -59,6 +61,7 @@ from ge_core.storage_stream import (
     validate_upload_chunk,
 )
 
+_logger = logging.getLogger(__name__)
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
 #: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying;
@@ -896,11 +899,24 @@ class GcsStorage:
             digest = hashing.digest
             await self._publish_staged(staging, digest, size, hashing.md5_base64)
         finally:
-            # Blob.delete removes the blob's own generation (set by the upload), so a
-            # versioned bucket keeps no noncurrent copy.
-            with suppress(NotFound, FileNotFoundError):
-                await self._call(staging.delete, timeout=_TIMEOUT, retry=None)
+            await self._delete_staging(staging)
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
+
+    async def _delete_staging(self, blob: Any) -> bool:
+        """Delete one staging copy, True when it went; a refused delete is logged and
+        left for the sweep, since the copy is never what a digest key serves."""
+        # Blob.delete removes the blob's own generation (set by the upload), so a
+        # versioned bucket keeps no noncurrent copy.
+        try:
+            await self._call(blob.delete, timeout=_TIMEOUT, retry=None)
+        except (NotFound, FileNotFoundError):
+            return False
+        except Forbidden as exc:
+            _logger.warning(
+                "staging object %s kept: delete refused: %s", blob.name, exc
+            )
+            return False
+        return True
 
     async def sweep_staging(self, *, older_than: timedelta) -> int:
         """Delete every version of `staging/` objects older than *older_than*
@@ -919,11 +935,12 @@ class GcsStorage:
                 and blob.time_created.timestamp() < cutoff
             ]
 
+        blobs = await self._call(stale)
         deleted = 0
-        for blob in await self._call(stale):
-            with suppress(NotFound, FileNotFoundError):
-                await self._call(blob.delete, timeout=_TIMEOUT, retry=None)
-                deleted += 1
+        for blob in blobs:
+            deleted += await self._delete_staging(blob)
+        if refused := len(blobs) - deleted:
+            _logger.warning("sweep_staging left %d stale staging objects", refused)
         return deleted
 
     async def _publish_staged(
