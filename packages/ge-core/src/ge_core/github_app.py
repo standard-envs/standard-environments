@@ -7,7 +7,7 @@ import base64
 import hashlib
 import hmac
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlencode
 
@@ -354,7 +354,7 @@ class GithubApp:
             for entry in body["tree"]
         ]
 
-    async def blob(self, token: str, full_name: str, sha: str) -> AsyncIterator[bytes]:
+    async def blob(self, token: str, full_name: str, sha: str) -> AsyncGenerator[bytes]:
         """Blob *sha*'s bytes as GitHub streams them, never held whole."""
         async with self._client.stream(
             "GET",

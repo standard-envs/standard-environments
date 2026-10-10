@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import tarfile
 import zlib
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -81,10 +82,11 @@ def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
 
 
 async def packed(
-    files: Sequence[TreeEntry], read: Callable[[TreeEntry], AsyncIterator[bytes]]
+    files: Sequence[TreeEntry], read: Callable[[TreeEntry], AsyncGenerator[bytes]]
 ) -> AsyncIterator[bytes]:
     """*files* as a `.tar.gz`, owner and times zeroed, each read through *read*; a
-    file whose length differs from the tree's is refused with ValueError."""
+    file whose length differs from the tree's is refused with ValueError, its read
+    closed at once."""
     zipper = zlib.compressobj(6, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
     for entry in files:
         info = tarfile.TarInfo(entry.path)
@@ -93,12 +95,13 @@ async def packed(
         if header := zipper.compress(info.tobuf(tarfile.PAX_FORMAT, "utf-8")):
             yield header
         seen = 0
-        async for chunk in read(entry):
-            seen += len(chunk)
-            if seen > entry.size:
-                break
-            if out := zipper.compress(chunk):
-                yield out
+        async with aclosing(read(entry)) as chunks:
+            async for chunk in chunks:
+                seen += len(chunk)
+                if seen > entry.size:
+                    break
+                if out := zipper.compress(chunk):
+                    yield out
         if seen != entry.size:
             raise ValueError(
                 f"{entry.path} is not the {entry.size} bytes its tree says"

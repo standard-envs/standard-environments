@@ -31,6 +31,8 @@ from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
     UNREAD,
     TaskImportRefused,
+    _retryable,
+    abandon_import,
     fail_task,
     finish_import,
     import_task,
@@ -611,6 +613,43 @@ async def test_a_rate_limited_folder_is_retried_not_refused(
             UUID(running["import_id"]),
             "evals/tasks/alpha",
         )
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "retried"),
+    [
+        (403, {"x-ratelimit-remaining": "0"}, True),
+        (403, {"x-ratelimit-remaining": "12"}, False),
+        (429, {}, True),
+        (502, {}, True),
+        (404, {}, False),
+    ],
+)
+def test_github_rate_limits_and_outages_are_retried(status, headers, retried) -> None:
+    """GitHub's primary limit is a 403 with no requests left; only that 403 retries."""
+    assert _retryable(httpx.Response(status, headers=headers)) is retried
+
+
+async def test_a_failed_import_reads_no_more_folders(
+    client, session, users, repo, bundle_storage, api_app
+) -> None:
+    """A workflow Temporal started although the API failed its import writes nothing."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    imported = await session.get_one(RepoImport, UUID(running["import_id"]))
+    await abandon_import(session, imported)
+    await session.commit()
+    before = await session.scalar(sa.select(sa.func.count()).select_from(Task))
+    await import_task(
+        session,
+        bundle_storage,
+        api_app.state.github_app,
+        imported.import_id,
+        "evals/tasks/alpha",
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == before
 
 
 async def test_bytes_another_user_owns_fail_the_folder(

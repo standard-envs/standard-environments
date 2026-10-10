@@ -7,7 +7,7 @@ import gzip
 import io
 import json
 import tarfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -117,7 +117,7 @@ def test_folder_files_keep_regular_files_and_set_the_gate_result_aside() -> None
 def _reader(contents: dict[str, bytes]):
     """Read each entry's bytes from *contents*, in two chunks."""
 
-    async def read(item: TreeEntry) -> AsyncIterator[bytes]:
+    async def read(item: TreeEntry) -> AsyncGenerator[bytes]:
         """Yield the file's bytes split in half."""
         data = contents[item.path]
         yield data[: len(data) // 2]
@@ -182,3 +182,22 @@ def test_a_root_spelled_with_dot_segments_still_matches() -> None:
     entries = [entry("evals/tasks/a", "tree"), entry("evals/tasks/a/task.toml")]
     assert [f.path for f in task_folders(entries, "./evals")] == ["evals/tasks/a"]
     assert [f.path for f in task_folders(entries, "evals/./tasks")] == ["evals/tasks/a"]
+
+
+async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
+    """Refusing an oversized blob closes its stream then, not when it is collected."""
+    closed: list[str] = []
+
+    async def read(file: TreeEntry) -> AsyncGenerator[bytes]:
+        """Twice the tree's size, recording when GitHub's response would be released."""
+        try:
+            yield b"x" * 10
+            yield b"x" * 10
+        finally:
+            closed.append(file.path)
+
+    stream = packed([entry("task.toml", size=10)], read)
+    with pytest.raises(ValueError, match="not the 10 bytes"):
+        async for _ in stream:
+            assert closed == []
+    assert closed == ["task.toml"]

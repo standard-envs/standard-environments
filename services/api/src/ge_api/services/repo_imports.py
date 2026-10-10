@@ -4,7 +4,8 @@ versions, one folder at a time, trusted on gate results and held by its benchmar
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -193,6 +194,9 @@ async def import_task(
     if row is None or row.state != "pending":
         return
     imported = await session.get_one(RepoImport, import_id)
+    if imported.state != "running":
+        # Failed by the API (Temporal's answer was lost) or superseded: write nothing.
+        return
     source = await session.get_one(RepoSource, imported.source_id)
     principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
     try:
@@ -212,7 +216,7 @@ async def import_task(
                 "links and submodules cannot be imported: " + ", ".join(listing.skipped)
             )
 
-        def read(entry: TreeEntry) -> AsyncIterator[bytes]:
+        def read(entry: TreeEntry) -> AsyncGenerator[bytes]:
             """Stream one file of the folder from GitHub."""
             return github.blob(token, source.full_name, entry.sha)
 
@@ -278,10 +282,13 @@ async def _trust(
         return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
     raw = bytearray()
     try:
-        async for chunk in github.blob(token, source.full_name, evidence.sha):
-            raw += chunk
-            if len(raw) > MAX_EVIDENCE_BYTES:
-                return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+        async with aclosing(
+            github.blob(token, source.full_name, evidence.sha)
+        ) as chunks:
+            async for chunk in chunks:
+                raw += chunk
+                if len(raw) > MAX_EVIDENCE_BYTES:
+                    return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
     except GithubFileMissing as exc:
         return False, str(exc)
     except httpx.HTTPStatusError as exc:
