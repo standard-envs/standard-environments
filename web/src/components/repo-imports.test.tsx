@@ -119,6 +119,22 @@ describe("RepoBenchmarkPanel", () => {
     expect(screen.queryByRole("region", { name: "Repository source" })).toBeNull();
   });
 
+  it("says when the repositories could not be read, with a Retry, instead of nothing", async () => {
+    const read = vi
+      .spyOn(repoSources, "fetchRepoSources")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([source(BENCHMARK)]);
+    const user = userEvent.setup();
+    mount();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The repository behind this benchmark could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("region", { name: "Repository source" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("polls a running import and rereads the members once it finishes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);

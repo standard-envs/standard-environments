@@ -140,8 +140,8 @@ export function RepoImportCell({
   );
 }
 
-/** A repository benchmark's source: its current commit, Import, and every import
- *  with Make current to back out. Renders nothing for a benchmark without a source. */
+/** A repository benchmark's source: its current commit, Import, and every import with
+ *  Make current; nothing for a benchmark without a source, an alert when unreadable. */
 export function RepoBenchmarkPanel({
   benchmarkId,
   canWrite,
@@ -152,6 +152,17 @@ export function RepoBenchmarkPanel({
   readonly onMembersMoved: () => void;
 }) {
   const sources = useRepoSources();
+  if (sources.error && !sources.data) {
+    // Not "no repository": the read failed, so say so rather than hide the panel.
+    return (
+      <p role="alert" className="border-b border-border-soft px-4 py-3 text-[11.5px] text-warn">
+        The repository behind this benchmark could not be read.{" "}
+        <button type="button" className="underline" onClick={() => void sources.refetch()}>
+          Retry
+        </button>
+      </p>
+    );
+  }
   const source = sources.data?.find((item) => item.benchmark_id === benchmarkId);
   if (!source) return null;
   return (

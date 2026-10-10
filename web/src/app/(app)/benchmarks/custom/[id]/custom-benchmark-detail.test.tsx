@@ -10,6 +10,7 @@ import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-su
 import type { CorpusTask } from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { BenchmarkSource, RunGroup, RunGroupPage } from "@/data/run-groups-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -136,6 +137,8 @@ function rowNames(): string[] {
 }
 
 beforeEach(() => {
+  // No repository keeps these benchmarks, so the repository panel stays empty.
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   routerReplace.mockReset();
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
