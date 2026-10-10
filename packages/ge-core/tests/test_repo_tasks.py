@@ -204,17 +204,24 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
 
 
 def test_many_sibling_folders_are_found_in_linear_time() -> None:
-    """20,000 sibling tasks took 20 s when each was checked against every one found."""
+    """Ten times the folders costs about ten times the time; the old scan cost 100."""
     import time
 
-    entries = [
-        item
-        for index in range(20_000)
-        for item in (
-            entry(f"evals/t{index}", "tree"),
-            entry(f"evals/t{index}/task.toml"),
-        )
-    ]
-    started = time.monotonic()
-    assert len(task_folders(entries, "evals")) == 20_000
-    assert time.monotonic() - started < 5
+    def best(count: int) -> float:
+        """The fastest of three scans of *count* sibling tasks."""
+        entries = [
+            item
+            for index in range(count)
+            for item in (
+                entry(f"evals/t{index}", "tree"),
+                entry(f"evals/t{index}/task.toml"),
+            )
+        ]
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            assert len(task_folders(entries, "evals")) == count
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    assert best(20_000) / best(2_000) < 40
