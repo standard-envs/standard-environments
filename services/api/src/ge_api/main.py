@@ -385,8 +385,6 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/run-groups/")
         or path == "/skill-overlays"
         or path.startswith("/skill-overlays/")
-        or path == "/repo-sources"
-        or path.startswith("/repo-sources/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
         # (Devin, PR 102 flagged /runs; widened to /trials — only its stream had it).
         or path == "/runs"
@@ -422,6 +420,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/skill2env"
         or path.startswith("/skill2env/")
         or path == "/forks"
+        # Connect and add return the caller's GitHub repositories, as reads do.
+        or path == "/repo-sources"
+        or path.startswith("/repo-sources/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {

@@ -497,3 +497,17 @@ async def test_the_source_list_is_bounded(client, session, users, github) -> Non
 
     assert len(one.json()) == 1
     assert too_many.status_code == 422
+
+
+async def test_writes_that_return_private_repositories_are_not_cached(
+    client, session, users, github
+) -> None:
+    """Connect and add answer with the caller's repositories, like the reads."""
+    await session.commit()
+
+    connected = await _connect(client)
+    added = await _add(client)
+
+    for response in (connected, added):
+        assert response.headers["cache-control"] == "private, no-store"
+        assert "X-Dev-User" in response.headers["vary"]
