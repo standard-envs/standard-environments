@@ -13,12 +13,8 @@ check is `user_id` equality with no `is_admin` branch, and `CredentialForbidden`
 is a 403 rather than a 404 -- an admin who reaches for someone else's
 credential gets told no, not told it does not exist.
 
-**There is no route that returns a secret.** Not for the owner, not for an
-admin, not behind a flag. `UserCredentialRead` has no field that could carry
-one, and the only code path that resolves plaintext is `resolve_for_run`, which
-belongs to the run launcher and returns an injectable `CredentialMaterial`
-rather than a string. A credential that can render into a page is a credential
-that ends up in a screenshot.
+**No route returns a stored secret**: plaintext resolves only via `resolve_for_run`;
+`POST /settings/api-keys` shows a new CLI key once and stores only its hash.
 """
 
 from __future__ import annotations
@@ -36,16 +32,23 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import User, UserCredential
+from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
+    Contributor,
     CoreServices,
     CurrentUser,
     DbSession,
+    DurableKeys,
     ModelCatalogs,
+    SessionUser,
 )
 from ge_api.profile_schemas import ProfileRead, ProfileWrite
 from ge_api.schemas import (
     AgentCatalogModelRead,
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyRead,
     CatalogRefreshRead,
     CliListingRead,
     CredentialModelsRead,
@@ -55,6 +58,13 @@ from ge_api.schemas import (
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialUpdate,
+)
+from ge_api.services.api_keys import (
+    ApiKeyLimited,
+    ApiKeyRefused,
+    issue_own_key,
+    list_own_keys,
+    revoke_own_key,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -727,6 +737,102 @@ async def write_spend_limit(
         .values(max_spend_per_run_usd=body.max_spend_per_run_usd)
     )
     return body
+
+
+def _key_read(row: ApiKey, key_prefix: str) -> ApiKeyRead:
+    """One key for Settings, its visible start built from the deployment's prefix."""
+    return ApiKeyRead(
+        prefix=row.prefix,
+        starts_with=f"{key_prefix}{row.prefix}",
+        label=row.label,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+    )
+
+
+@router.get(
+    "/api-keys",
+    response_model=list[ApiKeyRead],
+    summary="Your own API keys, newest first",
+)
+async def read_api_keys(
+    principal: SessionUser, session: DbSession, services: CoreServices
+) -> list[ApiKeyRead]:
+    """Prefixes, names and dates only; a secret is shown once, at creation."""
+    key_prefix = services.settings.identity.api_key_prefix
+    return [
+        _key_read(row, key_prefix)
+        for row in await list_own_keys(session, principal.user_id)
+    ]
+
+
+@router.post(
+    "/api-keys",
+    response_model=ApiKeyCreated,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an API key for the CLI",
+)
+async def create_api_key(
+    principal: SessionUser,
+    session: DbSession,
+    services: CoreServices,
+    body: ApiKeyCreate,
+    durable_keys: DurableKeys,
+    _pusher: Contributor,
+) -> ApiKeyCreated:
+    """Session, OIDC and push-capable roles only; capped and audited (ADR-0013)."""
+    if not durable_keys:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "API keys need OIDC sign-in; this deployment signs in with "
+                "dev_header, which never reads stored keys"
+            ),
+        )
+    try:
+        row, key = await issue_own_key(
+            session,
+            principal.user_id,
+            key_prefix=services.settings.identity.api_key_prefix,
+            label=body.label,
+            expires_in_days=body.expires_in_days,
+        )
+    except ApiKeyLimited as exc:
+        raise HTTPException(
+            status_code=(
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if exc.rate
+                else status.HTTP_409_CONFLICT
+            ),
+            detail=str(exc),
+        ) from exc
+    except ApiKeyRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    # Commit before the secret is sent; the request's own commit runs after it.
+    await session.commit()
+    return ApiKeyCreated(
+        key=key, api_key=_key_read(row, services.settings.identity.api_key_prefix)
+    )
+
+
+@router.delete(
+    "/api-keys/{prefix}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke one of your API keys",
+)
+async def delete_api_key(
+    principal: SessionUser, session: DbSession, prefix: str
+) -> None:
+    """404 for a key that is not the caller's or is already revoked."""
+    if not await revoke_own_key(session, principal.user_id, prefix):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
+        )
+    await session.commit()  # before 204, for the same reason as create
 
 
 def _own_profile(row: User | None) -> ProfileRead:
