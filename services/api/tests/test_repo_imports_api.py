@@ -564,7 +564,7 @@ async def test_an_import_that_cannot_move_its_benchmark_says_so(
 async def test_a_gate_result_its_tree_says_is_too_big_is_never_read(
     client, session, users, repo
 ) -> None:
-    """A gate file over the cap by its tree size is not read; the version is untrusted."""
+    """A gate file too big by its tree size is never read; the version is untrusted."""
     gate = repo.folders["evals/tasks/alpha"] / "gate.json"
     gate.write_text(json.dumps({**GATE, "padding": "x" * MAX_EVIDENCE_BYTES}))
     repo.install()
