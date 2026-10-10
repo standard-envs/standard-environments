@@ -16,6 +16,10 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "services/api/src/ge_api/services/dataset_images.py"
 verified:
+  - by: "claude/allowlist-build-registry"
+    at: "2026-10-10T22:31:37Z"
+    method: "Read the offline/allowlist sentence against TaskImageBuilder.__init__ and registry_fetch_policy; test_an_allowlist_without_registry_hosts_still_fetches_approved_bases fails before and passes after. The rest of the note was not re-read."
+    details: "Allowlist registry fetches (2026-10-10): one sentence says allowlist recipes get the approved bases' registry transport hosts added to their own."
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:49:08.547085+00:00"
     method: "Attestation only: manifest.py adds the GE_BATCH_SECRET_VERSION environment-name constant; payload and PhaseManifest schemas are unchanged. Searched this note's body for secret, credential, manifest and environment variable, and read the matching passages. None names the Batch secret environment transport; source-build and gateway contracts are unchanged. No whole-note verification."
@@ -85,7 +89,8 @@ RUN mount flags are unquoted before dependency discovery; shell commands and her
 bodies remain unparsed. External Dockerfile bases are pulled as declared; an existing
 platform mapping, when available, binds the base to its published registry digest.
 For offline recipes, only approved immutable bases use the registry transport network;
-RUN instructions retain their offline policy.
+RUN instructions retain their offline policy. Allowlist recipes get those transport hosts
+added to their own, so an approved base is fetched in either mode.
 
 The policy does not fix a non-rebuilding recipe. Missing source dependencies and
 build failures remain errors, never a fallback to an archived image or a zero score.
