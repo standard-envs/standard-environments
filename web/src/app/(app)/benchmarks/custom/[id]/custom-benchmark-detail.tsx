@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
-import { RepoBenchmarkPanel } from "@/components/repo-imports";
+import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
 import { StateChip } from "@/components/state-chip";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -140,7 +140,11 @@ function CustomBenchmarkDetailView({
     setActionError(undefined);
     try {
       await archiveCustomBenchmark(benchmarkId);
-      await refreshFields();
+      // An archive frees its repository; the create form lists it again.
+      await Promise.all([
+        refreshFields(),
+        queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) }),
+      ]);
       if (mounted.current) router.push("/tasks");
     } catch (error) {
       setActionError(errorText(error, "Archive failed"));

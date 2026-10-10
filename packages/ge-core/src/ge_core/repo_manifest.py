@@ -76,6 +76,14 @@ class Gate(BaseModel):
         default=DEFAULT_GATE_EVIDENCE, pattern=r"^[A-Za-z0-9_.-]{1,128}$"
     )
 
+    @field_validator("evidence")
+    @classmethod
+    def _not_the_task_file(cls, value: str) -> str:
+        """The gate file is kept out of each version, so it cannot be `task.toml`."""
+        if value == "task.toml":
+            raise ValueError("task.toml is the task itself, not its gate result")
+        return value
+
 
 class RepoManifest(BaseModel):
     """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest

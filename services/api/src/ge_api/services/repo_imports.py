@@ -194,6 +194,9 @@ async def import_task(
     if row is None or row.state != "pending":
         return
     imported = await session.get_one(RepoImport, import_id)
+    # Review note (PR 804): a supersede landing mid-folder leaves that one version under
+    # a failed import; only an import running past an hour is superseded, and the
+    # version is the owner's own private row, so the import is not locked here.
     if imported.state != "running":
         # Failed by the API (Temporal's answer was lost) or superseded: write nothing.
         return
@@ -310,10 +313,14 @@ async def _trust(
 
 
 def _retryable(response: httpx.Response) -> bool:
-    """A server error or rate limit, which the workflow retries instead of refusing."""
+    """A server error or rate limit, which the workflow retries instead of refusing; a
+    secondary limit is a 403 with `retry-after`, whatever requests remain."""
     limited = response.status_code == 429 or (
         response.status_code == 403
-        and response.headers.get("x-ratelimit-remaining") == "0"
+        and (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+        )
     )
     return response.status_code >= 500 or limited
 
@@ -420,18 +427,22 @@ async def link_benchmark(
     require_live(benchmark)
     if benchmark.owner_id != source.owner_id:
         raise RepoImportRefused("the benchmark and the repository have other owners")
-    existing = await session.scalar(
+    # The source's link and the benchmark's may be two rows; an archived one is dropped.
+    live = []
+    for row in await session.scalars(
         sa.select(RepoBenchmark).where(
             sa.or_(
                 RepoBenchmark.source_id == source.source_id,
                 RepoBenchmark.benchmark_id == benchmark_id,
             )
         )
-    )
-    if existing is not None and await _archived(session, existing.benchmark_id):
-        await session.delete(existing)
-        await session.flush()
-        existing = None
+    ):
+        if await _archived(session, row.benchmark_id):
+            await session.delete(row)
+        else:
+            live.append(row)
+    await session.flush()
+    existing = live[0] if live else None
     if existing is not None:
         if (existing.source_id, existing.benchmark_id) == (
             source.source_id,

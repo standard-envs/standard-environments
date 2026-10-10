@@ -541,6 +541,45 @@ async def test_an_archived_benchmark_frees_its_repository(
     assert relinked.status_code == 200, relinked.text
 
 
+async def test_a_benchmark_another_repository_holds_is_refused_past_an_archived_link(
+    client, session, users, repo
+) -> None:
+    """The archived link is not the only one checked: the other pair still refuses."""
+    from ge_api.db.tables import RepoBenchmark, RepoSource
+
+    source_id = await _source(client)
+    first = await _benchmark(client, source_id)
+    archived = await client.post(
+        f"/custom-benchmarks/{first}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+    created = await client.post(
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": "Held elsewhere"},
+        headers=as_user(OWNER),
+    )
+    second = UUID(created.json()["benchmark_id"])
+    other = RepoSource(
+        owner_id=OWNER,
+        installation_id=1,
+        github_repo_id=2,
+        github_user_id=3,
+        full_name="davidbzyk/other",
+        default_branch="main",
+        manifest_path="ge.toml",
+    )
+    session.add(other)
+    await session.flush()
+    session.add(RepoBenchmark(benchmark_id=second, source_id=other.source_id))
+    await session.commit()
+    relinked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": str(second)},
+        headers=as_user(OWNER),
+    )
+    assert relinked.status_code == 409, relinked.text
+
+
 async def test_an_import_that_cannot_move_its_benchmark_says_so(
     client, session, users, repo, api_app
 ) -> None:
@@ -656,6 +695,7 @@ async def test_a_rate_limited_folder_is_retried_not_refused(
         (429, {}, True),
         (502, {}, True),
         (404, {}, False),
+        (403, {"x-ratelimit-remaining": "40", "retry-after": "60"}, True),
     ],
 )
 def test_github_rate_limits_and_outages_are_retried(status, headers, retried) -> None:
