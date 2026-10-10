@@ -19,6 +19,7 @@ def _scaffold_module():
 
 
 def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
+    """The scaffold renders the same pinned files every time, verifier tag included."""
     module = _scaffold_module()
 
     first = module.build_task_scaffold(
