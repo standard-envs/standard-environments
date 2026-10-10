@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.harbor.pin import HarborPin
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 
 #: This file lives at `<repo>/scripts/`, and the docker build context is the
@@ -72,10 +73,9 @@ STAGE_DIR = REPO_ROOT / ".ge-data" / "verifier-stage"
 #: the image: the verifier grades, it does not run trials.
 REWARDKIT = "harbor-rewardkit"
 
-#: Bumped whenever the image's contents change. `0.4.0` is the first image
-#: built from the fork, and the first carrying the parity labels.
-DEFAULT_IMAGE_VERSION = "0.4.1"
-DEFAULT_REPOSITORY = "ge-verifier"
+#: The tag new tasks select, so the documented build produces exactly that image;
+#: bump it in `ge_core.harbor.scaffold` whenever the image's contents change.
+DEFAULT_REPOSITORY, _, DEFAULT_IMAGE_VERSION = DEFAULT_VERIFIER_IMAGE.partition(":")
 
 
 class PinMismatch(RuntimeError):

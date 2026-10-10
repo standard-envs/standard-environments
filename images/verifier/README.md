@@ -128,7 +128,7 @@ holding the tag:
 docker run --rm --entrypoint cat ge-verifier:0.4.1 /etc/ge-verifier.json
 ```
 
-Bump `IMAGE_VERSION` and the tag together when any pin changes.
+Bump `DEFAULT_VERIFIER_IMAGE` when any pin changes; the build script takes its tag from it.
 
 `DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.1`, the tag a
 scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.

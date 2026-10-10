@@ -279,6 +279,15 @@ def test_the_build_reads_the_commit_ge_core_declares() -> None:
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
 
 
+def test_the_build_default_tag_is_the_scaffold_default() -> None:
+    """The documented build produces the image new tasks and the worker select."""
+    build_script = _build_script()
+    parser_defaults = build_script.resolve(
+        build_script.DEFAULT_IMAGE_VERSION, build_script.DEFAULT_REPOSITORY, stage=False
+    )
+    assert parser_defaults.tag == DEFAULT_VERIFIER_IMAGE
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()
