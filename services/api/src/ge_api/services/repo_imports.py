@@ -201,6 +201,9 @@ async def import_task(
         # Failed by the API (Temporal's answer was lost) or superseded: write nothing.
         return
     source = await session.get_one(RepoSource, imported.source_id)
+    # Review note (PR 804): the route checked the contributor role when the import began;
+    # a downgrade inside the minutes it runs only finishes the owner's own private
+    # versions, and the next import is refused by the route.
     principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
     try:
         token = await github.installation_token(
