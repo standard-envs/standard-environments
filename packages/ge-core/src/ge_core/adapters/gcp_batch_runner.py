@@ -1248,7 +1248,7 @@ class GcpBatchRunner:
             image=runner_image,
             args=args,
             # The bootstrap installs this worker's verified wheel before the phase;
-            # pre-bootstrap images are refused, so image age cannot select an old reader.
+            # pre-bootstrap images are refused rather than running an old reader.
             secret_env={},
             plain_env={
                 "GE_RUNNER_IMAGE": runner_image,
