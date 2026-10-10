@@ -119,6 +119,13 @@ export function RepoImportCell({
         </span>
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
+      ) : imports.error ? (
+        <span role="alert" className="text-warn">
+          The import history could not be read.{" "}
+          <button type="button" className="underline" onClick={() => void imports.refetch()}>
+            Retry
+          </button>
+        </span>
       ) : null}
       {canWrite ? (
         <div>

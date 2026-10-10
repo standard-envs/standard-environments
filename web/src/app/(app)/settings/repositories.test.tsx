@@ -183,6 +183,35 @@ describe("Repositories", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when a repository's import history could not be read, with a Retry", async () => {
+    let failed = false;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "missing",
+          commit: null,
+          reason: "ge.toml is not in davidbzyk/Ollama",
+          manifest: null,
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => {
+        if (failed) return response([importWire("done", 2)]);
+        failed = true;
+        return response({ detail: "unavailable" }, 503);
+      },
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    const alert = await within(row).findByRole("alert");
+    expect(alert).toHaveTextContent("The import history could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+  });
+
   it("says when GitHub no longer lets the owner read the repository", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () =>
