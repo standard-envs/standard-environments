@@ -129,6 +129,9 @@ prefilled taxonomy form (`okf/datasets/custom-benchmarks.md`). My tasks no longe
 forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
 
+The Benchmarks index shows only the published catalog, without a private "Mine"
+section. Custom collections remain in My tasks; access permissions are unchanged.
+
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Tasks
 uploaded with `ge push` land here as the caller's contributed versions; `POST

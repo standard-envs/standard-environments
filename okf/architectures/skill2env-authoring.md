@@ -28,6 +28,14 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: codex/skill2env-creator-diagnostics
+    at: "2026-10-10T17:33:51.605241+00:00"
+    method: "Scoped diagnostics follow-up: read generate_candidates exception, cleanup and inventory paths against native-login masking. Read native failure extraction and creator wrapping against private-source regressions: host logs contain only trusted code/type, numeric HTTP status and fixed classification; arbitrary exception and transcript text is excluded. Candidate reason codes stay generic. No other passage re-verified and no successful hosted creation claimed."
+    status: pass
+  - by: codex/skill2env-hosted-acceptance
+    at: "2026-10-10T15:43:48.651917+00:00"
+    method: "Scoped hosted fixes: read generator ownership, Batch credential transport and the Terraform output-prefix grants against the added passages. The prior live run exposed auth in Batch agent logs and failed output publication with GCS 403. Regression checks and a fresh hosted retry are recorded separately; no whole-note or hosted-success attestation."
+    status: pass
   - by: "claude/github-app-repo-sources"
     at: "2026-10-10T14:40:00Z"
     method: "Attestation only (repo sources, 2026-10-10): services/api/src/ge_api/main.py registers the repo_sources router and adds /repo-sources to the private-cache paths. Searched the body for main.py, routers, private-cache paths and no-store; no claim names what changed. Not re-read otherwise."
@@ -526,7 +534,12 @@ to planning, with one-task fallback when planning fails. Each candidate retains 
 realized archetype/verifier and sampled presentation axes. Creator futures are
 observed in completion order so an unexpected failure cancels remaining creators;
 inventory order remains the variant order. Terminal workspaces and private CLI
-state are cleaned. Observer failures produce bounded warnings without discarding
+state are cleaned. Planner and creator host logs contain only trusted error codes
+or exception types, plus numeric HTTP status and fixed native classifications.
+Exception bodies, source text and agent/tool transcripts are excluded; native error
+messages are classified without echoing their freeform content.
+Candidate inventories and portfolio records keep generic reason codes.
+Observer failures produce bounded warnings without discarding
 completed work; a storage failure marks the affected variant without erasing siblings.
 
 Every candidate is limited to 128 MiB and 10,000 entries after authoritative
@@ -585,12 +598,24 @@ Both phases reuse one owned reservation and launch attempt. Only the trusted hos
 adapter receives the host Docker socket and VM identity. Generated workloads have
 no Docker socket, cloud credentials or host namespace.
 
+On root phase hosts, creators run as UID/GID 65532. Private mounts are handed
+to that identity without following links or changing modes; non-root hosts keep
+their original ownership. Startup failures retain bounded fake-login sandbox
+diagnostics. A failed ownership handoff removes the temporary home and leaves
+the cache empty so a later attempt prepares it again. Capability drops and
+credential-read restrictions remain enforced.
+
 The creator uses GE's packet-filtered public-host proxy; private IPv4/IPv6,
 metadata and direct socket bypass are denied. Generation/build host lists use the
 canonical exact-host parser before source I/O or credential/capacity writes; empty
 lists mean deny all. Oracle/NOP and the separate grader remain offline. Approved
 base pulls are distinct from Dockerfile RUN egress; dependency acquisition happens
 under the declared build policy. Authored tasks cannot widen it with Docker flags.
+
+Batch receives the job-owned Secret Manager version reference, not its login
+payload. The trusted generation process fetches that version after startup, so
+Batch agent command logging cannot expose the payload. Older launchers can still
+supply the existing in-process environment input.
 
 The generation identity receives access only through the job-owned credential
 channel. Credential intent is durable before creation; recovery needs the saved
@@ -742,8 +767,12 @@ Batch creation. Disabled conversions publish no phase policies. Phase transition
 checkpoint before preparation; recovery prepares packaging without rerunning
 creation. Both phases ship wheels through `GcpBatchClients.tree_cas` with
 `CODE_STORE_ENV=gs://{settings.storage.bucket}`. Task trees use that shared CAS too.
-Only named control records remain under the Batch bucket's
-`skill2env/control/<job>/`; no new hash-named object belongs in its `sha256/` prefix.
+Named control records remain under the Batch bucket's `skill2env/control/<job>/`.
+Generation and packaging write progress, archives and receipts under
+`skill2env/generation/<job>/` and `skill2env/validation/<job>/`. Terraform grants
+the shared runner object administration only on those two conversion output
+prefixes in addition to ordinary `jobs/`; control records remain read-only to
+that identity. No new hash-named object belongs in the Batch `sha256/` prefix.
 
 Workflow ownership fences progress and credential writes. Status calls commit
 before external I/O and re-lock before checkpointing; callbacks borrow their owned

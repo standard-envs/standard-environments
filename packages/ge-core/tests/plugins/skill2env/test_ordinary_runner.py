@@ -66,7 +66,10 @@ async def test_ordinary_runner_builds_and_launches_the_conversion_module(
         "--phase",
         phase,
     ]
-    assert bool(launch.secret_env) == (phase == "generation")
+    assert launch.secret_env == {}
+    assert bool(launch.plain_env["GE_SKILL2ENV_AUTH_VERSION"]) == (
+        phase == "generation"
+    )
     client = GoogleBatchClient.__new__(GoogleBatchClient)
     runnable = client._build(launch).task_groups[0].task_spec.runnables[-1]
     assert runnable.container.image_uri == configured
@@ -170,4 +173,7 @@ async def test_enabled_conversion_reuses_normal_runner_identity(harness, phase):
     assert launch.service_account == runner.settings.gcpbatch.runner_service_account
     assert launch.image == runner.settings.gcpbatch.runner_image
     assert json.loads(launch.plain_env["GE_SKILL2ENV_POLICY"])["codex_image"] is None
-    assert bool(launch.secret_env) == (phase == "generation")
+    assert launch.secret_env == {}
+    assert bool(launch.plain_env["GE_SKILL2ENV_AUTH_VERSION"]) == (
+        phase == "generation"
+    )

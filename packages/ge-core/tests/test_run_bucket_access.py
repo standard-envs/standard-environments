@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 TERRAFORM = sorted((ROOT / "infra/gcpbatch").glob("*.tf"))
-#: The only roles the runner may hold outside `jobs/`: neither can delete or overwrite.
+#: Outside named run and conversion outputs, neither role can delete or overwrite.
 _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
 
@@ -76,7 +76,33 @@ def test_every_conditional_runner_grant_is_bound_to_its_tables_prefix() -> None:
         )
 
 
-def test_only_the_live_scratch_prefix_carries_a_role_that_can_delete() -> None:
+def test_only_live_output_prefixes_carry_a_role_that_can_delete() -> None:
+    """Replacement and deletion stay confined to the three named output prefixes."""
     table = _write_table()
     assert table["sha256/"] == "roles/storage.objectCreator"
-    assert {p for p, role in table.items() if role not in _NON_DELETING} == {"jobs/"}
+    assert {p for p, role in table.items() if role not in _NON_DELETING} == {
+        "jobs/",
+        "skill2env/generation/",
+        "skill2env/validation/",
+    }
+
+
+def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writes():
+    """Phase outputs can be replaced; trusted control records stay read-only."""
+    from uuid import uuid4
+
+    from ge_core.plugins.skill2env.gcp_runner import object_name
+
+    table = _write_table()
+    job = uuid4()
+    for phase in ("generation", "validation"):
+        name = object_name(job, phase, "progress/0.json")
+        assert any(
+            name.startswith(prefix) and role == "roles/storage.objectAdmin"
+            for prefix, role in table.items()
+        )
+    control = object_name(job, "control", "request.json")
+    assert not any(
+        control.startswith(prefix) and role != "roles/storage.objectViewer"
+        for prefix, role in table.items()
+    )

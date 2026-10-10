@@ -70,6 +70,13 @@ logger = logging.getLogger(__name__)
 MAX_INVENTORY_BYTES = 64 * 1024
 
 
+def _log_generation_failure(exc: Exception, phase: str) -> None:
+    """Log trusted failure codes and fixed native summaries, never private bodies."""
+    code = exc.code if isinstance(exc, GeneratorError) else type(exc).__name__
+    detail = exc.native_diagnostic if isinstance(exc, GeneratorError) else ""
+    logger.warning("Skill2Env %s failed: %s %s", phase, code, detail)
+
+
 def task_digest(root: Path) -> str:
     """Use Harbor's content hash to match trial locks and portfolio versions."""
     # The pinned Harbor Packager reads only the root ignore file; nested files
@@ -132,7 +139,8 @@ def generate_candidates(
             workflows = list(
                 runner.analyze(bundle, state_dir=state, max_workflows=limit)
             )
-        except (RuntimeError, ValueError, OSError):
+        except (RuntimeError, ValueError, OSError) as exc:
+            _log_generation_failure(exc, "planner")
             workflows = []
         count = min(limit, max(1, len(workflows)))
 
@@ -187,8 +195,10 @@ def generate_candidates(
                 attempt.update(status="candidate", path=name)
             except GeneratorError as exc:
                 workspace = getattr(exc, "workspace", None)
+                _log_generation_failure(exc, "creator")
                 attempt.update(status="failed", reason_code="creation_failed")
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, ValueError, OSError) as exc:
+                _log_generation_failure(exc, "creator")
                 attempt.update(status="failed", reason_code="creation_failed")
             finally:
                 if workspace is not None:

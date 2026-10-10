@@ -60,7 +60,7 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
-    SECRET_ENV_NAME,
+    SECRET_VERSION_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -1247,8 +1247,14 @@ class GcpBatchRunner:
             job_id=batch_job_id(job_id, phase, attempt),
             image=runner_image,
             args=args,
-            secret_env={SECRET_ENV_NAME: secret_version},
-            plain_env={"GE_RUNNER_IMAGE": runner_image, **(code_env or {})},
+            # The bootstrap installs this worker's verified wheel before the phase;
+            # pre-bootstrap images are refused rather than running an old reader.
+            secret_env={},
+            plain_env={
+                "GE_RUNNER_IMAGE": runner_image,
+                **(code_env or {}),
+                SECRET_VERSION_ENV_NAME: secret_version,
+            },
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb or s.boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -2614,9 +2620,9 @@ class GcpBatchRunner:
         )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
-        # Re-adding the same payload is refused by design: the payload is gone
-        # from worker memory. Batch resolves `latest`, which is the version we
-        # created at submit.
+        """The trusted VM resolves `latest` to the version created at submit.
+        The worker no longer holds the payload and cannot re-add it.
+        """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:

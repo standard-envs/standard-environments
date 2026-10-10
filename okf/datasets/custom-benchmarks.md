@@ -207,10 +207,10 @@ writer locks it `FOR UPDATE`, so comparison siblings see one membership.
   the page aborts a pending create, so it never navigates. Both create flows (New task and the benchmark) are held while either runs.
   The create form's Repository choice lists the caller's connected repositories with
   no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
-  and starts its first import, and an import that cannot start still opens the
-  benchmark, whose page shows why (`okf/architectures/repo-imports.md`).
-- **Benchmarks**: a "Mine" section above the catalog, from its own query; a failed
-  load shows an alert with a Retry instead of hiding the section.
+  and starts its first import. A link or start that fails keeps the form, says which
+  of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
+- **Benchmarks**: the public catalog only; private collections are neither fetched
+  nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members with move and remove
   kept local until "Save order", the launcher over the selection, the Runs tab,
   and Archive. An empty benchmark says to fork into it, unless the reader cannot edit it

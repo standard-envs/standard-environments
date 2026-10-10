@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
@@ -32,7 +31,6 @@ import {
   useDatasetLeaderboard,
   useDatasets,
 } from "@/data/hooks";
-import { useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
@@ -59,8 +57,6 @@ export function BenchmarksIndex() {
   const { filters, update } = useBenchmarkFilters();
   const benchmarks = useDatasets(identity.userId, filters);
   const facets = useDatasetFacets(identity.userId, filters);
-  /* The caller's private benchmarks sit apart: never filtered, faceted or counted. */
-  const mine = useCustomBenchmarks(identity.userId);
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
   const derived = rows?.some((row) => row.derived) ?? false;
@@ -83,26 +79,6 @@ export function BenchmarksIndex() {
           every task in it; open a task to see what it is comprised of and
           every run recorded against it.
         </p>
-
-        {mine.error ? (
-          <p role="alert" className="mt-4 text-xs text-err">
-            Could not load your private benchmarks.{" "}
-            <button type="button" className="underline" onClick={() => void mine.refetch()}>
-              Retry
-            </button>
-          </p>
-        ) : null}
-        {mine.data && mine.data.length > 0 ? (
-          <section aria-label="Mine" className="surface-card mt-4 overflow-hidden">
-            <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
-              <span className="section-label">Mine</span>
-              <span className="font-mono text-[10.5px] text-faint">
-                private · only you can see these
-              </span>
-            </div>
-            <CustomBenchmarkCards benchmarks={mine.data} />
-          </section>
-        ) : null}
 
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
