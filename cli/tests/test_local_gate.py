@@ -1202,10 +1202,22 @@ def test_doctor_fails_when_a_present_tool_cannot_run(monkeypatch):
     assert "broken import" in result.output
 
 
+@pytest.mark.parametrize(
+    ("judge", "model", "effort", "selector"),
+    [
+        ("agy", "gemini-3.6-flash", "low", "AGY_MODEL_EFFORT"),
+        ("codex", "gpt-5.4", "high", "CODEX_MODEL_EFFORT"),
+    ],
+)
 def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge: str,
+    model: str,
+    effort: str,
+    selector: str,
 ) -> None:
-    """agy needs its effort; the selector name comes from the judge's registry row."""
+    """Each effort-taking judge gets its effort under its registry row's selector."""
     task_dir = tmp_path / "task"
     jobs_dir = tmp_path / "jobs"
     task_dir.mkdir()
@@ -1228,15 +1240,15 @@ def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
         task_dir=task_dir,
         rung=GateRung.ORACLE,
         jobs_dir=jobs_dir,
-        judge="agy",
-        model="gemini-3.6-flash",
-        effort="low",
+        judge=judge,
+        model=model,
+        effort=effort,
     )
     assert observed["channel"] == {
         "env": {
-            "REWARDKIT_JUDGE": "agy",
-            "REWARDKIT_MODEL": "gemini-3.6-flash",
-            "AGY_MODEL_EFFORT": "low",
+            "REWARDKIT_JUDGE": judge,
+            "REWARDKIT_MODEL": model,
+            selector: effort,
         },
         "unset": [],
     }
