@@ -18,7 +18,7 @@ running just this file, and it is deselected from a bare `pytest` by the root
 `addopts`. Run it with `make test-docker`, or `uv run pytest cli/tests -m harbor`.
 
 Prerequisite: the platform verifier image must exist locally --
-`docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .`
+`uv run python scripts/build_verifier_image.py` (builds `DEFAULT_VERIFIER_IMAGE`).
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.harbor.pin import pinned_harbor_version
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 
 pytestmark = [pytest.mark.docker, pytest.mark.harbor]
 
@@ -42,12 +43,12 @@ pytestmark = [pytest.mark.docker, pytest.mark.harbor]
 #: and `ge-rewardkit` live in a fully integrated synced workspace; putting it
 #: first on PATH proves those installed entry points rather than global tools.
 BIN = Path(sys.executable).parent
-# An override remains useful for image-release testing; the acceptance default
-# must itself include the resilient ``ge-rewardkit`` executable from 016.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
+# An override remains useful for image-release testing; the acceptance default is
+# the scaffold's, which carries the resilient ``ge-rewardkit`` executable from 016.
 
 
 def _verifier_image(environ: Mapping[str, str]) -> str:
+    """The verifier the loop runs: the override when set, else the scaffold default."""
     return environ.get("GE_TEST_VERIFIER_IMAGE", DEFAULT_VERIFIER_IMAGE)
 
 
@@ -55,7 +56,8 @@ VERIFIER_IMAGE = _verifier_image(os.environ)
 
 
 def test_the_default_verifier_image_is_the_resilient_pin() -> None:
-    assert _verifier_image({}) == "ge-verifier:0.3.0"
+    """The loop grades with the image new tasks are scaffolded on."""
+    assert _verifier_image({}) == "ge-verifier:0.4.1"
 
 
 @pytest.fixture(scope="module", autouse=True)

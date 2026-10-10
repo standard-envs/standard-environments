@@ -11,7 +11,7 @@ verifier grading the copied artifact.
 
 ```
 docker build -t ge-minimal:0.1.0 -f images/minimal/Dockerfile images/minimal
-docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .
+uv run python scripts/build_verifier_image.py
 uv run python -m ge_api.cli image compose \
     --spec services/api/tests/data/image_specs/two-mcp.toml --no-record
 uv run ge run --task cli/example/composed-two-mcp --agent oracle

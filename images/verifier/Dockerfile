@@ -9,6 +9,9 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.1 -- RewardKit at fork 056edc7f (harbor-patches#27): a failed Claude CLI
+#   judge reports its stdout envelope's `result`, not that JSON's first 200 characters.
+#
 # TAG 0.4.0 -- what changed from 0.3.0 (ticket 138.D):
 #   * RewardKit comes from the fork ge-core pins, not from PyPI. 0.3.0 installed
 #     `harbor-rewardkit[all]==0.1.7` while ge-core pinned a fork commit; both
@@ -213,7 +216,7 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.0
+ARG IMAGE_VERSION=0.4.1
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\

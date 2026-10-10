@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_worker.verifier_parity import (
     COMMIT_LABEL,
@@ -34,10 +35,8 @@ from ge_worker.verifier_parity import (
     parse_manifest,
 )
 
-#: The tag this ticket builds. Nothing switches to it here -- the worker's
-#: default still points at whatever `DEFAULT_VERIFIER_IMAGE` says, and the
-#: controller moves that after review.
-PARITY_IMAGE = "ge-verifier:0.4.0"
+#: The tag scaffolded tasks and the worker use; the build script builds the same.
+PARITY_IMAGE = DEFAULT_VERIFIER_IMAGE
 
 REFERENCE = "ge-verifier:test"
 GE_CRITERIA_PYPROJECT = (
@@ -280,6 +279,15 @@ def test_the_build_reads_the_commit_ge_core_declares() -> None:
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
 
 
+def test_the_build_default_tag_is_the_scaffold_default() -> None:
+    """The documented build produces the image new tasks and the worker select."""
+    build_script = _build_script()
+    parser_defaults = build_script.resolve(
+        build_script.DEFAULT_IMAGE_VERSION, build_script.DEFAULT_REPOSITORY, stage=False
+    )
+    assert parser_defaults.tag == DEFAULT_VERIFIER_IMAGE
+
+
 def test_ge_criteria_declares_the_same_rewardkit_as_ge_core() -> None:
     """Criteria and the verifier must execute against one RewardKit tree."""
     build_script = _build_script()
@@ -405,3 +413,44 @@ def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
     version, has_reference = completed.stdout.strip().splitlines()
     assert version == "1.1.21", completed.stdout
     assert has_reference == "True", completed.stdout
+
+
+@pytest.mark.docker
+@requires_parity_image
+def test_the_built_image_names_a_failed_claude_judges_reason() -> None:
+    """The image's own RewardKit reads the reason from a failed Claude CLI's envelope;
+    0.4.0 printed the envelope's first 200 characters, which never reached it."""
+    envelope = json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": True,
+            "duration_ms": 412,
+            "duration_api_ms": 0,
+            "num_turns": 1,
+            "result": "Prompt is too long",
+            "stop_reason": "stop_sequence",
+            "session_id": "0b5c1f3e-2a7d-4c8e-9f61-3d2a8b7e4c10",
+            "total_cost_usd": 0,
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }
+    )
+    completed = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--entrypoint",
+            "python",
+            PARITY_IMAGE,
+            "-c",
+            "import sys;from rewardkit.agents import ClaudeCodeBackend;"
+            "print(ClaudeCodeBackend._error_result(sys.stdin.read()))",
+        ],
+        input=envelope,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.stdout.strip() == "Prompt is too long", completed.stderr
