@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, RepoSource
-from ge_api.deps import CurrentUser, DbSession, Github, ImportStarter
+from ge_api.deps import Contributor, CurrentUser, DbSession, Github, ImportStarter
 from ge_api.schemas import (
     GithubConnectRead,
     GithubConnectRequest,
@@ -32,7 +32,9 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.repo_imports import (
     RepoImportNotFound,
     RepoImportRefused,
+    abandon_import,
     benchmark_links,
+    import_with_tasks,
     link_benchmark,
     list_imports,
     make_current,
@@ -183,7 +185,8 @@ async def create_repo_source(
     except httpx.HTTPError as exc:
         raise _github_failed(exc) from exc
     await session.commit()
-    return RepoSourceRead.model_validate(row)
+    links = await benchmark_links(session, [row.source_id])
+    return _source_read(row, links.get(row.source_id))
 
 
 @router.get(
@@ -273,7 +276,7 @@ async def read_source_manifest(
     summary="Import the default branch's committed eval tasks",
 )
 async def create_import(
-    principal: CurrentUser,
+    principal: Contributor,
     session: DbSession,
     github: Github,
     start: ImportStarter,
@@ -293,17 +296,15 @@ async def create_import(
     except httpx.HTTPError as exc:
         raise _github_failed(exc) from exc
     await session.commit()
-    imports = await list_imports(session, principal, source_id, limit=1)
+    read = _import_read(*await import_with_tasks(session, item.import_id))
     try:
         await start(item.import_id)
     except Exception as exc:
         # Nothing will read the folders, so the import must not hold the running slot.
-        item.state, item.reason = "failed", "the import could not be started"
+        reason = await abandon_import(session, item)
         await session.commit()
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail=item.reason
-        ) from exc
-    return _import_read(*imports[0])
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason) from exc
+    return read
 
 
 @router.get(
@@ -331,7 +332,7 @@ async def read_imports(
     summary="Move the repository's benchmark to a finished import",
 )
 async def make_import_current(
-    principal: CurrentUser, session: DbSession, source_id: UUID, import_id: UUID
+    principal: Contributor, session: DbSession, source_id: UUID, import_id: UUID
 ) -> RepoBenchmarkRead:
     """Backs out to an earlier commit; the next import returns to the newest."""
     try:
@@ -350,7 +351,7 @@ async def make_import_current(
     summary="Keep a custom benchmark on this repository's imports",
 )
 async def put_benchmark(
-    principal: CurrentUser,
+    principal: Contributor,
     session: DbSession,
     source_id: UUID,
     body: RepoBenchmarkLink,

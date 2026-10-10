@@ -26,16 +26,19 @@ class TaskFolder:
 
 @dataclass(frozen=True, slots=True)
 class FolderFiles:
-    """A task folder's regular files (paths relative to it) and its gate result file."""
+    """A folder's regular files (paths relative to it), its gate result file, and the
+    links and submodules a version cannot hold."""
 
     files: tuple[TreeEntry, ...]
     evidence: TreeEntry | None
+    skipped: tuple[str, ...] = ()
 
 
 def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""
-    root = root.strip("/")
+    # "." is the repository's root, as `relative_repo_path` allows.
+    root = "" if root.strip("/") in ("", ".") else root.strip("/")
     trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
     holders = sorted(
         entry.path.rpartition("/")[0]
@@ -54,16 +57,24 @@ def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
 
 
 def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
-    """Split one folder's recursive listing into the files a bundle holds and the gate
-    result, which stays out so re-running the gate does not make a new version."""
+    """Split one folder's listing into the bundle's files, the gate result (kept out so
+    re-running the gate makes no new version) and the links and submodules."""
     blobs = [
         entry
         for entry in entries
         if entry.kind == "blob" and entry.mode in REGULAR_MODES
     ]
     gate = next((entry for entry in blobs if entry.path == evidence), None)
+    skipped = tuple(
+        entry.path
+        for entry in entries
+        if entry.kind == "commit"
+        or (entry.kind == "blob" and entry.mode not in REGULAR_MODES)
+    )
     return FolderFiles(
-        files=tuple(entry for entry in blobs if entry is not gate), evidence=gate
+        files=tuple(entry for entry in blobs if entry is not gate),
+        evidence=gate,
+        skipped=skipped,
     )
 
 

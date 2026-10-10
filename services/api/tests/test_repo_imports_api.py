@@ -1,6 +1,5 @@
-"""Repository imports (stage 3a, 2026-10-10): a connected repository's committed eval
-tasks read into private versions and held by its benchmark. GitHub's trees and blobs
-are served in the shape recorded on 2026-10-10, from task folders written here."""
+"""Repository imports (stage 3a): committed eval tasks read into private versions and a
+benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 
 from __future__ import annotations
 
@@ -10,6 +9,7 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY as BENCHMARK
@@ -24,8 +24,10 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import RepoImportTask, Task, TaskOwnerTrust
+from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
+    UNREAD,
     TaskImportRefused,
     fail_task,
     finish_import,
@@ -35,6 +37,8 @@ from ge_api.services.repo_imports import (
 from ge_api.testing import as_user, write_bundle
 
 REPO = "/repos/davidbzyk/Ollama"
+ADMIN = "dev-admin"
+LAB = "dev-lab"
 COMMIT = recorded("commit_head")["sha"]
 
 
@@ -69,6 +73,15 @@ class FakeRepo:
         """One entry as GitHub lists it: blobs carry a size, trees do not."""
         if file is None:
             return {"path": path, "mode": "040000", "type": "tree", "sha": "t" + path}
+        if file.is_symlink():
+            target = str(file.readlink()).encode()
+            return {
+                "path": path,
+                "mode": "120000",
+                "type": "blob",
+                "sha": self._blob_sha(target),
+                "size": len(target),
+            }
         data = file.read_bytes()
         return {
             "path": path,
@@ -82,7 +95,8 @@ class FakeRepo:
         """A folder's recursive entries, relative to it."""
         return [
             self._entry(
-                item.relative_to(local).as_posix(), item if item.is_file() else None
+                item.relative_to(local).as_posix(),
+                item if item.is_file() or item.is_symlink() else None,
             )
             for item in sorted(local.rglob("*"))
         ]
@@ -113,7 +127,7 @@ class FakeRepo:
                 {"sha": folder["sha"], "tree": listing, "truncated": False},
             )
             for item in listing:
-                if item["type"] == "blob":
+                if item["type"] == "blob" and item["mode"] != "120000":
                     data = (local / item["path"]).read_bytes()
                     routes[f"GET {REPO}/git/blobs/{item['sha']}"] = (200, data)
         routes[f"GET {REPO}/git/trees/{COMMIT}"] = (
@@ -460,5 +474,215 @@ async def test_a_benchmark_follows_one_repository_and_each_repository_one_benchm
         headers=as_user(OWNER),
     )
     assert second.status_code == 409
-    rows = await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTask))
-    assert rows == 0
+    mine = await client.post(
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": "Admin's own"},
+        headers=as_user(ADMIN),
+    )
+    crossed = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": mine.json()["benchmark_id"]},
+        headers=as_user(ADMIN),
+    )
+    assert crossed.status_code == 409
+    assert (
+        crossed.json()["detail"] == "the benchmark and the repository have other owners"
+    )
+
+
+async def _never(import_id: UUID) -> None:
+    """A workflow that has not started reading yet."""
+
+
+async def test_imports_need_the_contributor_role(client, session, users, repo) -> None:
+    """A lab user cannot import, back out or link: an import writes versions."""
+    source_id = await _source(client)
+    headers = as_user(LAB)
+    assert (await _import(client, source_id, user=LAB)).status_code == 403
+    current = await client.post(
+        f"/repo-sources/{source_id}/imports/{UUID(int=1)}/current", headers=headers
+    )
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": str(UUID(int=1))},
+        headers=headers,
+    )
+    assert (current.status_code, linked.status_code) == (403, 403)
+
+
+async def test_an_archived_benchmark_frees_its_repository(
+    client, session, users, repo
+) -> None:
+    """Archiving a repository's benchmark lets a new benchmark take the repository."""
+    source_id = await _source(client)
+    first = await _benchmark(client, source_id)
+    archived = await client.post(
+        f"/custom-benchmarks/{first}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+    source = await client.get(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+    assert source.json()["benchmark_id"] is None
+    created = await client.post(
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": "Second"},
+        headers=as_user(OWNER),
+    )
+    relinked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": created.json()["benchmark_id"]},
+        headers=as_user(OWNER),
+    )
+    assert relinked.status_code == 200, relinked.text
+
+
+async def test_an_import_that_cannot_move_its_benchmark_says_so(
+    client, session, users, repo, api_app
+) -> None:
+    """A whole import whose benchmark was archived is done, with the reason."""
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    await client.post(
+        f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(OWNER)
+    )
+    repo.install()
+    [running] = await _imports(client, source_id)
+    await api_app.state.repo_import_starter(UUID(running["import_id"]))
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "done"
+    assert done["reason"] == (
+        "the benchmark was not moved: this custom benchmark is archived"
+    )
+
+
+async def test_a_gate_result_github_will_not_serve_leaves_the_version_untrusted(
+    client, session, users, repo
+) -> None:
+    """A 4xx reading gate.json is the folder's reason, not a retried, unread folder."""
+    gate = (repo.folders["evals/tasks/alpha"] / "gate.json").read_bytes()
+    sha = FakeRepo._blob_sha(gate)
+    repo.install({f"GET {REPO}/git/blobs/{sha}": (403, {"message": "Forbidden"})})
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    alpha = done["tasks"][0]
+    assert (alpha["state"], alpha["trusted"]) == ("done", False)
+    assert alpha["reason"] == "GitHub answered 403 for gate.json"
+
+
+async def test_a_gate_result_that_is_not_json_is_named(
+    client, session, users, repo
+) -> None:
+    """A malformed gate.json leaves the version untrusted with that reason."""
+    (repo.folders["evals/tasks/alpha"] / "gate.json").write_text("{not json")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    assert done["tasks"][0]["reason"] == "gate.json is not JSON"
+
+
+async def test_a_rate_limited_folder_is_retried_not_refused(
+    client, session, users, repo, bundle_storage, api_app
+) -> None:
+    """GitHub's 429 raises for the workflow to retry instead of failing the folder."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    listing = repo.routes()[
+        f"GET {REPO}/git/trees/{repo.tree_sha('evals/tasks/alpha')}"
+    ]
+    blob = next(e for e in listing[1]["tree"] if e["path"] == "task.toml")
+    github = github_app(
+        {
+            **repo.routes(),
+            f"GET {REPO}/git/blobs/{blob['sha']}": (429, {"message": "slow"}),
+        }
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await import_task(
+            session,
+            bundle_storage,
+            github,
+            UUID(running["import_id"]),
+            "evals/tasks/alpha",
+        )
+
+
+async def test_bytes_another_user_owns_fail_the_folder(
+    client, session, users, repo
+) -> None:
+    """A folder identical to another author's version is refused, not pointed at."""
+    beta = repo.folders["evals/tasks/beta"]
+    uploaded = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(beta), "application/gzip")},
+        headers=as_user(STRANGER),
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta_row = done["tasks"][1]
+    assert (beta_row["state"], beta_row["task_id"]) == ("failed", None)
+    assert beta_row["reason"] == "another user already owns this exact task version"
+
+
+async def test_a_folder_with_a_link_is_refused(client, session, users, repo) -> None:
+    """A symlink would be missing from the version the gate vouched for."""
+    (repo.folders["evals/tasks/beta"] / "shortcut").symlink_to("task.toml")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [done] = await _imports(client, source_id)
+    beta = done["tasks"][1]
+    assert beta["state"] == "failed"
+    assert beta["reason"] == "links and submodules cannot be imported: shortcut"
+
+
+async def test_access_lost_mid_import_fails_the_folders(
+    client, session, users, repo, api_app
+) -> None:
+    """Each folder rechecks the owner's access; losing it fails the rest."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    repo.install({PERMISSION: (200, recorded("collaborator_permission_none"))})
+    [running] = await _imports(client, source_id)
+    await api_app.state.repo_import_starter(UUID(running["import_id"]))
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "failed"
+    assert {row["reason"] for row in done["tasks"]} == {
+        "the owner no longer has access to davidbzyk/Ollama on GitHub"
+    }
+
+
+async def test_finishing_marks_unread_folders_failed(
+    client, session, users, repo, api_app
+) -> None:
+    """A workflow that ended early leaves no folder pending and frees the slot."""
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id)).status_code == 202
+    [running] = await _imports(client, source_id)
+    await finish_import(session, UUID(running["import_id"]))
+    imported = await session.get(RepoImport, UUID(running["import_id"]))
+    assert imported is not None and imported.state == "failed"
+    rows = await session.scalars(
+        sa.select(RepoImportTask).where(RepoImportTask.import_id == imported.import_id)
+    )
+    assert {(row.state, row.reason) for row in rows} == {("failed", UNREAD)}
+
+
+async def test_re_adding_a_linked_source_reads_its_benchmark(
+    client, session, users, repo
+) -> None:
+    """Every source read names the benchmark that holds it, the add route included."""
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id)
+    again = await _add(client)
+    assert again.status_code == 201, again.text
+    assert again.json()["source_id"] == source_id
+    assert again.json()["benchmark_id"] == benchmark_id

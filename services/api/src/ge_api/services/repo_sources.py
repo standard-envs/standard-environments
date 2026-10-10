@@ -12,10 +12,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GithubInstallationGrant, RepoSource
+from ge_api.settings import ApiSettings
 
 # Review note (PR 797): no port here, like credentials.py and workos_http.py; the
 # concrete client is injected per request through `deps.Github`, which tests replace.
-from ge_api.settings import ApiSettings
 from ge_core.github_app import (
     Connection,
     GithubApp,

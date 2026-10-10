@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
-import { repoImportKeys } from "@/components/repo-imports";
+import { repoImportKeys, useRepoSources } from "@/components/repo-imports";
 import { StateChip } from "@/components/state-chip";
 import { Skill2EnvSection } from "@/components/skill2env-section";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -22,11 +22,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
-import {
-  fetchRepoSources,
-  linkRepoBenchmark,
-  startRepoImport,
-} from "@/data/repo-sources-client";
+import { linkRepoBenchmark, startRepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -88,11 +84,9 @@ function IdentityTasksPage({
   const [benchmarkError, setBenchmarkError] = useState<string>();
   // A repository fills the benchmark from its committed evals instead of forks.
   const [benchmarkRepo, setBenchmarkRepo] = useState("");
-  const repoSources = useQuery({
-    queryKey: repoImportKeys.sources(identity.userId),
-    queryFn: ({ signal }) => fetchRepoSources(signal),
-    enabled: benchmarkOpen,
-  });
+  const repoSources = useRepoSources(benchmarkOpen);
+  // Set when the benchmark exists but its repository link or import did not start.
+  const [createdId, setCreatedId] = useState<string>();
   // One create at a time: each navigates when it lands, so two would race.
   const creatingAny = isCreating || benchmarkBusy;
 
@@ -106,13 +100,28 @@ function IdentityTasksPage({
     setBenchmarkError(undefined);
     try {
       const created = await createCustomBenchmark(fields, controller.signal);
-      if (benchmarkRepo) {
-        await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
-        // The page shows an import that could not start, with its reason.
-        await startRepoImport(benchmarkRepo).catch(() => undefined);
-        void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
-      }
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
+      if (benchmarkRepo) {
+        try {
+          await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
+          await startRepoImport(benchmarkRepo);
+        } catch (error) {
+          // The benchmark exists: name it and why its import did not start, never re-create.
+          if (controller.signal.aborted) return;
+          setCreatedId(created.benchmarkId);
+          setBenchmarkError(
+            `Created the benchmark, but its import did not start: ${
+              error instanceof Error ? error.message : "request failed"
+            }`,
+          );
+          setBenchmarkBusy(false);
+          return;
+        } finally {
+          void queryClient.invalidateQueries({
+            queryKey: repoImportKeys.sources(identity.userId),
+          });
+        }
+      }
       if (!controller.signal.aborted) router.push(`/benchmarks/custom/${created.benchmarkId}`);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -189,6 +198,8 @@ function IdentityTasksPage({
                 disabled={creatingAny}
                 onClick={() => {
                   setBenchmarkOpen((open) => !open);
+                  // A closed form starts over, so an earlier benchmark never holds it.
+                  setCreatedId(undefined);
                   setBenchmarkError(undefined);
                 }}
               >
@@ -287,11 +298,22 @@ function IdentityTasksPage({
             value={benchmarkFields}
             onChange={setBenchmarkFields}
             onSubmit={(fields) => void submitBenchmark(fields)}
-            onCancel={() => setBenchmarkOpen(false)}
+            onCancel={() => {
+              setBenchmarkOpen(false);
+              setCreatedId(undefined);
+            }}
             submitLabel={benchmarkBusy ? "Creating…" : "Create benchmark"}
-            busy={creatingAny}
+            busy={creatingAny || createdId !== undefined}
             error={benchmarkError}
           />
+          {createdId ? (
+            <Link
+              href={`/benchmarks/custom/${createdId}`}
+              className="font-mono text-[11.5px] text-accent underline"
+            >
+              Open the benchmark
+            </Link>
+          ) : null}
         </section>
       ) : null}
 

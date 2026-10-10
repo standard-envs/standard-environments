@@ -3,11 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { RepoImportCell } from "@/components/repo-imports";
+import { RepoImportCell, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoManifest,
-  fetchRepoSources,
   MAX_REPO_SOURCES,
   parseGithubConnection,
   removeRepoSource,
@@ -109,10 +108,7 @@ export function Repositories() {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const userId = identity.userId;
-  const sources = useQuery({
-    queryKey: ["repo-sources", userId],
-    queryFn: ({ signal }) => fetchRepoSources(signal),
-  });
+  const sources = useRepoSources();
   const [error, setError] = useState<string | null>(null);
   // Held per user, so switching identity never shows another account's repositories.
   const [received, setReceived] = useState<{

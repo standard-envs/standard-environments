@@ -17,6 +17,20 @@ import TasksPage from "./page";
 
 const routerPush = vi.hoisted(() => vi.fn());
 
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+/** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
+const REPO_SOURCE: repoSourcesApi.RepoSource = {
+  source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
+  installation_id: 169715718,
+  github_repo_id: 747019986,
+  full_name: "davidbzyk/code_review",
+  default_branch: "main",
+  manifest_path: "ge.toml",
+  created_at: "2026-10-09T18:00:00Z",
+  benchmark_id: null,
+  current_import_id: null,
+};
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
 }));
@@ -292,32 +306,10 @@ describe("TasksPage", () => {
     );
   });
 
-  it("creates a benchmark from a repository, keeps it on its imports and imports", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
+  /** Open the create form, pick the repository and fill the required fields. */
+  async function fillRepositoryBenchmark(user: ReturnType<typeof userEvent.setup>) {
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
-    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
-      {
-        source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
-        installation_id: 169715718,
-        github_repo_id: 747019986,
-        full_name: "davidbzyk/code_review",
-        default_branch: "main",
-        manifest_path: "ge.toml",
-        created_at: "2026-10-09T18:00:00Z",
-        benchmark_id: null,
-        current_import_id: null,
-      },
-    ]);
-    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
-      benchmark_id: "5d0c1e2f-0000-4000-8000-00000000c0de",
-      source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
-      import_id: null,
-    });
-    const start = vi
-      .spyOn(repoSourcesApi, "startRepoImport")
-      .mockRejectedValue(new Error("an import of this repository is already running"));
-    const user = userEvent.setup();
-
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([REPO_SOURCE]);
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
@@ -334,19 +326,75 @@ describe("TasksPage", () => {
       within(form).getByRole("combobox", { name: "Add capability" }),
       "coding_software_maintenance",
     );
+    return form;
+  }
+
+  it("creates a benchmark from a repository, keeps it on its imports and imports", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      import_id: null,
+    });
+    const start = vi
+      .spyOn(repoSourcesApi, "startRepoImport")
+      .mockResolvedValue({} as repoSourcesApi.RepoImport);
+    const form = await fillRepositoryBenchmark(user);
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
-    expect(link).toHaveBeenCalledWith(
-      "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
-      "5d0c1e2f-0000-4000-8000-00000000c0de",
-    );
-    expect(start).toHaveBeenCalledWith("9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11");
-    // An import that could not start still opens the benchmark, which shows why.
+    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID);
+    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id);
     await vi.waitFor(() =>
-      expect(routerPush).toHaveBeenCalledWith(
-        "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
-      ),
+      expect(routerPush).toHaveBeenCalledWith(`/benchmarks/custom/${BENCHMARK_ID}`),
     );
+  });
+
+  // Code review (repo imports): a refused start was swallowed and the page opened empty.
+  it("says why a repository benchmark's import did not start and links the benchmark", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      import_id: null,
+    });
+    vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
+      new Error("no folder under evals/ holds a task.toml at 1a49895"),
+    );
+    const form = await fillRepositoryBenchmark(user);
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(
+      await within(form).findByText(
+        "Created the benchmark, but its import did not start: no folder under evals/ holds a task.toml at 1a49895",
+      ),
+    ).toBeInTheDocument();
+    expect(within(form).getByRole("link", { name: "Open the benchmark" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${BENCHMARK_ID}`,
+    );
+    expect(within(form).getByRole("button", { name: "Create benchmark" })).toBeDisabled();
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  // Code review (repo imports): a failed link left an orphan a retry would duplicate.
+  it("keeps a benchmark whose repository link failed instead of creating another", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockRejectedValue(
+      new Error("the repository or the benchmark already belongs to another pair"),
+    );
+    const start = vi.spyOn(repoSourcesApi, "startRepoImport");
+    const form = await fillRepositoryBenchmark(user);
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(
+      await within(form).findByText(/its import did not start: the repository or the benchmark/),
+    ).toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+    expect(within(form).getByRole("link", { name: "Open the benchmark" })).toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
   });
 
   // Code review, PR 577: the list stayed fresh for 30 seconds without the new one.

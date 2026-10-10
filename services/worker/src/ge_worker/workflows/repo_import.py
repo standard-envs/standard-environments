@@ -20,13 +20,17 @@ class RepoImportWorkflow:
     @workflow.run
     async def run(self, import_id: str) -> None:
         """Read each pending folder, then close the import whatever happened to them."""
-        paths: list[str] = await workflow.execute_activity(
-            "repo_import_pending",
-            import_id,
-            start_to_close_timeout=timedelta(minutes=1),
-            retry_policy=_FOLDER_RETRY,
-            result_type=list[str],
-        )
+        try:
+            paths: list[str] = await workflow.execute_activity(
+                "repo_import_pending",
+                import_id,
+                start_to_close_timeout=timedelta(minutes=1),
+                retry_policy=_FOLDER_RETRY,
+                result_type=list[str],
+            )
+        except ActivityError:
+            # Finish still runs and marks every folder unread, freeing the slot.
+            paths = []
         for path in paths:
             try:
                 await workflow.execute_activity(

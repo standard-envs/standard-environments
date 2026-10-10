@@ -50,8 +50,7 @@ function finished(importId: string, commit: string): repoSources.RepoImport {
 }
 
 /** Render the panel for `BENCHMARK` under a fresh QueryClient. */
-function mount(onMembersMoved = vi.fn()) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(onMembersMoved = vi.fn(), client = newClient()) {
   render(
     <QueryClientProvider client={client}>
       <RepoBenchmarkPanel
@@ -64,7 +63,23 @@ function mount(onMembersMoved = vi.fn()) {
   return onMembersMoved;
 }
 
+/** A QueryClient that does not retry. */
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+/** *item* still reading its one folder. */
+function running(item: repoSources.RepoImport): repoSources.RepoImport {
+  return {
+    ...item,
+    state: "running",
+    finished_at: null,
+    tasks: item.tasks.map((task) => ({ ...task, state: "pending", task_id: null, trusted: false })),
+  };
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -94,11 +109,63 @@ describe("RepoBenchmarkPanel", () => {
   });
 
   it("shows nothing for a benchmark no repository keeps", async () => {
-    const sources = vi
-      .spyOn(repoSources, "fetchRepoSources")
-      .mockResolvedValue([source(null)]);
-    mount();
-    await vi.waitFor(() => expect(sources).toHaveBeenCalled());
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(null)]);
+    const client = newClient();
+    mount(vi.fn(), client);
+    // Wait for the sources to settle, so absence is not just "not loaded yet".
+    await vi.waitFor(() =>
+      expect(client.getQueryState(["repo-sources", "dev-contributor"])?.status).toBe("success"),
+    );
     expect(screen.queryByRole("region", { name: "Repository source" })).toBeNull();
+  });
+
+  it("polls a running import and rereads the members once it finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const imports = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockResolvedValueOnce([running(finished(NEWER, "b"))])
+      .mockResolvedValue([finished(NEWER, "b")]);
+    const moved = mount();
+
+    expect(await screen.findByText("importing · 0 of 1 read · 0 trusted")).toBeInTheDocument();
+    expect(moved).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(await screen.findByText("1 of 1 read · 1 trusted")).toBeInTheDocument();
+    expect(moved).toHaveBeenCalledTimes(1);
+    // A finished import stops the polling.
+    const reads = imports.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(imports).toHaveBeenCalledTimes(reads);
+    expect(moved).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a failed import's reason and the folders to look at", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const failed: repoSources.RepoImport = {
+      ...finished(NEWER, "b"),
+      state: "failed",
+      reason: "1 of 1 task folders failed",
+      tasks: [
+        {
+          path: "evals/tasks/vo-t01",
+          state: "failed",
+          task_id: null,
+          trusted: false,
+          reason: "links and submodules cannot be imported: shortcut",
+        },
+      ],
+    };
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([failed]);
+    mount();
+
+    expect(
+      await screen.findByText(/0 of 1 read · 0 trusted · 1 of 1 task folders failed/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("evals/tasks/vo-t01: links and submodules cannot be imported: shortcut"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make current" })).toBeNull();
   });
 });

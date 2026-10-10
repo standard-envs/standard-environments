@@ -155,3 +155,23 @@ async def test_a_file_not_its_tree_size_is_refused(actual: bytes) -> None:
     files = [entry("task.toml", size=10)]
     with pytest.raises(ValueError, match="not the 10 bytes"):
         await _collect(packed(files, _reader({"task.toml": actual})))
+
+
+def test_the_repository_root_is_a_task_root() -> None:
+    """`output = "."` reads tasks from the repository's root, as `relative_repo_path`
+    allows."""
+    entries = [entry("a", "tree"), entry("a/task.toml"), entry("task.toml")]
+    assert [folder.path for folder in task_folders(entries, ".")] == ["a"]
+
+
+def test_links_and_submodules_are_named_for_refusal() -> None:
+    """A version cannot hold them, so the folder lists them instead of dropping them."""
+    listing = folder_files(
+        [
+            entry("task.toml"),
+            entry("link", mode="120000"),
+            entry("vendor", "commit", mode="160000"),
+        ],
+        "gate.json",
+    )
+    assert listing.skipped == ("link", "vendor")

@@ -1,6 +1,5 @@
-"""Imports of a connected repository's committed eval tasks: found at its default
-branch's newest commit, read one folder at a time into the owner's private versions,
-trusted on each folder's gate result, and held by the repository's benchmark."""
+"""Imports of a connected repository's committed eval tasks into the owner's private
+versions, one folder at a time, trusted on gate results and held by its benchmark."""
 
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     RepoBenchmark,
     RepoImport,
     RepoImportTask,
@@ -181,6 +181,10 @@ async def import_task(
             await github.tree(token, source.full_name, row.tree_sha),
             imported.gate_evidence,
         )
+        if listing.skipped:
+            raise TaskImportRefused(
+                "links and submodules cannot be imported: " + ", ".join(listing.skipped)
+            )
 
         def read(entry: TreeEntry) -> AsyncIterator[bytes]:
             """Stream one file of the folder from GitHub."""
@@ -192,7 +196,7 @@ async def import_task(
         )
         result = await index_prepared_bundle(session, principal, prepared)
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code >= 500:
+        if _retryable(exc.response):
             raise
         raise TaskImportRefused(
             f"GitHub answered {exc.response.status_code} for {path}"
@@ -208,6 +212,9 @@ async def import_task(
         ValueError,
     ) as exc:
         raise TaskImportRefused(str(exc)) from exc
+    if result.task.contributor_id != source.owner_id:
+        # Identity is the content digest: identical bytes find the other author's row.
+        raise TaskImportRefused("another user already owns this exact task version")
     if result.created and result.task.visibility is not TaskVisibility.PRIVATE:
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
@@ -236,10 +243,17 @@ async def _trust(
     if evidence.size > MAX_EVIDENCE_BYTES:
         return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
     raw = bytearray()
-    async for chunk in github.blob(token, source.full_name, evidence.sha):
-        raw += chunk
-        if len(raw) > MAX_EVIDENCE_BYTES:
-            return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+    try:
+        async for chunk in github.blob(token, source.full_name, evidence.sha):
+            raw += chunk
+            if len(raw) > MAX_EVIDENCE_BYTES:
+                return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+    except GithubFileMissing as exc:
+        return False, str(exc)
+    except httpx.HTTPStatusError as exc:
+        if _retryable(exc.response):
+            raise
+        return False, f"GitHub answered {exc.response.status_code} for {evidence.path}"
     try:
         document = json.loads(raw)
     except ValueError:
@@ -252,6 +266,15 @@ async def _trust(
     except TrustRefused as exc:
         return False, str(exc)
     return True, None
+
+
+def _retryable(response: httpx.Response) -> bool:
+    """A server error or rate limit, which the workflow retries instead of refusing."""
+    limited = response.status_code == 429 or (
+        response.status_code == 403
+        and response.headers.get("x-ratelimit-remaining") == "0"
+    )
+    return response.status_code >= 500 or limited
 
 
 async def fail_task(
@@ -293,9 +316,10 @@ async def finish_import(session: AsyncSession, import_id: UUID) -> None:
     if link is not None:
         try:
             await _hold(session, link, imported)
-        except RepoImportRefused:
-            # An archived benchmark keeps what it held; the import still finished.
-            return
+        except RepoImportRefused as exc:
+            # Still done, so Make current can use it once the benchmark is live again.
+            imported.reason = f"the benchmark was not moved: {exc}"
+            await session.flush()
 
 
 async def _hold(
@@ -360,6 +384,10 @@ async def link_benchmark(
             )
         )
     )
+    if existing is not None and await _archived(session, existing.benchmark_id):
+        await session.delete(existing)
+        await session.flush()
+        existing = None
     if existing is not None:
         if (existing.source_id, existing.benchmark_id) == (
             source.source_id,
@@ -410,8 +438,47 @@ async def list_imports(
 async def benchmark_links(
     session: AsyncSession, source_ids: Sequence[UUID]
 ) -> dict[UUID, RepoBenchmark]:
-    """Each source's benchmark link, for the sources that have one."""
+    """Each source's link to a live benchmark; an archived one frees the source."""
     links = await session.scalars(
-        sa.select(RepoBenchmark).where(RepoBenchmark.source_id.in_(source_ids))
+        sa.select(RepoBenchmark)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == RepoBenchmark.benchmark_id,
+        )
+        .where(
+            RepoBenchmark.source_id.in_(source_ids),
+            CustomBenchmark.archived_at.is_(None),
+        )
     )
     return {link.source_id: link for link in links}
+
+
+async def _archived(session: AsyncSession, benchmark_id: UUID) -> bool:
+    """Whether the benchmark was archived."""
+    archived_at = await session.scalar(
+        sa.select(CustomBenchmark.archived_at).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    return archived_at is not None
+
+
+async def abandon_import(session: AsyncSession, imported: RepoImport) -> str:
+    """Fail an import whose workflow could not start, freeing the running slot."""
+    imported.state, imported.reason = "failed", "the import could not be started"
+    imported.finished_at = datetime.now(UTC)
+    await session.flush()
+    return imported.reason
+
+
+async def import_with_tasks(
+    session: AsyncSession, import_id: UUID
+) -> tuple[RepoImport, list[RepoImportTask]]:
+    """One import and its folders by path."""
+    imported = await session.get_one(RepoImport, import_id)
+    rows = await session.scalars(
+        sa.select(RepoImportTask)
+        .where(RepoImportTask.import_id == import_id)
+        .order_by(RepoImportTask.path)
+    )
+    return imported, list(rows)

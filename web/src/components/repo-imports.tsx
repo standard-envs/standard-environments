@@ -32,6 +32,16 @@ export function importSummary(item: RepoImport): string {
   return item.state === "failed" && item.reason ? `${counts} · ${item.reason}` : counts;
 }
 
+/** The caller's connected repositories, one query for every page that lists them. */
+export function useRepoSources(enabled = true) {
+  const { identity } = useIdentity();
+  return useQuery({
+    queryKey: repoImportKeys.sources(identity.userId),
+    queryFn: ({ signal }) => fetchRepoSources(signal),
+    enabled,
+  });
+}
+
 /** A source's imports, reread while the newest is still running. */
 export function useRepoImports(sourceId: string) {
   const { identity } = useIdentity();
@@ -105,11 +115,7 @@ export function RepoBenchmarkPanel({
   readonly canWrite: boolean;
   readonly onMembersMoved: () => void;
 }) {
-  const { identity } = useIdentity();
-  const sources = useQuery({
-    queryKey: repoImportKeys.sources(identity.userId),
-    queryFn: ({ signal }) => fetchRepoSources(signal),
-  });
+  const sources = useRepoSources();
   const source = sources.data?.find((item) => item.benchmark_id === benchmarkId);
   if (!source) return null;
   return (
@@ -121,6 +127,7 @@ export function RepoBenchmarkPanel({
   );
 }
 
+/** The panel for a benchmark a repository holds. */
 function RepoBenchmarkSource({
   source,
   canWrite,
