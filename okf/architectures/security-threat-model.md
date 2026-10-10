@@ -41,6 +41,28 @@ sources:
     resource: "packages/ge-core/src/ge_core/config.py"
   - id: implementation-cloud-sql
     resource: "infra/control-plane/modules/cloud-sql/main.tf"
+  - id: implementation-bundle-indexer
+    resource: "services/api/src/ge_api/services/bundles.py"
+  - id: implementation-task-listing
+    resource: "services/api/src/ge_api/routers/tasks.py"
+  - id: implementation-forks
+    resource: "services/api/src/ge_api/services/forks.py"
+  - id: implementation-worker-construction
+    resource: "services/worker/src/ge_worker/main.py"
+  - id: implementation-repo-import-activities
+    resource: "services/worker/src/ge_worker/repo_imports.py"
+  - id: implementation-repo-import-workflow
+    resource: "services/worker/src/ge_worker/workflows/repo_import.py"
+  - id: implementation-repo-import-service
+    resource: "services/api/src/ge_api/services/repo_imports.py"
+  - id: implementation-dataset-publication
+    resource: "services/api/src/ge_api/services/harbor_dataset_publish.py"
+  - id: implementation-dataset-worker
+    resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
+  - id: implementation-admin-cli
+    resource: "services/api/src/ge_api/cli.py"
+  - id: implementation-worker-dependencies
+    resource: "services/worker/pyproject.toml"
   - id: owasp-threat-modeling
     resource: "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
   - id: nist-data-centric-threat-modeling
@@ -57,6 +79,11 @@ generated:
   by: "claude/retire-ec2-lane"
   at: "2026-10-05T17:41:55Z"
 verified:
+  - by: "claude/security-gaps"
+    at: "2026-10-10T23:33:14Z"
+    details: "Threat register: adds TM-28 (task-name takeover through push and import) and TM-29 (imports sharing the control worker's activity slots)."
+    method: "Read index_prepared_bundle's version allocation and supersede, the task list's superseded filter, the fork occupied-name guard, PostgresDatasetPublisher's indexing (constructed only by the admin-checked CLI and the admin-checked dataset worker), the control worker's construction in ge_worker/main.py, RepoImportWorkflow's sequential folder loop and 15-minute folder timeout, and the folder activity's transaction around import_task, which spans its GitHub reads; the rest of the note was not re-read."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: preserved main body and verification records at eda2f56c2; changed only incoming Skill2Env links to the consolidated specification. Checked the unchanged main body after link normalization. Other passages were not re-verified."
@@ -391,6 +418,8 @@ short for open Critical and High items.
 | TM-26 | Route/credential confusion (phase) | A fresh run mints one gateway key whose `extra_models` include the judge's alias, and the agent VM holds it; an agent that finds the key and guesses the alias can call the judge model to help solve the task, inflating a weaker model's score and booking spend to the wrong model. The rubric never leaves the grader VM, and the job budget still caps spend. | A regrade already receives a judge-only key (445, `_regrade_judge_route` in `services/api/src/ge_api/services/jobs.py`); a fresh run does not (ticket 447). Compatibility shield: Implemented; live ingest and bounded backfill leave a fresh run with a distinct shared-key judge model out of evaluation-configuration digests, while grader-only regrades and same-model routes remain eligible (`evaluation_config.py`, `results.py`, `evaluation_config_backfill.py`). | 2 | 3 | 6 Medium | **Mitigate**: ticket 447, two keys per job each delivered only to its own phase; held for the principal because `job_gateway_routes.job_id` is the primary key and the budget lives on the key. Keep the compatibility shield until phase-key isolation is attested. Owner: Gateway. Review by 2026-10-17. |
 | TM-27 | Information disclosure (phase separation) | On the GCP lane one trusted runner receives a per-job `SecretPayload` containing both roles. A compromised runner can therefore read both; contributed agent code must not cross the container boundary to reach the runner environment, metadata identity, or Docker host. | Implemented: `LocalHarborRunner._credential_channels` injects disjoint agent and verifier environments; the GCP metadata guard blocks bridged containers; task Compose refuses host namespaces, privileges, capabilities beyond Docker's default set, devices, and host paths including the Docker socket, and its networking stays on bridges the guard filters. Its YAML loader extends `SafeLoader` with only Compose value constructors and rejects Python object/function construction. Tests cover role-channel projection, metadata isolation, and host-control refusal. Evaluation backfill keeps GCP runs submitted before the 2026-09-22 isolation boundary unresolved. | 1 | 4 | 4 Low | **Monitor and harden**: retain the container-boundary tests and consider one GCP secret per phase as defense in depth. Owner: Runtime. Review by 2026-12-18. |
 | TM-24 | Dependency/control bypass | A review or local hook is bypassed, tests are scoped incorrectly, generated artifacts drift, or a documented mitigation is not present in the deployed revision. | Pull-request review, impacted-surface checks, OKF validation, dependency policy. | 3 | 4 | 12 High | **Mitigate**: protected required CI on canonical commit, deployment provenance, control tests, exception ledger with expiry. Owner: Engineering. Review by 2026-10-17. |
+| TM-28 | Tampering / denial of service (task identity) | A contributor indexes a bundle whose `task.toml` names another user's `org/name`, by `ge push` (`POST /bundles`) or a repository import. Canonical dataset publication (`PostgresDatasetPublisher._publish_locked`, built only by the admin-checked CLI and by the dataset worker after its own admin check in `ge_orchestrator/dataset_activities.py`) indexes through the same function and can also supersede a contributor's task; its replacement is benchmark-visible rather than private, so there it is the contributor's own version that leaves the default listing. `index_prepared_bundle` gives it the next version and supersedes the incumbent (`bundles.py:784`) with no owner check, and the default task list hides superseded versions (`routers/tasks.py:221`, `:304`); the new version is private to its author, so the original disappears from listings for everyone else. An import writes a repository's every folder in one request, and a catalog task folder copied without renaming does this by accident. | Partial: forks refuse an occupied name (`forks.py:249`); pushes and imports do not. Only invited contributors can index; an import already running keeps indexing its remaining folders after a demotion, since each folder activity rebuilds the owner as a contributor. | 2 | 4 | 8 Medium | **Mitigate**: in `index_prepared_bundle`, refuse a new version of an `org/name` whose first version another user contributed. Anchor on the first version, not the newest, so a takeover that already happened cannot lock out the original author, and list existing mixed-owner families for repair when the guard lands. Admins are exempt, so canonical publication keeps working whichever admin runs it; the rule binds non-admin callers, and a non-admin never supersedes a version an admin published, so the first author cannot replace a later canonical version either. A new refusal, so it waits for the principal's yes. Owner: Authoring. Review by 2026-11-10. |
+| TM-29 | Denial of service (control worker) | Repository imports: `repo_import_task` runs on the control queue's worker beside job dispatch, cancellation, admission and housekeeping (`ge_worker/main.py`, `_worker`), which sets no `max_concurrent_activities` and so shares the Temporal SDK default of 100 slots (`temporalio` pinned in `services/worker/pyproject.toml`). A folder activity may run 15 minutes and holds a database transaction across its GitHub reads, so about 100 concurrent imports across all users would delay dispatch and cancellation for every tenant. | One running import per repository; each import reads one folder at a time. | 1 | 3 | 3 Low | **Mitigate when imports grow**: a dedicated import task queue, with `RepoImportWorkflow` routing its activities to it and a worker polling only that queue with a capped slot count, plus a per-user limit on running imports. A capped worker on the shared control queue is not enough: any worker on a queue can be handed any task registered there. Adds infrastructure, so it waits for the principal's yes. Owner: Platform. Review by 2026-12-10. |
 
 ## Required security invariants and tests
 
