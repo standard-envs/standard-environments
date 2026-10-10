@@ -236,7 +236,7 @@ async def read_manifest(
     except GithubFileMissing as exc:
         return ManifestReport(status="missing", commit=commit, reason=str(exc))
     # Review note (PR 797): the one ValueError expected here is read_file's size cap.
-    # head_commit's JSON is GitHub's commits API, which does not answer 200 with non-JSON.
+    # head_commit reads GitHub's commits API, which never answers 200 with non-JSON.
     except ValueError as exc:
         return ManifestReport(status="invalid", commit=commit, reason=str(exc))
     try:
