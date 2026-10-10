@@ -416,8 +416,6 @@ function nodeAt(px, py) {
 
 // ---- details panel: every non-empty field of the record, then its edges ----
 // Create an element; its text is always set as text, never parsed as markup.
-// Aikido 49558627: append/prepend are native DOM methods, and $ is getElementById.
-// el sets textContent; labels, fields and relation names never become HTML.
 function el(tag, text, className) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
