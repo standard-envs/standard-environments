@@ -177,6 +177,13 @@ class ApiSettings(BaseSettings):
     workos_api_key: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_API_KEY", exclude=True
     )
+    #: The GitHub App (`GE_API_GITHUB_APP_*`); repo sources are off when unset.
+    github_app_id: int | None = None
+    github_app_slug: str | None = None
+    github_app_client_id: str | None = None
+    github_app_client_secret: SecretStr | None = Field(default=None, exclude=True)
+    #: The App's PEM key; an env file holds it on one line with `\n` escapes.
+    github_app_private_key: SecretStr | None = Field(default=None, exclude=True)
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
@@ -185,6 +192,12 @@ class ApiSettings(BaseSettings):
         default_factory=dict,
         exclude=True,
     )
+
+    @field_validator("github_app_private_key", mode="before")
+    @classmethod
+    def _unescape_pem(cls, value: object) -> object:
+        """Restore the newlines an env file's one-line `\n` escapes stand for."""
+        return value.replace("\\n", "\n") if isinstance(value, str) else value
 
     @field_validator("taxonomy_subscription_fallback_routes", mode="after")
     @classmethod

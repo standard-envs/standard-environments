@@ -1,0 +1,5 @@
+{
+  "message": "no-such-user-zz9-plural-z-alpha is not a user",
+  "documentation_url": "https://docs.github.com/rest/collaborators/collaborators#get-repository-permissions-for-a-user",
+  "status": "404"
+}
