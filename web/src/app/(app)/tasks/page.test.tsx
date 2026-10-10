@@ -8,6 +8,7 @@ import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as orgsApi from "@/data/orgs-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
@@ -103,6 +104,7 @@ beforeEach(() => {
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
 });
 
 afterEach(() => {
@@ -178,6 +180,34 @@ describe("TasksPage", () => {
     );
   });
 
+
+  it("suggests the orgs I belong to for a new task", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({
+      orgs: [{
+        name: "general-environments",
+        displayName: "General Environments",
+        githubLogin: null,
+        role: "member",
+        members: [],
+      }],
+      githubOrganizations: [],
+    });
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("Mine");
+    await user.click(screen.getByRole("button", { name: "New task" }));
+
+    const org = screen.getByRole("combobox", { name: "org" });
+    const list = document.getElementById(org.getAttribute("list") ?? "");
+    await waitFor(() =>
+      expect(within(list as HTMLElement).getByText("General Environments")).toHaveAttribute(
+        "value",
+        "general-environments",
+      ),
+    );
+  });
 
   it("lists my benchmarks, or says how to make one", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));

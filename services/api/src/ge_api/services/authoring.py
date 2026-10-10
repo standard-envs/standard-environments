@@ -45,6 +45,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
+from ge_api.services.orgs import org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
@@ -664,6 +665,9 @@ async def create_or_resume_new_draft(
     )
     if task_exists:
         raise AuthoringConflict("task identity is unavailable for new-task authoring")
+    refusal = await org_refusal(session, principal.user_id, scaffold.org, scaffold.name)
+    if refusal is not None:
+        raise AuthoringConflict(refusal)
 
     existing = await session.scalar(
         sa.select(TaskDraft).where(

@@ -1,0 +1,281 @@
+"""Who may add a task under an `org`: the guard indexing and authoring share."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import GithubInstallationGrant, Org, OrgMember, Task, User
+from ge_api.services.authoring import AuthoringConflict, create_or_resume_new_draft
+from ge_api.services.bundles import (
+    TaskIdentityInAuthoring,
+    ingest_bundle,
+)
+from ge_api.services.forks import fork_task
+from ge_api.services.orgs import org_refusal
+from ge_api.testing import write_bundle
+from ge_core.ports.identity import Principal, Role
+
+AUTHOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+STRANGER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+def _revise(root: Path, text: str) -> Path:
+    """Change the instruction so the next ingest is a new version, not the same row."""
+    (root / "instruction.md").write_text(f"t-bench-canary GUID 8f4c1a2e\n\n{text}\n")
+    return root
+
+
+async def _current(session, org: str, name: str) -> Task:
+    """The version the default task list shows for `org/name`."""
+    return await session.scalar(
+        sa.select(Task).where(
+            Task.org == org, Task.name == name, Task.superseded_by_task_id.is_(None)
+        )
+    )
+
+
+async def test_a_stranger_cannot_supersede_another_authors_task(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The takeover TM-28 records: same `org/name`, other author, new content."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    first = await ingest_bundle(session, bundle_storage, AUTHOR, root)
+
+    with pytest.raises(TaskIdentityInAuthoring, match="belongs to another author"):
+        await ingest_bundle(
+            session, bundle_storage, STRANGER, _revise(root, "Take it over.")
+        )
+
+    assert (await _current(session, "acme", "widget")).task_id == first.task.task_id
+
+
+async def test_the_first_author_adds_versions(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An author keeps publishing their own task."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+
+    second = await ingest_bundle(
+        session, bundle_storage, AUTHOR, _revise(root, "Version two.")
+    )
+
+    assert second.created and second.task.version == 2
+
+
+async def test_a_first_push_claims_its_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A solo author never sees an org screen: publishing claims the name."""
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "t", name="acme/a")
+    )
+
+    org = await session.get(Org, "acme")
+    owner = await session.get(OrgMember, ("acme", AUTHOR.user_id))
+    assert org is not None and org.created_by == AUTHOR.user_id
+    assert owner is not None and owner.role == "owner"
+
+
+async def test_a_new_name_in_someone_elses_org_is_refused(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Membership, not the free name, decides who adds to an org."""
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "a", name="acme/a")
+    )
+
+    with pytest.raises(TaskIdentityInAuthoring, match="not a member"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            STRANGER,
+            write_bundle(tmp_path / "b", name="acme/b"),
+        )
+
+
+async def test_a_member_adds_a_version_of_another_members_task(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Many users belong to one org, and each may version its tasks."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    session.add(
+        OrgMember(org="acme", user_id=STRANGER.user_id, added_by=AUTHOR.user_id)
+    )
+    await session.flush()
+
+    second = await ingest_bundle(
+        session, bundle_storage, STRANGER, _revise(root, "A member's version.")
+    )
+
+    assert second.task.version == 2
+
+
+async def test_a_github_linked_member_needs_no_membership_row(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A grant on the org's GitHub Organization is membership, matched case-blind."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    (await session.get(Org, "acme")).github_login = "Acme-Inc"
+    # The row `connect_github` writes for an Organization installation.
+    session.add(
+        GithubInstallationGrant(
+            user_id=STRANGER.user_id,
+            installation_id=101,
+            account_login="acme-inc",
+            account_type="Organization",
+            github_user_id=7,
+            repository_ids=[11],
+        )
+    )
+    await session.flush()
+
+    second = await ingest_bundle(
+        session, bundle_storage, STRANGER, _revise(root, "Through GitHub.")
+    )
+
+    assert second.task.version == 2
+
+
+async def test_an_org_holding_other_authors_tasks_is_not_claimable(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Without a backfill, nobody claims an org someone else already uses."""
+    await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "a", name="old/a")
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "old"))
+
+    with pytest.raises(TaskIdentityInAuthoring, match="other authors' tasks"):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            STRANGER,
+            write_bundle(tmp_path / "b", name="old/b"),
+        )
+    claimed = await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "c", name="old/c")
+    )
+
+    assert claimed.created and (await session.get(Org, "old")) is not None
+
+
+async def test_an_admin_version_is_not_superseded_by_its_first_author(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Admins publish anywhere, and a canonical version outranks its first author."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    await ingest_bundle(session, bundle_storage, AUTHOR, root)
+    canonical = await ingest_bundle(
+        session, bundle_storage, ADMIN, _revise(root, "Canonical.")
+    )
+
+    with pytest.raises(TaskIdentityInAuthoring, match="published by an admin"):
+        await ingest_bundle(
+            session, bundle_storage, AUTHOR, _revise(root, "Back to mine.")
+        )
+
+    assert (await _current(session, "acme", "widget")).task_id == canonical.task.task_id
+
+
+async def test_identical_bytes_from_a_stranger_mint_nothing(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Re-indexing an existing digest behaves as before: no version, no refusal."""
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    first = await ingest_bundle(session, bundle_storage, AUTHOR, root)
+
+    again = await ingest_bundle(session, bundle_storage, STRANGER, root)
+
+    assert not again.created and again.task.task_id == first.task.task_id
+
+
+async def test_two_claims_of_one_org_resolve_to_one_owner(isolated_engine) -> None:
+    """The second claimant waits on the org lock, then is refused, never a key error."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=AUTHOR.user_id, role=Role.CONTRIBUTOR),
+                User(user_id=STRANGER.user_id, role=Role.CONTRIBUTOR),
+            ]
+        )
+        await seed.commit()
+    async with factory() as first, factory() as second, factory() as watching:
+        for side in (first, second):
+            await side.execute(sa.text("SET statement_timeout = '5s'"))
+        pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
+        assert await org_refusal(first, AUTHOR.user_id, "acme", "a") is None
+
+        racing = asyncio.create_task(org_refusal(second, STRANGER.user_id, "acme", "b"))
+        blocked = False
+        for _ in range(100):
+            blocked = (
+                await watching.scalar(
+                    sa.text(
+                        "SELECT wait_event_type = 'Lock' FROM pg_stat_activity"
+                        " WHERE pid = :pid"
+                    ),
+                    {"pid": pid},
+                )
+            ) is True
+            if blocked or racing.done():
+                break
+            await asyncio.sleep(0.05)
+        assert blocked, "the second claim did not wait on the org lock"
+        await first.commit()
+        assert "not a member" in (await racing or "")
+    async with factory() as observer:
+        owners = await observer.scalars(
+            sa.select(OrgMember.user_id).where(OrgMember.org == "acme")
+        )
+        assert list(owners) == [AUTHOR.user_id]
+
+
+async def test_a_new_task_draft_in_someone_elses_org_is_refused_at_creation(
+    session, users, bundle_storage
+) -> None:
+    """The author learns at the start, not at the seal."""
+    await create_or_resume_new_draft(
+        session, bundle_storage, AUTHOR, org="acme", name="first"
+    )
+
+    with pytest.raises(AuthoringConflict, match="not a member"):
+        await create_or_resume_new_draft(
+            session, bundle_storage, STRANGER, org="acme", name="second"
+        )
+    assert (await session.get(OrgMember, ("acme", AUTHOR.user_id))).role == "owner"
+
+
+async def test_a_fork_into_a_catalog_org_stays_its_authors_to_version(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork keeps its parent's org without membership; its author versions it."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        ADMIN,
+        write_bundle(tmp_path / "p", name="catalog/widget"),
+        layered=True,
+    )
+    fork = await fork_task(
+        session, bundle_storage, STRANGER, parent.task, name="widget-mine"
+    )
+
+    second = await ingest_bundle(
+        session,
+        bundle_storage,
+        STRANGER,
+        _revise(write_bundle(tmp_path / "f", name="catalog/widget-mine"), "Mine."),
+    )
+
+    assert fork.task.qualified_name == "catalog/widget-mine"
+    assert second.created and second.task.version == 2

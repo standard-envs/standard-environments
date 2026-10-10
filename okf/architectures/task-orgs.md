@@ -1,0 +1,82 @@
+---
+type: architecture
+title: "Task orgs: who may publish under an `org/name`"
+description: "Orgs own the `org` of task identities: the first publisher claims an unused org, owners add members by email or link a GitHub Organization, and one guard refuses versions that would take over another author's task."
+status: draft
+tags: [authoring, identity, security, repo-sources]
+sources:
+  - resource: "services/api/src/ge_api/services/orgs.py"
+  - resource: "services/api/src/ge_api/services/bundles.py"
+  - resource: "services/api/src/ge_api/services/review.py"
+  - resource: "services/api/src/ge_api/services/authoring.py"
+  - resource: "services/api/src/ge_api/routers/orgs.py"
+verified:
+  - by: "claude/task-orgs"
+    at: "2026-10-11T00:00:00Z"
+    method: "Written with the code. Each rule below has a test in test_task_orgs.py or test_orgs_api.py that failed before the guard was wired and passes after; the import refusal is covered in test_repo_imports_api.py."
+    status: pass
+stale_after: "2027-01-01"
+related:
+  - "okf/architectures/repo-imports.md"
+  - "okf/architectures/repo-sources.md"
+depends_on:
+  - "okf/architectures/repo-sources.md"
+covers:
+  - "services/api/src/ge_api/services/orgs.py"
+  - "services/api/src/ge_api/routers/orgs.py"
+  - "services/api/src/ge_api/db/tables/orgs.py"
+  - "services/api/migrations/versions/20261010_orgs.py"
+  - "services/api/tests/test_task_orgs.py"
+  - "services/api/tests/test_orgs_api.py"
+  - "web/src/app/(app)/settings/organizations.tsx"
+  - "web/src/app/(app)/settings/organizations.test.tsx"
+  - "web/src/data/orgs-client.ts"
+  - "web/src/data/orgs-hooks.ts"
+---
+
+A task's identity is `org/name`, and `org` is the group whose members may publish under it. Org names are global, like task identities: two users cannot each have their own `acme`.
+
+## Who may add a version
+
+`org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error:
+
+| Caller | When it asks | Refusal |
+| --- | --- | --- |
+| `index_prepared_bundle` (`POST /bundles`/`ge push`, repository imports, forks, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` shows its message |
+| `create_or_resume_new_draft` | When a new-task draft is created | `AuthoringConflict` (409) |
+| `mint_task_from_revision`, new-task branch | When a new-task or Skill2Env draft is sealed | `IllegalTransition` |
+
+For an existing `org/name`:
+
+- An admin (`Role.ADMIN` or `Role.DEV`) may always add a version.
+- Nobody else supersedes a version an admin published. Canonical publication stays current, even against the name's first author.
+- Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author.
+
+For a new name:
+
+- A fork is never refused here. It keeps its parent's org and never declares one, and forks already refuse an occupied name, so they cannot supersede anyone.
+- In an org with no `orgs` row, the writer claims it and becomes its owner. A writer cannot claim an org that already holds other authors' tasks unless they contributed one of those tasks themselves, so no backfill is needed.
+- In a claimed org, an admin or a member may publish.
+
+Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner and a clean refusal for the other.
+
+## Members
+
+A user is a member of an org through either of these:
+
+- an `org_members` row (`owner` or `member`)
+- an installation grant (`github_installation_grants`, written by `connect_github`) on the GitHub Organization in the org's `github_login`, matched case-insensitively
+
+GitHub lists only installations the user can reach, so connecting GitHub under Settings › Repositories is proof of GitHub org membership. A reconnect refreshes it.
+
+## Settings › Organizations
+
+`/orgs` backs the section. All routes need the contributor role, and only an owner changes an org (otherwise 409; an org the caller is not in is a 404):
+
+- `GET /orgs` returns the caller's orgs with every member, plus the GitHub Organizations their grants name.
+- `POST /orgs` claims an unused name. A taken name is a 409.
+- `POST /orgs/{org}/members` adds a member by the email they signed in with, in any case.
+- `DELETE /orgs/{org}/members/{user_id}` removes a named member. The last owner cannot leave.
+- `PUT /orgs/{org}/github` links a GitHub Organization in the owner's own grants, or unlinks with null.
+
+The section lists each connected GitHub Organization not yet linked, with "Create org from" it. That claims the lower-cased login and links it in one step. The new-task form suggests the user's orgs, and its default stays the user id, which a first draft claims.

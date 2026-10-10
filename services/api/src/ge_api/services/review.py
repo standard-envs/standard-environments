@@ -53,6 +53,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle,
 )
+from ge_api.services.orgs import org_refusal
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
     SubmissionEligibilityError,
@@ -487,6 +488,14 @@ async def mint_task_from_revision(
             )
         ):
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        if await org_refusal(
+            session,
+            draft.contributor_id,
+            draft.org,
+            draft.name,
+            fork=fork_parent is not None,
+        ):
+            raise IllegalTransition(refused_from, ReviewState.ACCEPTED)
         version = 1
     else:
         if (

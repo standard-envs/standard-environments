@@ -1,0 +1,199 @@
+"use client";
+
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import type { Org } from "@/data/orgs-client";
+import { useOrgChanges, useOrgs } from "@/data/orgs-hooks";
+import { capabilitiesFor, useIdentity } from "@/lib/identity";
+
+/** The orgs the user publishes tasks under: claim one, manage members, link GitHub. */
+export function Organizations() {
+  const { identity } = useIdentity();
+  const { canWrite } = capabilitiesFor(identity);
+  const orgs = useOrgs(identity.userId);
+  const changes = useOrgChanges(identity.userId);
+  const [name, setName] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const linked = new Set((orgs.data?.orgs ?? []).map((org) => org.githubLogin?.toLowerCase()));
+  const unlinked = (orgs.data?.githubOrganizations ?? []).filter((login) => !linked.has(login.toLowerCase()));
+  const failure = [changes.create.error, changes.addMember.error, changes.removeMember.error, changes.linkGithub.error, orgs.error]
+    .filter((error) => error)
+    .map((error) => error?.message)
+    .join(" · ");
+
+  /** Claims an org named after a connected GitHub Organization, then links the two. */
+  async function adoptGithub(login: string) {
+    const org = await changes.create.mutateAsync({ name: login.toLowerCase(), displayName: login });
+    await changes.linkGithub.mutateAsync({ org: org.name, githubLogin: login });
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-4">
+      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
+        A task published as <code>org/name</code> belongs to its org, and only the org&apos;s members
+        may publish under it. The first person to publish under an unused org name owns it. Owners add
+        members here, or link a GitHub organization so everyone in it is a member.
+      </p>
+
+      {canWrite ? (
+        <section className="surface-card space-y-3 p-4">
+          <h2 className="text-[12.5px] font-medium">Create an org</h2>
+          <div className="flex flex-wrap items-end gap-4 text-[12px]">
+            <label className="grid gap-1">
+              <span className="text-[10.5px] text-faint">Name, as tasks write it</span>
+              <input
+                value={name}
+                maxLength={128}
+                placeholder="general-environments"
+                onChange={(event) => setName(event.target.value)}
+                className="input w-56"
+              />
+            </label>
+            <label className="grid gap-1">
+              <span className="text-[10.5px] text-faint">Display name</span>
+              <input
+                value={displayName}
+                maxLength={200}
+                placeholder="General Environments"
+                onChange={(event) => setDisplayName(event.target.value)}
+                className="input w-56"
+              />
+            </label>
+            <Button
+              variant="primary"
+              disabled={!name.trim() || /[\s/]/.test(name.trim()) || changes.create.isPending}
+              onClick={() => changes.create.mutate(
+                { name: name.trim(), displayName: displayName.trim() || null },
+                { onSuccess: () => { setName(""); setDisplayName(""); } },
+              )}
+            >
+              {changes.create.isPending ? "Creating…" : "Create org"}
+            </Button>
+          </div>
+          {unlinked.length > 0 ? (
+            <div className="space-y-1 text-[12px]">
+              <p className="text-[11.5px] text-faint">GitHub organizations you connected under Repositories:</p>
+              <ul className="flex flex-wrap gap-2">
+                {unlinked.map((login) => (
+                  <li key={login}>
+                    <Button
+                      size="sm"
+                      disabled={changes.create.isPending || changes.linkGithub.isPending}
+                      onClick={() => void adoptGithub(login).catch(() => undefined)}
+                    >
+                      Create org from {login}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <section className="space-y-3">
+        {orgs.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
+        {orgs.data && orgs.data.orgs.length === 0 ? (
+          <p className="text-[11.5px] text-faint">
+            You belong to no orgs yet. Publishing your first task under an unused org name creates one.
+          </p>
+        ) : null}
+        {orgs.data?.orgs.map((org) => (
+          <OrgCard key={org.name} org={org} githubOrganizations={orgs.data.githubOrganizations} changes={changes} />
+        ))}
+      </section>
+
+      {failure ? <p role="alert" className="font-mono text-[11px] text-err">{failure}</p> : null}
+    </div>
+  );
+}
+
+/** One org: its members, and for an owner the controls that change them. */
+function OrgCard({
+  org,
+  githubOrganizations,
+  changes,
+}: {
+  org: Org;
+  githubOrganizations: readonly string[];
+  /** The page's own mutations, so a refusal here shows in its one error line. */
+  changes: ReturnType<typeof useOrgChanges>;
+}) {
+  const { identity } = useIdentity();
+  const [email, setEmail] = useState("");
+  const owner = org.role === "owner";
+
+  return (
+    <article className="surface-card space-y-3 p-4" aria-label={`Org ${org.name}`}>
+      <header className="flex flex-wrap items-baseline gap-3">
+        <h2 className="text-[13px] font-medium">{org.displayName ?? org.name}</h2>
+        <code className="text-[11.5px] text-muted">{org.name}</code>
+        <span className="text-[11px] text-faint">{owner ? "owner" : "member"}</span>
+        {org.githubLogin ? <span className="text-[11px] text-faint">linked to GitHub {org.githubLogin}</span> : null}
+      </header>
+
+      <ul className="divide-y divide-border text-[12px]">
+        {org.members.map((member) => (
+          <li key={member.userId} className="flex flex-wrap items-center gap-4 py-2">
+            <span className="font-medium">{member.displayName ?? member.userId}</span>
+            {member.email ? <span className="text-faint">{member.email}</span> : null}
+            <span className="text-faint">{member.viaGithub ? "member through GitHub" : member.role}</span>
+            {owner && !member.viaGithub && member.userId !== identity.userId ? (
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={changes.removeMember.isPending}
+                onClick={() => changes.removeMember.mutate({ org: org.name, userId: member.userId })}
+                aria-label={`Remove ${member.displayName ?? member.userId} from ${org.name}`}
+              >
+                Remove
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+
+      {owner ? (
+        <div className="flex flex-wrap items-end gap-4 text-[12px]">
+          <label className="grid gap-1">
+            <span className="text-[10.5px] text-faint">Add a member by email</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className="input w-64"
+            />
+          </label>
+          <Button
+            disabled={!email.trim() || changes.addMember.isPending}
+            onClick={() => changes.addMember.mutate(
+              { org: org.name, email: email.trim() },
+              { onSuccess: () => setEmail("") },
+            )}
+          >
+            Add member
+          </Button>
+          <label className="grid gap-1">
+            <span className="text-[10.5px] text-faint">GitHub organization</span>
+            <select
+              value={org.githubLogin ?? ""}
+              disabled={changes.linkGithub.isPending}
+              onChange={(event) => changes.linkGithub.mutate({ org: org.name, githubLogin: event.target.value || null })}
+              className="input w-56"
+              aria-label={`GitHub organization for ${org.name}`}
+            >
+              <option value="">Not linked</option>
+              {org.githubLogin && !githubOrganizations.some((login) => login.toLowerCase() === org.githubLogin?.toLowerCase()) ? (
+                <option value={org.githubLogin}>{org.githubLogin}</option>
+              ) : null}
+              {githubOrganizations.map((login) => (
+                <option key={login} value={login}>{login}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
+    </article>
+  );
+}

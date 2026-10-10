@@ -864,6 +864,56 @@ class RepoSourceCreate(BaseModel):
         return None if value is None else relative_repo_path(value)
 
 
+class OrgMemberRead(BaseModel):
+    """One member of an org; `via_github` marks membership through its GitHub org."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    display_name: str | None
+    email: str | None
+    role: Literal["owner", "member"]
+    via_github: bool
+
+
+class OrgRead(BaseModel):
+    """An org the caller belongs to: the `org` of the tasks its members publish."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    display_name: str | None
+    github_login: str | None
+    role: Literal["owner", "member"]
+    members: list[OrgMemberRead]
+
+
+class OrgsRead(BaseModel):
+    """The caller's orgs, and the GitHub Organizations their grants could link."""
+
+    orgs: list[OrgRead]
+    github_organizations: list[str]
+
+
+class OrgCreate(BaseModel):
+    """Claim an unused org name, as a first push under it would."""
+
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[^/\s]+$")
+    display_name: str | None = Field(default=None, max_length=200)
+
+
+class OrgMemberAdd(BaseModel):
+    """Add a member by the email they signed in with."""
+
+    email: str = Field(min_length=3, max_length=320)
+
+
+class OrgGithubLink(BaseModel):
+    """Link the org to one of the owner's GitHub Organizations, or null to unlink."""
+
+    github_login: str | None = Field(default=None, min_length=1, max_length=100)
+
+
 class RepoSourceRead(BaseModel):
     """A connected repository."""
 

@@ -1,0 +1,139 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { apiUrl } from "@/data/test-support";
+import * as identityStore from "@/lib/identity-store";
+
+import { Organizations } from "./organizations";
+
+/** A fetch response stub with the given JSON body and status. */
+function response(payload: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+}
+
+const ME = identityStore.PRESETS.contributor.userId;
+
+/** `OrgRead` as `routers/orgs.py` returns it, owned by the signed-in user. */
+function org(overrides: Record<string, unknown> = {}) {
+  return {
+    name: "general-environments",
+    display_name: "General Environments",
+    github_login: null,
+    role: "owner",
+    members: [{ user_id: ME, display_name: "Me", email: "me@example.com", role: "owner", via_github: false }],
+    ...overrides,
+  };
+}
+
+/** Renders the section in a fresh query client with retries off. */
+function mount() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Organizations />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Organizations", () => {
+  it("creates an org from its name and display name", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ orgs: [], github_organizations: [] }))
+      .mockResolvedValueOnce(response(org(), 201))
+      .mockResolvedValueOnce(response({ orgs: [org()], github_organizations: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    expect(await screen.findByText(/You belong to no orgs yet/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/orgs"));
+    await user.type(screen.getByPlaceholderText("general-environments"), "general-environments");
+    await user.type(screen.getByPlaceholderText("General Environments"), "General Environments");
+    await user.click(screen.getByRole("button", { name: "Create org" }));
+
+    expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+      name: "general-environments",
+      display_name: "General Environments",
+    });
+    expect(await screen.findByRole("article", { name: "Org general-environments" })).toBeInTheDocument();
+  });
+
+  it("refuses a name with a space before asking the API", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ orgs: [], github_organizations: [] })));
+    const user = userEvent.setup();
+    mount();
+
+    await user.type(await screen.findByPlaceholderText("general-environments"), "General Environments");
+
+    expect(screen.getByRole("button", { name: "Create org" })).toBeDisabled();
+  });
+
+  it("lets an owner add a member by email and shows the API's refusal", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ orgs: [org()], github_organizations: [] }))
+      .mockResolvedValueOnce(response({ detail: "nobody has signed in with x@example.com" }, 409));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    const card = await screen.findByRole("article", { name: "Org general-environments" });
+    await user.type(within(card).getByLabelText("Add a member by email"), "x@example.com");
+    await user.click(within(card).getByRole("button", { name: "Add member" }));
+
+    expect(fetchMock.mock.calls[1][0]).toBe(apiUrl("/orgs/general-environments/members"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("nobody has signed in with x@example.com");
+  });
+
+  it("shows a member no controls, and marks members who belong through GitHub", async () => {
+    const theirs = org({
+      role: "member",
+      github_login: "acme-inc",
+      members: [
+        { user_id: "boss", display_name: "Boss", email: null, role: "owner", via_github: false },
+        { user_id: ME, display_name: "Me", email: null, role: "member", via_github: true },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ orgs: [theirs], github_organizations: [] })));
+    mount();
+
+    const card = await screen.findByRole("article", { name: "Org general-environments" });
+
+    expect(within(card).getByText("member through GitHub")).toBeInTheDocument();
+    expect(within(card).getByText("linked to GitHub acme-inc")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Add member" })).toBeNull();
+    expect(within(card).queryByRole("button", { name: /Remove/ })).toBeNull();
+  });
+
+  it("creates and links an org from a connected GitHub organization", async () => {
+    const created = org({ name: "acme-inc", display_name: "Acme-Inc" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ orgs: [], github_organizations: ["Acme-Inc"] }))
+      .mockResolvedValueOnce(response(created, 201))
+      .mockResolvedValue(response({ orgs: [{ ...created, github_login: "Acme-Inc" }], github_organizations: ["Acme-Inc"] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await user.click(await screen.findByRole("button", { name: "Create org from Acme-Inc" }));
+
+    expect(await screen.findByText("linked to GitHub Acme-Inc")).toBeInTheDocument();
+    const calls = fetchMock.mock.calls.map(([url, init]) => [url, (init as RequestInit | undefined)?.method]);
+    expect(calls).toContainEqual([apiUrl("/orgs"), "POST"]);
+    expect(calls).toContainEqual([apiUrl("/orgs/acme-inc/github"), "PUT"]);
+  });
+});

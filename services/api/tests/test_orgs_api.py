@@ -1,0 +1,170 @@
+"""`/orgs`: claiming an org, its members, its GitHub link, and the push refusal text."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import GithubInstallationGrant, User
+from ge_api.services.bundles import archive_dir
+from ge_api.testing import as_user, write_bundle
+
+OWNER = "dev-contributor"
+OTHER = "dev-reviewer"
+
+
+async def _emails(session) -> None:
+    """Give the dev users the emails a WorkOS sign-in records."""
+    for user_id, email in ((OWNER, "owner@example.com"), (OTHER, "other@example.com")):
+        await session.execute(
+            sa.update(User).where(User.user_id == user_id).values(email=email)
+        )
+    await session.commit()
+
+
+def _grant(user_id: str, login: str) -> GithubInstallationGrant:
+    """The row `connect_github` writes for an installation on a GitHub Organization."""
+    return GithubInstallationGrant(
+        user_id=user_id,
+        installation_id=hash((user_id, login)) % 10**6 + 1,
+        account_login=login,
+        account_type="Organization",
+        github_user_id=hash(user_id) % 10**6 + 1,
+        repository_ids=[1],
+    )
+
+
+async def test_a_claimed_org_lists_its_owner(client, session, users) -> None:
+    """Claiming makes the caller the owner, and the org shows in their list."""
+    await session.commit()
+
+    claimed = await client.post(
+        "/orgs",
+        json={"name": "general-environments", "display_name": "General Environments"},
+        headers=as_user(OWNER),
+    )
+    listed = await client.get("/orgs", headers=as_user(OWNER))
+
+    assert claimed.status_code == 201, claimed.text
+    assert claimed.json()["role"] == "owner"
+    [org] = listed.json()["orgs"]
+    assert org["name"] == "general-environments"
+    assert [m["user_id"] for m in org["members"]] == [OWNER]
+
+
+async def test_a_taken_org_name_is_refused(client, session, users) -> None:
+    """Org names are global: the second claimant is told it is taken."""
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    taken = await client.post("/orgs", json={"name": "acme"}, headers=as_user(OTHER))
+
+    assert taken.status_code == 409
+    assert "already taken" in taken.json()["detail"]
+
+
+async def test_an_owner_adds_a_member_by_email(client, session, users) -> None:
+    """The email matches whatever case the member signed in with."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    added = await client.post(
+        "/orgs/acme/members",
+        json={"email": "Other@Example.com"},
+        headers=as_user(OWNER),
+    )
+    theirs = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert added.status_code == 200, added.text
+    assert {m["user_id"]: m["role"] for m in added.json()["members"]} == {
+        OWNER: "owner",
+        OTHER: "member",
+    }
+    assert [org["role"] for org in theirs.json()["orgs"]] == ["member"]
+
+
+async def test_only_an_owner_changes_members(client, session, users) -> None:
+    """A member may not add people; a stranger does not see the org at all."""
+    await _emails(session)
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    stranger = await client.post(
+        "/orgs/acme/members",
+        json={"email": "owner@example.com"},
+        headers=as_user(OTHER),
+    )
+    await client.post(
+        "/orgs/acme/members",
+        json={"email": "other@example.com"},
+        headers=as_user(OWNER),
+    )
+    member = await client.delete(f"/orgs/acme/members/{OWNER}", headers=as_user(OTHER))
+
+    assert stranger.status_code == 404
+    assert member.status_code == 409
+    assert "only an owner" in member.json()["detail"]
+
+
+async def test_the_last_owner_cannot_leave(client, session, users) -> None:
+    """An org always keeps someone who can manage it."""
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    left = await client.delete(f"/orgs/acme/members/{OWNER}", headers=as_user(OWNER))
+
+    assert left.status_code == 409
+    assert "another owner" in left.json()["detail"]
+
+
+async def test_linking_github_needs_the_owners_own_grant(
+    client, session, users
+) -> None:
+    """The link must name an Organization the owner connected; its members then join."""
+    await session.commit()
+    await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
+
+    unproven = await client.put(
+        "/orgs/acme/github", json={"github_login": "acme-inc"}, headers=as_user(OWNER)
+    )
+    session.add_all([_grant(OWNER, "Acme-Inc"), _grant(OTHER, "acme-inc")])
+    await session.commit()
+    linked = await client.put(
+        "/orgs/acme/github", json={"github_login": "acme-inc"}, headers=as_user(OWNER)
+    )
+    theirs = await client.get("/orgs", headers=as_user(OTHER))
+
+    assert unproven.status_code == 409
+    assert "connect GitHub first" in unproven.json()["detail"]
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["github_login"] == "Acme-Inc"
+    [org] = theirs.json()["orgs"]
+    assert {m["user_id"]: m["via_github"] for m in org["members"]} == {
+        OWNER: False,
+        OTHER: True,
+    }
+    assert theirs.json()["github_organizations"] == ["acme-inc"]
+
+
+async def test_a_push_into_another_authors_task_says_why(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """`ge push` shows the org refusal itself, not the generic identity conflict."""
+    await session.commit()
+    root = write_bundle(tmp_path / "t", name="acme/widget")
+    first = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(OWNER),
+    )
+    (root / "instruction.md").write_text("t-bench-canary GUID 8f4c1a2e\n\nMine now.\n")
+
+    taken = await client.post(
+        "/bundles",
+        files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+        headers=as_user(OTHER),
+    )
+
+    assert first.status_code == 201, first.text
+    assert taken.status_code == 409
+    assert "belongs to another author" in taken.json()["detail"]
