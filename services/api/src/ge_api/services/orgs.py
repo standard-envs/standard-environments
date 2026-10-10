@@ -118,19 +118,22 @@ async def is_member(session: AsyncSession, user_id: str, org: str) -> bool:
 async def _claim(
     session: AsyncSession, user_id: str, org: str, admin: bool
 ) -> str | None:
-    """Create *org* owned by the user, unless other authors' tasks already use it."""
+    """Create *org* owned by the user, unless another author's non-fork task uses it.
+
+    Claiming makes the user a member, who may version every task in the org, so any
+    other author's task blocks it; forks never supersede, so they do not.
+    """
     if not admin:
         others = await session.scalar(
             sa.select(sa.literal(True)).where(
-                sa.exists().where(Task.org == org, Task.contributor_id != user_id)
+                sa.exists().where(
+                    Task.org == org,
+                    Task.contributor_id != user_id,
+                    Task.forked_from_digest.is_(None),
+                )
             )
         )
-        mine = await session.scalar(
-            sa.select(sa.literal(True)).where(
-                sa.exists().where(Task.org == org, Task.contributor_id == user_id)
-            )
-        )
-        if others and not mine:
+        if others:
             return (
                 f"org {org!r} already holds other authors' tasks: "
                 "publish under an org of yours"

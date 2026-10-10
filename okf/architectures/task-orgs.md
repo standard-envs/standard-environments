@@ -55,7 +55,7 @@ For an existing `org/name`:
 For a new name:
 
 - A fork that keeps its parent's org is never refused here, since forks already refuse an occupied name and so cannot supersede anyone. A fork into another org, like the benchmark fork button's caller-owned `org = user_id` or a fork draft's chosen org, follows the new-name rules below. Otherwise a stranger could plant a task in someone else's unclaimed org and block its claim. `fork_task` passes the org reason through as `ForkRefused`.
-- In an org with no `orgs` row, the writer claims it and becomes its owner. A writer cannot claim an org that already holds other authors' tasks unless they contributed one of those tasks themselves, so no backfill is needed.
+- In an org with no `orgs` row, the writer claims it and becomes its owner. A non-admin cannot claim an org where another author has a task that is not a fork, even if the claimant has tasks there too, because the owner may version every task in the org. Forks never block a claim, since they cannot supersede. Orgs used by several authors before this guard stay unclaimed until an admin claims them, so no backfill is needed.
 - In a claimed org, an admin or a member may publish.
 
 Edit drafts of an existing task keep their own rule (`may_edit`): an edit share still lets a collaborator who is not an org member edit that one task. Each decision takes an advisory lock on the org name, so two concurrent claims of one name end with one owner, and the second claimant gets a refusal rather than a key error.

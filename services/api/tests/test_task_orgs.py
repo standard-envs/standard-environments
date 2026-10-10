@@ -150,24 +150,44 @@ async def test_a_github_linked_member_needs_no_membership_row(
 async def test_an_org_holding_other_authors_tasks_is_not_claimable(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """Without a backfill, nobody claims an org someone else already uses."""
+    """Nobody claims an org another author uses, not even an author who uses it too."""
     await ingest_bundle(
         session, bundle_storage, AUTHOR, write_bundle(tmp_path / "a", name="old/a")
     )
+    other = await ingest_bundle(
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "b", name="old/b")
+    )
+    # Data from before the guard: two authors in one org, and no `orgs` row.
+    other.task.contributor_id = STRANGER.user_id
     await session.execute(sa.delete(Org).where(Org.name == "old"))
 
     with pytest.raises(TaskIdentityInAuthoring, match="other authors' tasks"):
         await ingest_bundle(
-            session,
-            bundle_storage,
-            STRANGER,
-            write_bundle(tmp_path / "b", name="old/b"),
+            session, bundle_storage, AUTHOR, write_bundle(tmp_path / "c", name="old/c")
         )
+    assert await session.get(Org, "old") is None
+
+
+async def test_another_users_fork_does_not_block_claiming_an_org(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork kept in its parent's org cannot supersede, so it never blocks a claim."""
+    parent = await ingest_bundle(
+        session,
+        bundle_storage,
+        AUTHOR,
+        write_bundle(tmp_path / "a", name="mine/a"),
+        layered=True,
+    )
+    await session.execute(sa.delete(Org).where(Org.name == "mine"))
+    await fork_task(session, bundle_storage, STRANGER, parent.task, name="a-copy")
+
     claimed = await ingest_bundle(
-        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "c", name="old/c")
+        session, bundle_storage, AUTHOR, write_bundle(tmp_path / "b", name="mine/b")
     )
 
-    assert claimed.created and (await session.get(Org, "old")) is not None
+    assert claimed.created
+    assert (await session.get(OrgMember, ("mine", AUTHOR.user_id))).role == "owner"
 
 
 async def test_an_admin_version_is_not_superseded_by_its_first_author(
