@@ -252,7 +252,7 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
                 "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
                 "storage.googleapis.com",
             ),
-            # Sign-in fetches the account picture before any model call (2026-10-08).
+            # Sign-in fetches the account picture before any model call.
             inference_hosts=(
                 "cloudcode-pa.googleapis.com",
                 "daily-cloudcode-pa.googleapis.com",

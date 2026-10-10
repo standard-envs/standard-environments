@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.deps import CurrentUser, DbSession, Storage, UploadSlot
 from ge_api.schemas import SkillOverlayRead
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.skill_overlays import (
@@ -57,6 +57,7 @@ async def upload_skill_overlay(
     session: DbSession,
     storage: Storage,
     request: Request,
+    _slot: UploadSlot,
     label: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
 ) -> SkillOverlayRead:
     """The body is a `.tar.gz` whose top level is skill folders, each with a
