@@ -1084,7 +1084,7 @@ Every task read (detail, lists, dataset and custom benchmark members, forks) car
 sandbox applies, read from task columns, trust receipts and Skill2Env origins, with no
 storage read, so a creation receipt reads as runnable and the launch still checks its
 evidence. It is `image`, `accepted`, `trusted` or `generated` when admitted, else
-`needs_trust` (trustable by its author), `needs_review`, `needs_revalidation` or
+`needs_trust` (`can_trust`: its author may trust it), `needs_review`, `needs_revalidation` or
 `no_bundle` with a reason. Lane readiness stays with the launch.
 An admin benchmark import counts as that acceptance. `benchmark_reference`
 imports land `accepted` (`TaskProvenance.imported_state`), and migration

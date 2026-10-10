@@ -81,7 +81,7 @@ async def run_readiness(
                 admission=RunAdmission.NEEDS_TRUST,
                 reason="it builds its images on demand: its author trusts this "
                 "version with ge push --trust, or it passes review",
-                trustable=True,
+                can_trust=True,
             )
         else:
             read = RunReadinessRead(

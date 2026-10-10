@@ -190,7 +190,7 @@ class RunReadinessRead(BaseModel):
     admission: RunAdmission
     reason: str | None = None
     #: Whether this version's author could trust it (`POST /tasks/{id}/trust`).
-    trustable: bool = False
+    can_trust: bool = False
 
 
 class TaskRead(ORMModel):

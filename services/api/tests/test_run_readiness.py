@@ -71,7 +71,7 @@ async def test_an_on_demand_private_version_needs_trust_until_its_author_trusts_
     before = await _readiness(client, task["task_id"])
     assert before["runnable"] is False
     assert before["admission"] == RunAdmission.NEEDS_TRUST
-    assert before["trustable"] is True and "ge push --trust" in before["reason"]
+    assert before["can_trust"] is True and "ge push --trust" in before["reason"]
 
     trusted = await client.post(
         f"/tasks/{task['task_id']}/trust",
@@ -95,7 +95,7 @@ async def test_a_wider_on_demand_version_needs_review_and_cannot_be_trusted(
         False,
         RunAdmission.NEEDS_REVIEW,
     )
-    assert readiness["trustable"] is False
+    assert readiness["can_trust"] is False
 
 
 async def test_a_version_on_published_images_reads_runnable_in_every_list(
@@ -114,7 +114,7 @@ async def test_a_version_on_published_images_reads_runnable_in_every_list(
         "runnable": True,
         "admission": "image",
         "reason": None,
-        "trustable": False,
+        "can_trust": False,
     }
 
 

@@ -14736,6 +14736,11 @@
           "admission": {
             "$ref": "#/components/schemas/RunAdmission"
           },
+          "can_trust": {
+            "default": false,
+            "title": "Can Trust",
+            "type": "boolean"
+          },
           "reason": {
             "anyOf": [
               {
@@ -14749,11 +14754,6 @@
           },
           "runnable": {
             "title": "Runnable",
-            "type": "boolean"
-          },
-          "trustable": {
-            "default": false,
-            "title": "Trustable",
             "type": "boolean"
           }
         },
