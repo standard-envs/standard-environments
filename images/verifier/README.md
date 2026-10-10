@@ -64,7 +64,7 @@ context** (SPEC §5.3). So the image is selected by `tests/Dockerfile`:
 
 ```dockerfile
 # tests/Dockerfile
-FROM ge-verifier:0.3.0
+FROM ge-verifier:0.4.1
 COPY . /tests
 ```
 
@@ -132,7 +132,6 @@ Bump `IMAGE_VERSION` and the tag together when any pin changes.
 
 `DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.1`, the tag a
 scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.
-The examples on this page still say `0.3.0`.
 
 ## Self-check
 
@@ -153,7 +152,7 @@ mkdir -p ~/.cache/ge-verifier-example
 docker run --rm --network none \
   -v $PWD/images/verifier/example:/tests:ro \
   -v ~/.cache/ge-verifier-example:/logs/verifier \
-  ge-verifier:0.3.0
+  ge-verifier:0.4.1
 ```
 
 `example/tests/` exercises built-in and ge-criteria programmatic dimensions,
