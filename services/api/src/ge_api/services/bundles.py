@@ -76,6 +76,7 @@ from ge_core.bundle import (
     COMPOSE_FILES,
     MAX_STEP_COMPOSE_BYTES,
     MAX_STEP_COMPOSE_STEPS,
+    REQUIRED_TASK_FILES,
     STEP_COMPOSE_FILES,
     step_compose_files,
 )
@@ -106,7 +107,7 @@ GOLDEN_TRAJECTORY_PATH = "solution/trajectory.jsonl"
 #: Files stock Harbor requires. Their absence is a schema failure, not a parse
 #: failure -- we still index the bundle, and the gate records why it is not
 #: valid.
-REQUIRED_FILES = ("task.toml", "instruction.md")
+REQUIRED_FILES = REQUIRED_TASK_FILES
 
 
 #: Harbor's `DEFAULT_IGNORES`, applied when a bundle has no `.gitignore`.

@@ -10,6 +10,7 @@ import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
+import { repoImportKeys, useRepoSources } from "@/components/repo-imports";
 import { StateChip } from "@/components/state-chip";
 import { Skill2EnvSection } from "@/components/skill2env-section";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -21,6 +22,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { useDraftList, useTaskList } from "@/data/hooks";
+import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -41,6 +43,8 @@ export default function TasksPage() {
   );
 }
 
+/** The caller's own tasks, drafts and forks, with the New task and custom benchmark
+ *  forms; a benchmark made with a repository is linked to it and its import started. */
 function IdentityTasksPage({
   identity,
   capabilities,
@@ -80,6 +84,11 @@ function IdentityTasksPage({
     useState<CustomBenchmarkFields>(EMPTY_BENCHMARK_FIELDS);
   const [benchmarkBusy, setBenchmarkBusy] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState<string>();
+  // A repository fills the benchmark from its committed evals instead of forks.
+  const [benchmarkRepo, setBenchmarkRepo] = useState("");
+  const repoSources = useRepoSources(benchmarkOpen);
+  // Set when the benchmark exists but its repository link or import did not start.
+  const [createdId, setCreatedId] = useState<string>();
   // One create at a time: each navigates when it lands, so two would race.
   const creatingAny = isCreating || benchmarkBusy;
 
@@ -94,6 +103,34 @@ function IdentityTasksPage({
     try {
       const created = await createCustomBenchmark(fields, controller.signal);
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
+      if (benchmarkRepo) {
+        let step = "could not link the repository";
+        try {
+          await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
+          step = "its import did not start";
+          const started = await startRepoImport(benchmarkRepo);
+          // The benchmark page then sees it running and rereads its members on finish.
+          queryClient.setQueryData(
+            repoImportKeys.imports(identity.userId, benchmarkRepo),
+            (earlier: RepoImport[] | undefined) => [started, ...(earlier ?? [])],
+          );
+        } catch (error) {
+          // The benchmark exists: name it and which step failed, never re-create it.
+          if (controller.signal.aborted) return;
+          setCreatedId(created.benchmarkId);
+          setBenchmarkError(
+            `Created the benchmark, but ${step}: ${
+              error instanceof Error ? error.message : "request failed"
+            }`,
+          );
+          setBenchmarkBusy(false);
+          return;
+        } finally {
+          void queryClient.invalidateQueries({
+            queryKey: repoImportKeys.sources(identity.userId),
+          });
+        }
+      }
       if (!controller.signal.aborted) router.push(`/benchmarks/custom/${created.benchmarkId}`);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -170,6 +207,10 @@ function IdentityTasksPage({
                 disabled={creatingAny}
                 onClick={() => {
                   setBenchmarkOpen((open) => !open);
+                  // A closed form starts over, so an earlier benchmark or repository
+                  // never carries into the next create.
+                  setCreatedId(undefined);
+                  setBenchmarkRepo("");
                   setBenchmarkError(undefined);
                 }}
               >
@@ -238,17 +279,65 @@ function IdentityTasksPage({
           className="surface-card mb-4 grid max-w-xl gap-3 p-4"
         >
           <p className="font-mono text-[11px] text-muted">
-            A private benchmark you fill by forking tasks from any benchmark.
+            A private benchmark you fill by forking tasks from any benchmark, or from a
+            connected repository&apos;s committed evals.
           </p>
+          <label className="grid gap-1 text-[11.5px]">
+            <span className="section-label">repository</span>
+            <select
+              aria-label="Repository"
+              className="input max-w-xs"
+              value={benchmarkRepo}
+              disabled={creatingAny}
+              onChange={(event) => setBenchmarkRepo(event.target.value)}
+            >
+              <option value="">None: fill it by forking</option>
+              {(repoSources.data ?? [])
+                .filter((source) => source.benchmark_id === null)
+                .map((source) => (
+                  <option key={source.source_id} value={source.source_id}>
+                    {source.full_name}
+                  </option>
+                ))}
+            </select>
+            {repoSources.error && !repoSources.data ? (
+              <span role="alert" className="font-mono text-[10.5px] text-warn">
+                Your repositories could not be read.{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void repoSources.refetch()}
+                >
+                  Retry
+                </button>
+              </span>
+            ) : null}
+            <span className="font-mono text-[10.5px] text-faint">
+              Its evals are imported at the newest commit and kept current; connect
+              repositories in Settings › Repositories.
+            </span>
+          </label>
           <CustomBenchmarkForm
             value={benchmarkFields}
             onChange={setBenchmarkFields}
             onSubmit={(fields) => void submitBenchmark(fields)}
-            onCancel={() => setBenchmarkOpen(false)}
+            onCancel={() => {
+              setBenchmarkOpen(false);
+              setCreatedId(undefined);
+              setBenchmarkRepo("");
+            }}
             submitLabel={benchmarkBusy ? "Creating…" : "Create benchmark"}
-            busy={creatingAny}
+            busy={creatingAny || createdId !== undefined}
             error={benchmarkError}
           />
+          {createdId ? (
+            <Link
+              href={`/benchmarks/custom/${createdId}`}
+              className="font-mono text-[11.5px] text-accent underline"
+            >
+              Open the benchmark
+            </Link>
+          ) : null}
         </section>
       ) : null}
 

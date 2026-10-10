@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlencode
 
@@ -73,6 +74,18 @@ class Repository:
     full_name: str
     default_branch: str
     private: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TreeEntry:
+    """One entry of a git tree: its path, git mode, kind (`blob`, `tree` or `commit`),
+    object sha, and size in bytes (0 for anything but a blob)."""
+
+    path: str
+    mode: str
+    kind: str
+    sha: str
+    size: int
 
 
 def app_jwt(config: GithubAppConfig, now: float | None = None) -> str:
@@ -315,3 +328,45 @@ class GithubApp:
                     raise ValueError(f"{path} is over {max_bytes} bytes")
                 chunks.append(chunk)
         return b"".join(chunks)
+
+    async def tree(self, token: str, full_name: str, tree_ish: str) -> list[TreeEntry]:
+        """Every entry under *tree_ish* (a commit or tree sha), recursively, relative to
+        it; ValueError when GitHub truncates it, as a partial tree misses tasks."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/git/trees/{quote(tree_ish, safe='')}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+            params={"recursive": "1"},
+        )
+        if response.status_code in (404, 409, 422):
+            raise GithubFileMissing(f"no tree {tree_ish} in {full_name}")
+        response.raise_for_status()
+        body = response.json()
+        if body.get("truncated"):
+            raise ValueError(f"GitHub truncated the tree of {full_name} at {tree_ish}")
+        return [
+            TreeEntry(
+                path=str(entry["path"]),
+                mode=str(entry["mode"]),
+                kind=str(entry["type"]),
+                sha=str(entry["sha"]),
+                size=int(entry.get("size") or 0),
+            )
+            for entry in body["tree"]
+        ]
+
+    async def blob(self, token: str, full_name: str, sha: str) -> AsyncGenerator[bytes]:
+        """Blob *sha*'s bytes as GitHub streams them, never held whole."""
+        async with self._client.stream(
+            "GET",
+            f"{API}/repos/{full_name}/git/blobs/{quote(sha, safe='')}",
+            headers={
+                **HEADERS,
+                "Accept": "application/vnd.github.raw+json",
+                "Authorization": f"Bearer {token}",
+            },
+        ) as response:
+            if response.status_code == 404:
+                raise GithubFileMissing(f"no blob {sha} in {full_name}")
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                yield chunk

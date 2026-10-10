@@ -1,0 +1,232 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import * as repoSources from "@/data/repo-sources-client";
+
+import { RepoBenchmarkPanel } from "./repo-imports";
+
+const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
+const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
+const NEWER = "11111111-0000-4000-8000-000000000001";
+const OLDER = "22222222-0000-4000-8000-000000000002";
+
+/** A source as `GET /repo-sources` returns it, kept on *benchmark*. */
+function source(benchmark: string | null): repoSources.RepoSource {
+  return {
+    source_id: SOURCE,
+    installation_id: 169715718,
+    github_repo_id: 747019986,
+    full_name: "davidbzyk/code_review",
+    default_branch: "main",
+    manifest_path: "ge.toml",
+    created_at: "2026-10-09T18:00:00Z",
+    benchmark_id: benchmark,
+    current_import_id: benchmark ? NEWER : null,
+  };
+}
+
+/** A finished import of one trusted folder at *commit*. */
+function finished(importId: string, commit: string): repoSources.RepoImport {
+  return {
+    import_id: importId,
+    source_id: SOURCE,
+    commit_sha: commit.repeat(40).slice(0, 40),
+    state: "done",
+    reason: null,
+    created_at: "2026-10-10T18:00:00Z",
+    finished_at: "2026-10-10T18:01:00Z",
+    tasks: [
+      {
+        path: "evals/tasks/vo-t01",
+        state: "done",
+        task_id: "00000000-0000-4000-8000-000000000000",
+        trusted: true,
+        reason: null,
+      },
+    ],
+  };
+}
+
+/** Render the panel for `BENCHMARK` under a fresh QueryClient. */
+function mount(onMembersMoved = vi.fn(), client = newClient()) {
+  render(
+    <QueryClientProvider client={client}>
+      <RepoBenchmarkPanel
+        benchmarkId={BENCHMARK}
+        canWrite
+        onMembersMoved={onMembersMoved}
+      />
+    </QueryClientProvider>,
+  );
+  return onMembersMoved;
+}
+
+/** A QueryClient that does not retry. */
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+/** *item* still reading its one folder. */
+function running(item: repoSources.RepoImport): repoSources.RepoImport {
+  return {
+    ...item,
+    state: "running",
+    finished_at: null,
+    tasks: item.tasks.map((task) => ({ ...task, state: "pending", task_id: null, trusted: false })),
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("RepoBenchmarkPanel", () => {
+  it("backs the benchmark out to an earlier import and rereads its members", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([
+      finished(NEWER, "b"),
+      finished(OLDER, "a"),
+    ]);
+    const current = vi.spyOn(repoSources, "makeImportCurrent").mockResolvedValue({
+      benchmark_id: BENCHMARK,
+      source_id: SOURCE,
+      import_id: OLDER,
+    });
+    const user = userEvent.setup();
+    const moved = mount();
+
+    const table = await screen.findByRole("table", { name: "Imports" });
+    const [newer, older] = within(table).getAllByRole("row").slice(1);
+    expect(within(newer).getByText("current")).toBeInTheDocument();
+    expect(within(newer).queryByRole("button", { name: "Make current" })).toBeNull();
+    await user.click(within(older).getByRole("button", { name: "Make current" }));
+
+    expect(current).toHaveBeenCalledWith(SOURCE, OLDER);
+    await vi.waitFor(() => expect(moved).toHaveBeenCalled());
+  });
+
+  it("shows nothing for a benchmark no repository keeps", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(null)]);
+    const client = newClient();
+    mount(vi.fn(), client);
+    // Wait for the sources to settle, so absence is not just "not loaded yet".
+    await vi.waitFor(() =>
+      expect(client.getQueryState(["repo-sources", "dev-contributor"])?.status).toBe("success"),
+    );
+    expect(screen.queryByRole("region", { name: "Repository source" })).toBeNull();
+  });
+
+  it("says when the repositories could not be read, with a Retry, instead of nothing", async () => {
+    const read = vi
+      .spyOn(repoSources, "fetchRepoSources")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([source(BENCHMARK)]);
+    const user = userEvent.setup();
+    mount();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not check whether a repository keeps this benchmark.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("region", { name: "Repository source" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("says when the import history could not be read, with a Retry", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const read = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([finished(NEWER, "b")]);
+    const user = userEvent.setup();
+    mount();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The import history could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("table", { name: "Imports" })).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls a running import and rereads the members once it finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const imports = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockResolvedValueOnce([running(finished(NEWER, "b"))])
+      .mockResolvedValue([finished(NEWER, "b")]);
+    const moved = mount();
+
+    expect(await screen.findByText("importing · 0 of 1 read · 0 trusted")).toBeInTheDocument();
+    expect(moved).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(await screen.findByText("1 of 1 read · 1 trusted")).toBeInTheDocument();
+    expect(moved).toHaveBeenCalledTimes(1);
+    // A finished import stops the polling.
+    const reads = imports.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(imports).toHaveBeenCalledTimes(reads);
+    expect(moved).toHaveBeenCalledTimes(1);
+  });
+
+  it("rereads the members after an import it started, even one never seen running", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const imports = vi
+      .spyOn(repoSources, "fetchRepoImports")
+      .mockResolvedValueOnce([finished(OLDER, "a")])
+      .mockResolvedValue([finished(NEWER, "b"), finished(OLDER, "a")]);
+    vi.spyOn(repoSources, "startRepoImport").mockResolvedValue(finished(NEWER, "b"));
+    const user = userEvent.setup();
+    const moved = mount();
+
+    await user.click(await screen.findByRole("button", { name: "Import newest commit" }));
+
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
+    expect(imports.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("shows the reason a finished import gives, such as a benchmark it could not move", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([
+      { ...finished(NEWER, "b"), reason: "the benchmark was not moved: it is archived" },
+    ]);
+    mount();
+
+    expect(
+      await screen.findByText(/· the benchmark was not moved: it is archived/),
+    ).toBeInTheDocument();
+  });
+
+  it("names a failed import's reason and the folders to look at", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    const failed: repoSources.RepoImport = {
+      ...finished(NEWER, "b"),
+      state: "failed",
+      reason: "1 of 1 task folders failed",
+      tasks: [
+        {
+          path: "evals/tasks/vo-t01",
+          state: "failed",
+          task_id: null,
+          trusted: false,
+          reason: "links and submodules cannot be imported: shortcut",
+        },
+      ],
+    };
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([failed]);
+    mount();
+
+    expect(
+      await screen.findByText(/0 of 1 read · 0 trusted · 1 of 1 task folders failed/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("evals/tasks/vo-t01: links and submodules cannot be imported: shortcut"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make current" })).toBeNull();
+  });
+});

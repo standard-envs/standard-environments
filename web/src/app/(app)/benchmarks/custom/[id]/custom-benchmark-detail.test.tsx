@@ -10,6 +10,7 @@ import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-su
 import type { CorpusTask } from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { BenchmarkSource, RunGroup, RunGroupPage } from "@/data/run-groups-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -136,6 +137,8 @@ function rowNames(): string[] {
 }
 
 beforeEach(() => {
+  // No repository keeps these benchmarks, so the repository panel stays empty.
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   routerReplace.mockReset();
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
@@ -344,6 +347,23 @@ it("drops a dirty order once every member it held is gone", async () => {
 
   await waitFor(() => expect(rowNames()).toEqual(["task-3-fork"]));
   expect(screen.queryByText(/Unsaved order/)).not.toBeInTheDocument();
+});
+
+it("rereads the repositories after an archive, so the freed one can hold a new benchmark", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockResolvedValue(undefined as never);
+  const user = userEvent.setup();
+
+  const { client } = renderDetail();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: expect.arrayContaining(["repo-sources"]) }),
+    ),
+  );
 });
 
 // Code review, PR 577: Edit opened the form while an archive was still in flight.

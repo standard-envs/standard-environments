@@ -8,6 +8,7 @@ import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as skill2envApi from "@/data/skill2env-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
@@ -15,6 +16,20 @@ import * as identityStore from "@/lib/identity-store";
 import TasksPage from "./page";
 
 const routerPush = vi.hoisted(() => vi.fn());
+
+const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
+/** A connected repository with no benchmark yet, as `GET /repo-sources` returns it. */
+const REPO_SOURCE: repoSourcesApi.RepoSource = {
+  source_id: "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11",
+  installation_id: 169715718,
+  github_repo_id: 747019986,
+  full_name: "davidbzyk/code_review",
+  default_branch: "main",
+  manifest_path: "ge.toml",
+  created_at: "2026-10-09T18:00:00Z",
+  benchmark_id: null,
+  current_import_id: null,
+};
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: routerPush }),
@@ -307,6 +322,156 @@ describe("TasksPage", () => {
     expect(routerPush).toHaveBeenCalledWith(
       "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
     );
+  });
+
+  /** Open the create form, pick the repository and fill the required fields. */
+  let lastClient: QueryClient;
+
+  async function fillRepositoryBenchmark(user: ReturnType<typeof userEvent.setup>) {
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([REPO_SOURCE]);
+    lastClient = renderPage().client;
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Repository" }),
+      "davidbzyk/code_review",
+    );
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Code review");
+    await user.selectOptions(
+      await within(form).findByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    return form;
+  }
+
+  it("creates a benchmark from a repository, keeps it on its imports and imports", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      import_id: null,
+    });
+    const started = {
+      import_id: "5d1e2f3a-0b4c-4d5e-8f60-718293a4b5c6",
+      state: "running",
+    } as repoSourcesApi.RepoImport;
+    const start = vi.spyOn(repoSourcesApi, "startRepoImport").mockResolvedValue(started);
+    const form = await fillRepositoryBenchmark(user);
+    const seed = vi.spyOn(lastClient, "setQueryData");
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID);
+    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id);
+    await vi.waitFor(() =>
+      expect(routerPush).toHaveBeenCalledWith(`/benchmarks/custom/${BENCHMARK_ID}`),
+    );
+    // The benchmark page sees the import running, so its finish rereads the members.
+    const [key, update] = seed.mock.calls.find(([queryKey]) => queryKey.at(-1) === "imports")!;
+    expect(key).toContain(REPO_SOURCE.source_id);
+    expect((update as (earlier: undefined) => unknown)(undefined)).toEqual([started]);
+  });
+
+  it("says why a repository benchmark's import did not start and links the benchmark", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      import_id: null,
+    });
+    vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
+      new Error("no folder under evals/ holds a task.toml at 1a49895"),
+    );
+    const form = await fillRepositoryBenchmark(user);
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(
+      await within(form).findByText(
+        "Created the benchmark, but its import did not start: no folder under evals/ holds a task.toml at 1a49895",
+      ),
+    ).toBeInTheDocument();
+    expect(within(form).getByRole("link", { name: "Open the benchmark" })).toHaveAttribute(
+      "href",
+      `/benchmarks/custom/${BENCHMARK_ID}`,
+    );
+    expect(within(form).getByRole("button", { name: "Create benchmark" })).toBeDisabled();
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("says when the repositories could not be read, with a Retry", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const read = vi
+      .spyOn(repoSourcesApi, "fetchRepoSources")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([REPO_SOURCE]);
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent("Your repositories could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(
+      await within(form).findByRole("option", { name: "davidbzyk/code_review" }),
+    ).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets the repository when the form closes, so a reopened form links nothing", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      import_id: null,
+    });
+    vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(new Error("down"));
+    const form = await fillRepositoryBenchmark(user);
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
+      { ...REPO_SOURCE, benchmark_id: BENCHMARK_ID },
+    ]);
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+    await within(form).findByText(/its import did not start: down/);
+
+    const toggle = screen.getByRole("button", { name: "Create custom benchmark" });
+    await user.click(toggle);
+    await user.click(toggle);
+    const reopened = screen.getByRole("region", { name: "New custom benchmark" });
+    await user.click(within(reopened).getByRole("button", { name: "Create benchmark" }));
+
+    await vi.waitFor(() =>
+      expect(vi.mocked(customBenchmarksApi.createCustomBenchmark)).toHaveBeenCalledTimes(2),
+    );
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalled());
+    expect(link).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a benchmark whose repository link failed instead of creating another", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockRejectedValue(
+      new Error("the repository or the benchmark already belongs to another pair"),
+    );
+    const start = vi.spyOn(repoSourcesApi, "startRepoImport");
+    const form = await fillRepositoryBenchmark(user);
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    expect(
+      await within(form).findByText(
+        "Created the benchmark, but could not link the repository: the repository or the benchmark already belongs to another pair",
+      ),
+    ).toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+    expect(within(form).getByRole("link", { name: "Open the benchmark" })).toBeInTheDocument();
+    expect(routerPush).not.toHaveBeenCalled();
   });
 
   // Code review, PR 577: the list stayed fresh for 30 seconds without the new one.
