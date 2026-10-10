@@ -120,6 +120,11 @@ async def add_repo_source(
     except GithubRepositoryUnavailable as exc:
         raise RepoSourceRefused(f"connect GitHub again: {exc}") from exc
     repository = await github.repository(token, github_repo_id)
+    # The grant may be up to an hour old; GitHub's answer now decides, as on every read.
+    if not await github.can_read(token, repository.full_name, grant.github_user_id):
+        raise RepoSourceRefused(
+            "connect GitHub again: you no longer have access to that repository"
+        )
     values = {
         "owner_id": principal.user_id,
         "installation_id": installation_id,

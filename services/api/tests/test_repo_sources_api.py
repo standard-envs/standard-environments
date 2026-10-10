@@ -332,7 +332,13 @@ async def test_adding_again_refreshes_a_renamed_repository(
     await _connect(client)
     first = (await _add(client)).json()
     api_app.state.github_app = github_app(
-        {f"GET /repositories/{OLLAMA}": (200, RENAMED)}
+        {
+            f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/collaborators/davidbzyk/permission": (
+                200,
+                recorded("collaborator_permission_admin"),
+            ),
+        }
     )
 
     again = await _add(client)
@@ -580,3 +586,28 @@ async def test_a_user_without_access_learns_nothing_new_about_the_repository(
         "davidbzyk/Ollama",
         "main",
     )
+
+
+async def test_a_user_removed_after_connecting_cannot_add_the_repository(
+    client, session, users, api_app
+) -> None:
+    """The grant is an hour old at most, but GitHub's answer now decides the add."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    api_app.state.github_app = github_app(
+        {
+            f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/collaborators/davidbzyk/permission": (
+                200,
+                recorded("collaborator_permission_none"),
+            ),
+        }
+    )
+
+    refused = await _add(client)
+    listed = await client.get("/repo-sources", headers=as_user(OWNER))
+
+    assert refused.status_code == 403, refused.text
+    assert "ollama-v2" not in refused.text
+    assert listed.json() == []
