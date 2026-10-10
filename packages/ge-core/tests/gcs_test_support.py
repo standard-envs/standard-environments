@@ -72,7 +72,7 @@ class FakeBlob:
         self._bucket = bucket
         self.name = name
         self.chunk_size: int | None = None
-        # As on a real handle: known only after this handle uploads, reloads or is listed.
+        # As on a real handle: known once this handle uploads, reloads or is listed.
         self._generation: int | None = None
 
     @property
@@ -104,7 +104,7 @@ class FakeBlob:
         return self._generation
 
     def _learn_generation(self) -> FakeBlob:
-        """Record the stored object's generation on this handle, as a server reply does."""
+        """Record the stored generation on this handle, as a server reply does."""
         self._generation = self._bucket.objects[self.name].generation
         return self
 
