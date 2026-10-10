@@ -31,3 +31,13 @@ Raised by Codex's security review on PR 804 (repository imports), 2026-10-10. No
 **The rule already exists for forks.** `forks.py:249` refuses to fork into an occupied name: "A fork never lands as version N+1 of somebody else's task", for exactly this reason.
 
 **Proposed fix.** In `index_prepared_bundle`, refuse a new version of an `org/name` whose newest version another user contributed. Every indexing path then gets the rule at once. This is a new refusal, so it waits for the principal's yes.
+
+## 2. Repository imports share the control worker's activity slots
+
+Raised by Codex's security review on PR 804, 2026-10-10.
+
+**What happens.** `repo_import_task` runs on the control queue's worker, the same worker that dispatches, cancels and admits jobs and runs housekeeping (`ge_worker/main.py`, `_worker`). That worker sets no `max_concurrent_activities`, so all of these share the Temporal SDK's default of 100 slots. A folder activity may run for up to 15 minutes, holding a database transaction across its GitHub reads.
+
+**Who can do it.** A contributor can run one import per connected repository at a time. Each import reads one folder at a time, so it holds one slot. It would take about 100 concurrent imports, across all users, to delay job dispatch and cancellation for every tenant.
+
+**Proposed fix.** Run imports on their own task queue or worker with a capped slot count, and admit at most a few running imports per user. This adds infrastructure, so it waits for the principal's yes.
