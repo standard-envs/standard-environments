@@ -404,6 +404,27 @@ describe("TasksPage", () => {
     expect(routerPush).not.toHaveBeenCalled();
   });
 
+  it("says when the repositories could not be read, with a Retry", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const read = vi
+      .spyOn(repoSourcesApi, "fetchRepoSources")
+      .mockRejectedValueOnce(new Error("Service Unavailable"))
+      .mockResolvedValue([REPO_SOURCE]);
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent("Your repositories could not be read.");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(
+      await within(form).findByRole("option", { name: "davidbzyk/code_review" }),
+    ).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("forgets the repository when the form closes, so a reopened form links nothing", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();

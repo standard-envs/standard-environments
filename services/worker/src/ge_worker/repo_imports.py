@@ -3,7 +3,8 @@ in its own transaction on the control queue, so one refusal keeps the others."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -65,13 +66,10 @@ class RepoImportActivities:
             async with self._sessionmaker() as session, session.begin():
                 await fail_task(session, UUID(import_id), path, str(exc))
         except httpx.HTTPStatusError as exc:
-            # GitHub's secondary limit names its wait; the next attempt honours it.
-            wait = exc.response.headers.get("retry-after", "")
-            if not wait.isdigit():
+            wait = _github_wait(exc.response.headers)
+            if wait is None:
                 raise
-            raise ApplicationError(
-                str(exc), next_retry_delay=timedelta(seconds=int(wait))
-            ) from exc
+            raise ApplicationError(str(exc), next_retry_delay=wait) from exc
 
     @activity.defn(name="repo_import_finish")
     async def finish(self, import_id: str) -> None:
@@ -82,3 +80,15 @@ class RepoImportActivities:
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the control queue's worker."""
         return [self.pending, self.task, self.finish]
+
+
+def _github_wait(headers: Mapping[str, str]) -> timedelta | None:
+    """How long GitHub asked us to wait: a secondary limit's `retry-after`, or a spent
+    primary limit's `x-ratelimit-reset` epoch; None when it named no wait."""
+    after = headers.get("retry-after", "")
+    if after.isdigit():
+        return timedelta(seconds=int(after))
+    reset = headers.get("x-ratelimit-reset", "")
+    if headers.get("x-ratelimit-remaining") == "0" and reset.isdigit():
+        return timedelta(seconds=max(int(reset) - time.time(), 1))
+    return None

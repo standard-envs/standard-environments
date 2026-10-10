@@ -94,3 +94,40 @@ async def test_a_secondary_rate_limit_waits_out_its_retry_after(
     with pytest.raises(ApplicationError) as raised:
         await activities.task(str(uuid4()), "evals/a")
     assert raised.value.next_retry_delay == timedelta(seconds=90)
+
+
+async def test_a_primary_rate_limit_waits_until_its_reset(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """With no `retry-after`, the next attempt waits until `x-ratelimit-reset`."""
+    from datetime import timedelta
+
+    import httpx
+    import pytest
+    from temporalio.exceptions import ApplicationError
+
+    from ge_core.github_app import GithubAppConfig
+    from ge_worker import repo_imports
+
+    monkeypatch.setattr(repo_imports.time, "time", lambda: 1_000.0)
+
+    async def exhausted(*_args, **_kwargs) -> None:
+        """GitHub's primary limit: no requests left until the reset epoch."""
+        request = httpx.Request("GET", "https://api.github.com/repos/acme/evals")
+        headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1600"}
+        response = httpx.Response(403, headers=headers, request=request)
+        raise httpx.HTTPStatusError("exhausted", request=request, response=response)
+
+    monkeypatch.setattr(repo_imports, "import_task", exhausted)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    config = GithubAppConfig(
+        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
+    )
+    activities = RepoImportActivities(sessions, LocalFileStorage(tmp_path), config)
+    with pytest.raises(ApplicationError) as raised:
+        await activities.task(str(uuid4()), "evals/a")
+    assert raised.value.next_retry_delay == timedelta(seconds=600)

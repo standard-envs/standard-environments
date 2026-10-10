@@ -300,6 +300,18 @@ function IdentityTasksPage({
                   </option>
                 ))}
             </select>
+            {repoSources.error && !repoSources.data ? (
+              <span role="alert" className="font-mono text-[10.5px] text-warn">
+                Your repositories could not be read.{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void repoSources.refetch()}
+                >
+                  Retry
+                </button>
+              </span>
+            ) : null}
             <span className="font-mono text-[10.5px] text-faint">
               Its evals are imported at the newest commit and kept current; connect
               repositories in Settings › Repositories.
