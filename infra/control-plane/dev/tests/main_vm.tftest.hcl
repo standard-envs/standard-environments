@@ -71,6 +71,11 @@ run "main_vm_exists_only_while_its_switch_is_on" {
     condition     = length(google_compute_instance.main_vm) == 0 && length(google_service_account.deployer) == 0
     error_message = "With main_vm_enabled off, a plan must not create the main VM or its deployer."
   }
+
+  assert {
+    condition     = toset(keys(google_storage_bucket_iam_member.cas_staging_delete)) == toset(["poc-storage"])
+    error_message = "The laptop's storage account uploads whether or not the VM runs, so only its staging delete stays."
+  }
 }
 
 run "main_vm_security_contract" {

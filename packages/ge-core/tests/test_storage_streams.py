@@ -316,6 +316,22 @@ async def test_sweep_staging_reports_a_refused_delete(
     assert "left 1 stale staging objects" in caplog.text
 
 
+async def test_sweep_staging_warns_of_no_refusal_when_an_object_is_already_gone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An object another sweep removed first is not a refusal, so no warning."""
+    from datetime import timedelta
+
+    storage, bucket = _storage("gcs", tmp_path)
+    assert bucket is not None
+    bucket._store("staging/a", b"left by a crash", None)
+    bucket.objects["staging/a"].created_at -= 3 * 24 * 3600
+    bucket.failures["delete"] = [google_exception("NotFound", "already gone")]
+
+    assert await storage.sweep_staging(older_than=timedelta(days=1)) == 0
+    assert "stale staging objects" not in caplog.text
+
+
 async def test_local_sweep_staging_removes_stale_temp_files(tmp_path: Path) -> None:
     """Local sweep staging removes stale temp files."""
     from datetime import timedelta

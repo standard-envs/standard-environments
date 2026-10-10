@@ -89,7 +89,8 @@ resource "google_storage_bucket_iam_member" "main_vm_cas" {
 }
 
 # Streamed uploads stage under `staging/` and delete that copy once the digest key is
-# published; only there may the runtime and laptop accounts delete (2026-10-10).
+# published; only there may these accounts delete. The laptop's account uploads with
+# or without the VM, so its binding does not follow the switch.
 resource "google_storage_bucket_iam_member" "cas_staging_delete" {
   for_each = merge(
     { for name in local.main_vm : "runtime" => local.runtime_sa_member },
