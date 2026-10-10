@@ -1,0 +1,9 @@
+{
+  "permission": "admin",
+  "role_name": "admin",
+  "user": {
+    "login": "davidbzyk",
+    "id": 130847618,
+    "type": "User"
+  }
+}
