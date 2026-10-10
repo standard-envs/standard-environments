@@ -1288,3 +1288,31 @@ def test_secure_gate_refuses_an_effort_outside_the_judges_vocabulary(
             effort="extreme",
         )
     assert launched == []
+
+
+def test_the_ladder_passes_the_judge_effort_to_both_rungs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real ladder hands the effort to the launcher for nop and for oracle."""
+    seen: list[tuple[GateRung, object]] = []
+
+    def fake(**kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record each rung's effort and write the reward that rung earns."""
+        rung = kwargs["rung"]
+        assert isinstance(rung, GateRung)
+        seen.append((rung, kwargs["effort"]))
+        trial = Path(str(kwargs["jobs_dir"])) / "job" / "demo__trial"
+        (trial / "verifier").mkdir(parents=True)
+        reward = 0.0 if rung is GateRung.NOP else 1.0
+        (trial / "verifier" / "reward.json").write_text(json.dumps({"reward": reward}))
+        (trial / "result.json").write_text('{"exception_info": null}')
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
+
+    nop, oracle, _ = _gate.run_ladder(
+        tmp_path, judge="agy", model="gemini-3.6-flash", effort="low"
+    )
+
+    assert (nop.reward, oracle.reward) == (0.0, 1.0)
+    assert seen == [(GateRung.NOP, "low"), (GateRung.ORACLE, "low")]
