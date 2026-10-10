@@ -11246,11 +11246,6 @@
       "RepoSourceCreate": {
         "description": "Connect one repository the caller's grant reaches.",
         "properties": {
-          "full_name": {
-            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
-            "title": "Full Name",
-            "type": "string"
-          },
           "github_repo_id": {
             "exclusiveMinimum": 0.0,
             "title": "Github Repo Id",
@@ -11271,8 +11266,7 @@
         },
         "required": [
           "installation_id",
-          "github_repo_id",
-          "full_name"
+          "github_repo_id"
         ],
         "title": "RepoSourceCreate",
         "type": "object"
