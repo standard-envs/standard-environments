@@ -12,8 +12,10 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import SkillOverlay, Task
+from ge_api.services import upload_secrets
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
+from ge_core.secret_scan import InspectionBudget
 from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 OWNER = "dev-contributor"
@@ -171,3 +173,55 @@ async def test_a_skill_overlay_holding_a_credential_is_refused_unless_allowed(
         headers=headers,
     )
     assert allowed.status_code == 201, allowed.text
+
+
+async def test_every_archive_in_an_upload_shares_one_inspection_budget(
+    client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Archives each within the budget refuse together once their sum passes it, so
+    one request cannot spend a full budget per archive."""
+    monkeypatch.setattr(
+        upload_secrets,
+        "InspectionBudget",
+        lambda: InspectionBudget(bytes_left=10**9, members_left=3),
+    )
+    for name in ("a", "b"):
+        (bundle_dir / "environment" / f"{name}.tar.gz").write_bytes(
+            _tar_gz({"one.txt": b"1", "two.txt": b"2"})
+        )
+
+    refused = await _push(client, bundle_dir)
+
+    assert refused.status_code == 422, refused.text
+    assert "archive has too many members to inspect" in refused.json()["detail"]
+    assert await _task_count(session) == 0
+
+
+async def test_a_wrapped_bundle_names_findings_by_their_path_in_the_task(
+    client, session, users, tmp_path: Path
+) -> None:
+    """A bundle packed under one folder is re-rooted, so findings and allow globs use
+    task paths, and a file outside the task root is never stored or reported."""
+    from ge_api.testing import write_bundle
+
+    task = write_bundle(tmp_path / "wrapper" / "mytask")
+    (task / "environment" / "fixture.py").write_text(f'KEY = "{TOKEN}"\n')
+    (tmp_path / "wrapper" / ".notes").mkdir()
+    (tmp_path / "wrapper" / ".notes" / "token.txt").write_text(TOKEN)
+    body = archive_dir(tmp_path / "wrapper")
+
+    async def post(*allow: str):
+        """POST the wrapped bundle with `allow` globs."""
+        return await client.post(
+            "/bundles",
+            params={"allow": list(allow)},
+            files={"bundle": ("b.tar.gz", body, "application/gzip")},
+            headers=as_user(OWNER),
+        )
+
+    refused = await post()
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert "environment/fixture.py: looks like a credential" in detail
+    assert "mytask/" not in detail and ".notes" not in detail
+    assert (await post("environment/fixture.py")).status_code == 201

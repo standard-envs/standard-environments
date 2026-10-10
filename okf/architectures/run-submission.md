@@ -4,13 +4,13 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-10T21:49:50.255932+00:00"
+timestamp: "2026-10-10T22:07:42.739107+00:00"
 status: stable
 verified:
   by: "claude/server-secret-scan"
-  at: "2026-10-10T21:49:50Z"
-  details: "Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check. openapi.json adds the allow query parameter to both routes. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
-  method: "Server credential check (2026-10-10): read the two changed passages against upload_secrets.check_upload_secrets and _reasons, bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), routers/bundles.ingest, skill_overlays.store_skill_overlay and ge_core/secret_scan.py; test_upload_secrets.py fails on main and passes here. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+  at: "2026-10-10T22:07:42Z"
+  details: "Review fixes (2026-10-10): the credential-check sentence says an upload's archives share one inspection budget (512 MiB unpacked, 100,000 members) and a zip's entry count is read from its end record first. Earlier: Server credential check (2026-10-10): the SN-U5 upload paragraph says POST /bundles runs ge push's credential check on what it stored, before indexing, with repeatable allow globs and a 422 listing the findings; the skill overlays paragraph says overlays pass the same check. openapi.json adds the allow query parameter to both routes. Earlier: Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
+  method: "Review fixes (2026-10-10): read the sentence against upload_secrets._reasons (one InspectionBudget, OverBudget reported per path) and secret_scan._scan_archive (_EndRecData check before ZipFile); the two new tests fail on the previous commit and pass here. Earlier: Server credential check (2026-10-10): read the two changed passages against upload_secrets.check_upload_secrets and _reasons, bundle_stream._consume (LeakScan per member) and store_streamed_bundle (rooted leaks), routers/bundles.ingest, skill_overlays.store_skill_overlay and ge_core/secret_scan.py; test_upload_secrets.py fails on main and passes here. The rest of the note was not re-read. Earlier: Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
   status: pass
 covers:
   - "services/api/src/ge_api/services/skill_overlays.py"
@@ -762,7 +762,9 @@ their own executor, so concurrent uploads never hold the threads their storage c
 Since 2026-10-10 the API also runs `ge push`'s credential check (`ge_core.secret_scan`, moved
 from the CLI) on what it stored, before anything indexes it (`services/upload_secrets.py`):
 a credential file name, bytes that look like a credential (scanned as they stream, and inside
-`.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole), a platform key under
+`.tar`/`.tar.gz`/`.zip` members read back by range, never copied whole, all of an upload's
+archives sharing one inspection budget of 512 MiB unpacked and 100,000 members, and a zip's
+entry count read from its end record before its directory is built), a platform key under
 this deployment's prefix, and a literal value under a sensitive `task.toml` key. Any finding
 that no repeatable `allow` query glob (`ge push --allow`) names refuses the upload with a 422
 listing the findings, so nothing is indexed. The stored files stay in the CAS unreferenced, as

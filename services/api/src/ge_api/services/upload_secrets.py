@@ -12,6 +12,8 @@ from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
+    InspectionBudget,
+    OverBudget,
     allowed,
     platform_key,
     scan_archive_file,
@@ -69,8 +71,10 @@ class _StoredObject(io.RawIOBase):
 def _reasons(
     storage: ObjectStorage, streamed: StreamedBundle, key_prefix: str
 ) -> list[str]:
-    """Every finding for the stored files, worded as `ge push` words them (thread)."""
+    """Every finding for the stored files, worded as `ge push` words them (thread);
+    every archive in the upload shares one inspection budget."""
     platform = platform_key(key_prefix)
+    budget = InspectionBudget()
     out: list[str] = []
     for entry in streamed.entries:
         if entry.directory or entry.digest is None:
@@ -84,7 +88,10 @@ def _reasons(
         if path.lower().endswith(ARCHIVE_SUFFIXES):
             raw = _StoredObject(storage, entry.digest, size)
             with io.BufferedReader(raw, buffer_size=STREAM_CHUNK_BYTES) as handle:
-                scan_archive_file(handle, path, size, 0, platform, out)
+                try:
+                    scan_archive_file(handle, path, size, 0, platform, out, budget)
+                except OverBudget as exc:
+                    out.append(f"{path}: {exc}")
         if path == "task.toml" and size:
             out += toml_secrets(storage.read_range(entry.digest, 0, size - 1))
     return out

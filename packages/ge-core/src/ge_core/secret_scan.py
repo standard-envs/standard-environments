@@ -122,28 +122,29 @@ class LeakScan:
         self._pending, self._pending_bytes = [], 0
 
 
-class _OverBudget(Exception):
+class OverBudget(Exception):
     """An archive's contents passed the inspection budget; the reason names which."""
 
 
 @dataclass
-class _Budget:
-    """Decompressed bytes and members one shipped archive may spend being inspected."""
+class InspectionBudget:
+    """Decompressed bytes and members archives may spend being inspected: one shipped
+    archive on the author's machine, one whole upload on the server."""
 
-    bytes_left: int
-    members_left: int
+    bytes_left: int = _MAX_INSPECT_BYTES
+    members_left: int = _MAX_INSPECT_MEMBERS
 
     def spend(self, size: int = 0, members: int = 0) -> None:
-        """Charge *size* bytes and *members* members, or raise `_OverBudget`."""
+        """Charge *size* bytes and *members* members, or raise `OverBudget`."""
         self.bytes_left -= size
         self.members_left -= members
         if self.bytes_left < 0:
-            raise _OverBudget("archive expands past the inspection limit")
+            raise OverBudget("archive expands past the inspection limit")
         if self.members_left < 0:
-            raise _OverBudget("archive has too many members to inspect")
+            raise OverBudget("archive has too many members to inspect")
 
 
-def _chunks(handle: Any, budget: _Budget | None) -> Any:
+def _chunks(handle: Any, budget: InspectionBudget | None) -> Any:
     """*handle*'s bytes in `_SCAN_BYTES` chunks, each charged to *budget* if any."""
     while chunk := handle.read(_SCAN_BYTES):
         if budget is not None:
@@ -152,7 +153,10 @@ def _chunks(handle: Any, budget: _Budget | None) -> Any:
 
 
 def _stream_leaks(
-    name: str, handle: Any, platform: re.Pattern[str], budget: _Budget | None = None
+    name: str,
+    handle: Any,
+    platform: re.Pattern[str],
+    budget: InspectionBudget | None = None,
 ) -> bool:
     """Whether any part of *handle*, read in overlapping chunks, holds a credential."""
     scan = LeakScan(name, platform)
@@ -170,7 +174,7 @@ def scan_file(
     depth: int,
     platform: re.Pattern[str],
     out: list[str],
-    budget: _Budget | None = None,
+    budget: InspectionBudget | None = None,
 ) -> None:
     """One file at *where*: its name, its whole content, its members if an archive.
     Findings go to *out* as they appear, so a later refusal never hides them."""
@@ -191,7 +195,7 @@ def scan_archive_file(
     depth: int,
     platform: re.Pattern[str],
     out: list[str],
-    budget: _Budget | None = None,
+    budget: InspectionBudget | None = None,
 ) -> None:
     """The members of the archive file at *where*, read from *handle*'s start; a
     seekable handle is read in place, any other one is copied into memory first."""
@@ -201,7 +205,7 @@ def scan_archive_file(
     # Each shipped archive gets its own budget, shared by everything inside it.
     own = budget is None
     if budget is None:
-        budget = _Budget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
+        budget = InspectionBudget(_MAX_INSPECT_BYTES, _MAX_INSPECT_MEMBERS)
     try:
         if not own:
             budget.spend(size=size)
@@ -209,7 +213,7 @@ def scan_archive_file(
             handle if handle.seekable() else io.BytesIO(b"".join(_chunks(handle, None)))
         )
         _scan_archive(inner, where, depth + 1, platform, out, budget)
-    except _OverBudget as exc:
+    except OverBudget as exc:
         if not own:
             raise
         out.append(f"{where}: {exc}")
@@ -221,7 +225,7 @@ def _scan_archive(
     depth: int,
     platform: re.Pattern[str],
     out: list[str],
-    budget: _Budget,
+    budget: InspectionBudget,
 ) -> None:
     """Every member of the tar or zip at *rel*; one we cannot read through is refused,
     keeping what it already showed."""
@@ -230,6 +234,12 @@ def _scan_archive(
         return
     try:
         if rel.lower().endswith(".zip"):
+            # ZipFile builds every entry of the central directory at once, so its own
+            # count is checked first (`_EndRecData` is private but stable since 2.x).
+            end = zipfile._EndRecData(handle)  # type: ignore[attr-defined]
+            total = zipfile._ECD_ENTRIES_TOTAL  # type: ignore[attr-defined]
+            if end is not None and end[total] > budget.members_left:
+                raise OverBudget("archive has too many members to inspect")
             with zipfile.ZipFile(handle) as archive:
                 for info in archive.infolist():
                     if not info.is_dir():

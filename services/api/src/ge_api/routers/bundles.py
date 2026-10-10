@@ -111,8 +111,7 @@ async def ingest(
         list[str] | None, Query(description="Repeatable path glob, as ge push --allow")
     ] = None,
 ) -> BundleIngestResponse:
-    """Store a bundle file by file as it arrives and index it; identity is Harbor's
-    per-file digest, so any packing of the same tree gets the same digest. A file
+    """Store a bundle file by file and index it under Harbor's per-file digest; a file
     that looks like a credential refuses it unless an `allow` glob names its path."""
     key_prefix = services.settings.identity.api_key_prefix
     try:

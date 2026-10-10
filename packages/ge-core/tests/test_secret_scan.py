@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import io
 import tarfile
+import zipfile
 
 import pytest
 
 from ge_core import secret_scan
-from ge_core.secret_scan import LeakScan, platform_key, scan_archive_file
+from ge_core.secret_scan import (
+    InspectionBudget,
+    LeakScan,
+    OverBudget,
+    platform_key,
+    scan_archive_file,
+)
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
 PLATFORM = platform_key(secret_scan.DEFAULT_KEY_PREFIX)
@@ -61,3 +68,32 @@ def test_a_seekable_archive_is_scanned_without_copying_it() -> None:
 
     assert out == ["repo.tar.gz!inner/.netrc: credential file name"]
     assert secret_scan._SCAN_BYTES not in handle.sizes
+
+
+def test_a_zip_with_more_entries_than_the_budget_is_refused_before_it_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ZipFile builds every central-directory entry at once, so the count is read
+    from the end record and refused before any entry is built."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for index in range(20):
+            archive.writestr(f"f{index}.txt", b"x")
+
+    def never(*_args: object, **_kwargs: object) -> None:
+        """Fail the test if the archive is listed."""
+        raise AssertionError("the central directory was built")
+
+    monkeypatch.setattr(secret_scan.zipfile, "ZipFile", never)
+    budget = InspectionBudget(bytes_left=10**9, members_left=10)
+    out: list[str] = []
+    with pytest.raises(OverBudget, match="too many members"):
+        scan_archive_file(
+            io.BytesIO(buffer.getvalue()),
+            "data.zip",
+            len(buffer.getvalue()),
+            0,
+            PLATFORM,
+            out,
+            budget,
+        )
