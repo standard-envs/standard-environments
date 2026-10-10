@@ -1164,6 +1164,9 @@ async def select_credentials_for_job(
         # Named, so there is nothing to select and nothing that can be
         # ambiguous. Returning here is what keeps the escape hatch reachable.
         return selected
+    if not agents:
+        # Judge-only (a regrade or a judge re-selection): no agent needs funding.
+        return selected
 
     live = [
         credential

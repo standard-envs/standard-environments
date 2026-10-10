@@ -2791,6 +2791,84 @@ async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
     )
 
 
+async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """The judge was re-selected with no agents, and selection returned the
+    lone other default as an agent credential that replaced the route's own."""
+    from run_groups_api_support import _model_route
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    router = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert router.status_code == 201, router.text
+    router_id = UUID(router.json()["credential_id"])
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop.
+    config = dict(source.harbor_job_config)
+    config["agents"] = [{**row, "name": "hermes"} for row in config["agents"]]
+    source.harbor_job_config = config
+    judge = await _openai_key(client, "judge")
+    stray = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "stray default",
+            "secret": "sk-ant-oat01-" + "A9x_Kd3" * 8,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert stray.status_code == 201, stray.text
+    designated = await client.put(
+        f"/settings/credentials/{stray.json()['credential_id']}/default",
+        headers=as_user("dev-contributor"),
+    )
+    assert designated.status_code == 200, designated.text
+    source.credentials[:] = [
+        JobCredential(role=CredentialRole.AGENT, credential_id=router_id),
+        JobCredential(role=CredentialRole.JUDGE, credential_id=UUID(judge)),
+    ]
+    source.model_route = _model_route(router_id, model="model-a")
+    source.model_route.targets[0].harness_name = "hermes"
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    await session.refresh(replacement, ["credentials"])
+    assert {row.role: row.credential_id for row in replacement.credentials} == {
+        CredentialRole.AGENT: router_id,
+        CredentialRole.JUDGE: UUID(judge),
+    }
+
+
 async def test_concurrent_agent_retries_return_one_replacement(
     engine, tmp_path
 ) -> None:
@@ -3862,6 +3940,59 @@ async def test_grading_retry_refuses_a_judge_credential_from_another_provider(
         "judge credential provider openrouter cannot serve REWARDKIT_JUDGE=codex "
         "(openai required)"
     )
+
+
+async def test_a_named_judge_regrades_beside_many_stored_credentials(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Round completion names the judge; selection then hunted an agent
+    credential among the rest, found no default and returned a 500."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="judge-many-credentials"
+    )
+    judge = await _openai_key(client, "judge")
+    for body in (
+        {
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "second openai",
+            "secret": "sk-proj-" + "T2nW8vB" * 7,
+        },
+        {
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "claude",
+            "secret": "sk-ant-oat01-" + "A9x_Kd3" * 8,
+        },
+        {
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "router",
+            "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
+        },
+    ):
+        stored = await client.post(
+            "/settings/credentials", json=body, headers=as_user("dev-contributor")
+        )
+        assert stored.status_code == 201, stored.text
+    designated = await client.put(
+        f"/settings/credentials/{judge}/default", headers=as_user("dev-contributor")
+    )
+    assert designated.status_code == 200, designated.text
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "codex"}, "judge_credential_id": judge},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    await session.refresh(replacement, ["credentials"])
+    assert [(row.role, str(row.credential_id)) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, judge)
+    ]
 
 
 async def _openai_key(client, label: str = "openai-key") -> str:

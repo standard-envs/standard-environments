@@ -631,7 +631,8 @@ export function requestErrorDetail(
     | "Custom benchmark"
     | "Skill2Env"
     | "Skill overlay"
-    | "Repository",
+    | "Repository"
+    | "Grading retry",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
