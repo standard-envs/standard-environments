@@ -11,6 +11,11 @@ verified:
     at: "2026-10-10T15:43:53Z"
     method: "Read the new local-gate sentence against effort_selector in job_env.py, secure_gate_run in ge_cli/_harbor.py and the ge push and ge task validate options in ge_cli/main.py. The rest of the note was not re-read."
     status: pass
+  - by: "claude/github-app-repo-sources"
+    at: "2026-10-10T12:15:00Z"
+    details: "Attestation only (repo sources, 2026-10-10): services/api/openapi.json adds the /repo-sources routes and their schemas; db/schema_revision.py moves ALEMBIC_HEAD to c6d1a8e3f027 for the two repo-source tables; db/tables/__init__.py exports GithubInstallationGrant and RepoSource; schemas.py adds the repo-source request and read models; nothing this note describes changed."
+    method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: preserved main body and verification records at eda2f56c2; changed only incoming Skill2Env links to the consolidated specification. Checked the unchanged main body after link normalization. Other passages were not re-verified."

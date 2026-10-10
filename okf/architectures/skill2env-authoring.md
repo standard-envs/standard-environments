@@ -28,6 +28,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/github-app-repo-sources"
+    at: "2026-10-10T14:40:00Z"
+    method: "Attestation only (repo sources, 2026-10-10): services/api/src/ge_api/main.py registers the repo_sources router and adds /repo-sources to the private-cache paths. Searched the body for main.py, routers, private-cache paths and no-store; no claim names what changed. Not re-read otherwise."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: compared main note bodies and coverage at eda2f56c2 with the prior base; retained the shared-note changes and moved the upload-slot contract into the single Skill2Env specification. Read upload_slot, Skill2Env image readiness and production registry resolution; restored the hosted security acceptance checklist from the original runtime guide. Local diagnostic image evidence remains separate from hosted proof. No fresh hosted run or whole-note re-verification."

@@ -22,6 +22,11 @@ verified:
     at: "2026-10-10T15:44:11Z"
     method: "Local gate judge effort: searched this note for effort, ge push, task validate and local gate; it describes none of them, and this branch changes only the CLI's local gate and one ge-core lookup. Nothing here changed."
     status: pass
+  - by: "claude/github-app-repo-sources"
+    at: "2026-10-10T12:20:00Z"
+    details: "Attestation only (repo sources, 2026-10-10): dataset-loading-pipeline.md and run-submission.md, which this note depends on, gained only an attestation stamp; nothing this note describes changed."
+    method: "Repo sources (2026-10-10): the dependency change is a frontmatter stamp with no body edit. Not re-read otherwise."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: preserved main body and verification records at eda2f56c2; changed only incoming Skill2Env links to the consolidated specification. Checked the unchanged main body after link normalization. Other passages were not re-verified."

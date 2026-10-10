@@ -8074,6 +8074,126 @@
         "title": "GitHubPreview",
         "type": "object"
       },
+      "GithubConnectRead": {
+        "description": "Every installation of the App the caller may use; empty until it is installed.",
+        "properties": {
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationRead"
+            },
+            "title": "Installations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installations"
+        ],
+        "title": "GithubConnectRead",
+        "type": "object"
+      },
+      "GithubConnectRequest": {
+        "description": "What GitHub's post-install redirect carried back.",
+        "properties": {
+          "code": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "title": "GithubConnectRequest",
+        "type": "object"
+      },
+      "GithubInstallationRead": {
+        "description": "One installation the caller proved access to, and what they reach in it.",
+        "properties": {
+          "account_login": {
+            "title": "Account Login",
+            "type": "string"
+          },
+          "account_type": {
+            "title": "Account Type",
+            "type": "string"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "integer"
+          },
+          "repositories": {
+            "items": {
+              "$ref": "#/components/schemas/GithubRepositoryRead"
+            },
+            "title": "Repositories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installation_id",
+          "account_login",
+          "account_type",
+          "repositories"
+        ],
+        "title": "GithubInstallationRead",
+        "type": "object"
+      },
+      "GithubRepositoryRead": {
+        "description": "A repository the caller reaches through an installation.",
+        "properties": {
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "github_repo_id": {
+            "title": "Github Repo Id",
+            "type": "integer"
+          },
+          "private": {
+            "title": "Private",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "github_repo_id",
+          "full_name",
+          "default_branch",
+          "private"
+        ],
+        "title": "GithubRepositoryRead",
+        "type": "object"
+      },
+      "GithubStartRead": {
+        "description": "Where to send a user: GitHub's sign-in, or the App's install page; both carry a\n`state` only this caller can complete.",
+        "properties": {
+          "authorize_url": {
+            "title": "Authorize Url",
+            "type": "string"
+          },
+          "install_url": {
+            "title": "Install Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorize_url",
+          "install_url"
+        ],
+        "title": "GithubStartRead",
+        "type": "object"
+      },
       "GradingRetryRead": {
         "properties": {
           "job_id": {
@@ -11184,6 +11304,151 @@
           "criteria"
         ],
         "title": "QualityCheckReportRead",
+        "type": "object"
+      },
+      "RepoManifestRead": {
+        "description": "A source's `ge.toml` at a commit, or why it could not be read.",
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "found",
+              "missing",
+              "invalid",
+              "disconnected",
+              "no-access"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "full_name",
+          "default_branch"
+        ],
+        "title": "RepoManifestRead",
+        "type": "object"
+      },
+      "RepoSourceCreate": {
+        "description": "Connect one repository the caller's grant reaches.",
+        "properties": {
+          "github_repo_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Github Repo Id",
+            "type": "integer"
+          },
+          "installation_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Installation Id",
+            "type": "integer"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "required": [
+          "installation_id",
+          "github_repo_id"
+        ],
+        "title": "RepoSourceCreate",
+        "type": "object"
+      },
+      "RepoSourceRead": {
+        "description": "A connected repository.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "default_branch": {
+            "title": "Default Branch",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "github_repo_id": {
+            "title": "Github Repo Id",
+            "type": "integer"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "integer"
+          },
+          "manifest_path": {
+            "title": "Manifest Path",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "installation_id",
+          "github_repo_id",
+          "full_name",
+          "default_branch",
+          "manifest_path",
+          "created_at"
+        ],
+        "title": "RepoSourceRead",
         "type": "object"
       },
       "ReviewCommentIn": {
@@ -23890,6 +24155,301 @@
         "summary": "Judge catalogs and source metadata, from the provider table",
         "tags": [
           "judges"
+        ]
+      }
+    },
+    "/repo-sources": {
+      "get": {
+        "description": "Only the caller's own, newest *limit* first.",
+        "operationId": "listSources",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RepoSourceRead"
+                  },
+                  "title": "Response Listsources",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The caller's repositories",
+        "tags": [
+          "repo-sources"
+        ]
+      },
+      "post": {
+        "description": "Checked against the caller's grant and against GitHub by repository id.",
+        "operationId": "createRepoSource",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoSourceCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSourceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect a repository the caller reaches through the App",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/github/connect": {
+      "post": {
+        "description": "Exchanges GitHub's code and records a grant per installation GitHub lists for\nthis user, with the repositories they reach there.",
+        "operationId": "githubConnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubConnectRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prove which App installations the caller may use",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/github/start": {
+      "get": {
+        "description": "GitHub's sign-in (which returns whether or not the App is installed) and the\ninstall page, both with a `state` only this caller can complete.",
+        "operationId": "githubStart",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubStartRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Where to send the caller to connect GitHub",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/{source_id}": {
+      "delete": {
+        "description": "The App stays installed on GitHub; removing it there is the user's choice.",
+        "operationId": "removeSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget a connected repository",
+        "tags": [
+          "repo-sources"
+        ]
+      },
+      "get": {
+        "description": "The source to its owner or an admin; anyone else gets 404.",
+        "operationId": "readSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSourceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One connected repository",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/{source_id}/manifest": {
+      "get": {
+        "description": "Found, missing, invalid with the reason, or disconnected when the App is gone.",
+        "operationId": "readSourceManifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoManifestRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The repository's ge.toml at a commit",
+        "tags": [
+          "repo-sources"
         ]
       }
     },

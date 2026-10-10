@@ -111,6 +111,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
+from ge_core.repo_manifest import relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -804,6 +805,89 @@ class SkillOverlayRead(BaseModel):
     unpacked_bytes: int = Field(ge=0)
     manifest_digest: str
     created_at: datetime
+
+
+class GithubStartRead(BaseModel):
+    """Where to send a user: GitHub's sign-in, or the App's install page; both carry a
+    `state` only this caller can complete."""
+
+    authorize_url: str
+    install_url: str
+
+
+class GithubConnectRequest(BaseModel):
+    """What GitHub's post-install redirect carried back."""
+
+    code: str = Field(min_length=1, max_length=200)
+    #: The `state` the caller's own start URL carried, returned by GitHub.
+    state: str = Field(min_length=1, max_length=200)
+
+
+class GithubRepositoryRead(BaseModel):
+    """A repository the caller reaches through an installation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    github_repo_id: int
+    full_name: str
+    default_branch: str
+    private: bool
+
+
+class GithubInstallationRead(BaseModel):
+    """One installation the caller proved access to, and what they reach in it."""
+
+    installation_id: int
+    account_login: str
+    account_type: str
+    repositories: list[GithubRepositoryRead]
+
+
+class GithubConnectRead(BaseModel):
+    """Every installation of the App the caller may use; empty until it is installed."""
+
+    installations: list[GithubInstallationRead]
+
+
+class RepoSourceCreate(BaseModel):
+    """Connect one repository the caller's grant reaches."""
+
+    installation_id: int = Field(gt=0)
+    github_repo_id: int = Field(gt=0)
+    #: None keeps a re-added source's stored path; a new source gets `ge.toml`.
+    manifest_path: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @field_validator("manifest_path")
+    @classmethod
+    def _relative_manifest_path(cls, value: str | None) -> str | None:
+        """A relative path inside the repository, when one is given."""
+        return None if value is None else relative_repo_path(value)
+
+
+class RepoSourceRead(BaseModel):
+    """A connected repository."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source_id: UUID
+    installation_id: int
+    github_repo_id: int
+    full_name: str
+    default_branch: str
+    manifest_path: str
+    created_at: datetime
+
+
+class RepoManifestRead(BaseModel):
+    """A source's `ge.toml` at a commit, or why it could not be read."""
+
+    status: Literal["found", "missing", "invalid", "disconnected", "no-access"]
+    commit: str | None = None
+    reason: str | None = None
+    manifest: dict[str, Any] | None = None
+    #: The source's name and branch as now stored, refreshed when GitHub moved them.
+    full_name: str
+    default_branch: str
 
 
 class RunSkillOverlayRead(BaseModel):
