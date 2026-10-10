@@ -128,10 +128,18 @@ def default_generator_image(codex_version: str) -> str:
 class GeneratorError(RuntimeError):
     """Carry private diagnostics separately from trusted retry classification."""
 
-    def __init__(self, code: str, message: str, *, retry_output: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retry_output: str | None = None,
+        native_output: str = "",
+    ):
         """Keep native error text as the sole retry authority when supplied."""
         super().__init__(message)
         self.code = code
+        self.native_diagnostic = _safe_native_diagnostic(native_output)
         self.retry_output = message if retry_output is None else retry_output
         self.workspace: Path | None = None
 
@@ -820,6 +828,7 @@ class ContainerizedCodexRunner:
                 f"{exc} (diagnostic workspace: {workspace})",
                 retry_output=exc.retry_output,
             )
+            wrapped.native_diagnostic = exc.native_diagnostic
             # Retain the allocation path for idempotent retry cleanup.
             wrapped.workspace = workspace
             raise wrapped from exc
@@ -1026,13 +1035,15 @@ class ContainerizedCodexRunner:
                 command, returncode, transcript, stderr
             )
             failure = _bounded_output(completed, 12000)
+            native_output = _native_error_output(completed)
             retry_output = (
-                "rate limit"
-                if _RETRYABLE_OUTPUT.search(_native_error_output(completed))
-                else ""
+                "rate limit" if _RETRYABLE_OUTPUT.search(native_output) else ""
             )
             raise GeneratorError(
-                "codex_failed", scrubber(failure), retry_output=retry_output
+                "codex_failed",
+                scrubber(failure),
+                retry_output=retry_output,
+                native_output=native_output,
             )
         if not output_path.is_file():
             raise GeneratorError(
@@ -1416,6 +1427,33 @@ def _native_error_output(result: subprocess.CompletedProcess[str]) -> str:
             if isinstance(message, str):
                 messages.append(message)
     return "\n".join(messages)[-12000:]
+
+
+def _safe_native_diagnostic(output: str) -> str:
+    """Reduce native error text to fixed labels and a numeric HTTP failure status."""
+    output = output[-12000:]
+    status = re.search(
+        r"\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?: code)?)\s*[:=]?\s*([45]\d\d)\b",
+        output,
+        re.IGNORECASE,
+    )
+    fields = [f"http_status={status[1]}"] if status else []
+    if re.search(
+        r"\bunsupported model\b|\bmodel\b[^\n]{0,80}\bnot supported\b",
+        output,
+        re.IGNORECASE,
+    ):
+        fields.append("classification=unsupported_model")
+    elif status:
+        classification = {
+            401: "authentication",
+            403: "authorization",
+            429: "rate_limit",
+        }.get(
+            int(status[1]), "server_error" if int(status[1]) >= 500 else "request_error"
+        )
+        fields.append(f"classification={classification}")
+    return " ".join(fields)
 
 
 def _bounded_output(result: subprocess.CompletedProcess[str], limit: int) -> str:

@@ -28,6 +28,10 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: codex/skill2env-creator-diagnostics
+    at: "2026-10-10T17:33:51.605241+00:00"
+    method: "Scoped diagnostics follow-up: read generate_candidates exception, cleanup and inventory paths against native-login masking. Read native failure extraction and creator wrapping against private-source regressions: host logs contain only trusted code/type, numeric HTTP status and fixed classification; arbitrary exception and transcript text is excluded. Candidate reason codes stay generic. No other passage re-verified and no successful hosted creation claimed."
+    status: pass
   - by: codex/skill2env-hosted-acceptance
     at: "2026-10-10T15:43:48.651917+00:00"
     method: "Scoped hosted fixes: read generator ownership, Batch credential transport and the Terraform output-prefix grants against the added passages. The prior live run exposed auth in Batch agent logs and failed output publication with GCS 403. Regression checks and a fresh hosted retry are recorded separately; no whole-note or hosted-success attestation."
@@ -530,7 +534,12 @@ to planning, with one-task fallback when planning fails. Each candidate retains 
 realized archetype/verifier and sampled presentation axes. Creator futures are
 observed in completion order so an unexpected failure cancels remaining creators;
 inventory order remains the variant order. Terminal workspaces and private CLI
-state are cleaned. Observer failures produce bounded warnings without discarding
+state are cleaned. Planner and creator host logs contain only trusted error codes
+or exception types, plus numeric HTTP status and fixed native classifications.
+Exception bodies, source text and agent/tool transcripts are excluded; native error
+messages are classified without echoing their freeform content.
+Candidate inventories and portfolio records keep generic reason codes.
+Observer failures produce bounded warnings without discarding
 completed work; a storage failure marks the affected variant without erasing siblings.
 
 Every candidate is limited to 128 MiB and 10,000 entries after authoritative
