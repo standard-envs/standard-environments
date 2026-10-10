@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ authkit: vi.fn(), withAuth: vi.fn() }));
 
 const cookieStore = new Map<string, string>();
 vi.mock("next/headers", () => ({
@@ -11,13 +11,15 @@ vi.mock("next/headers", () => ({
 }));
 
 vi.mock("@/lib/api-transport", async (original) => ({
+  isUploadRoute: (await original<typeof import("@/lib/api-transport")>()).isUploadRoute,
   presentedApiKey: (await original<typeof import("@/lib/api-transport")>()).presentedApiKey,
   forwardApiKeyRequest: vi.fn(async () => new Response("key-ok")),
   forwardAuthenticatedRequest: vi.fn(async () => new Response("oidc-ok")),
   forwardDevHeaderRequest: vi.fn(async () => new Response("dev-ok")),
 }));
 
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { authkit, withAuth } from "@workos-inc/authkit-nextjs";
+import { NextRequest } from "next/server";
 import { forwardApiKeyRequest, forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { GET } from "./route";
 
@@ -29,7 +31,14 @@ afterEach(() => {
 
 function request(path: string, origin = "http://localhost:3000", authorization?: string) {
   const headers = authorization ? { authorization } : undefined;
-  return { request: new Request(`${origin}/api/ge/${path}`, { headers }), context: { params: Promise.resolve({ path: path.split("/") }) } };
+  return { request: new NextRequest(`${origin}/api/ge/${path}`, { headers }), context: { params: Promise.resolve({ path: path.split("/") }) } };
+}
+
+/** What `authkit()` hands back: the session and the headers it would set. */
+function cookieSession(session: { user: unknown; accessToken?: string }, setCookies: string[] = []) {
+  const headers = new Headers();
+  for (const cookie of setCookies) headers.append("Set-Cookie", cookie);
+  return { session, headers } as never;
 }
 
 it("forwards through the OIDC bridge with the session's bearer token", async () => {
@@ -133,7 +142,7 @@ it("fails closed rather than serving the dev bridge outside local", async () => 
 
 it("forwards a CLI's ge-sk key when there is no WorkOS session (TM-01)", async () => {
   vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
-  vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
+  vi.mocked(authkit).mockResolvedValue(cookieSession({ user: null }, ["wos-auth-verifier=pkce"]));
   const { request: req, context } = request("bundles", undefined, "Bearer ge-sk-0123456789ab.secret");
 
   const response = await GET(req, context);
@@ -141,6 +150,7 @@ it("forwards a CLI's ge-sk key when there is no WorkOS session (TM-01)", async (
   expect(await response.text()).toBe("key-ok");
   expect(forwardApiKeyRequest).toHaveBeenCalledWith(req, ["bundles"], expect.anything(), "ge-sk-0123456789ab.secret");
   expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
+  expect(response.headers.get("set-cookie")).toBeNull();
 });
 
 it("answers 401 to a non-key bearer with no session", async () => {
@@ -174,4 +184,46 @@ it("never forwards a key on the dev bridge", async () => {
 
   expect(forwardApiKeyRequest).not.toHaveBeenCalled();
   expect(forwardDevHeaderRequest).toHaveBeenCalled();
+});
+
+it.each(["bundles", "skill-overlays", "rounds/r1/analyses", "skill2env/sources/upload"])(
+  "reads the session of an upload the proxy skips from its cookie, not the proxy's headers: %s",
+  async (path) => {
+    vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+    vi.mocked(authkit).mockResolvedValue(cookieSession({ user: { id: "workos-alice" }, accessToken: "verified-token" }));
+    const { request: req, context } = request(path);
+
+    const response = await GET(req, context);
+
+    expect(await response.text()).toBe("oidc-ok");
+    expect(authkit).toHaveBeenCalledWith(req, { redirectUri: "http://localhost:3000/auth/callback" });
+    expect(forwardAuthenticatedRequest).toHaveBeenCalledWith(req, path.split("/"), expect.anything(), "verified-token");
+    expect(withAuth).not.toHaveBeenCalled();
+  },
+);
+
+it("hands an upload's refreshed session cookie back to the browser", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(authkit).mockResolvedValue(cookieSession(
+    { user: { id: "workos-alice" }, accessToken: "refreshed-token" }, ["wos-session=resealed; Path=/; HttpOnly"],
+  ));
+  const { request: req, context } = request("bundles");
+
+  const response = await GET(req, context);
+
+  expect(forwardAuthenticatedRequest).toHaveBeenCalledWith(req, ["bundles"], expect.anything(), "refreshed-token");
+  expect(response.headers.getSetCookie()).toEqual(["wos-session=resealed; Path=/; HttpOnly"]);
+});
+
+it("answers 401 to an upload with neither a cookie session nor a key", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.mocked(authkit).mockResolvedValue(cookieSession({ user: null }, ["wos-auth-verifier=pkce"]));
+  const { request: req, context } = request("bundles");
+
+  const response = await GET(req, context);
+
+  expect(response.status).toBe(401);
+  expect(response.headers.get("set-cookie")).toBeNull();
+  expect(forwardAuthenticatedRequest).not.toHaveBeenCalled();
+  expect(forwardApiKeyRequest).not.toHaveBeenCalled();
 });
