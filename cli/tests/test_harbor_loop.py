@@ -18,7 +18,7 @@ running just this file, and it is deselected from a bare `pytest` by the root
 `addopts`. Run it with `make test-docker`, or `uv run pytest cli/tests -m harbor`.
 
 Prerequisite: the platform verifier image must exist locally --
-`docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .`
+`uv run python scripts/build_verifier_image.py` (builds `DEFAULT_VERIFIER_IMAGE`).
 """
 
 from __future__ import annotations
