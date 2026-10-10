@@ -80,15 +80,18 @@ def _source_read(row: RepoSource, link: RepoBenchmark | None) -> RepoSourceRead:
 
 def _import_read(item: RepoImport, tasks: list[RepoImportTask]) -> RepoImportRead:
     """One import with its task folders."""
-    return RepoImportRead(
-        import_id=item.import_id,
-        source_id=item.source_id,
-        commit_sha=item.commit_sha,
-        state=item.state,
-        reason=item.reason,
-        created_at=item.created_at,
-        finished_at=item.finished_at,
-        tasks=[RepoImportTaskRead.model_validate(row) for row in tasks],
+    # The column is text under a CHECK; validation holds it to the read's literal.
+    return RepoImportRead.model_validate(
+        {
+            "import_id": item.import_id,
+            "source_id": item.source_id,
+            "commit_sha": item.commit_sha,
+            "state": item.state,
+            "reason": item.reason,
+            "created_at": item.created_at,
+            "finished_at": item.finished_at,
+            "tasks": [RepoImportTaskRead.model_validate(row) for row in tasks],
+        }
     )
 
 
