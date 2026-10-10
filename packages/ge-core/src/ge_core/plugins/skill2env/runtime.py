@@ -211,14 +211,9 @@ class SecuredHarborTrialRunner:
 
 async def read_auth_version(version: str) -> str:
     """Fetch native login inside the VM so Batch never expands it into logged argv."""
-    from google.cloud import secretmanager
+    from ge_core.gcp_batch.client import read_secret_version
 
-    client = secretmanager.SecretManagerServiceClient()
-    try:
-        response = await asyncio.to_thread(client.access_secret_version, name=version)
-        return response.payload.data.decode("utf-8")
-    finally:
-        client.transport.close()
+    return await asyncio.to_thread(read_secret_version, version)
 
 
 async def run_phase(job_id: UUID, phase: str) -> None:

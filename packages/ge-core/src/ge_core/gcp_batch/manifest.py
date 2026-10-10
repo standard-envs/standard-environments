@@ -26,6 +26,7 @@ TASK_PATH_SCHEME = "cas:"
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
 #: Env var Batch injects from Secret Manager; carries a `SecretPayload` JSON.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
+SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
 #: surface it (and warn on non-ancestry) but never refuse launch over it.
 SOURCE_COMMIT_LABEL = "ge.source_commit"

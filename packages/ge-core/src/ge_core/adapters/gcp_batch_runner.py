@@ -60,7 +60,7 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
-    SECRET_ENV_NAME,
+    SECRET_VERSION_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -1247,8 +1247,12 @@ class GcpBatchRunner:
             job_id=batch_job_id(job_id, phase, attempt),
             image=runner_image,
             args=args,
-            secret_env={SECRET_ENV_NAME: secret_version},
-            plain_env={"GE_RUNNER_IMAGE": runner_image, **(code_env or {})},
+            secret_env={},
+            plain_env={
+                "GE_RUNNER_IMAGE": runner_image,
+                **(code_env or {}),
+                SECRET_VERSION_ENV_NAME: secret_version,
+            },
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb or s.boot_disk_gb,
             provisioning_model=provisioning_model,
