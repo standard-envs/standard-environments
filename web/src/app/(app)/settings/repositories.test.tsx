@@ -70,7 +70,7 @@ function routes(table: Record<string, () => Response>) {
   return fetchMock;
 }
 
-/** Render Repositories under a fresh QueryClient. */
+/** Render Repositories under a fresh QueryClient, returning it. */
 function mount() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -80,6 +80,7 @@ function mount() {
       <Repositories />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 afterEach(() => {
@@ -108,7 +109,8 @@ describe("Repositories", () => {
       },
     });
     const user = userEvent.setup();
-    mount();
+    const client = mount();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     expect(await within(row).findByText("no ge.toml: evals/ is read")).toBeInTheDocument();
@@ -116,6 +118,12 @@ describe("Repositories", () => {
     await user.click(within(row).getByRole("button", { name: "Import evals" }));
 
     expect(await within(row).findByText("2 of 2 read · 1 trusted")).toBeInTheDocument();
+    // The versions it wrote show in My tasks without waiting for its cache to age.
+    await vi.waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["tasks", identityStore.getSnapshot().userId],
+      }),
+    );
     expect(
       fetchMock.mock.calls.some(
         ([url, init]) =>

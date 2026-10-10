@@ -322,6 +322,8 @@ async def read_imports(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> list[RepoImportRead]:
     """Newest first, each with its task folders."""
+    # Review note (PR 804): no cursor on purpose; backing out targets recent commits,
+    # and an older commit comes back by reverting it on GitHub and importing again.
     try:
         imports = await list_imports(session, principal, source_id, limit)
     except RepoSourceNotFound as exc:

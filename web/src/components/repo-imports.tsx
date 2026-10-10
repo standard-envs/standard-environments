@@ -69,6 +69,31 @@ export function useStartImport(sourceId: string, onStarted?: (item: RepoImport) 
   });
 }
 
+/** A source's imports with a start that watches what it began: when the import started
+ *  here or seen running finishes, My tasks and the sources reread, then *onFinished*. */
+function useWatchedImports(sourceId: string, onFinished?: () => void) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  const imports = useRepoImports(sourceId);
+  // Set on start too: a fully reused import is done before any read sees it running.
+  const watched = useRef<string | undefined>(undefined);
+  const start = useStartImport(sourceId, (item) => {
+    watched.current = item.import_id;
+  });
+  const newest = imports.data?.[0];
+  const running = newest?.state === "running";
+  useEffect(() => {
+    if (running) watched.current = newest?.import_id;
+    else if (newest && watched.current === newest.import_id) {
+      watched.current = undefined;
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
+      onFinished?.();
+    }
+  }, [running, newest, queryClient, identity.userId, onFinished]);
+  return { imports, start, newest, running };
+}
+
 /** The newest import in one line, with Import evals for a contributor: the path to
  *  one-off tasks. */
 export function RepoImportCell({
@@ -78,10 +103,7 @@ export function RepoImportCell({
   readonly source: RepoSource;
   readonly canWrite: boolean;
 }) {
-  const imports = useRepoImports(source.source_id);
-  const start = useStartImport(source.source_id);
-  const newest = imports.data?.[0];
-  const running = newest?.state === "running";
+  const { imports, start, newest, running } = useWatchedImports(source.source_id);
   return (
     <div className="grid gap-1 text-[11.5px]">
       {newest ? (
@@ -151,13 +173,8 @@ function RepoBenchmarkSource({
 }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
-  const imports = useRepoImports(source.source_id);
-  // The import this panel started or saw running; its finish rereads the members, even
-  // when it was done before any read saw it running (a fully reused import is).
-  const watched = useRef<string | undefined>(undefined);
-  const start = useStartImport(source.source_id, (item) => {
-    watched.current = item.import_id;
-  });
+  // A finished import moved the members on the server; they reread once it lands.
+  const { imports, start, running } = useWatchedImports(source.source_id, onMembersMoved);
   const current = useMutation({
     mutationFn: (importId: string) => makeImportCurrent(source.source_id, importId),
     onSuccess: async () => {
@@ -165,17 +182,6 @@ function RepoBenchmarkSource({
       onMembersMoved();
     },
   });
-  const newest = imports.data?.[0];
-  const running = newest?.state === "running";
-  // A finished import moved the members on the server; reread them once it lands.
-  useEffect(() => {
-    if (running) watched.current = newest?.import_id;
-    else if (newest && watched.current === newest.import_id) {
-      watched.current = undefined;
-      void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
-      onMembersMoved();
-    }
-  }, [running, newest, queryClient, identity.userId, onMembersMoved]);
 
   return (
     <section
