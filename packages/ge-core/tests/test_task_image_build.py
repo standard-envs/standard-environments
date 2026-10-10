@@ -922,3 +922,27 @@ async def test_declared_allowlist_keeps_existing_run_proxy(tmp_path, monkeypatch
         assert "dl-cdn.alpinelinux.org" in builder.network.policy.allowed_hosts
     finally:
         await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_an_allowlist_without_registry_hosts_still_fetches_approved_bases(
+    tmp_path,
+):
+    """The task's hosts gate its RUN steps; approved base fetches need no listing."""
+    root = source_task(tmp_path / "task")
+    toml = (root / "task.toml").read_text()
+    start = toml.index("allowed_hosts=[")
+    end = toml.index("]\n", start) + 2
+    (root / "task.toml").write_text(
+        toml[:start] + 'allowed_hosts=["dl-cdn.alpinelinux.org"]\n' + toml[end:]
+    )
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "environment", tmp_path / "events"
+    )
+    try:
+        assert builder.network.policy.mode == "allowlist"
+        assert {"dl-cdn.alpinelinux.org", "registry-1.docker.io", "auth.docker.io"} <= (
+            set(builder.network.policy.allowed_hosts)
+        )
+    finally:
+        await builder.close()

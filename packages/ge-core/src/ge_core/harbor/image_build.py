@@ -87,10 +87,15 @@ class TaskImageBuilder:
             self.registry_images = approved_mirrors(
                 approved, approved if registry_images is None else registry_images
             )
+            fetches = registry_fetch_policy(self.registry_images)
+            # Approved bases are fetched in every mode; allowlist runs add their hosts.
             daemon_policy = (
-                registry_fetch_policy(self.registry_images)
+                fetches
                 if self.offline_runs
-                else policy
+                else BuildNetworkPolicy(
+                    "allowlist",
+                    tuple(sorted({*policy.allowed_hosts, *fetches.allowed_hosts})),
+                )
             )
         except ImageSourceError as exc:
             raise TaskImageBuildError(f"{role}: source image policy: {exc}") from exc
