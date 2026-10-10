@@ -169,6 +169,8 @@ def secure_gate_run(
         if value is not None
     }
     if effort is not None:
+        if judge is None:
+            raise ValueError("--judge-effort needs --judge")
         name = effort_selector(judge)
         if name is None:
             raise ValueError(f"judge {judge!r} takes no --judge-effort")

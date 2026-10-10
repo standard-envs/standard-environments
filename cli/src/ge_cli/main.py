@@ -34,12 +34,20 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, effort_selector
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_VALUES,
+    ROUTED_JUDGE_PREFIXES,
+    effort_selector,
+)
 from ge_okf.cli import app as okf_app
 
 #: The judges and effort-taking judges the selector registry accepts, for help text.
 _JUDGES = sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"])
-_JUDGE_HELP = "RewardKit judge for the oracle rung: " + ", ".join(_JUDGES) + "."
+_JUDGE_HELP = (
+    "RewardKit judge for the oracle rung: "
+    + ", ".join([*_JUDGES, *(f"{p}/<model>" for p in ROUTED_JUDGE_PREFIXES)])
+    + "."
+)
 _EFFORT_HELP = (
     "Reasoning effort for a judge that takes one ("
     + ", ".join(j for j in _JUDGES if effort_selector(j))

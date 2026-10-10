@@ -42,7 +42,9 @@ __all__ = [
     "JOB_ENV_SELECTOR_VALUES",
     "JUDGE_MODEL_VALUES",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
+    "ROUTED_JUDGE_PREFIXES",
     "SHAPED_JUDGE_MODELS",
+    "effort_selector",
     "is_claude_judge_model",
     "is_codex_judge_model",
     "judge_provider_for_selector",
@@ -63,6 +65,13 @@ def _judges(selector: JudgeSelector) -> tuple[ModelProvider, ...]:
 
 _CLI_JUDGES = _judges(JudgeSelector.CLI_NAME)
 _ROUTED_JUDGES = _judges(JudgeSelector.PROVIDER_ROUTE)
+
+#: The `<prefix>/` a routed judge's `REWARDKIT_JUDGE` value starts with, per routed row.
+ROUTED_JUDGE_PREFIXES: tuple[str, ...] = tuple(
+    provider.judge_route_prefix
+    for provider in _ROUTED_JUDGES
+    if provider.judge_route_prefix
+)
 
 
 def _judge_route_admits(provider: ModelProvider) -> Callable[[str], bool] | None:

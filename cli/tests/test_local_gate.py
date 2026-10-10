@@ -1219,3 +1219,14 @@ def test_secure_gate_refuses_an_effort_for_a_judge_without_one(
             model="sonnet",
             effort="low",
         )
+
+
+def test_secure_gate_asks_for_a_judge_when_only_an_effort_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An effort alone names the missing --judge, not a judge called None."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    with pytest.raises(ValueError, match="--judge-effort needs --judge"):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path, rung=GateRung.ORACLE, jobs_dir=tmp_path, effort="low"
+        )

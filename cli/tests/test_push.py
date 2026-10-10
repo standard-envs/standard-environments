@@ -880,13 +880,15 @@ def test_a_budget_refusal_keeps_what_the_archive_already_showed(tmp_path, monkey
 @pytest.mark.parametrize("command", [["push"], ["task", "validate"]])
 def test_judge_help_lists_every_registry_judge(command):
     """The help names the judges the selector registry accepts, not a fixed pair."""
-    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, ROUTED_JUDGE_PREFIXES
 
     result = runner.invoke(app, [*command, "--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0
     assert "--judge-effort" in result.output
     for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
         assert judge in result.output
+    for prefix in ROUTED_JUDGE_PREFIXES:
+        assert f"{prefix}/" in result.output
 
 
 def test_push_trust_passes_the_judge_effort_to_the_ladder(tmp_path, monkeypatch, login):

@@ -18,6 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "okf/architectures/run-submission.md"
 verified:
+  - by: "claude/cli-judge-effort"
+    at: "2026-10-10T15:44:11Z"
+    method: "Local gate judge effort: searched this note for effort, ge push, task validate and local gate; it describes none of them, and this branch changes only the CLI's local gate and one ge-core lookup. Nothing here changed."
+    status: pass
   - by: "codex/skill2env-docs-consolidation"
     at: "2026-10-10T13:50:46.220869+00:00"
     method: "Conflict repair: preserved main body and verification records at eda2f56c2; changed only incoming Skill2Env links to the consolidated specification. Checked the unchanged main body after link normalization. Other passages were not re-verified."
