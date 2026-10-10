@@ -12,4 +12,8 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
   return authkitProxy({ redirectUri: `${origin}/auth/callback` })(authRequest, event);
 }
 
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
+// Next buffers a proxied body and keeps only its first 10 MB, so the bridge's upload routes
+// (`isUploadRoute`; a literal, as Next reads it at build time) skip the proxy and stream.
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/ge/(?:bundles|skill-overlays|rounds/[^/]+/analyses|skill2env/sources/upload)$).*)"],
+};

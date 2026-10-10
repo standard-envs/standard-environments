@@ -148,10 +148,15 @@ const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
 
+/** True when *path* is one of `UPLOAD_ROUTES`; `proxy.ts`'s matcher skips exactly these. */
+export function isUploadRoute(path: string[]): boolean {
+  const route = path.join("/");
+  return UPLOAD_ROUTES.some((upload) => upload.test(route));
+}
+
 /** True when *request* is a POST to one of `UPLOAD_ROUTES`. */
 function isUpload(request: Request, path: string[]): boolean {
-  const route = path.join("/");
-  return request.method === "POST" && UPLOAD_ROUTES.some((upload) => upload.test(route));
+  return request.method === "POST" && isUploadRoute(path);
 }
 
 /** Body bytes a not-yet-verified key may send to any route but an upload (the API parses first). */
