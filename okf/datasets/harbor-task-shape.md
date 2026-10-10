@@ -16,10 +16,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/scaffold.py"
   - "cli/example/demo-sheet/task.toml"
 verified:
-  by: "claude/okf-sweep"
-  at: "2026-10-03T03:43:14Z"
-  details: "OKF sweep (2026-10-02): rewrote the directory layout, component roles and artifact boundary to the scaffold's real files."
-  method: "OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet and cli/src/ge_cli/main.py. Earlier: Store nothing, layer 2 (SN-U4, 2026-10-02): new section says scaffold_directories lists the scaffold's directories with write_scaffold's path refusals and authoring stores a new task from memory through derive_bundle; read against scaffold.py and authoring.py."
+  by: "claude/judge-error-messages"
+  at: "2026-10-10T13:11:46Z"
+  details: "ge-verifier 0.4.1 (2026-10-10): the tests/ paragraph names the tag the scaffold writes, DEFAULT_VERIFIER_IMAGE, ge-verifier:0.4.1 from 2026-10-10. Earlier: OKF sweep (2026-10-02): rewrote the directory layout, component roles and artifact boundary to the scaffold's real files."
+  method: "ge-verifier 0.4.1 (2026-10-10): read that sentence against packages/ge-core/src/ge_core/harbor/scaffold.py (DEFAULT_VERIFIER_IMAGE) and the scaffolded tests/Dockerfile FROM line. The rest of the note was not re-read. Earlier: OKF sweep (2026-10-02): read against ge_core/harbor/scaffold.py, cli/example/demo-sheet and cli/src/ge_cli/main.py. Earlier: Store nothing, layer 2 (SN-U4, 2026-10-02): new section says scaffold_directories lists the scaffold's directories with write_scaffold's path refusals and authoring stores a new task from memory through derive_bundle; read against scaffold.py and authoring.py."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -72,7 +72,7 @@ Harbor requires the directory even when `[environment].docker_image` selects a p
 Holds `solve.sh`, which onboarding runs to prove the task is solvable and that the verifier scores it.
 
 ### 5. `tests/`
-Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image and copies `tests/` to `/tests`.
+Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.1` from 2026-10-10) and copies `tests/` to `/tests`.
 
 ## Artifact Boundary Hand-off
 
