@@ -320,9 +320,10 @@ async def test_a_link_racing_an_import_finish_still_holds_that_import(
         )
         seed.add(running)
         await seed.commit()
-    async with factory() as linking, factory() as finishing:
+    async with factory() as linking, factory() as finishing, factory() as watching:
         for side in (linking, finishing):
             await side.execute(sa.text("SET statement_timeout = '5s'"))
+        pid = await finishing.scalar(sa.text("SELECT pg_backend_pid()"))
         await link_benchmark(linking, owner, source.source_id, benchmark.benchmark_id)
 
         async def finish() -> None:
@@ -331,7 +332,22 @@ async def test_a_link_racing_an_import_finish_still_holds_that_import(
             await finishing.commit()
 
         finished = asyncio.create_task(finish())
-        await asyncio.sleep(0.5)
+        # The link commits only once the finish is seen blocked on the source lock.
+        blocked = False
+        for _ in range(100):
+            blocked = (
+                await watching.scalar(
+                    sa.text(
+                        "SELECT wait_event_type = 'Lock' FROM pg_stat_activity"
+                        " WHERE pid = :pid"
+                    ),
+                    {"pid": pid},
+                )
+            ) is True
+            if blocked or finished.done():
+                break
+            await asyncio.sleep(0.05)
+        assert blocked, "finish_import did not wait on the link's source lock"
         await linking.commit()
         await finished
     async with factory() as observer:
