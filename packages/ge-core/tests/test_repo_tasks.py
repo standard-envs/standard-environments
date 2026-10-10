@@ -201,3 +201,20 @@ async def test_a_blob_read_cut_short_is_closed_at_once() -> None:
         async for _ in stream:
             assert closed == []
     assert closed == ["task.toml"]
+
+
+def test_many_sibling_folders_are_found_in_linear_time() -> None:
+    """20,000 sibling tasks took 20 s when each was checked against every one found."""
+    import time
+
+    entries = [
+        item
+        for index in range(20_000)
+        for item in (
+            entry(f"evals/t{index}", "tree"),
+            entry(f"evals/t{index}/task.toml"),
+        )
+    ]
+    started = time.monotonic()
+    assert len(task_folders(entries, "evals")) == 20_000
+    assert time.monotonic() - started < 5

@@ -51,13 +51,17 @@ def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
         and (not root or entry.path.startswith(f"{root}/"))
     )
     found: list[TaskFolder] = []
+    taken: set[str] = set()
     for path in holders:
         # Review note (PR 804): a task.toml at the repository root is not a task. Tasks
         # are folders under the root; the whole repository as one folder would pull
         # every file it commits (151 MB for code_review_private) into one version.
+        # An enclosing task is one of the path's ancestors: a lookup each, not a scan.
+        parts = path.split("/")
         if path in trees and not any(
-            path.startswith(f"{task.path}/") for task in found
+            "/".join(parts[:depth]) in taken for depth in range(1, len(parts))
         ):
+            taken.add(path)
             found.append(TaskFolder(path=path, tree_sha=trees[path]))
     return found
 
