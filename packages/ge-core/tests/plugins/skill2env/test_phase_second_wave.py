@@ -106,7 +106,8 @@ async def test_interrupted_secret_creation_recovers_recorded_intent(harness):
     recovered = await restarted(runner).submit(spec)
     assert secrets.version_adds == 1
     assert len(batch.requests) == 1
-    assert batch.requests[0].secret_env
+    assert batch.requests[0].secret_env == {}
+    assert batch.requests[0].plain_env["GE_SKILL2ENV_AUTH_VERSION"]
     assert ConversionHandle.model_validate_json(recovered.external_ref).secret_version
 
 

@@ -1,9 +1,5 @@
-"""What crosses the worker/VM boundary, and in which direction.
-
-Down: a `PhaseManifest` (non-secret, in the batch bucket) plus a
-`SecretPayload` (Secret Manager, injected as one env var). Up: a `PhaseDone`
-next to the manifest. Nothing else is shared; the VM never sees the platform
-GCP credential and the worker never sees the VM's filesystem.
+"""Down: PhaseManifest and an env version reference for a VM Secret Manager fetch.
+Up: PhaseDone next to the manifest; SecretPayload is fetched only by the trusted VM.
 """
 
 from __future__ import annotations
@@ -24,8 +20,9 @@ from ge_core.ports.runner import RunStatus
 TASK_PATH_SCHEME = "cas:"
 #: Placeholder for the grader's regrade source: the agent phase's output tree.
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
-#: Env var Batch injects from Secret Manager; carries a `SecretPayload` JSON.
+#: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
+SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
 #: surface it (and warn on non-ancestry) but never refuse launch over it.
 SOURCE_COMMIT_LABEL = "ge.source_commit"

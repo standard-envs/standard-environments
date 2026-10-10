@@ -447,6 +447,16 @@ class GoogleBatchClient:
         return await asyncio.to_thread(_run)
 
 
+def read_secret_version(version: str) -> str:
+    """Fetch a role payload inside the VM without exposing it to Batch agent logging."""
+    client = secretmanager.SecretManagerServiceClient()
+    try:
+        response = client.access_secret_version(name=version)
+        return response.payload.data.decode("utf-8")
+    finally:
+        client.transport.close()
+
+
 class GoogleSecretClient:
     def __init__(self, *, project: str, credentials: Any, worker_email: str) -> None:
         """Per-job secrets in `project`, owned by the worker account `worker_email`."""

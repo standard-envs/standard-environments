@@ -57,6 +57,7 @@ from ge_core.runner_images import (
 )
 
 SECRET_ENV = "GE_SKILL2ENV_AUTH_JSON"
+AUTH_VERSION_ENV = "GE_SKILL2ENV_AUTH_VERSION"
 MAX_GCP_AUTH_BYTES = 64 * 1024
 MAX_GCP_RESULT_BYTES = 64 * 1024
 
@@ -601,7 +602,7 @@ class Skill2EnvGcpRunner:
                 "GE_SKILL2ENV_PROJECT": str(g.project),
                 "GE_SKILL2ENV_CAS_BUCKET": str(self.settings.storage.bucket),
                 "GE_SKILL2ENV_CAS_PROJECT": str(self.settings.storage.project),
-                "GE_SKILL2ENV_AUTH_VERSION": state.secret_version or "",
+                AUTH_VERSION_ENV: state.secret_version or "",
                 "GE_SKILL2ENV_POLICY": json.dumps(
                     {
                         "allowed_hosts": s.generation_allowed_hosts,
@@ -629,9 +630,7 @@ class Skill2EnvGcpRunner:
                 "--phase",
                 state.phase,
             ],
-            secret_env={SECRET_ENV: state.secret_version}
-            if generation and state.secret_version
-            else {},
+            secret_env={},
             plain_env=environment,
             boot_image=g.boot_image,
             boot_disk_gb=g.boot_disk_gb,

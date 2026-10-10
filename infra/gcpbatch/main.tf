@@ -257,7 +257,7 @@ resource "google_storage_bucket" "batch" {
   }
 }
 
-# 454: a Batch VM never deletes or overwrites a stored tree; `jobs/` is its live scratch.
+# A Batch VM cannot overwrite stored trees; only run and conversion outputs are writable.
 # Reading is unconditional because GCS evaluates `objects.list` on the bucket, not a prefix.
 resource "google_storage_bucket_iam_member" "runner_batch_read" {
   bucket = google_storage_bucket.batch.name
@@ -268,8 +268,10 @@ resource "google_storage_bucket_iam_member" "runner_batch_read" {
 locals {
   batch_objects = "projects/_/buckets/${google_storage_bucket.batch.name}/objects"
   runner_batch_writes = {
-    trees_create = { role = "roles/storage.objectCreator", prefix = "sha256/" }
-    jobs_scratch = { role = "roles/storage.objectAdmin", prefix = "jobs/" }
+    trees_create         = { role = "roles/storage.objectCreator", prefix = "sha256/" }
+    jobs_scratch         = { role = "roles/storage.objectAdmin", prefix = "jobs/" }
+    skill2env_generation = { role = "roles/storage.objectAdmin", prefix = "skill2env/generation/" }
+    skill2env_validation = { role = "roles/storage.objectAdmin", prefix = "skill2env/validation/" }
   }
 }
 

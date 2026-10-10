@@ -808,3 +808,36 @@ async def test_a_skill_overlay_the_manifest_does_not_declare_is_refused(
             collect_image_digests=lambda _dir, _refs: {},
             stage=lambda _images: None,
         )
+
+
+def test_runner_fetches_role_payload_from_version_reference(monkeypatch):
+    """The trusted runner fetches secrets without Batch expanding them into argv."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from google.cloud import secretmanager
+
+    version = "projects/p/secrets/job/versions/latest"
+    read = Mock(
+        return_value=SimpleNamespace(
+            payload=SimpleNamespace(
+                data=SecretPayload(litellm_key="private-canary")
+                .model_dump_json()
+                .encode()
+            )
+        )
+    )
+    close = Mock()
+    monkeypatch.setattr(
+        secretmanager,
+        "SecretManagerServiceClient",
+        lambda: SimpleNamespace(
+            access_secret_version=read, transport=SimpleNamespace(close=close)
+        ),
+    )
+    env = {"GE_BATCH_SECRET_VERSION": version, "PATH": "/bin"}
+    payload = _load_secret_from_env(env)
+    assert payload is not None and payload.litellm_key == "private-canary"
+    assert env == {"PATH": "/bin"}
+    read.assert_called_once_with(name=version)
+    close.assert_called_once_with()

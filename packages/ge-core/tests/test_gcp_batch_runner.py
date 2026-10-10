@@ -53,7 +53,6 @@ from ge_core.gcp_batch.handle import (
 )
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
-    SECRET_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
@@ -465,7 +464,10 @@ async def test_submit_stages_manifests_secret_and_a_private_agent_job(
     # The only secret the VM receives is the role payload, by reference; the
     # Deciding handle outlives the create call, so both phases resolve `latest`.
     secret_name = f"projects/{PROJECT}/secrets/ge-job-{spec.job_id}"
-    assert request.secret_env == {SECRET_ENV_NAME: f"{secret_name}/versions/latest"}
+    assert request.secret_env == {}
+    assert (
+        request.plain_env["GE_BATCH_SECRET_VERSION"] == f"{secret_name}/versions/latest"
+    )
     assert "sk-byo" not in json.dumps(request.plain_env)
     assert "ref-1" not in json.dumps(
         [request.plain_env, request.secret_env, request.args]
@@ -677,7 +679,12 @@ async def test_state_machine_agent_then_grader_then_a_terminal_read_from_the_buc
     assert typed.grader is not None
     assert len(h.batch.requests) == 2
     assert h.batch.requests[1].job_id == batch_job_id(spec.job_id, BatchPhase.GRADER)
-    assert h.batch.requests[1].secret_env[SECRET_ENV_NAME].endswith("/versions/latest")
+    assert h.batch.requests[1].secret_env == {}
+    assert (
+        h.batch.requests[1]
+        .plain_env["GE_BATCH_SECRET_VERSION"]
+        .endswith("/versions/latest")
+    )
     grader_manifest = PhaseManifest.model_validate_json(
         await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
     )

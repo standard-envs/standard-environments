@@ -33,6 +33,7 @@ from ge_core.plugins.skill2env.contracts import (
     iter_regular_tree,
 )
 from ge_core.plugins.skill2env.gcp_runner import (
+    AUTH_VERSION_ENV,
     MAX_GCP_AUTH_BYTES,
     SECRET_ENV,
     object_name,
@@ -209,6 +210,13 @@ class SecuredHarborTrialRunner:
         return asyncio.run(execute())
 
 
+async def read_auth_version(version: str) -> str:
+    """Fetch native login inside the VM so Batch never expands it into logged argv."""
+    from ge_core.gcp_batch.client import read_secret_version
+
+    return await asyncio.to_thread(read_secret_version, version)
+
+
 async def run_phase(job_id: UUID, phase: str) -> None:
     """Read a frozen request, run one isolated phase, and publish its bound receipt."""
     from ge_core.gcp_batch.runner import _docker_login_artifact_registry
@@ -252,6 +260,9 @@ async def run_phase(job_id: UUID, phase: str) -> None:
             else None
         )
         if phase == "generation":
+            if not secret and (version := os.environ.get(AUTH_VERSION_ENV)):
+                secret = await read_auth_version(version)
+                original_auth = secret
             creator_memory_mb = creator_memory_limit_mb(
                 policy["memory_mb"], policy["max_parallel_workers"]
             )
@@ -433,7 +444,7 @@ async def run_phase(job_id: UUID, phase: str) -> None:
 
                     secret_client = secretmanager.SecretManagerServiceClient()
                     try:
-                        original_version = os.environ["GE_SKILL2ENV_AUTH_VERSION"]
+                        original_version = os.environ[AUTH_VERSION_ENV]
                         await asyncio.to_thread(
                             secret_client.add_secret_version,
                             parent=original_version.rsplit("/versions/", 1)[0],

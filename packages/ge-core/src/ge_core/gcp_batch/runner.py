@@ -31,9 +31,10 @@ from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
-from ge_core.gcp_batch.client import WORK_DIR
+from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
+    SECRET_VERSION_ENV_NAME,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -400,8 +401,11 @@ def _read_exit_code(path: Path) -> int | None:
 
 
 def _load_secret_from_env(environ: dict[str, str]) -> SecretPayload | None:
-    """Read and *remove* the Secret Manager payload from the process env."""
+    """Resolve the version inside the VM, with legacy payload compatibility."""
     raw = environ.pop(SECRET_ENV_NAME, None)
+    version = environ.pop(SECRET_VERSION_ENV_NAME, None)
+    if not raw and version:
+        raw = read_secret_version(version)
     if not raw:
         return None
     try:
