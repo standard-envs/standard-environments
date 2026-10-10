@@ -84,9 +84,10 @@ def app_jwt(config: GithubAppConfig, now: float | None = None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Connection:
-    """Who signed in to GitHub, and the App installations they may use."""
+    """Who signed in to GitHub (by immutable user id), and the App installations they
+    may use."""
 
-    login: str
+    user_id: int
     installations: list[tuple[Installation, list[Repository]]]
 
 
@@ -195,7 +196,7 @@ class GithubApp:
         try:
             me = await self._client.get(f"{API}/user", headers=user)
             me.raise_for_status()
-            login = str(me.json()["login"])
+            user_id = int(me.json()["id"])
             for row in await self._paged(
                 f"{API}/user/installations", "installations", user
             ):
@@ -212,7 +213,7 @@ class GithubApp:
                 found.append((installation, [_repository(r) for r in repositories]))
         finally:
             await self._revoke(body["access_token"])
-        return Connection(login=login, installations=found)
+        return Connection(user_id=user_id, installations=found)
 
     async def _revoke(self, user_token: str) -> None:
         """Revoke the user's token; nothing keeps it past the installation check, so a
@@ -259,12 +260,17 @@ class GithubApp:
         response.raise_for_status()
         return _repository(response.json())
 
-    async def can_read(self, token: str, full_name: str, login: str) -> bool:
-        """Whether *login* may read *full_name* on GitHub now; a login GitHub no
-        longer knows (404) may not."""
+    async def can_read(self, token: str, full_name: str, user_id: int) -> bool:
+        """Whether GitHub user *user_id* may read *full_name* now. Logins can be renamed
+        and reused, so the id is resolved to its current login first; 404 is no."""
+        headers = {**HEADERS, "Authorization": f"Bearer {token}"}
+        user = await self._client.get(f"{API}/user/{user_id}", headers=headers)
+        if user.status_code == 404:
+            return False
+        user.raise_for_status()
+        login = quote(str(user.json()["login"]), safe="")
         response = await self._client.get(
-            f"{API}/repos/{full_name}/collaborators/{quote(login, safe='')}/permission",
-            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+            f"{API}/repos/{full_name}/collaborators/{login}/permission", headers=headers
         )
         if response.status_code == 404:
             return False

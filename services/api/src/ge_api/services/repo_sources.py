@@ -74,7 +74,7 @@ async def connect_github(
             "installation_id": installation.installation_id,
             "account_login": installation.account_login,
             "account_type": installation.account_type,
-            "github_login": connection.login,
+            "github_user_id": connection.user_id,
             "repository_ids": [repo.github_repo_id for repo in repositories],
             "verified_at": sa.func.now(),
         }
@@ -123,7 +123,7 @@ async def add_repo_source(
         "github_repo_id": github_repo_id,
         "full_name": repository.full_name,
         "default_branch": repository.default_branch,
-        "github_login": grant.github_login,
+        "github_user_id": grant.github_user_id,
         "manifest_path": manifest_path,
     }
     statement = insert(RepoSource).values(values)
@@ -136,7 +136,7 @@ async def add_repo_source(
                     "installation_id",
                     "full_name",
                     "default_branch",
-                    "github_login",
+                    "github_user_id",
                     "manifest_path",
                 )
             },
@@ -215,10 +215,10 @@ async def read_manifest(
         source.default_branch = repository.default_branch
         await session.flush()
     # Removed from the repository or org on GitHub: nothing from there is read.
-    if not await github.can_read(token, source.full_name, source.github_login):
+    if not await github.can_read(token, source.full_name, source.github_user_id):
         return ManifestReport(
             status="no-access",
-            reason=f"{source.github_login} no longer has access to {source.full_name}",
+            reason=f"the owner no longer has access to {source.full_name} on GitHub",
         )
     commit: str | None = None
     try:

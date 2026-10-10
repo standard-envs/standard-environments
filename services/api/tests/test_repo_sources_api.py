@@ -60,6 +60,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
             recorded("installation_access_token"),
         ),
         f"GET /repositories/{OLLAMA}": (200, recorded("repository")),
+        "GET /user/130847618": (200, recorded("user_by_id")),
         PERMISSION: (200, recorded("collaborator_permission_admin")),
         "GET /repos/davidbzyk/Ollama/commits/main": (200, recorded("commit_head")),
         "GET /repos/davidbzyk/Ollama/contents/ge.toml": (
@@ -545,4 +546,4 @@ async def test_a_user_who_lost_github_access_reads_nothing(
 
     assert read.status_code == 200, read.text
     assert (read.json()["status"], read.json()["manifest"]) == ("no-access", None)
-    assert "davidbzyk no longer has access" in read.json()["reason"]
+    assert "no longer has access to davidbzyk/Ollama" in read.json()["reason"]

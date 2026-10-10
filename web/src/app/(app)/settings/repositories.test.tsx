@@ -61,7 +61,7 @@ describe("Repositories", () => {
         response({
           status: "no-access",
           commit: null,
-          reason: "davidbzyk no longer has access to davidbzyk/Ollama",
+          reason: "the owner no longer has access to davidbzyk/Ollama on GitHub",
           manifest: null,
         }),
     });

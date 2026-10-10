@@ -88,7 +88,7 @@ async def test_user_installations_list_every_page_and_revoke_the_user_token() ->
     connection = await github(USER_FLOW, seen).user_installations("code")
     [(installation, repositories)] = connection.installations
 
-    assert connection.login == "davidbzyk"
+    assert connection.user_id == 130847618
 
     assert (installation.installation_id, installation.account_login) == (
         INSTALLATION,
@@ -279,9 +279,28 @@ async def test_can_read_asks_github_for_the_users_permission_now(
     answer, allowed
 ) -> None:
     """`none`, or a login GitHub no longer knows, is no access."""
-    routes = {"GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission": answer}
+    routes = {
+        "GET /user/130847618": (200, recorded("user_by_id")),
+        "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission": answer,
+    }
 
     assert (
-        await github(routes, []).can_read("t", "davidbzyk/Ollama", "davidbzyk")
-        is allowed
+        await github(routes, []).can_read("t", "davidbzyk/Ollama", 130847618) is allowed
     )
+
+
+async def test_can_read_follows_the_id_not_a_login_someone_else_may_now_hold() -> None:
+    """A renamed account is checked under its new login; a deleted id is no access."""
+    renamed = {**recorded("user_by_id"), "login": "davidbzyk-renamed"}
+    routes = {
+        "GET /user/130847618": (200, renamed),
+        "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk-renamed/permission": (
+            200,
+            recorded("collaborator_permission_admin"),
+        ),
+        "GET /user/9999999999": (404, recorded("user_by_unknown_id")),
+    }
+    app = github(routes, [])
+
+    assert await app.can_read("t", "davidbzyk/Ollama", 130847618) is True
+    assert await app.can_read("t", "davidbzyk/Ollama", 9999999999) is False
