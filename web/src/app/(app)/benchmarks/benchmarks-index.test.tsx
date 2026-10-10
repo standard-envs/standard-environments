@@ -107,48 +107,19 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("uncategorized")).not.toBeInTheDocument();
   });
 
-  it("shows my private benchmarks apart from the catalog, and only when I have some", async () => {
+  it("keeps private collections out of the public benchmark library", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([
-      customBenchmark(),
-    ]);
+    const privateList = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
+      .mockResolvedValue([customBenchmark({ name: "Skill2Env hosted acceptance", taskCount: 0 })]);
 
-    const view = renderPage();
-
-    const mine = await screen.findByRole("region", { name: "Mine" });
-    const card = await screen.findByRole("link", { name: /Tuning set/ });
-    expect(mine).toContainElement(card);
-    expect(card).toHaveAttribute(
-      "href",
-      "/benchmarks/custom/5d0c1e2f-0000-4000-8000-00000000c0de",
-    );
-    expect(await screen.findByText(/Software & Computing/)).toBeInTheDocument();
-    const headings = screen.getAllByRole("heading", { level: 2 });
-    expect(headings.map((heading) => heading.textContent)).toEqual(["Apex Agents"]);
-    expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
-    view.unmount();
-
-    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
     renderPage();
-    await screen.findByText("Apex Agents");
+
+    expect(await screen.findByText("Apex Agents")).toBeInTheDocument();
+    expect(privateList).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "Mine" })).not.toBeInTheDocument();
-  });
-
-  // Code review, PR 577: a failed list hid every private benchmark silently.
-  it("says my private benchmarks failed to load, and retries them", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks")
-      .mockRejectedValueOnce(new Error("Custom benchmark request failed with status 503"))
-      .mockResolvedValue([customBenchmark({ taskCount: 3 })]);
-    const user = userEvent.setup();
-    renderPage();
-
-    const alert = (await screen.findByText(/Could not load your private benchmarks/)).closest(
-      "[role=alert]",
-    ) as HTMLElement;
-    expect(alert).not.toBeNull();
-    await user.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("region", { name: "Mine" })).toBeInTheDocument();
+    expect(screen.queryByText("Skill2Env hosted acceptance")).not.toBeInTheDocument();
+    expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
+    expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
   });
 
   it("derives a pretty display name from the benchmark slug", async () => {

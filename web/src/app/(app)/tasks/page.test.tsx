@@ -97,6 +97,23 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  it("lists retained Skill2Env drafts as tasks with their actual state", async () => {
+    const page = taskPage(0, "Skill2Env python-dotenv review");
+    mockTaskLists(() => ({
+      ...page,
+      items: [{ ...page.items[0]!, state: "draft" }],
+    }));
+
+    renderPage();
+
+    const row = (await screen.findByText("Skill2Env python-dotenv review")).closest("tr")!;
+    expect(within(row).getByText("draft")).toBeInTheDocument();
+    expect(within(row).getByRole("link")).toHaveAttribute(
+      "href", "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    );
+    expect(screen.queryByText(/only you can see/)).not.toBeInTheDocument();
+  });
+
   it("keeps only the current bounded visible page", async () => {
     mockTaskLists((offset) =>
       offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
