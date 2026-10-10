@@ -67,12 +67,31 @@ def _stream_digest(path: Path) -> tuple[str, int]:
     return f"sha256:{hasher.hexdigest()}", size
 
 
+#: Prefix of the bytes an internal symlink's entry digests, beside its link text.
+_SYMLINK_DIGEST_PREFIX = b"ge-symlink\0"
+
+
+def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
+    """A fingerprint of an in-tree symlink's link text; one leaving the tree refuses."""
+    target = path.readlink()
+    if not (path.parent / target).resolve().is_relative_to(root.resolve()):
+        raise LayerManifestError(f"tree symlink leaves the tree: {relative!r}")
+    text = target.as_posix().encode()
+    return LayerEntry(
+        path=relative,
+        digest=digest_bytes(_SYMLINK_DIGEST_PREFIX + text),
+        size=len(text),
+        mode=REGULAR_MODE,
+    )
+
+
 def tree_entries(
     root: Path,
     *,
     max_bytes: int | None = None,
     max_entries: int | None = None,
     max_manifest_bytes: int | None = None,
+    internal_symlinks: bool = False,
 ) -> list[LayerEntry]:
     """The layer entries `LocalManifestReader.snapshot_tree` would produce.
 
@@ -84,6 +103,8 @@ def tree_entries(
     The reader refuses them outright, so a writer that read through one would
     describe a tree the reader will not accept -- and the tree that produced
     the description would no longer be the tree anyone could reconstruct.
+    `internal_symlinks` (a fingerprint only, never a CAS tree) records a link
+    resolving inside *root* by its link text; a link leaving it still refuses.
     """
     entries: list[LayerEntry] = []
     total = 0
@@ -119,6 +140,9 @@ def tree_entries(
         mode = path.lstat().st_mode
         if stat.S_ISDIR(mode):
             entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        if internal_symlinks and stat.S_ISLNK(mode):
+            entries.append(_symlink_entry(root, path, relative))
             continue
         if not stat.S_ISREG(mode):
             raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")

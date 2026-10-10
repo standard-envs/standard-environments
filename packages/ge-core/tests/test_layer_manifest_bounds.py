@@ -88,3 +88,44 @@ def test_manifest_bound_charges_json_escaped_paths(tmp_path: Path) -> None:
     charged = len(json.dumps(name)) + 160
     entries = tree_entries(tmp_path, max_manifest_bytes=charged)
     assert len(encode_layer_manifest(entries)) <= charged
+
+
+def _npm_workspace(root: Path) -> Path:
+    """The shape `npm install` leaves: a `.bin` link to a sibling package's script."""
+    modules = root / "node_modules"
+    (modules / "mocha" / "bin").mkdir(parents=True)
+    (modules / "mocha" / "bin" / "_mocha").write_text("#!/usr/bin/env node\n")
+    (modules / ".bin").mkdir()
+    link = modules / ".bin" / "_mocha"
+    link.symlink_to("../mocha/bin/_mocha")
+    return link
+
+
+def test_internal_symlinks_fingerprint_a_link_inside_the_tree(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    link = _npm_workspace(tmp_path)
+    with pytest.raises(LayerManifestError, match="not a regular file"):
+        strict_tree_digest(tmp_path)
+
+    before = strict_tree_digest(tmp_path, internal_symlinks=True)
+    link.unlink()
+    link.symlink_to("../mocha/bin/../bin/_mocha")
+
+    assert strict_tree_digest(tmp_path, internal_symlinks=True) != before
+
+
+def test_internal_symlinks_still_refuse_a_link_leaving_the_tree(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    (tmp_path / "agent" / "host").symlink_to("/etc")
+    (tmp_path / "agent" / "up").symlink_to("../..")
+
+    with pytest.raises(LayerManifestError, match="leaves the tree"):
+        strict_tree_digest(tmp_path, internal_symlinks=True)
+
+
+def test_internal_symlinks_keep_a_link_free_trees_digest(tmp_path: Path) -> None:
+    _tree(tmp_path)
+
+    assert strict_tree_digest(tmp_path, internal_symlinks=True) == (
+        strict_tree_digest(tmp_path)
+    )

@@ -626,7 +626,7 @@ describe("BenchmarksPage", () => {
       await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
 
       expect(submit).toHaveBeenCalledWith(request);
-      expect(await screen.findByRole("status")).toHaveTextContent("Launched 4 tasks for this round.");
+      expect(await screen.findByRole("status")).toHaveTextContent("Launched 4 re-runs for this round.");
       expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
         "href",
         `/benchmarks/${APEX_AGENTS.id}?view=runs&group=11111111-1111-4111-8111-111111111111`,
@@ -715,7 +715,29 @@ describe("BenchmarksPage", () => {
 
       expect(submit).toHaveBeenCalledWith(request);
       expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {});
-      expect(await screen.findByRole("status")).toHaveTextContent("Launched 2 tasks for this round.");
+      expect(await screen.findByRole("status")).toHaveTextContent("Launched 1 re-run and 1 regrade for this round.");
+    });
+
+    it("counts only what started when every regrade is refused", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready",
+        missingTaskCount: 1,
+        requests: [],
+        regrades: [{ taskId: FINISHED, trialId: FINISHED_TRIAL }],
+      });
+      vi.spyOn(trialStreamApi, "retryTrialGrading").mockRejectedValue(
+        new Error("retained agent outputs are invalid"),
+      );
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: /Complete this round/ }));
+      await user.click(await screen.findByRole("button", { name: "Launch 1 task" }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent("Nothing launched for this round.");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Regrade refused for codebase-navigation: retained agent outputs are invalid",
+      );
     });
 
     /** The launcher's judge picker offering one codex judge on the caller's key. */

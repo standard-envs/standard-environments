@@ -430,6 +430,19 @@ function taskCount(count: number): string {
   return `${count} task${count === 1 ? "" : "s"}`;
 }
 
+/** What a completion started: re-runs plus accepted regrades, never the plan's count. */
+function launchedText(plan: CompletionPlan, regradeFailures: number): string {
+  const reruns = plan.missingTaskCount - plan.regrades.length;
+  const regrades = plan.regrades.length - regradeFailures;
+  const parts = [
+    reruns ? `${reruns} re-run${reruns === 1 ? "" : "s"}` : null,
+    regrades ? `${regrades} regrade${regrades === 1 ? "" : "s"}` : null,
+  ].filter((part) => part !== null);
+  return parts.length
+    ? `Launched ${parts.join(" and ")} for this round.`
+    : "Nothing launched for this round.";
+}
+
 /** The plan's pre-filled cap as field text; blank means every task at once. */
 function planCap(plan: CompletionPlan): string {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
@@ -716,7 +729,7 @@ function CompleteRoundAction({
     return (
       <div role="status" className="mt-2 grid gap-1">
         <div className="flex flex-wrap items-center gap-3 text-ok">
-          <span>{`Launched ${taskCount(state.plan.missingTaskCount)} for this round.`}</span>
+          <span>{launchedText(state.plan, state.regradeFailures.length)}</span>
           {state.groupIds.map((groupId) => (
             <Link key={groupId} className="underline" href={`/benchmarks/${datasetId}?view=runs&group=${groupId}`}>
               Open run group

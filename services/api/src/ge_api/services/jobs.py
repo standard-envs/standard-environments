@@ -1063,6 +1063,76 @@ async def _regrade_judge_route(
     )
 
 
+async def _regrade_source_judge_route(
+    session: AsyncSession,
+    source: JobGatewayRoute | None,
+    lifecycle: GatewayRouteLifecycle | None,
+    replacement_job_id: UUID,
+    *,
+    user_id: str,
+    may_spend_platform: bool = True,
+) -> JobGatewayRoute | None:
+    """A regrade keeping its judge carries only that judge's frozen route; the
+    agent never runs, so its self-hosted model is neither re-admitted nor loaded."""
+    if source is None:
+        return None
+    if source.judge_model is None:
+        if is_self_hosted_alias(source.entry_model):
+            # Only a gateway judge (judge_model set) grades through this alias.
+            return None
+        # A hosted route's env reaches the verifier too, so its judge may need it.
+        return await _retry_gateway_route(
+            session,
+            source,
+            lifecycle,
+            replacement_job_id,
+            user_id=user_id,
+            credential_override=False,
+            may_spend_platform=may_spend_platform,
+        )
+    judge = source.judge_model
+    if not may_spend_platform and platform_funded(source.funding_route, judge, judge):
+        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+    if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
+        raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
+    if source.funding_route == "byo_api_key":
+        raise JobSubmissionRefused(_byok_retry_refusal(source))
+    reason = await self_hosted_route_refusal(
+        session,
+        user_id=user_id,
+        model=judge,
+        judge_model=judge,
+        model_quantization=source.judge_model_quantization,
+        judge_model_quantization=source.judge_model_quantization,
+        model_sampling=source.judge_model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
+        model_context_length=source.judge_model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
+        require_snapshot_match=True,
+        hold_sampling=True,
+    )
+    if reason is not None:
+        raise JobSubmissionRefused(reason)
+    return JobGatewayRoute(
+        gateway_id=source.gateway_id,
+        key_alias=f"ge-job-{replacement_job_id}",
+        # As in a switched-judge regrade, the judge is the key's only model.
+        model=judge,
+        judge_model=judge,
+        model_quantization=source.judge_model_quantization,
+        judge_model_quantization=source.judge_model_quantization,
+        model_context_length=source.judge_model_context_length,
+        judge_model_context_length=source.judge_model_context_length,
+        model_sampling=source.judge_model_sampling,
+        judge_model_sampling=source.judge_model_sampling,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+        max_budget_usd=await user_spend_cap_usd(session, user_id),
+        token_id=None,
+        secret_ref=lifecycle.secret_ref(replacement_job_id),
+        funding_route=source.funding_route,
+    )
+
+
 #: Given registry refs (`repo@digest`), the subset no longer live in the registry.
 #: Declared here rather than imported from sandbox.py, which imports this module.
 ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
@@ -1588,7 +1658,7 @@ async def retry_grading_job(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
     # 445: a switched judge gets its own route, rebuilt below; an unchanged one
-    # keeps the source's clone (the 425 refusal of any switch is gone).
+    # keeps only the source judge's route (`_regrade_source_judge_route`).
     judge_switched = judge_selector != source_selector
     routed_judge = _judge_rides_platform_gateway(judge_selector)
     source_judge = grading.credential_for(CredentialRole.JUDGE)
@@ -1683,13 +1753,12 @@ async def retry_grading_job(
             may_spend_platform=may_spend_platform,
         )
         if judge_switched
-        else await _retry_gateway_route(
+        else await _regrade_source_judge_route(
             session,
             grading.gateway_route,
             gateway_route_lifecycle,
             replacement_job_id,
             user_id=submitted_by,
-            credential_override=False,
             may_spend_platform=may_spend_platform,
         )
     )
@@ -1739,6 +1808,8 @@ def bounded_tree_digest(trial_dir: Path) -> str:
         max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
         max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
         max_manifest_bytes=REGRADE_EVIDENCE_MAX_MANIFEST_BYTES,
+        # An agent's workspace keeps its in-tree links (npm's node_modules/.bin).
+        internal_symlinks=True,
     )
 
 

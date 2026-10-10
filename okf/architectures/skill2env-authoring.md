@@ -28,6 +28,11 @@ sources:
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
 - resource: web/src/components/skill2env-section.tsx
 verified:
+  - by: "claude/regrade-route-symlink-timeout"
+    at: "2026-10-11T01:30:00Z"
+    details: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): jobs.py's regrade route and bounded_tree_digest changed; nothing this note describes changed."
+    method: "Attestation only (Regrade route, symlinks, messages (2026-10-10)): searched the body for tree_digest, symlink, regrade, retry-grading, gateway route, no longer served and CATALOG_FRESH; no claim rests on the changed code. Not re-read otherwise."
+    status: pass
   - by: claude/regrade-judge-only-credential
     at: "2026-10-10T22:55:00+00:00"
     method: "Attestation only (regrade judge-only credential, 2026-10-10): web/src/data/client.ts's requestErrorDetail gains a Grading retry subject; searched the body for regrade, retry-grading, requestErrorDetail, error detail and credential selection; no claim rests on the changed code. Not re-read otherwise."
