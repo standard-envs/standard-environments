@@ -136,6 +136,14 @@ JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
 JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
 
 
+def effort_selector(judge: str | None) -> str | None:
+    """The selector carrying *judge*'s reasoning effort, or None if it takes none."""
+    return next(
+        (name for name, provider in _EFFORT_JUDGES.items() if provider.id == judge),
+        None,
+    )
+
+
 JOB_ENV_SELECTOR_HELP = (
     "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
     "codex|claude-code|agy for a CLI judge, or openrouter/<vendor>/<model> "

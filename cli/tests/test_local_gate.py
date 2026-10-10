@@ -1163,3 +1163,59 @@ def test_doctor_fails_when_a_present_tool_cannot_run(monkeypatch):
 
     assert result.exit_code == 1
     assert "broken import" in result.output
+
+
+def test_secure_gate_sends_the_judges_effort_as_its_own_selector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """agy needs its effort; the selector name comes from the judge's registry row."""
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Read the verifier channel the supervisor would receive."""
+        channel_path = Path(command[command.index("--verifier-channel") + 1])
+        observed["channel"] = json.loads(channel_path.read_text())
+        Path(command[command.index("--exit-code") + 1]).write_text("0")
+        Path(command[command.index("--log") + 1]).write_text("")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge="agy",
+        model="gemini-3.6-flash",
+        effort="low",
+    )
+    assert observed["channel"] == {
+        "env": {
+            "REWARDKIT_JUDGE": "agy",
+            "REWARDKIT_MODEL": "gemini-3.6-flash",
+            "AGY_MODEL_EFFORT": "low",
+        },
+        "unset": [],
+    }
+
+
+def test_secure_gate_refuses_an_effort_for_a_judge_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """claude-code takes no effort, so --judge-effort is refused before Harbor."""
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    with pytest.raises(ValueError, match="takes no --judge-effort"):
+        _harbor.secure_gate_run(
+            task_dir=tmp_path,
+            rung=GateRung.ORACLE,
+            jobs_dir=tmp_path,
+            judge="claude-code",
+            model="sonnet",
+            effort="low",
+        )

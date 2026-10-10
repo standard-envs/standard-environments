@@ -256,6 +256,7 @@ def run_ladder(
     *,
     judge: str | None = None,
     model: str | None = None,
+    effort: str | None = None,
     judge_env_file: Path | None = None,
 ) -> tuple[RungResult, RungResult, datetime]:
     """Run nop, then oracle only if nop earned it. Returns both and the time.
@@ -271,6 +272,7 @@ def run_ladder(
         GateRung.NOP,
         judge=judge,
         model=model,
+        effort=effort,
         judge_env_file=judge_env_file,
     )
     oracle = RungResult(rung=GateRung.ORACLE)
@@ -280,6 +282,7 @@ def run_ladder(
             GateRung.ORACLE,
             judge=judge,
             model=model,
+            effort=effort,
             judge_env_file=judge_env_file,
         )
     return nop, oracle, datetime.now(UTC)
@@ -291,6 +294,7 @@ def run_rung(
     *,
     judge: str | None = None,
     model: str | None = None,
+    effort: str | None = None,
     judge_env_file: Path | None = None,
 ) -> RungResult:
     """Run one trial with *rung*'s agent in a throwaway jobs dir and read it back.
@@ -310,6 +314,7 @@ def run_rung(
             jobs_dir=jobs_dir,
             judge=judge,
             model=model,
+            effort=effort,
             judge_env_file=judge_env_file,
         )
 

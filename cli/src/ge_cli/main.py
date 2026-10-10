@@ -34,7 +34,17 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, effort_selector
 from ge_okf.cli import app as okf_app
+
+#: The judges and effort-taking judges the selector registry accepts, for help text.
+_JUDGES = sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"])
+_JUDGE_HELP = "RewardKit judge for the oracle rung: " + ", ".join(_JUDGES) + "."
+_EFFORT_HELP = (
+    "Reasoning effort for a judge that takes one ("
+    + ", ".join(j for j in _JUDGES if effort_selector(j))
+    + "); required for an effort-tiered model."
+)
 
 app = typer.Typer(
     name="ge",
@@ -297,16 +307,11 @@ def task_validate(
     quality_model: str = typer.Option(
         "claude-sonnet-4-6", "--quality-model", help="Model for the quality check."
     ),
-    judge: str | None = typer.Option(
-        None,
-        "--judge",
-        help="Reviewed RewardKit judge selector: codex or claude-code.",
-    ),
+    judge: str | None = typer.Option(None, "--judge", help=_JUDGE_HELP),
     judge_model: str | None = typer.Option(
-        None,
-        "--judge-model",
-        help="Reviewed RewardKit model selector (currently gpt-5.2 with codex).",
+        None, "--judge-model", help="A model reviewed for that judge."
     ),
+    judge_effort: str | None = typer.Option(None, "--judge-effort", help=_EFFORT_HELP),
     judge_env_file: Path | None = typer.Option(
         None,
         "--judge-env-file",
@@ -374,6 +379,7 @@ def task_validate(
                 task_dir,
                 judge=judge,
                 model=judge_model,
+                effort=judge_effort,
                 judge_env_file=judge_env_file,
             )
         except ValueError as exc:
@@ -567,10 +573,13 @@ def push(
         ),
     ),
     judge: str | None = typer.Option(
-        None, "--judge", help="RewardKit judge for the oracle rung (with --trust)."
+        None, "--judge", help=_JUDGE_HELP + " With --trust."
     ),
     judge_model: str | None = typer.Option(
-        None, "--judge-model", help="RewardKit judge model (with --trust)."
+        None, "--judge-model", help="A model reviewed for that judge (with --trust)."
+    ),
+    judge_effort: str | None = typer.Option(
+        None, "--judge-effort", help=_EFFORT_HELP + " With --trust."
     ),
     judge_env_file: Path | None = typer.Option(
         None,
@@ -609,6 +618,7 @@ def push(
                     trust,
                     judge,
                     judge_model,
+                    judge_effort,
                     judge_env_file,
                     allow,
                     user,
@@ -628,6 +638,7 @@ def _push_one(
     trust: bool,
     judge: str | None,
     judge_model: str | None,
+    judge_effort: str | None,
     judge_env_file: Path | None,
     allow: list[str],
     user: str,
@@ -656,7 +667,11 @@ def _push_one(
     evidence = None
     if trust:
         nop, oracle, checked_at = _gate.run_ladder(
-            task_dir, judge=judge, model=judge_model, judge_env_file=judge_env_file
+            task_dir,
+            judge=judge,
+            model=judge_model,
+            effort=judge_effort,
+            judge_env_file=judge_env_file,
         )
         for rung in (nop, oracle):
             typer.echo(f"  {_rung_line(rung)}")
