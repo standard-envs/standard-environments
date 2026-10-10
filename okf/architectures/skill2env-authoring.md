@@ -29,8 +29,8 @@ sources:
 - resource: web/src/components/skill2env-section.tsx
 verified:
   - by: claude/security-gaps
-    at: '2026-10-10T22:30:00Z'
-    method: 'Attestation only: security-threat-model.md gained register rows TM-28 and TM-29 on task-name takeover and import worker slots; searched this note for TM- and threat and it cites neither, so nothing here changed.'
+    at: '2026-10-10T22:30:05Z'
+    method: 'Attestation only, for threat-model rows TM-28 and TM-29. Read mint_task_from_revision (review.py), which Skill2Env generation calls (skill2env.py:547): it versions only when the base task contributor matches the draft contributor, so the task-name takeover in TM-28 does not reach Skill2Env-generated versions. Read the control worker in ge_worker/main.py: it registers no Skill2Env workflow, so TM-29 (imports sharing its slots) does not involve Skill2Env. No sentence in this note changes.'
     status: pass
   - by: codex/skill2env-creator-diagnostics
     at: "2026-10-10T17:33:51.605241+00:00"
