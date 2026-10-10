@@ -22,6 +22,7 @@ from rewardkit.reward import aggregate_scores
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_VALUES,
@@ -197,7 +198,7 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
         Path(__file__).parents[3] / "images" / "verifier" / "Dockerfile"
     ).read_text()
 
-    assert "FROM ge-verifier:0.3.0" in task_dockerfile
+    assert f"FROM {DEFAULT_VERIFIER_IMAGE}\n" in task_dockerfile
     assert (
         "node:24.14.0-trixie-slim@sha256:"
         "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292"
