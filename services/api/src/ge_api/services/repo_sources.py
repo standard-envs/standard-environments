@@ -13,12 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import GithubInstallationGrant, RepoSource
 from ge_core.github_app import (
+    Connection,
     GithubApp,
     GithubFileMissing,
     GithubInstallationGone,
     GithubRepositoryUnavailable,
-    Installation,
-    Repository,
 )
 from ge_core.ports.identity import Principal
 from ge_core.repo_manifest import (
@@ -55,10 +54,11 @@ class RepoSourceRefused(ValueError):
 
 async def connect_github(
     session: AsyncSession, principal: Principal, github: GithubApp, *, code: str
-) -> list[tuple[Installation, list[Repository]]]:
+) -> Connection:
     """Record a grant for every installation of the App the caller may use, with the
     repositories they reach there; a reconnect replaces earlier grants."""
-    found = await github.user_installations(code)
+    connection = await github.user_installations(code)
+    found = connection.installations
     # GitHub no longer lists the rest for this user, so their grants go.
     await session.execute(
         sa.delete(GithubInstallationGrant).where(
@@ -74,6 +74,7 @@ async def connect_github(
             "installation_id": installation.installation_id,
             "account_login": installation.account_login,
             "account_type": installation.account_type,
+            "github_login": connection.login,
             "repository_ids": [repo.github_repo_id for repo in repositories],
             "verified_at": sa.func.now(),
         }
@@ -86,7 +87,7 @@ async def connect_github(
                 },
             )
         )
-    return found
+    return connection
 
 
 async def add_repo_source(
@@ -122,6 +123,7 @@ async def add_repo_source(
         "github_repo_id": github_repo_id,
         "full_name": repository.full_name,
         "default_branch": repository.default_branch,
+        "github_login": grant.github_login,
         "manifest_path": manifest_path,
     }
     statement = insert(RepoSource).values(values)
@@ -134,6 +136,7 @@ async def add_repo_source(
                     "installation_id",
                     "full_name",
                     "default_branch",
+                    "github_login",
                     "manifest_path",
                 )
             },
@@ -182,7 +185,7 @@ async def delete_repo_source(
 class ManifestReport:
     """What the manifest at a commit says, or why it cannot be read."""
 
-    status: Literal["found", "missing", "invalid", "disconnected"]
+    status: Literal["found", "missing", "invalid", "disconnected", "no-access"]
     commit: str | None = None
     reason: str | None = None
     manifest: RepoManifest | None = None
@@ -211,6 +214,12 @@ async def read_manifest(
         source.full_name = repository.full_name
         source.default_branch = repository.default_branch
         await session.flush()
+    # Removed from the repository or org on GitHub: nothing from there is read.
+    if not await github.can_read(token, source.full_name, source.github_login):
+        return ManifestReport(
+            status="no-access",
+            reason=f"{source.github_login} no longer has access to {source.full_name}",
+        )
     commit: str | None = None
     try:
         commit = await github.head_commit(

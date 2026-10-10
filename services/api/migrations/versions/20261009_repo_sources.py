@@ -24,6 +24,7 @@ def upgrade() -> None:
         sa.Column("installation_id", sa.BigInteger(), primary_key=True),
         sa.Column("account_login", sa.Text(), nullable=False),
         sa.Column("account_type", sa.Text(), nullable=False),
+        sa.Column("github_login", sa.Text(), nullable=False),
         sa.Column("repository_ids", sa.ARRAY(sa.BigInteger()), nullable=False),
         sa.Column(
             "verified_at",
@@ -48,6 +49,7 @@ def upgrade() -> None:
         sa.Column("github_repo_id", sa.BigInteger(), nullable=False),
         sa.Column("full_name", sa.Text(), nullable=False),
         sa.Column("default_branch", sa.Text(), nullable=False),
+        sa.Column("github_login", sa.Text(), nullable=False),
         sa.Column("manifest_path", sa.Text(), server_default="ge.toml", nullable=False),
         sa.Column(
             "created_at",

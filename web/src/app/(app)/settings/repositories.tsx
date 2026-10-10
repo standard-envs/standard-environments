@@ -29,6 +29,7 @@ const MANIFEST_TEXT = {
   missing: "no ge.toml yet",
   invalid: "ge.toml is invalid",
   disconnected: "App removed on GitHub",
+  "no-access": "you no longer have access on GitHub",
 } as const;
 
 /** One connected repository with its manifest status at the default branch. */

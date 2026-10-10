@@ -54,6 +54,24 @@ afterEach(() => {
 });
 
 describe("Repositories", () => {
+  it("says when GitHub no longer lets the owner read the repository", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "no-access",
+          commit: null,
+          reason: "davidbzyk no longer has access to davidbzyk/Ollama",
+          manifest: null,
+        }),
+    });
+
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("you no longer have access on GitHub")).toBeInTheDocument();
+  });
+
   it("lists connected repositories with what their ge.toml says", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),

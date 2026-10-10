@@ -34,7 +34,7 @@ const sourceSchema = z.object({
 });
 
 const manifestSchema = z.object({
-  status: z.enum(["found", "missing", "invalid", "disconnected"]),
+  status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
   commit: z.string().nullable(),
   reason: z.string().nullable(),
 });

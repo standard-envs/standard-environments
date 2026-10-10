@@ -36,11 +36,15 @@ def recorded(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
+PERMISSION = "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission"
+
+
 def github_app(overrides: dict | None = None) -> GithubApp:
     """A GitHub App whose transport replays the recorded flow, *overrides* winning."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     routes = {
         "POST /login/oauth/access_token": (200, recorded("oauth_access_token")),
+        "GET /user": (200, recorded("user")),
         "GET /user/installations": (200, recorded("user_installations")),
         f"GET /user/installations/{INSTALLATION}/repositories?page=1": (
             200,
@@ -56,6 +60,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
             recorded("installation_access_token"),
         ),
         f"GET /repositories/{OLLAMA}": (200, recorded("repository")),
+        PERMISSION: (200, recorded("collaborator_permission_admin")),
         "GET /repos/davidbzyk/Ollama/commits/main": (200, recorded("commit_head")),
         "GET /repos/davidbzyk/Ollama/contents/ge.toml": (
             404,
@@ -348,6 +353,10 @@ async def test_a_manifest_read_follows_a_rename_on_github(
     api_app.state.github_app = github_app(
         {
             f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/collaborators/davidbzyk/permission": (
+                200,
+                recorded("collaborator_permission_admin"),
+            ),
             "GET /repos/davidbzyk/ollama-v2/commits/trunk": (
                 200,
                 recorded("commit_head"),
@@ -511,3 +520,29 @@ async def test_writes_that_return_private_repositories_are_not_cached(
     for response in (connected, added):
         assert response.headers["cache-control"] == "private, no-store"
         assert "X-Dev-User" in response.headers["vary"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, recorded("collaborator_permission_none")),
+        (404, recorded("collaborator_permission_unknown_login")),
+    ],
+)
+async def test_a_user_who_lost_github_access_reads_nothing(
+    client, session, users, api_app, answer
+) -> None:
+    """Removed from the repository or org on GitHub: the manifest is not read."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+    api_app.state.github_app = github_app({PERMISSION: answer})
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert (read.json()["status"], read.json()["manifest"]) == ("no-access", None)
+    assert "davidbzyk no longer has access" in read.json()["reason"]

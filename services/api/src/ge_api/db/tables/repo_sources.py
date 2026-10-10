@@ -30,6 +30,8 @@ class GithubInstallationGrant(Base):
     installation_id: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
     account_login: Mapped[str] = mapped_column(sa.Text, nullable=False)
     account_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The user's own GitHub login, from `/user` at connect.
+    github_login: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The repositories GitHub listed for this user in the installation; an org member
     #: may not reach every repository the installation does.
     repository_ids: Mapped[list[int]] = mapped_column(
@@ -64,6 +66,8 @@ class RepoSource(Base):
     github_repo_id: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     full_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     default_branch: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The owner's GitHub login; every read first asks GitHub whether it still may.
+    github_login: Mapped[str] = mapped_column(sa.Text, nullable=False)
     manifest_path: Mapped[str] = mapped_column(
         sa.Text,
         nullable=False,

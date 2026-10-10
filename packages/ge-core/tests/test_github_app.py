@@ -67,6 +67,7 @@ def test_the_app_jwt_is_rs256_issued_by_the_app_and_short_lived() -> None:
 
 USER_FLOW = {
     "POST /login/oauth/access_token": (200, recorded("oauth_access_token")),
+    "GET /user": (200, recorded("user")),
     "GET /user/installations": (200, recorded("user_installations")),
     f"GET /user/installations/{INSTALLATION}/repositories?page=1": (
         200,
@@ -84,9 +85,10 @@ async def test_user_installations_list_every_page_and_revoke_the_user_token() ->
     """GitHub returned 85 repositories 30 at a time; every page is read."""
     seen: list[httpx.Request] = []
 
-    [(installation, repositories)] = await github(USER_FLOW, seen).user_installations(
-        "code"
-    )
+    connection = await github(USER_FLOW, seen).user_installations("code")
+    [(installation, repositories)] = connection.installations
+
+    assert connection.login == "davidbzyk"
 
     assert (installation.installation_id, installation.account_login) == (
         INSTALLATION,
@@ -125,7 +127,7 @@ async def test_a_user_without_the_app_installed_has_no_installations() -> None:
         "GET /user/installations": (200, {"total_count": 0, "installations": []})
     }
 
-    assert await github(routes, seen).user_installations("code") == []
+    assert (await github(routes, seen).user_installations("code")).installations == []
     assert seen[-1].method == "DELETE"
 
 
@@ -143,7 +145,7 @@ async def test_a_token_is_scoped_to_one_repository_and_read_only() -> None:
 
     assert json.loads(seen[0].content) == {
         "repository_ids": [747019986],
-        "permissions": {"contents": "read"},
+        "permissions": {"contents": "read", "metadata": "read"},
     }
     assert seen[0].headers["Authorization"].startswith("Bearer ey")
 
@@ -263,3 +265,23 @@ async def test_refs_and_paths_are_percent_encoded_into_the_url() -> None:
     await app.head_commit("t", "davidbzyk/Ollama", "feat/a#b?c")
 
     assert seen[-1].url.raw_path == b"/repos/davidbzyk/Ollama/commits/feat%2Fa%23b%3Fc"
+
+
+@pytest.mark.parametrize(
+    ("answer", "allowed"),
+    [
+        ((200, recorded("collaborator_permission_admin")), True),
+        ((200, recorded("collaborator_permission_none")), False),
+        ((404, recorded("collaborator_permission_unknown_login")), False),
+    ],
+)
+async def test_can_read_asks_github_for_the_users_permission_now(
+    answer, allowed
+) -> None:
+    """`none`, or a login GitHub no longer knows, is no access."""
+    routes = {"GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission": answer}
+
+    assert (
+        await github(routes, []).can_read("t", "davidbzyk/Ollama", "davidbzyk")
+        is allowed
+    )

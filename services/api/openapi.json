@@ -11231,7 +11231,8 @@
               "found",
               "missing",
               "invalid",
-              "disconnected"
+              "disconnected",
+              "no-access"
             ],
             "title": "Status",
             "type": "string"

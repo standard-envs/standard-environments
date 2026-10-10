@@ -878,7 +878,7 @@ class RepoSourceRead(BaseModel):
 class RepoManifestRead(BaseModel):
     """A source's `ge.toml` at a commit, or why it could not be read."""
 
-    status: Literal["found", "missing", "invalid", "disconnected"]
+    status: Literal["found", "missing", "invalid", "disconnected", "no-access"]
     commit: str | None = None
     reason: str | None = None
     manifest: dict[str, Any] | None = None

@@ -87,7 +87,7 @@ async def github_connect(
     this user, with the repositories they reach there."""
     try:
         check_install_state(github.config, principal.user_id, body.state)
-        found = await connect_github(session, principal, github, code=body.code)
+        connection = await connect_github(session, principal, github, code=body.code)
     except GithubAuthorizationFailed as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
@@ -105,7 +105,7 @@ async def github_connect(
                     GithubRepositoryRead.model_validate(r) for r in repositories
                 ],
             )
-            for installation, repositories in found
+            for installation, repositories in connection.installations
         ]
     )
 

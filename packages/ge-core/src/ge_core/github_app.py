@@ -82,6 +82,14 @@ def app_jwt(config: GithubAppConfig, now: float | None = None) -> str:
     return jwt.encode(claims, config.private_key, algorithm="RS256")
 
 
+@dataclass(frozen=True, slots=True)
+class Connection:
+    """Who signed in to GitHub, and the App installations they may use."""
+
+    login: str
+    installations: list[tuple[Installation, list[Repository]]]
+
+
 def _repository(entry: dict) -> Repository:
     """A repository from GitHub's JSON."""
     return Repository(
@@ -163,11 +171,9 @@ class GithubApp:
                 return items
             page += 1
 
-    async def user_installations(
-        self, code: str
-    ) -> list[tuple[Installation, list[Repository]]]:
-        """Every installation of this App the user behind *code* may use, with the
-        repositories they reach in each; the user's token is revoked either way."""
+    async def user_installations(self, code: str) -> Connection:
+        """The GitHub login behind *code* and every installation of this App they may
+        use, with the repositories they reach in each; their token is revoked anyway."""
         exchanged = await self._client.post(
             OAUTH_TOKEN_URL,
             headers={"Accept": "application/json"},
@@ -187,6 +193,9 @@ class GithubApp:
         user = {**HEADERS, "Authorization": f"Bearer {body['access_token']}"}
         found: list[tuple[Installation, list[Repository]]] = []
         try:
+            me = await self._client.get(f"{API}/user", headers=user)
+            me.raise_for_status()
+            login = str(me.json()["login"])
             for row in await self._paged(
                 f"{API}/user/installations", "installations", user
             ):
@@ -203,7 +212,7 @@ class GithubApp:
                 found.append((installation, [_repository(r) for r in repositories]))
         finally:
             await self._revoke(body["access_token"])
-        return found
+        return Connection(login=login, installations=found)
 
     async def _revoke(self, user_token: str) -> None:
         """Revoke the user's token; nothing keeps it past the installation check, so a
@@ -220,13 +229,14 @@ class GithubApp:
     async def installation_token(
         self, installation_id: int, github_repo_id: int
     ) -> str:
-        """A token for one repository with `contents: read`, minted for this use."""
+        """A token for one repository with `contents` and `metadata` read, minted for
+        this use (metadata answers whether a user may still read it)."""
         response = await self._client.post(
             f"{API}/app/installations/{installation_id}/access_tokens",
             headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
             json={
                 "repository_ids": [github_repo_id],
-                "permissions": {"contents": "read"},
+                "permissions": {"contents": "read", "metadata": "read"},
             },
         )
         if response.status_code == 404:
@@ -248,6 +258,18 @@ class GithubApp:
         )
         response.raise_for_status()
         return _repository(response.json())
+
+    async def can_read(self, token: str, full_name: str, login: str) -> bool:
+        """Whether *login* may read *full_name* on GitHub now; a login GitHub no
+        longer knows (404) may not."""
+        response = await self._client.get(
+            f"{API}/repos/{full_name}/collaborators/{quote(login, safe='')}/permission",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        if response.status_code == 404:
+            return False
+        response.raise_for_status()
+        return str(response.json()["permission"]) != "none"
 
     async def head_commit(self, token: str, full_name: str, ref: str) -> str:
         """The commit sha *ref* names in *full_name*; `GithubFileMissing` when the ref
