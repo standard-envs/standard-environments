@@ -991,7 +991,7 @@ describe("fetchCorpusTaskPage", () => {
       runnable: false,
       admission: "needs_trust",
       reason: "Trust it first.",
-      trustable: true,
+      can_trust: true,
     };
     vi.stubGlobal(
       "fetch",
@@ -1002,7 +1002,12 @@ describe("fetchCorpusTaskPage", () => {
 
     const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
 
-    expect(page.items[0]?.runReadiness).toEqual(readiness);
+    expect(page.items[0]?.runReadiness).toEqual({
+      runnable: false,
+      admission: "needs_trust",
+      reason: "Trust it first.",
+      canTrust: true,
+    });
     expect(page.items[1]).not.toHaveProperty("runReadiness");
   });
 

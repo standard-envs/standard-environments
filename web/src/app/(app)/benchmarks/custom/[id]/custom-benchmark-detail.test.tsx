@@ -197,7 +197,7 @@ it("blocks selecting a member the API reports as unrunnable, with its reason", a
           runnable: false,
           admission: "needs_review",
           reason: "Not accepted yet.",
-          trustable: false,
+          canTrust: false,
         },
       },
     },
@@ -209,6 +209,9 @@ it("blocks selecting a member the API reports as unrunnable, with its reason", a
   expect(box).toBeDisabled();
   expect(box).toHaveAttribute("title", "Not accepted yet.");
   expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+  expect(box).not.toBeChecked();
 });
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {

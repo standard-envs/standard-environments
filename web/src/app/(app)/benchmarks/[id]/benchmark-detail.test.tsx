@@ -300,7 +300,7 @@ describe("BenchmarkDetail", () => {
             runnable: false,
             admission: "needs_trust",
             reason: "Needs a trust receipt.",
-            trustable: true,
+            canTrust: true,
           },
         },
         task(2),
@@ -314,6 +314,9 @@ describe("BenchmarkDetail", () => {
     expect(blocked).toBeDisabled();
     expect(blocked).toHaveAttribute("title", "Needs a trust receipt.");
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all tasks on this page" }));
+    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
+    expect(blocked).not.toBeChecked();
   });
 
   it("keeps optional metadata available without crowding the default table", async () => {

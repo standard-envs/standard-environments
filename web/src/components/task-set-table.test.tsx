@@ -36,7 +36,7 @@ const BLOCKED: RunReadiness = {
   runnable: false,
   admission: "needs_trust",
   reason: "Trust this version with ge push --trust.",
-  trustable: true,
+  canTrust: true,
 };
 
 /** A selection over a set of ids that records toggles and refuses at `cap`. */
@@ -147,7 +147,7 @@ describe("TaskSetTable", () => {
     });
 
     it("adds nothing for a runnable task", () => {
-      const ready: RunReadiness = { runnable: true, admission: "accepted", reason: null, trustable: false };
+      const ready: RunReadiness = { runnable: true, admission: "accepted", reason: null, canTrust: false };
       renderTable([task(1, ready)], selectionOver(new Set()));
       expect(screen.queryByText(/not runnable/)).toBeNull();
       expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();

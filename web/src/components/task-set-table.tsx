@@ -46,6 +46,11 @@ export function capabilityColumn<Row extends { task: CorpusTask }>(): TaskSetCol
   return { heading: "Capability", cell: (row) => row.task.category ?? DASH, cellClassName: CELL };
 }
 
+/** Whether a page may select this task: the API has not reported it as unable to run. */
+export function isSelectable(task: CorpusTask): boolean {
+  return blockedReason(task) === null;
+}
+
 /** Whether the API reported this version as unable to run. */
 function blockedReason(task: CorpusTask): string | null {
   const readiness = task.runReadiness;

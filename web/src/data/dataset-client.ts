@@ -933,7 +933,7 @@ export interface RunReadiness {
   readonly runnable: boolean;
   readonly admission: string;
   readonly reason: string | null;
-  readonly trustable: boolean;
+  readonly canTrust: boolean;
 }
 
 export interface CorpusTaskPage {
@@ -981,7 +981,7 @@ export function corpusTaskFromWire(
             runnable: wire.run_readiness.runnable,
             admission: wire.run_readiness.admission,
             reason: wire.run_readiness.reason ?? null,
-            trustable: wire.run_readiness.trustable,
+            canTrust: wire.run_readiness.can_trust,
           },
         }
       : {}),

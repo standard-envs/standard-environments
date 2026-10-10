@@ -500,19 +500,20 @@ const taxonomyAssignmentWireSchema = z.object({
   primary: z.boolean(),
 });
 
+/** The API's pre-run check on one task version. */
+const runReadinessWireSchema = z.object({
+  runnable: z.boolean(),
+  admission: z.string(),
+  reason: z.string().nullish(),
+  can_trust: z.boolean().default(false),
+});
+
 /**
  * Exported so the corpus browser can map the same rows into a wider shape
  * without a second copy of the wire contract. `fetchTaskList` narrows to
  * `TaskSummary` for the flat contributor table; `dataset-client.ts` keeps the
  * tags, difficulty, and digests that a dataset listing shows.
  */
-const runReadinessWireSchema = z.object({
-  runnable: z.boolean(),
-  admission: z.string(),
-  reason: z.string().nullish(),
-  trustable: z.boolean().default(false),
-});
-
 export const taskReadWireSchema = z.object({
   task_id: z.string().uuid(),
   org: z.string().min(1),

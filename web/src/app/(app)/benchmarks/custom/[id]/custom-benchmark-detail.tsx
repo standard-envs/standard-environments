@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
-import { capabilityColumn, domainColumn, TaskSetTable } from "@/components/task-set-table";
+import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -564,7 +564,15 @@ function MemberTable({
                   header: {
                     label: "Select every task",
                     checked: allSelected,
-                    onToggle: () => setSelected(allSelected ? new Set() : new Set(order)),
+                    onToggle: () =>
+                      setSelected(
+                        allSelected
+                          ? new Set()
+                          : new Set(order.filter((id) => {
+                            const row = byId.get(id);
+                            return !row || isSelectable(row.task);
+                          })),
+                      ),
                   },
                 }
               : undefined

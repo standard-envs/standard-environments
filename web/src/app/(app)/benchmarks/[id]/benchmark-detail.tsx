@@ -7,6 +7,7 @@ import { ForkDialog, type ForkCandidate } from "@/components/fork-dialog";
 import {
   capabilityColumn,
   domainColumn,
+  isSelectable,
   TaskRowActions,
   TaskSetTable,
   type TaskSetColumn,
@@ -216,7 +217,7 @@ function BenchmarkDetailForDataset({
   }
 
   const rows = page?.items.map((task) => ({ task })) ?? [];
-  const pageTaskIds = rows.map(({ task }) => task.id);
+  const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
       const count = runCounts.get(qualifiedTaskName(task));
@@ -303,7 +304,7 @@ function BenchmarkDetailForDataset({
       const currentWhole =
         current.userId === identity.userId && current.wholeBenchmarkSelected;
       if (currentWhole) return current;
-      const ids = page?.items.map((task) => task.id) ?? [];
+      const ids = pageTaskIds;
       if (ids.length === 0) return current;
       const currentTaskIds =
         current.userId === identity.userId
