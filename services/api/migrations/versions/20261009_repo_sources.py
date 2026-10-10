@@ -48,9 +48,7 @@ def upgrade() -> None:
         sa.Column("github_repo_id", sa.BigInteger(), nullable=False),
         sa.Column("full_name", sa.Text(), nullable=False),
         sa.Column("default_branch", sa.Text(), nullable=False),
-        sa.Column(
-            "manifest_path", sa.Text(), server_default="ge.toml", nullable=False
-        ),
+        sa.Column("manifest_path", sa.Text(), server_default="ge.toml", nullable=False),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),

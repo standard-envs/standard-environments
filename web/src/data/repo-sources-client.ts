@@ -104,7 +104,6 @@ export function addRepoSource(
     body: JSON.stringify({
       installation_id: installationId,
       github_repo_id: repository.github_repo_id,
-      full_name: repository.full_name,
     }),
   });
 }

@@ -9,6 +9,7 @@ import { Repositories } from "./repositories";
 
 const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 
+/** A fetch Response with this JSON payload and status. */
 function response(payload: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
 }
@@ -36,6 +37,7 @@ function routes(table: Record<string, () => Response>) {
   return fetchMock;
 }
 
+/** Render Repositories under a fresh QueryClient. */
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -138,6 +140,86 @@ describe("Repositories", () => {
 
     expect(await screen.findByText("davidbzyk/Ollama")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect" })).toBeInTheDocument();
+  });
+
+  it("answers its popup so it can close, and connects a repository once per click", async () => {
+    let resolveAdd!: (value: Response) => void;
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([]),
+      [`POST ${apiUrl("/repo-sources")}`]: () => {
+        throw new Error("replaced below");
+      },
+    });
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Promise<Response>((resolve) => (resolveAdd = resolve));
+      return response([]);
+    });
+    const user = userEvent.setup();
+    mount();
+    await screen.findByText("No repositories connected yet.");
+    const popup = { postMessage: vi.fn() };
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+                ],
+              },
+            ],
+          },
+        },
+        source: popup as unknown as Window,
+      }),
+    );
+    const connect = await screen.findByRole("button", { name: "Connect" });
+    await user.click(connect);
+    await user.click(connect);
+
+    expect(popup.postMessage).toHaveBeenCalledWith({ type: "ge-github-connection-ack" }, window.location.origin);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    resolveAdd(response({ ...sourceWire }, 201));
+  });
+
+  it("marks repositories that are already connected", async () => {
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({ status: "missing", commit: "871cadc", reason: "ge.toml is not in" }),
+    });
+    mount();
+    await screen.findByText("main");
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("button", { name: "Connected" })).toBeDisabled();
   });
 
   it("removes a repository and refreshes the list", async () => {

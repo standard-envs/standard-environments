@@ -111,7 +111,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import relative_repo_path
+from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -854,8 +854,9 @@ class RepoSourceCreate(BaseModel):
 
     installation_id: int = Field(gt=0)
     github_repo_id: int = Field(gt=0)
-    full_name: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-    manifest_path: str = Field(default="ge.toml", min_length=1, max_length=255)
+    manifest_path: str = Field(
+        default=DEFAULT_MANIFEST_PATH, min_length=1, max_length=255
+    )
 
     _manifest_path = field_validator("manifest_path")(relative_repo_path)
 

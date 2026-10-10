@@ -2,15 +2,27 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { connectGithub, type GithubConnection } from "@/data/repo-sources-client";
 
-import { GITHUB_CONNECTION_MESSAGE, RepoPicker } from "../repo-picker";
+import { GITHUB_CONNECTION_ACK, GITHUB_CONNECTION_MESSAGE, RepoPicker } from "../repo-picker";
+
+/** How long the popup waits for its opener to take the result before showing it. */
+const ACK_WAIT_MS = 1000;
+
+/** `useSearchParams` needs a Suspense boundary for the page to prerender. */
+export default function GithubCallbackPage() {
+  return (
+    <Suspense fallback={null}>
+      <GithubCallback />
+    </Suspense>
+  );
+}
 
 /** Where GitHub returns after sign-in or install. In the popup it hands the result to
- *  the page that opened it and closes; opened directly, it shows the picker itself. */
-export default function GithubCallbackPage() {
+ *  the page that opened it and closes once acknowledged; else it shows the picker. */
+function GithubCallback() {
   const params = useSearchParams();
   const [connection, setConnection] = useState<GithubConnection | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,15 +38,29 @@ export default function GithubCallbackPage() {
     connectGithub({ code, state }).then(
       (result) => {
         const opener = window.opener as Window | null;
-        if (opener && !opener.closed) {
-          opener.postMessage(
-            { type: GITHUB_CONNECTION_MESSAGE, connection: result },
-            window.location.origin,
-          );
-          window.close();
+        if (!opener || opener.closed) {
+          setConnection(result);
           return;
         }
-        setConnection(result);
+        // The code is spent, so the result must land somewhere: close only on the
+        // opener's acknowledgement, else show the picker here.
+        const fallback = window.setTimeout(() => {
+          window.removeEventListener("message", acknowledged);
+          setConnection(result);
+        }, ACK_WAIT_MS);
+        /** Close once the opener says it holds the connection. */
+        function acknowledged(event: MessageEvent) {
+          if (event.origin !== window.location.origin) return;
+          if ((event.data as { type?: unknown } | null)?.type !== GITHUB_CONNECTION_ACK) return;
+          window.clearTimeout(fallback);
+          window.removeEventListener("message", acknowledged);
+          window.close();
+        }
+        window.addEventListener("message", acknowledged);
+        opener.postMessage(
+          { type: GITHUB_CONNECTION_MESSAGE, connection: result },
+          window.location.origin,
+        );
       },
       (cause: unknown) =>
         setError(cause instanceof Error ? cause.message : "GitHub refused the connection"),

@@ -52,6 +52,10 @@ def test_a_v1_manifest_reads_with_defaults_and_ignores_unknown_keys() -> None:
             "generate.output",
         ),
         (
+            VALID.replace(b'output = "build/tasks"', b'output = "a..b"'),
+            "generate.output",
+        ),
+        (
             VALID.replace(b'"docker/review.Dockerfile"', b'"/etc/x"'),
             "images.0.dockerfile",
         ),

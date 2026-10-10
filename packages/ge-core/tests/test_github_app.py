@@ -98,7 +98,16 @@ async def test_user_installations_list_every_page_and_revoke_the_user_token() ->
         "davidbzyk/py-trading-bot",
         "davidbzyk/evaluation-guidebook",
     ]
-    assert seen[-1].method == "DELETE"
+    revoke = seen[-1]
+    assert (revoke.method, revoke.url.path) == (
+        "DELETE",
+        "/applications/Iv23liTEST/token",
+    )
+    assert revoke.headers["Authorization"].startswith("Basic ")
+    # The recorded body is scrubbed, so the revoke carries that same placeholder.
+    assert json.loads(revoke.content) == {
+        "access_token": recorded("oauth_access_token")["access_token"]
+    }
 
 
 async def test_a_bad_code_is_refused_though_github_answers_200() -> None:
@@ -187,3 +196,51 @@ def test_an_install_state_holds_for_its_user_until_it_expires() -> None:
         check_install_state(CONFIG, "dev-b", state, now=1_000_000)
     with pytest.raises(GithubAuthorizationFailed, match="expired"):
         check_install_state(CONFIG, "dev-a", state, now=1_000_000 + 901)
+
+
+def test_a_malformed_state_is_refused_not_crashed() -> None:
+    """Non-ASCII digits and text must read as a refusal, never a 500."""
+    from ge_core.github_app import check_install_state
+
+    for state in ("\u00b2.x", "1.\u00e9", "", "abc"):
+        with pytest.raises(GithubAuthorizationFailed):
+            check_install_state(CONFIG, "dev-a", state, now=0)
+
+
+async def test_a_repository_outside_the_installation_is_unavailable() -> None:
+    """GitHub answers 422 when the token asks for a repository it does not reach."""
+    from ge_core.github_app import GithubRepositoryUnavailable
+
+    routes = {
+        f"POST /app/installations/{INSTALLATION}/access_tokens": (
+            422,
+            recorded("token_repository_not_accessible"),
+        )
+    }
+
+    with pytest.raises(GithubRepositoryUnavailable):
+        await github(routes, []).installation_token(INSTALLATION, 1)
+
+
+async def test_an_unknown_ref_reads_as_missing_and_a_repository_reads_by_id() -> None:
+    """A typo'd ref is the caller's fault, not GitHub's; repositories read by id."""
+    app = github(
+        {
+            "GET /repos/davidbzyk/Ollama/commits/nope": (
+                422,
+                recorded("commit_unknown_ref"),
+            ),
+            "GET /repositories/747019986": (200, recorded("repository")),
+        },
+        [],
+    )
+
+    with pytest.raises(GithubFileMissing, match="no commit at nope"):
+        await app.head_commit("t", "davidbzyk/Ollama", "nope")
+    assert (await app.repository("t", 747019986)).full_name == "davidbzyk/Ollama"
+
+
+def test_the_config_never_prints_its_secrets() -> None:
+    """A log line or assertion diff that formats the config must not leak the key."""
+    assert "PRIVATE KEY" not in repr(CONFIG)
+    assert "secret" not in repr(CONFIG)

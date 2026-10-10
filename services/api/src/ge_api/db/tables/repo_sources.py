@@ -9,9 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at
-
-#: `owner/name` as GitHub spells a repository's full name.
-FULL_NAME_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+from ge_core.github_app import FULL_NAME_PATTERN
+from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH
 
 
 class GithubInstallationGrant(Base):
@@ -66,6 +65,9 @@ class RepoSource(Base):
     full_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     default_branch: Mapped[str] = mapped_column(sa.Text, nullable=False)
     manifest_path: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, default="ge.toml", server_default="ge.toml"
+        sa.Text,
+        nullable=False,
+        default=DEFAULT_MANIFEST_PATH,
+        server_default=DEFAULT_MANIFEST_PATH,
     )
     created_at: Mapped[datetime] = created_at()

@@ -47,6 +47,16 @@ def _not_found(exc: RepoSourceNotFound) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
 
+def _github_failed(exc: httpx.HTTPError) -> HTTPException:
+    """A 502 for GitHub answering an error or not answering; the caller may retry."""
+    answered = (
+        f"GitHub answered {exc.response.status_code}"
+        if isinstance(exc, httpx.HTTPStatusError)
+        else "GitHub did not answer"
+    )
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=answered)
+
+
 @router.get(
     "/github/start",
     response_model=GithubStartRead,
@@ -82,6 +92,8 @@ async def github_connect(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
     await session.commit()
     return GithubConnectRead(
         installations=[
@@ -115,7 +127,6 @@ async def create_repo_source(
             github,
             installation_id=body.installation_id,
             github_repo_id=body.github_repo_id,
-            full_name=body.full_name,
             manifest_path=body.manifest_path,
         )
     except RepoSourceRefused as exc:
@@ -126,6 +137,8 @@ async def create_repo_source(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
     await session.commit()
     return RepoSourceRead.model_validate(row)
 
@@ -190,12 +203,10 @@ async def read_source_manifest(
     except RepoSourceNotFound as exc:
         raise _not_found(exc) from exc
     try:
-        report = await read_manifest(source, github, ref=ref)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"GitHub answered {exc.response.status_code}",
-        ) from exc
+        report = await read_manifest(session, source, github, ref=ref)
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
+    await session.commit()
     return RepoManifestRead(
         status=report.status,
         commit=report.commit,

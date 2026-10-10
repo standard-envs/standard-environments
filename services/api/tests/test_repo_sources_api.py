@@ -55,7 +55,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
             201,
             recorded("installation_access_token"),
         ),
-        "GET /repos/davidbzyk/Ollama": (200, recorded("repository")),
+        f"GET /repositories/{OLLAMA}": (200, recorded("repository")),
         "GET /repos/davidbzyk/Ollama/commits/main": (200, recorded("commit_head")),
         "GET /repos/davidbzyk/Ollama/contents/ge.toml": (
             404,
@@ -115,15 +115,13 @@ async def _connect(client, state: str | None = None) -> httpx.Response:
     )
 
 
-async def _add(client, repo_id: int = OLLAMA, user: str = OWNER) -> httpx.Response:
+async def _add(
+    client, repo_id: int = OLLAMA, user: str = OWNER, **extra: str
+) -> httpx.Response:
     """Connect the Ollama repository."""
     return await client.post(
         "/repo-sources",
-        json={
-            "installation_id": INSTALLATION,
-            "github_repo_id": repo_id,
-            "full_name": "davidbzyk/Ollama",
-        },
+        json={"installation_id": INSTALLATION, "github_repo_id": repo_id, **extra},
         headers=as_user(user),
     )
 
@@ -291,3 +289,170 @@ async def test_an_old_grant_cannot_add_a_repository(
 
     assert refused.status_code == 403, refused.text
     assert "connect GitHub again" in refused.json()["detail"]
+
+
+RENAMED = {
+    **recorded("repository"),
+    "full_name": "davidbzyk/ollama-v2",
+    "default_branch": "trunk",
+}
+
+
+async def test_a_reconnect_drops_grants_github_no_longer_lists(
+    client, session, users, api_app
+) -> None:
+    """An installation the user lost on GitHub stops granting adds after a reconnect."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    api_app.state.github_app = github_app(
+        {"GET /user/installations": (200, {"total_count": 0, "installations": []})}
+    )
+    await _connect(client)
+
+    refused = await _add(client)
+
+    assert refused.status_code == 403, refused.text
+
+
+async def test_adding_again_refreshes_a_renamed_repository(
+    client, session, users, api_app
+) -> None:
+    """Sources are keyed by GitHub's id; a second add updates name and branch."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    first = (await _add(client)).json()
+    api_app.state.github_app = github_app(
+        {f"GET /repositories/{OLLAMA}": (200, RENAMED)}
+    )
+
+    again = await _add(client)
+
+    assert again.status_code == 201, again.text
+    assert again.json()["source_id"] == first["source_id"]
+    assert (again.json()["full_name"], again.json()["default_branch"]) == (
+        "davidbzyk/ollama-v2",
+        "trunk",
+    )
+
+
+async def test_a_manifest_read_follows_a_rename_on_github(
+    client, session, users, api_app
+) -> None:
+    """A rename or new default branch is picked up on read, not a 502 forever."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+    api_app.state.github_app = github_app(
+        {
+            f"GET /repositories/{OLLAMA}": (200, RENAMED),
+            "GET /repos/davidbzyk/ollama-v2/commits/trunk": (
+                200,
+                recorded("commit_head"),
+            ),
+            "GET /repos/davidbzyk/ollama-v2/contents/ge.toml": (200, VALID_MANIFEST),
+        }
+    )
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+    stored = await client.get(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+
+    assert read.json()["status"] == "found", read.text
+    assert stored.json()["full_name"] == "davidbzyk/ollama-v2"
+
+
+async def test_an_unknown_ref_reads_as_missing(client, session, users, api_app) -> None:
+    """GitHub answers 422 for a ref with no commit; that is the caller's, not a 502."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            "GET /repos/davidbzyk/Ollama/commits/nope": (
+                422,
+                recorded("commit_unknown_ref"),
+            )
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest?ref=nope", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert (read.json()["status"], read.json()["commit"]) == ("missing", None)
+    assert "no commit at nope" in read.json()["reason"]
+
+
+@pytest.mark.parametrize(
+    ("route", "answer", "expected"),
+    [
+        (
+            f"POST /app/installations/{INSTALLATION}/access_tokens",
+            (422, recorded("token_repository_not_accessible")),
+            403,
+        ),
+        (
+            f"POST /app/installations/{INSTALLATION}/access_tokens",
+            (404, recorded("installation_not_found")),
+            409,
+        ),
+        (f"GET /repositories/{OLLAMA}", (503, {}), 502),
+    ],
+)
+async def test_github_failures_on_add_map_to_a_reason(
+    client, session, users, api_app, route, answer, expected
+) -> None:
+    """A repository the installation no longer reaches, the App removed, GitHub down."""
+    await session.commit()
+    api_app.state.github_app = github_app()
+    await _connect(client)
+    api_app.state.github_app = github_app({route: answer})
+
+    added = await _add(client)
+
+    assert added.status_code == expected, added.text
+
+
+async def test_github_down_on_connect_is_a_502(client, session, users, api_app) -> None:
+    """GitHub erroring is retryable, not the API's own failure."""
+    await session.commit()
+    api_app.state.github_app = github_app({"GET /user/installations": (503, {})})
+
+    connected = await _connect(client)
+
+    assert connected.status_code == 502, connected.text
+    assert connected.json()["detail"] == "GitHub answered 503"
+
+
+async def test_an_admin_reads_and_removes_any_source(
+    client, session, users, github
+) -> None:
+    """Owner or admin, as the overlay routes; anyone else gets 404 (tested above)."""
+    await session.commit()
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    read = await client.get(f"/repo-sources/{source_id}", headers=as_user("dev-admin"))
+    removed = await client.delete(
+        f"/repo-sources/{source_id}", headers=as_user("dev-admin")
+    )
+
+    assert read.status_code == 200
+    assert removed.status_code == 204
+
+
+async def test_a_manifest_path_with_dotdot_is_refused_as_bad_input(
+    client, session, users, github
+) -> None:
+    """The request rule and the table CHECK are one rule: a 422, not a 500."""
+    await session.commit()
+    await _connect(client)
+
+    refused = await _add(client, manifest_path="docs/a..b/ge.toml")
+
+    assert refused.status_code == 422, refused.text

@@ -21,8 +21,8 @@ class ManifestInvalid(ValueError):
 
 def relative_repo_path(value: str) -> str:
     """*value* as a relative path inside the repository, or ValueError."""
-    path = PurePosixPath(value)
-    if not value or path.is_absolute() or ".." in path.parts:
+    # The same rule as the `manifest_path_relative` CHECK: no leading slash, no "..".
+    if not value or PurePosixPath(value).is_absolute() or ".." in value:
         raise ValueError("must be a relative path inside the repository")
     return value
 

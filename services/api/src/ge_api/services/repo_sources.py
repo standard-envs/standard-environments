@@ -16,6 +16,7 @@ from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
     GithubInstallationGone,
+    GithubRepositoryUnavailable,
     Installation,
     Repository,
 )
@@ -58,6 +59,15 @@ async def connect_github(
     """Record a grant for every installation of the App the caller may use, with the
     repositories they reach there; a reconnect replaces earlier grants."""
     found = await github.user_installations(code)
+    # GitHub no longer lists the rest for this user, so their grants go.
+    await session.execute(
+        sa.delete(GithubInstallationGrant).where(
+            GithubInstallationGrant.user_id == principal.user_id,
+            GithubInstallationGrant.installation_id.not_in(
+                [installation.installation_id for installation, _ in found]
+            ),
+        )
+    )
     for installation, repositories in found:
         values = {
             "user_id": principal.user_id,
@@ -86,10 +96,10 @@ async def add_repo_source(
     *,
     installation_id: int,
     github_repo_id: int,
-    full_name: str,
     manifest_path: str,
 ) -> RepoSource:
-    """Record a repository the caller's grant reaches, checked against GitHub by id."""
+    """Record, or refresh, a repository the caller's grant reaches, read from GitHub by
+    id so a reinstall or rename updates the existing row."""
     grant = await session.scalar(
         sa.select(GithubInstallationGrant).where(
             GithubInstallationGrant.user_id == principal.user_id,
@@ -101,28 +111,31 @@ async def add_repo_source(
         raise RepoSourceRefused(
             "connect GitHub again: that repository is not one you reach there"
         )
-    token = await github.installation_token(installation_id, github_repo_id)
-    repository = await github.repository(token, full_name)
-    if repository.github_repo_id != github_repo_id:
-        raise RepoSourceRefused(f"{full_name} is not repository {github_repo_id}")
-    existing = await session.scalar(
-        sa.select(RepoSource).where(
-            RepoSource.owner_id == principal.user_id,
-            RepoSource.github_repo_id == github_repo_id,
-        )
+    try:
+        token = await github.installation_token(installation_id, github_repo_id)
+    except GithubRepositoryUnavailable as exc:
+        raise RepoSourceRefused(f"connect GitHub again: {exc}") from exc
+    repository = await github.repository(token, github_repo_id)
+    values = {
+        "owner_id": principal.user_id,
+        "installation_id": installation_id,
+        "github_repo_id": github_repo_id,
+        "full_name": repository.full_name,
+        "default_branch": repository.default_branch,
+        "manifest_path": manifest_path,
+    }
+    statement = insert(RepoSource).values(values)
+    source_id = await session.scalar(
+        statement.on_conflict_do_update(
+            index_elements=["owner_id", "github_repo_id"],
+            set_={
+                key: statement.excluded[key]
+                for key in ("installation_id", "full_name", "default_branch")
+            },
+        ).returning(RepoSource.source_id)
     )
-    if existing is not None:
-        return existing
-    row = RepoSource(
-        owner_id=principal.user_id,
-        installation_id=installation_id,
-        github_repo_id=github_repo_id,
-        full_name=repository.full_name,
-        default_branch=repository.default_branch,
-        manifest_path=manifest_path,
-    )
-    session.add(row)
-    await session.flush()
+    row = await session.get(RepoSource, source_id, populate_existing=True)
+    assert row is not None
     return row
 
 
@@ -170,19 +183,33 @@ class ManifestReport:
 
 
 async def read_manifest(
-    source: RepoSource, github: GithubApp, *, ref: str | None = None
+    session: AsyncSession,
+    source: RepoSource,
+    github: GithubApp,
+    *,
+    ref: str | None = None,
 ) -> ManifestReport:
-    """The source's manifest at *ref* (its default branch when None)."""
+    """The source's manifest at *ref* (its default branch when None); a repository
+    renamed or given a new default branch on GitHub is refreshed first."""
     try:
         token = await github.installation_token(
             source.installation_id, source.github_repo_id
         )
-    except GithubInstallationGone as exc:
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
         return ManifestReport(status="disconnected", reason=str(exc))
-    commit = await github.head_commit(
-        token, source.full_name, ref or source.default_branch
-    )
+    repository = await github.repository(token, source.github_repo_id)
+    if (repository.full_name, repository.default_branch) != (
+        source.full_name,
+        source.default_branch,
+    ):
+        source.full_name = repository.full_name
+        source.default_branch = repository.default_branch
+        await session.flush()
+    commit: str | None = None
     try:
+        commit = await github.head_commit(
+            token, source.full_name, ref or source.default_branch
+        )
         raw = await github.read_file(
             token, source.full_name, source.manifest_path, commit, MAX_MANIFEST_BYTES
         )

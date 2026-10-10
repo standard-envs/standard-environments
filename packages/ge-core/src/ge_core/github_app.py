@@ -7,7 +7,7 @@ import base64
 import hashlib
 import hmac
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 import httpx
@@ -34,7 +34,15 @@ class GithubInstallationGone(LookupError):
 
 
 class GithubFileMissing(LookupError):
-    """The file is not in the repository at that ref."""
+    """The file, or the ref itself, is not in the repository."""
+
+
+class GithubRepositoryUnavailable(LookupError):
+    """The repository is not one the installation reaches (GitHub answers 422)."""
+
+
+#: `owner/name` as GitHub spells a repository's full name.
+FULL_NAME_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +51,9 @@ class GithubAppConfig:
 
     app_id: int
     slug: str
-    private_key: str
+    private_key: str = field(repr=False)
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,8 +124,8 @@ def check_install_state(
     """Raise `GithubAuthorizationFailed` unless *state* came from *user_id*'s own
     install URL and has not expired."""
     expires, _, mac = state.partition(".")
-    if not expires.isdigit() or not hmac.compare_digest(
-        mac, _state_mac(config, user_id, int(expires))
+    if not (expires.isascii() and expires.isdigit()) or not hmac.compare_digest(
+        mac.encode(), _state_mac(config, user_id, int(expires)).encode()
     ):
         raise GithubAuthorizationFailed("start connecting GitHub from this account")
     if int(expires) < int(time.time() if now is None else now):
@@ -220,24 +228,31 @@ class GithubApp:
             raise GithubInstallationGone(
                 f"the GitHub App is no longer installed ({installation_id})"
             )
+        if response.status_code == 422:
+            raise GithubRepositoryUnavailable(
+                f"repository {github_repo_id} is not in installation {installation_id}"
+            )
         response.raise_for_status()
         return str(response.json()["token"])
 
-    async def repository(self, token: str, full_name: str) -> Repository:
-        """*full_name* as the token sees it, so its id can be checked."""
+    async def repository(self, token: str, github_repo_id: int) -> Repository:
+        """The repository by its stable id, so a rename or new default branch shows."""
         response = await self._client.get(
-            f"{API}/repos/{full_name}",
+            f"{API}/repositories/{github_repo_id}",
             headers={**HEADERS, "Authorization": f"Bearer {token}"},
         )
         response.raise_for_status()
         return _repository(response.json())
 
     async def head_commit(self, token: str, full_name: str, ref: str) -> str:
-        """The commit sha *ref* names in *full_name*."""
+        """The commit sha *ref* names in *full_name*; `GithubFileMissing` when the ref
+        names none (GitHub answers 422) or the repository is empty (409)."""
         response = await self._client.get(
             f"{API}/repos/{full_name}/commits/{ref}",
             headers={**HEADERS, "Authorization": f"Bearer {token}"},
         )
+        if response.status_code in (404, 409, 422):
+            raise GithubFileMissing(f"no commit at {ref} in {full_name}")
         response.raise_for_status()
         return str(response.json()["sha"])
 

@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => search.value }));
 
 import GithubCallbackPage from "./page";
 
+/** A fetch Response with this JSON payload and status. */
 function response(payload: unknown, status = 200): Response {
   return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
 }
@@ -62,7 +63,6 @@ describe("GitHub callback", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
       installation_id: 169715718,
       github_repo_id: 747019986,
-      full_name: "davidbzyk/Ollama",
     });
     expect(await screen.findByRole("button", { name: "Connected" })).toBeDisabled();
   });
@@ -114,10 +114,20 @@ describe("GitHub callback", () => {
     expect(assign).toHaveBeenCalledWith("https://github.com/apps/ge-dev/installations/new?state=2.def");
   });
 
-  it("in the popup, hands the connection to the page that opened it and closes", async () => {
+  it("in the popup, closes once the opener acknowledges the connection", async () => {
     search.value = new URLSearchParams("code=c0de&state=1.abc");
-    const opener = { closed: false, postMessage: vi.fn() };
     const close = vi.fn();
+    const opener = {
+      closed: false,
+      postMessage: vi.fn(() =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "ge-github-connection-ack" },
+          }),
+        ),
+      ),
+    };
     vi.stubGlobal("opener", opener);
     vi.stubGlobal("close", close);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(connectionWire)));
@@ -129,6 +139,18 @@ describe("GitHub callback", () => {
       { type: "ge-github-connection", connection: connectionWire },
       window.location.origin,
     );
-    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("keeps the popup open with the picker when the opener never answers", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const close = vi.fn();
+    vi.stubGlobal("opener", { closed: false, postMessage: vi.fn() });
+    vi.stubGlobal("close", close);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(connectionWire)));
+
+    render(<GithubCallbackPage />);
+
+    expect(await screen.findByRole("button", { name: "Connect" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
   });
 });

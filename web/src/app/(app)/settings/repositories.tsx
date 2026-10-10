@@ -14,7 +14,12 @@ import {
   type RepoSource,
 } from "@/data/repo-sources-client";
 
-import { GITHUB_CONNECTION_MESSAGE, openGithubPopup, RepoPicker } from "../github/repo-picker";
+import {
+  GITHUB_CONNECTION_ACK,
+  GITHUB_CONNECTION_MESSAGE,
+  openGithubPopup,
+  RepoPicker,
+} from "../github/repo-picker";
 
 const MANIFEST_TEXT = {
   found: "ge.toml found",
@@ -80,7 +85,12 @@ export function Repositories() {
       const data = event.data as { type?: unknown; connection?: unknown } | null;
       if (data?.type !== GITHUB_CONNECTION_MESSAGE) return;
       const parsed = parseGithubConnection(data.connection);
-      if (parsed) setConnection(parsed);
+      if (!parsed) return;
+      setConnection(parsed);
+      (event.source as Window | null)?.postMessage(
+        { type: GITHUB_CONNECTION_ACK },
+        window.location.origin,
+      );
     }
     window.addEventListener("message", received);
     return () => window.removeEventListener("message", received);
@@ -110,6 +120,7 @@ export function Repositories() {
       {connection ? (
         <RepoPicker
           connection={connection}
+          connectedIds={new Set((sources.data ?? []).map((source) => source.github_repo_id))}
           onAdded={() => void queryClient.invalidateQueries({ queryKey: ["repo-sources"] })}
         />
       ) : null}
