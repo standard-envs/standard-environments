@@ -1,0 +1,246 @@
+"""Repositories users connect through the platform's GitHub App, and their manifests."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import GithubInstallationGrant, RepoSource
+
+# Review note (PR 797): no port here, like credentials.py and workos_http.py; the
+# concrete client is injected per request through `deps.Github`, which tests replace.
+from ge_core.github_app import (
+    Connection,
+    GithubApp,
+    GithubFileMissing,
+    GithubInstallationGone,
+    GithubRepositoryUnavailable,
+)
+from ge_core.ports.identity import Principal
+from ge_core.repo_manifest import (
+    DEFAULT_MANIFEST_PATH,
+    MAX_MANIFEST_BYTES,
+    ManifestInvalid,
+    RepoManifest,
+    parse_manifest,
+)
+
+__all__ = [
+    "ManifestReport",
+    "RepoSourceNotFound",
+    "RepoSourceRefused",
+    "add_repo_source",
+    "connect_github",
+    "delete_repo_source",
+    "list_repo_sources",
+    "load_repo_source",
+    "read_manifest",
+]
+
+
+#: How long a grant can add repositories; access GitHub listed may since be revoked.
+GRANT_LIFETIME = timedelta(hours=1)
+
+
+class RepoSourceNotFound(LookupError):
+    """No source by that id that the caller may read."""
+
+
+class RepoSourceRefused(ValueError):
+    """The caller has not proven access to that installation or repository."""
+
+
+async def connect_github(
+    session: AsyncSession, principal: Principal, github: GithubApp, *, code: str
+) -> Connection:
+    """Record a grant for every installation of the App the caller may use, with the
+    repositories they reach there; a reconnect replaces earlier grants."""
+    connection = await github.user_installations(code)
+    found = connection.installations
+    # GitHub no longer lists the rest for this user, so their grants go.
+    await session.execute(
+        sa.delete(GithubInstallationGrant).where(
+            GithubInstallationGrant.user_id == principal.user_id,
+            GithubInstallationGrant.installation_id.not_in(
+                [installation.installation_id for installation, _ in found]
+            ),
+        )
+    )
+    for installation, repositories in found:
+        values = {
+            "user_id": principal.user_id,
+            "installation_id": installation.installation_id,
+            "account_login": installation.account_login,
+            "account_type": installation.account_type,
+            "github_user_id": connection.user_id,
+            "repository_ids": [repo.github_repo_id for repo in repositories],
+            "verified_at": sa.func.now(),
+        }
+        statement = insert(GithubInstallationGrant).values(values)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["user_id", "installation_id"],
+                set_={
+                    key: statement.excluded[key] for key in values if key != "user_id"
+                },
+            )
+        )
+    return connection
+
+
+async def add_repo_source(
+    session: AsyncSession,
+    principal: Principal,
+    github: GithubApp,
+    *,
+    installation_id: int,
+    github_repo_id: int,
+    manifest_path: str | None,
+) -> RepoSource:
+    """Record, or refresh, a repository the caller's grant reaches, read from GitHub by
+    id so a reinstall or rename updates the existing row."""
+    grant = await session.scalar(
+        sa.select(GithubInstallationGrant).where(
+            GithubInstallationGrant.user_id == principal.user_id,
+            GithubInstallationGrant.installation_id == installation_id,
+            GithubInstallationGrant.verified_at > sa.func.now() - GRANT_LIFETIME,
+        )
+    )
+    if grant is None or github_repo_id not in grant.repository_ids:
+        raise RepoSourceRefused(
+            "connect GitHub again: that repository is not one you reach there"
+        )
+    try:
+        token = await github.installation_token(installation_id, github_repo_id)
+    except GithubRepositoryUnavailable as exc:
+        raise RepoSourceRefused(f"connect GitHub again: {exc}") from exc
+    repository = await github.repository(token, github_repo_id)
+    # The grant may be up to an hour old; GitHub's answer now decides, as on every read.
+    if not await github.can_read(token, repository.full_name, grant.github_user_id):
+        raise RepoSourceRefused(
+            "connect GitHub again: you no longer have access to that repository"
+        )
+    values = {
+        "owner_id": principal.user_id,
+        "installation_id": installation_id,
+        "github_repo_id": github_repo_id,
+        "full_name": repository.full_name,
+        "default_branch": repository.default_branch,
+        "github_user_id": grant.github_user_id,
+        "manifest_path": manifest_path or DEFAULT_MANIFEST_PATH,
+    }
+    # A re-add that names no path keeps the stored one.
+    refreshed = ["installation_id", "full_name", "default_branch", "github_user_id"]
+    if manifest_path is not None:
+        refreshed.append("manifest_path")
+    statement = insert(RepoSource).values(values)
+    source_id = await session.scalar(
+        statement.on_conflict_do_update(
+            index_elements=["owner_id", "github_repo_id"],
+            set_={key: statement.excluded[key] for key in refreshed},
+        ).returning(RepoSource.source_id)
+    )
+    row = await session.get(RepoSource, source_id, populate_existing=True)
+    assert row is not None
+    return row
+
+
+async def load_repo_source(
+    session: AsyncSession, principal: Principal, source_id: UUID
+) -> RepoSource:
+    """The source if the caller owns it or is an admin; anyone else gets not found."""
+    query = sa.select(RepoSource).where(RepoSource.source_id == source_id)
+    if not principal.is_admin:
+        query = query.where(RepoSource.owner_id == principal.user_id)
+    row = await session.scalar(query)
+    if row is None:
+        raise RepoSourceNotFound(f"no repository source {source_id}")
+    return row
+
+
+async def list_repo_sources(
+    session: AsyncSession, principal: Principal, *, limit: int
+) -> list[RepoSource]:
+    """The caller's newest *limit* sources."""
+    return list(
+        await session.scalars(
+            sa.select(RepoSource)
+            .where(RepoSource.owner_id == principal.user_id)
+            .order_by(RepoSource.created_at.desc(), RepoSource.source_id.desc())
+            .limit(limit)
+        )
+    )
+
+
+async def delete_repo_source(
+    session: AsyncSession, principal: Principal, source_id: UUID
+) -> None:
+    """Forget a source; the App installation on GitHub is the user's to remove."""
+    await session.delete(await load_repo_source(session, principal, source_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestReport:
+    """What the manifest at a commit says, or why it cannot be read."""
+
+    status: Literal["found", "missing", "invalid", "disconnected", "no-access"]
+    commit: str | None = None
+    reason: str | None = None
+    manifest: RepoManifest | None = None
+
+
+async def read_manifest(
+    session: AsyncSession,
+    source: RepoSource,
+    github: GithubApp,
+    *,
+    ref: str | None = None,
+) -> ManifestReport:
+    """The source's manifest at *ref* (its default branch when None); a repository
+    renamed or given a new default branch on GitHub is refreshed first."""
+    try:
+        token = await github.installation_token(
+            source.installation_id, source.github_repo_id
+        )
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
+        return ManifestReport(status="disconnected", reason=str(exc))
+    repository = await github.repository(token, source.github_repo_id)
+    # Removed from the repository or org on GitHub: nothing from there is read, and a
+    # rename since is neither stored nor named back.
+    if not await github.can_read(token, repository.full_name, source.github_user_id):
+        return ManifestReport(
+            status="no-access",
+            reason=f"the owner no longer has access to {source.full_name} on GitHub",
+        )
+    if (repository.full_name, repository.default_branch) != (
+        source.full_name,
+        source.default_branch,
+    ):
+        source.full_name = repository.full_name
+        source.default_branch = repository.default_branch
+        await session.flush()
+    commit: str | None = None
+    try:
+        commit = await github.head_commit(
+            token, source.full_name, ref or source.default_branch
+        )
+        raw = await github.read_file(
+            token, source.full_name, source.manifest_path, commit, MAX_MANIFEST_BYTES
+        )
+    except GithubFileMissing as exc:
+        return ManifestReport(status="missing", commit=commit, reason=str(exc))
+    # Review note (PR 797): the one ValueError expected here is read_file's size cap.
+    # head_commit reads GitHub's commits API, which never answers 200 with non-JSON.
+    except ValueError as exc:
+        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
+    try:
+        manifest = parse_manifest(raw)
+    except ManifestInvalid as exc:
+        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
+    return ManifestReport(status="found", commit=commit, manifest=manifest)

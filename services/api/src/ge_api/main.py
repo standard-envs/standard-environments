@@ -52,6 +52,7 @@ from ge_api.routers import (
     judges,
     owned_run_deletion,
     people,
+    repo_sources,
     review,
     rounds,
     run_groups,
@@ -419,6 +420,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/skill2env"
         or path.startswith("/skill2env/")
         or path == "/forks"
+        # Connect and add return the caller's GitHub repositories, as reads do.
+        or path == "/repo-sources"
+        or path.startswith("/repo-sources/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
@@ -542,6 +546,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(judges.router)
     app.include_router(run_groups.router)
     app.include_router(skill_overlays.router)
+    app.include_router(repo_sources.router)
     app.include_router(rounds.router)
     app.include_router(rounds.analyses_router)
     app.include_router(run_purge.router)

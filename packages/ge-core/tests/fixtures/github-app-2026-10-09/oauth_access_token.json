@@ -1,0 +1,8 @@
+{
+  "access_token": "<scrubbed>",
+  "expires_in": 28800,
+  "refresh_token": "<scrubbed>",
+  "refresh_token_expires_in": 15724800,
+  "token_type": "bearer",
+  "scope": ""
+}
