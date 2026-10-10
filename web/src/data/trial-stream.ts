@@ -1219,6 +1219,8 @@ export async function fetchTrialRetryState(
   };
 }
 
+/** Regrade a trial's retained output; resolves to the replacement job id and
+ * throws the API's refusal text, or its HTTP status when it sent none. */
 export async function retryTrialGrading(
   trialId: string,
   request: GradingRetryRequest = {},
